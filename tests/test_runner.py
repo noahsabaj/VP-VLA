@@ -39,6 +39,7 @@ def test_allocate_ports_and_server_plans(tmp_path) -> None:
     machine = MachineConfig(
         starvla_python="/envs/starvla/bin/python",
         sam31_python="/envs/sam31/bin/python",
+        vlm_python="/envs/sam3/bin/python",
         simpler_python="/envs/simpler/bin/python",
         mimic_python="/envs/mimic/bin/python",
         mimic_checkpoints="/ckpts/mimic",
@@ -60,6 +61,8 @@ def test_allocate_ports_and_server_plans(tmp_path) -> None:
         ports=[20001, 20002],
     )
     assert [s.name for s in specs] == ["planner_sam", "planner_vlm"]
+    assert specs[0].cmd[0] == "/envs/sam31/bin/python"
+    assert specs[1].cmd[0] == "/envs/sam3/bin/python"
 
     # Planner (vlm + saved answers) -> 1 server (no VLM server!)
     ep, specs = build_server_plan(

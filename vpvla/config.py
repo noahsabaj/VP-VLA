@@ -60,6 +60,7 @@ class MachineConfig:
     conda_envs_root: str = ""
     starvla_python: str = ""
     sam31_python: str = ""
+    vlm_python: str = ""
     simpler_python: str = ""
     mimic_python: str = ""
     simplerenv_path: str = ""
@@ -96,10 +97,17 @@ class MachineConfig:
         else:
             off_limits = []
 
+        vlm_py = pick(
+            "VLM_PYTHON",
+            "vlm_python",
+            pick("SAM3_PYTHON", "sam3_python", os.path.join(conda_root, "sam3", "bin", "python")),
+        )
+
         return cls(
             conda_envs_root=conda_root,
             starvla_python=py_path("STARVLA_PYTHON", "starvla_python", "starVLA"),
             sam31_python=py_path("SAM31_PYTHON", "sam31_python", "sam31"),
+            vlm_python=vlm_py,
             simpler_python=py_path("SIMPLER_PYTHON", "simpler_python", "simpler_env"),
             mimic_python=pick("MIMIC_PYTHON", "mimic_python", ""),
             simplerenv_path=pick("SIMPLERENV_PATH", "simplerenv_path", str(Path.home() / "Development" / "SimplerEnv")),

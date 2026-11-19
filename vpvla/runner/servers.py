@@ -167,7 +167,7 @@ def build_server_plan(
                 "vp_vlm",
                 ep.vp_vlm_port,
                 [
-                    machine.sam31_python,
+                    machine.vlm_python,
                     "-m",
                     "vpvla.services.vlm",
                     "--port",
@@ -208,7 +208,7 @@ def build_server_plan(
                     "planner_vlm",
                     ep.planner_vlm_port,
                     [
-                        machine.sam31_python,
+                        machine.vlm_python,
                         "-m",
                         "vpvla.services.vlm",
                         "--port",

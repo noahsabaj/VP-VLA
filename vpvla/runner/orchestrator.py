@@ -77,8 +77,10 @@ def validate_machine_for_config(cfg: EvalConfig, machine: MachineConfig) -> None
             ckpt = cfg.policy.ckpt_path or machine.default_ckpt
             if not os.path.isfile(ckpt):
                 raise FileNotFoundError(f"VP-VLA checkpoint not found: {ckpt!r}")
-    if cfg.needs_vp_servers() or cfg.needs_planner_sam() or cfg.needs_planner_vlm():
+    if cfg.needs_vp_servers() or cfg.needs_planner_sam():
         check_exe(machine.sam31_python, "SAM31_PYTHON")
+    if cfg.needs_vp_servers() or cfg.needs_planner_vlm():
+        check_exe(machine.vlm_python, "VLM_PYTHON (or SAM3_PYTHON)")
     if cfg.controller == "selector" and cfg.selector_path and not os.path.isfile(cfg.selector_path):
         raise FileNotFoundError(f"Selector model file not found: {cfg.selector_path!r}")
     if cfg.planner.vlm_plan_answers and not os.path.isfile(cfg.planner.vlm_plan_answers):

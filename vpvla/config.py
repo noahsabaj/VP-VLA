@@ -28,7 +28,7 @@ DEFAULT_VPVLA_CKPT = str(
     REPO_ROOT / "playground" / "Checkpoints" / "VP-VLA-OXE" / "checkpoints" / "steps_70000_pytorch_model.pt"
 )
 DEFAULT_FRONTIER_MODEL = "claude-mythos-5-2"
-DEFAULT_FRONTIER_EFFORT = "max"
+DEFAULT_FRONTIER_EFFORT = "high"
 
 
 def _load_structured_file(path: Path) -> dict[str, Any]:

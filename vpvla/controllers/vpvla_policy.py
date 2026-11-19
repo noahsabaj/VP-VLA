@@ -1,0 +1,329 @@
+"""VP-VLA (QwenOFT + SAM 3.1 visual prompts + Qwen3-VL subtask tracker) Controller.
+
+Preserves VP-VLA's exact inference math (resize, visual prompt overlay, language prefix,
+unnormalization, adaptive temporal ensembling, euler->axangle conversion, WidowX gripper
+binarization) while pruning dead google_robot / hidden-probe / perturbation branches.
+"""
+
+from __future__ import annotations
+
+import logging
+import math
+import re
+from collections import deque
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+
+from vpvla.scenes.instructions import subtask_instruction
+from vpvla.services.rpc import RpcClient
+from vpvla.services.sam31 import SAMClient
+from vpvla.services.visual_prompts import extract_target_from_task, render_visual_prompt
+from vpvla.services.vlm import VLMClient
+
+from .base import Observation, StepAction
+
+GRIPPER_OPEN_THRESHOLD = 0.5
+VP_INSTRUCTION_PREFIX = (
+    "You are given two images: the first is the original robot observation, "
+    "and the second has visual prompts overlaid highlighting the target object "
+    "and target location. "
+)
+
+
+def parse_explicit_task(task: str) -> list[str]:
+    parts = re.split(r",\s*and\s*|,\s*|\s+and\s+", task.lower())
+    return [p.strip() for p in parts if p.strip()]
+
+
+def euler_xyz_to_axangle(roll: float, pitch: float, yaw: float) -> np.ndarray:
+    """Intrinsic/extrinsic sxyz Euler angles -> axis * angle (matches transforms3d.euler.euler2axangle)."""
+    cr, sr = math.cos(roll / 2.0), math.sin(roll / 2.0)
+    cp, sp = math.cos(pitch / 2.0), math.sin(pitch / 2.0)
+    cy, sy = math.cos(yaw / 2.0), math.sin(yaw / 2.0)
+    qw = cr * cp * cy + sr * sp * sy
+    qx = sr * cp * cy - cr * sp * sy
+    qy = cr * sp * cy + sr * cp * sy
+    qz = cr * cp * sy - sr * sp * cy
+    vec = np.array([qx, qy, qz], dtype=np.float64)
+    norm = float(np.linalg.norm(vec))
+    if norm < 1e-12:
+        return np.zeros(3, dtype=np.float64)
+    angle = 2.0 * math.atan2(norm, qw)
+    if angle > math.pi:
+        angle -= 2.0 * math.pi
+    return (vec / norm) * angle
+
+
+class AdaptiveEnsembler:
+    """Cosine-similarity weighted temporal action ensembler (preserved verbatim from VP-VLA)."""
+
+    def __init__(self, pred_action_horizon: int = 7, adaptive_ensemble_alpha: float = 0.1) -> None:
+        self.pred_action_horizon = pred_action_horizon
+        self.action_history: deque[np.ndarray] = deque(maxlen=pred_action_horizon)
+        self.adaptive_ensemble_alpha = adaptive_ensemble_alpha
+
+    def reset(self) -> None:
+        self.action_history.clear()
+
+    def ensemble_action(self, cur_action: np.ndarray) -> np.ndarray:
+        self.action_history.append(cur_action)
+        num_actions = len(self.action_history)
+        if cur_action.ndim == 1:
+            curr_act_preds = np.stack(self.action_history)
+        else:
+            curr_act_preds = np.stack(
+                [
+                    pred_actions[i]
+                    for i, pred_actions in zip(range(num_actions - 1, -1, -1), self.action_history, strict=True)
+                ]
+            )
+        ref = curr_act_preds[num_actions - 1, :]
+        dot = np.sum(curr_act_preds * ref, axis=1)
+        cos_sim = dot / (np.linalg.norm(curr_act_preds, axis=1) * np.linalg.norm(ref) + 1e-7)
+        weights = np.exp(self.adaptive_ensemble_alpha * cos_sim)
+        weights = weights / weights.sum()
+        return np.sum(weights[:, None] * curr_act_preds, axis=0)
+
+
+def load_action_norm_stats(ckpt_path: str | Path, unnorm_key: str = "oxe_bridge") -> dict[str, Any]:
+    """Read VP-VLA's dataset_statistics.json next to the checkpoint directory."""
+    import json
+
+    ckpt = Path(ckpt_path)
+    candidates = [
+        ckpt.parent.parent / "dataset_statistics.json",
+        ckpt.parent / "dataset_statistics.json",
+    ]
+    for stats_path in candidates:
+        if stats_path.is_file():
+            stats = json.loads(stats_path.read_text(encoding="utf-8"))
+            if unnorm_key in stats:
+                return stats[unnorm_key]["action"]
+            # Single-key fallback matches starVLA.model.tools.read_mode_config
+            if len(stats) == 1:
+                return next(iter(stats.values()))["action"]
+            raise KeyError(f"unnorm_key {unnorm_key!r} not found in {stats_path}; keys: {list(stats)}")
+    from starVLA.model.tools import read_mode_config
+
+    _, norm_stats = read_mode_config(ckpt)
+    return norm_stats[unnorm_key]["action"]
+
+
+def unnormalize_actions(normalized_actions: np.ndarray, action_norm_stats: dict[str, Any]) -> np.ndarray:
+    mask = np.asarray(action_norm_stats.get("mask", np.ones_like(action_norm_stats["q01"], dtype=bool)), dtype=bool)
+    action_high = np.asarray(action_norm_stats["q99"], dtype=np.float64)
+    action_low = np.asarray(action_norm_stats["q01"], dtype=np.float64)
+    clipped = np.clip(np.asarray(normalized_actions, dtype=np.float64), -1.0, 1.0)
+    clipped[:, 6] = np.where(clipped[:, 6] < 0.5, 0.0, 1.0)
+    return np.where(mask, 0.5 * (clipped + 1.0) * (action_high - action_low) + action_low, clipped)
+
+
+class VpvlaPolicyController:
+    """VP-VLA learned policy controller for WidowX Bridge tasks."""
+
+    def __init__(
+        self,
+        policy_ckpt_path: str | Path,
+        *,
+        policy_rpc: RpcClient | None = None,
+        sam_client: SAMClient | None = None,
+        vlm_client: VLMClient | None = None,
+        host: str = "127.0.0.1",
+        port: int = 10093,
+        sam_port: int | None = None,
+        vlm_port: int | None = None,
+        action_norm_stats: dict[str, Any] | None = None,
+        unnorm_key: str = "oxe_bridge",
+        image_size: tuple[int, int] = (224, 224),
+        action_scale: float = 1.0,
+        use_ddim: bool = True,
+        num_ddim_steps: int = 10,
+        action_ensemble: bool = True,
+        action_ensemble_horizon: int = 7,
+        adaptive_ensemble_alpha: float = 0.1,
+        sam_threshold: float = 0.5,
+        sam_mask_threshold: float = 0.5,
+        sam_batch_prompts: bool = True,
+        vlm_decompose_subtasks: bool = True,
+        vlm_query_on_gripper_change: bool = True,
+        action_instruction: str = "task",
+    ) -> None:
+        if action_instruction not in ("task", "subtask"):
+            raise ValueError(f"action_instruction must be 'task' or 'subtask', not {action_instruction!r}")
+        self.policy_rpc = policy_rpc or RpcClient(host, port, meter_kind="vla")
+        self.sam = sam_client if sam_client is not None else (SAMClient(host, sam_port) if sam_port else None)
+        self.vlm = vlm_client if vlm_client is not None else (VLMClient(host, vlm_port) if vlm_port else None)
+        if action_instruction == "subtask" and not (
+            self.sam is not None and self.vlm is not None and vlm_decompose_subtasks
+        ):
+            raise ValueError("action_instruction='subtask' requires SAM, VLM, and vlm_decompose_subtasks=True")
+
+        self.action_norm_stats = (
+            action_norm_stats if action_norm_stats is not None else load_action_norm_stats(policy_ckpt_path, unnorm_key)
+        )
+        self.image_size = tuple(image_size)
+        self.action_scale = action_scale
+        self.use_ddim = use_ddim
+        self.num_ddim_steps = num_ddim_steps
+        self.ensembler = AdaptiveEnsembler(action_ensemble_horizon, adaptive_ensemble_alpha) if action_ensemble else None
+        self.sam_threshold = sam_threshold
+        self.sam_mask_threshold = sam_mask_threshold
+        self.sam_batch_prompts = sam_batch_prompts
+        self.vlm_decompose_subtasks = vlm_decompose_subtasks
+        self.vlm_query_on_gripper_change = vlm_query_on_gripper_change
+        self.action_instruction = action_instruction
+
+        self.episode_key = ""
+        self.task_description = ""
+        self._clear()
+
+    def _clear(self) -> None:
+        if self.ensembler is not None:
+            self.ensembler.reset()
+        self._vlm_queried = False
+        self._cached_grasp_object = ""
+        self._cached_place_target: str | None = None
+        self._recorded_gripper = "OPEN"
+        self._last_action_gripper = "OPEN"
+        self._is_first_frame = True
+        self._reference_image: np.ndarray | None = None
+        self._subtasks: list[str] = []
+        self._current_subtask_idx = 0
+        self._subtasks_from_vlm = False
+        self._step_count = 0
+
+    def reset(self, episode_key: str, instruction: str) -> None:
+        self.episode_key = episode_key
+        self.task_description = instruction
+        self._clear()
+        if self.vlm_decompose_subtasks and self.vlm is not None:
+            vlm_subtasks = self.vlm.decompose_task(instruction)
+            if vlm_subtasks:
+                self._subtasks = vlm_subtasks
+                self._subtasks_from_vlm = True
+            else:
+                self._subtasks = parse_explicit_task(instruction)
+        else:
+            self._subtasks = parse_explicit_task(instruction)
+        if not self._subtasks:
+            self._subtasks = [instruction]
+
+    def _resize(self, image: np.ndarray) -> np.ndarray:
+        import cv2
+
+        return cv2.resize(image, self.image_size, interpolation=cv2.INTER_AREA)
+
+    def step(self, obs: Observation) -> StepAction:
+        if obs.instruction != self.task_description:
+            self.reset(self.episode_key, obs.instruction)
+        self._step_count += 1
+        image = obs.rgb
+
+        if self.sam is not None:
+            original_image = image.copy()
+            current_gripper = self._last_action_gripper
+            gripper_changed = current_gripper != self._recorded_gripper
+
+            should_query_vlm = False
+            if self.vlm is not None:
+                if self.vlm_query_on_gripper_change:
+                    should_query_vlm = self._is_first_frame or gripper_changed
+                else:
+                    should_query_vlm = not self._vlm_queried
+
+            if should_query_vlm and self.vlm is not None:
+                cur_sub = self._subtasks[self._current_subtask_idx] if self._subtasks else ""
+                next_sub = (
+                    self._subtasks[self._current_subtask_idx + 1]
+                    if self._current_subtask_idx + 1 < len(self._subtasks)
+                    else None
+                )
+                vlm_res = self.vlm.detect_subtask(
+                    reference_image=self._reference_image,
+                    current_image=image,
+                    task_description=self.task_description,
+                    current_subtask=cur_sub,
+                    next_subtask=next_sub,
+                    gripper_state=current_gripper,
+                    gripper_state_changed=gripper_changed,
+                    previous_gripper_state=self._recorded_gripper if gripper_changed else None,
+                )
+                if vlm_res.get("target_object"):
+                    self._cached_grasp_object = str(vlm_res["target_object"])
+                if vlm_res.get("target_location"):
+                    self._cached_place_target = str(vlm_res["target_location"])
+                if self._is_first_frame:
+                    self._is_first_frame = False
+                    self._reference_image = image.copy()
+                    self._vlm_queried = True
+                    if not self._cached_grasp_object:
+                        self._cached_grasp_object = extract_target_from_task(self.task_description)
+                elif gripper_changed:
+                    if vlm_res.get("decision") == "proceed" and self._current_subtask_idx + 1 < len(self._subtasks):
+                        self._current_subtask_idx += 1
+                        self._reference_image = image.copy()
+                        logging.debug("VLM proceeded to subtask %d", self._current_subtask_idx)
+                    self._recorded_gripper = current_gripper
+            elif self.vlm is None and not self._vlm_queried:
+                self._cached_grasp_object = extract_target_from_task(self.task_description)
+                self._vlm_queried = True
+
+            overlaid = render_visual_prompt(
+                self.sam,
+                image,
+                self._cached_grasp_object,
+                self._cached_place_target,
+                threshold=self.sam_threshold,
+                mask_threshold=self.sam_mask_threshold,
+                batch_prompts=self.sam_batch_prompts,
+                top_score_only=True,
+            )
+            image_list = [self._resize(original_image), self._resize(overlaid)]
+        else:
+            image_list = [self._resize(image)]
+
+        lang = self.task_description
+        if self.action_instruction == "subtask":
+            lang = subtask_instruction(
+                self.task_description, self._subtasks, self._current_subtask_idx, self._subtasks_from_vlm
+            )
+        full_prompt = VP_INSTRUCTION_PREFIX + lang
+
+        reply = self.policy_rpc.call(
+            {
+                "examples": [{"image": image_list, "lang": full_prompt}],
+                "do_sample": False,
+                "use_ddim": self.use_ddim,
+                "num_ddim_steps": self.num_ddim_steps,
+            }
+        )
+        normalized = reply["data"]["normalized_actions"][0]
+        raw_actions = unnormalize_actions(normalized, self.action_norm_stats)
+        if self.ensembler is not None:
+            raw_actions = self.ensembler.ensemble_action(raw_actions)[None]
+
+        world_raw = np.asarray(raw_actions[0, :3], dtype=np.float64)
+        rot_euler = np.asarray(raw_actions[0, 3:6], dtype=np.float64)
+        open_grip = float(raw_actions[0, 6])
+        self._last_action_gripper = "OPEN" if open_grip > GRIPPER_OPEN_THRESHOLD else "CLOSED"
+
+        world_vec = world_raw * self.action_scale
+        rot_ax = euler_xyz_to_axangle(float(rot_euler[0]), float(rot_euler[1]), float(rot_euler[2])) * self.action_scale
+        gripper = 1.0 if open_grip > 0.5 else -1.0
+        return StepAction(
+            world_vector=world_vec,
+            rot_axangle=rot_ax,
+            gripper=gripper,
+            terminate=False,
+            raw={"world_vector": world_raw, "rotation_delta": rot_euler, "open_gripper": np.array([open_grip])},
+        )
+
+    def finish_episode(self, success: bool, info: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "mode": "vla",
+            "policy": "vpvla",
+            "subtasks": list(self._subtasks),
+            "subtasks_from_vlm": self._subtasks_from_vlm,
+        }

@@ -1,0 +1,151 @@
+"""Tests for vpvla.runner: Landlock GPU guard, server planning, port allocation, and orchestrator."""
+
+from __future__ import annotations
+
+import pytest
+
+from vpvla.config import AgentConfig, EvalConfig, LayoutConfig, MachineConfig, PlannerConfig, PolicyConfig
+from vpvla.runner import allocate_ports, build_server_plan, plan_work_items, run_eval, shard_work_items
+from vpvla.runner.gpu_guard import allowed, gpu_nodes, off_limits, wrap_command
+from vpvla.schema import EpisodeRecord, RunManifest, append_episode, write_manifest
+
+
+def test_gpu_guard_parsing_and_allowed_paths() -> None:
+    assert off_limits("1, 3") == ("1", "3")
+    with pytest.raises(SystemExit):
+        off_limits("1,1")
+    with pytest.raises(SystemExit):
+        off_limits("a")
+
+    smi = "0, 00000000:01:00.0\n1, 00000000:02:00.0\n"
+    info = {"0000:01:00.0": "Device Minor: \t 1\n", "0000:02:00.0": "Device Minor: \t 0\n"}
+    hidden, others = gpu_nodes(smi, info.__getitem__, ("1",))
+    assert hidden == ("/dev/nvidia0",)
+    assert others == ("/dev/nvidia1",)
+
+    tree = {"/": ["dev", "usr", "tmp"], "/dev": ["nvidia0", "nvidia1", "null"]}
+    paths = allowed(["/dev/nvidia0"], listdir=lambda d: tree[d], islink=lambda p: False)
+    assert "/dev/nvidia0" not in paths
+    assert "/dev/nvidia1" in paths and "/usr" in paths
+
+    assert wrap_command(["echo", "hi"], "/py", []) == ["echo", "hi"]
+    assert wrap_command(["echo", "hi"], "/py", [1]) == ["/py", "-m", "vpvla.runner.gpu_guard", "echo", "hi"]
+
+
+def test_allocate_ports_and_server_plans(tmp_path) -> None:
+    ports = allocate_ports(4)
+    assert len(ports) == 4 and len(set(ports)) == 4
+
+    machine = MachineConfig(
+        starvla_python="/envs/starvla/bin/python",
+        sam31_python="/envs/sam31/bin/python",
+        simpler_python="/envs/simpler/bin/python",
+        mimic_python="/envs/mimic/bin/python",
+        mimic_checkpoints="/ckpts/mimic",
+        simplerenv_path="/simpler",
+        runs_dir=str(tmp_path),
+        default_ckpt="/ckpts/vpvla.pt",
+    )
+
+    # Planner (rule) -> 1 server (planner_sam)
+    ep, specs = build_server_plan(EvalConfig(name="p", controller="planner"), machine, tmp_path, ports=[20001])
+    assert [s.name for s in specs] == ["planner_sam"]
+    assert ep.planner_sam_port == 20001 and ep.planner_vlm_port is None
+
+    # Planner (vlm) -> 2 servers (planner_sam + planner_vlm)
+    ep, specs = build_server_plan(
+        EvalConfig(name="pv", controller="planner", planner=PlannerConfig(task_source="vlm")),
+        machine,
+        tmp_path,
+        ports=[20001, 20002],
+    )
+    assert [s.name for s in specs] == ["planner_sam", "planner_vlm"]
+
+    # Planner (vlm + saved answers) -> 1 server (no VLM server!)
+    ep, specs = build_server_plan(
+        EvalConfig(
+            name="pf", controller="planner", planner=PlannerConfig(task_source="vlm", vlm_plan_answers="ans.jsonl")
+        ),
+        machine,
+        tmp_path,
+        ports=[20001],
+    )
+    assert [s.name for s in specs] == ["planner_sam"]
+    assert ep.planner_vlm_port is None
+
+    # VLA (mimic) -> 1 server (policy only)
+    ep, specs = build_server_plan(
+        EvalConfig(name="m", controller="vla", policy=PolicyConfig(kind="mimic")),
+        machine,
+        tmp_path,
+        ports=[20001],
+    )
+    assert [s.name for s in specs] == ["policy"]
+    assert "vpvla.services.mimic_video" in specs[0].cmd
+
+    # Selector (vpvla + task_source=vp) -> 4 servers (policy, vp_sam, vp_vlm, planner_sam; planner_vlm reuses vp_vlm!)
+    ep, specs = build_server_plan(
+        EvalConfig(
+            name="s",
+            controller="selector",
+            selector_path="asm.json",
+            planner=PlannerConfig(task_source="vp"),
+        ),
+        machine,
+        tmp_path,
+        ports=[20001, 20002, 20003, 20004],
+    )
+    assert [s.name for s in specs] == ["policy", "vp_sam", "vp_vlm", "planner_sam"]
+    assert ep.planner_vlm_port == ep.vp_vlm_port
+
+    # Agent & Frames -> 0 servers
+    _, agent_specs = build_server_plan(
+        EvalConfig(name="a", controller="agent", agent=AgentConfig(model_mode="scripted")),
+        machine,
+        tmp_path,
+        ports=[],
+    )
+    assert agent_specs == []
+
+
+def test_work_planning_sharding_and_resume(tmp_path) -> None:
+    cfg = EvalConfig(
+        name="resumable",
+        controller="planner",
+        suite="simpler",
+        layouts=LayoutConfig.parse("iid16", episodes=4),
+        workers=3,
+        resume=True,
+    )
+    run_dir = tmp_path / "resumable"
+    write_manifest(run_dir, RunManifest(run_name="resumable", config=cfg.to_dict()))
+    # Mark 2 episodes done
+    for ep_id in (0, 2):
+        append_episode(
+            run_dir,
+            EpisodeRecord(
+                episode_key=f"PutSpoonOnTableClothInScene-v0/e16/{ep_id}",
+                task="PutSpoonOnTableClothInScene-v0",
+                episode_id=ep_id,
+                layout_seed=16,
+                layout_per_episode=True,
+                instruction="put spoon on towel",
+                success=True,
+                steps=10,
+                wall_seconds=1.0,
+            ),
+        )
+
+    items = plan_work_items(cfg, run_dir)
+    assert len(items) == 4 * 4 - 2
+    assert ("PutSpoonOnTableClothInScene-v0", 0) not in items
+    assert ("PutSpoonOnTableClothInScene-v0", 1) in items
+
+    shards = shard_work_items(items, workers=3)
+    assert len(shards) == 3
+    assert sum(len(s) for s in shards) == len(items)
+
+    # Dry run succeeds without touching disk or requiring real conda envs
+    machine = MachineConfig(runs_dir=str(tmp_path))
+    out = run_eval(cfg, machine, dry_run=True)
+    assert out == run_dir

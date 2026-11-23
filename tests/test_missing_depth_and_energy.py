@@ -276,3 +276,22 @@ def test_config_validation_for_missing_depth_energy_and_mimic_vlm_selector(tmp_p
     asm_agnostic = fit_two_model([rec_train, rec_train], np.array([0.0, 1.0]), task_columns=[])
     dec = asm_agnostic.decide(rec_train.controller, "NovelThreeStep-v0")
     assert dec["choice"] in ("planner", "vla")
+
+
+def test_services_import_without_circular_import_and_gpu_guard_strips_delimiter(monkeypatch) -> None:
+    import subprocess
+    import sys
+
+    for mod in ("vpvla.services.sam31", "vpvla.services.vlm", "vpvla.services.mimic_video"):
+        res = subprocess.run([sys.executable, "-c", f"import {mod}"], capture_output=True, text=True, check=False)
+        assert res.returncode == 0, f"Importing {mod} failed: {res.stderr}"
+
+    from vpvla.runner import gpu_guard
+
+    called: list[tuple[str, list[str]]] = []
+    monkeypatch.setattr(gpu_guard, "nodes", lambda: (("/dev/nvidia1",), ("/dev/nvidia0",)))
+    monkeypatch.setattr(gpu_guard, "restrict", lambda *_a, **_kw: None)
+    monkeypatch.setattr(gpu_guard.os, "execvp", lambda file, args: called.append((file, list(args))))
+
+    gpu_guard.main(["--", "true"])
+    assert called == [("true", ["true"])]

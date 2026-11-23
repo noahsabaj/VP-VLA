@@ -11,9 +11,10 @@ import ctypes
 import os
 import time
 from collections.abc import Callable
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from vpvla.controllers.base import GRIPPER_OPEN, Observation, StepAction
+if TYPE_CHECKING:
+    from vpvla.controllers.base import Observation, StepAction
 
 GPU_ENV = "ENERGY_GPU"
 
@@ -83,6 +84,8 @@ class NullController:
         self.instruction = instruction
 
     def step(self, obs: Observation) -> StepAction:
+        from vpvla.controllers.base import GRIPPER_OPEN, StepAction
+
         return StepAction.hold(GRIPPER_OPEN, terminate=False)
 
     def finish_episode(self, success: bool, info: dict[str, Any]) -> dict[str, Any]:

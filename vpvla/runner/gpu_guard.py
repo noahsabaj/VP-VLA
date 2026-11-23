@@ -208,7 +208,9 @@ def wrap_command(cmd: list[str], python_exe: str, off_limits_gpus: Sequence[int]
 
 
 def main(argv: list[str] | None = None) -> None:
-    args = sys.argv[1:] if argv is None else argv
+    args = list(sys.argv[1:] if argv is None else argv)
+    if args and args[0] == "--":
+        args = args[1:]
     if args == ["--check"]:
         print("Landlock version", landlock_version())
         hidden, others = nodes()

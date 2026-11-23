@@ -1,0 +1,14 @@
+{
+  "name": "g2_mimic0_t1",
+  "controller": "vla",
+  "suite": "simpler",
+  "layouts": "iid16",
+  "policy": {
+    "kind": "mimic",
+    "fast": true
+  },
+  "gpu": 0,
+  "workers": 1,
+  "save_videos": true,
+  "resume": true
+}

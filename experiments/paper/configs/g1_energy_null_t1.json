@@ -1,0 +1,12 @@
+{
+  "name": "g1_energy_null_t1",
+  "controller": "null",
+  "suite": "simpler",
+  "layouts": "iid16",
+  "episode_range": [0, 16],
+  "gpu": 0,
+  "workers": 1,
+  "save_videos": false,
+  "measure_energy": true,
+  "resume": true
+}

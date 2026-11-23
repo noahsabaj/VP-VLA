@@ -1,0 +1,25 @@
+{
+  "name": "g1_vlmplan_t3_harsh",
+  "controller": "planner",
+  "suite": "harder",
+  "layouts": {
+    "mode": "iid",
+    "seed": 17,
+    "episodes": 48
+  },
+  "noise": {
+    "depth": "harsh",
+    "rgb": "none",
+    "missing_depth": "none",
+    "seed": 0
+  },
+  "planner": {
+    "task_source": "vlm",
+    "target_source": "camera",
+    "planner_seed": 0
+  },
+  "gpu": 0,
+  "workers": 4,
+  "save_videos": true,
+  "resume": true
+}

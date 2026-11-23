@@ -1,0 +1,26 @@
+{
+  "name": "g2_mimicp_choice",
+  "controller": "vla",
+  "suite": "choice",
+  "layouts": {
+    "mode": "iid",
+    "seed": 19,
+    "episodes": 48
+  },
+  "policy": {
+    "kind": "mimic",
+    "fast": true,
+    "policy_extra_args": [
+      "--experiment",
+      "w2a_bridge_planner_v2w_bridge_lora_rank256_lr1.778e-04_bsz64_iter_000070043_fused_lr1.000e-04_layer20_bsz8",
+      "--action-model",
+      "/data2/noah/mimic_check/ft/out/mimic_p/latest.pt",
+      "--stats",
+      "/data2/noah/mimic_check/ft/out/mimic_p/statistics.json"
+    ]
+  },
+  "gpu": 0,
+  "workers": 1,
+  "save_videos": true,
+  "resume": true
+}

@@ -1,0 +1,23 @@
+{
+  "name": "g1_energy_vlmplan_t1_clean",
+  "controller": "planner",
+  "suite": "simpler",
+  "layouts": "iid16",
+  "episode_range": [0, 16],
+  "noise": {
+    "depth": "none",
+    "rgb": "none",
+    "missing_depth": "none",
+    "seed": 0
+  },
+  "planner": {
+    "task_source": "vlm",
+    "target_source": "camera",
+    "planner_seed": 0
+  },
+  "gpu": 0,
+  "workers": 1,
+  "save_videos": false,
+  "measure_energy": true,
+  "resume": true
+}

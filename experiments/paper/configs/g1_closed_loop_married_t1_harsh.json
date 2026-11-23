@@ -1,0 +1,27 @@
+{
+  "name": "g1_closed_loop_married_t1_harsh",
+  "controller": "selector",
+  "suite": "simpler",
+  "layouts": "iid16",
+  "noise": {
+    "depth": "harsh",
+    "rgb": "none",
+    "missing_depth": "none",
+    "seed": 0
+  },
+  "planner": {
+    "task_source": "vlm",
+    "target_source": "camera",
+    "planner_seed": 0
+  },
+  "policy": {
+    "kind": "vpvla",
+    "ckpt_path": "/data2/noah/marriage/runs/vlapl/checkpoints/steps_20000_pytorch_model.pt",
+    "fast": true
+  },
+  "selector_path": "/data2/noah/paper_runs/models/asm_unified_seen.json",
+  "gpu": 0,
+  "workers": 4,
+  "save_videos": true,
+  "resume": true
+}

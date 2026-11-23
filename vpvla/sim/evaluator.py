@@ -40,6 +40,7 @@ def evaluate_episode(
     demo_recorder: Any | None = None,
     meter: ModelMeter = METER,
     video_writer: Any | None = None,
+    gpu_energy: Any | None = None,
 ) -> EpisodeRecord:
     """Run one episode through `adapter` and `controller`, persist its `EpisodeRecord`, and return it."""
     ep_key = make_episode_key(task_name, layout_seed, layout_per_episode, episode_id)
@@ -57,6 +58,7 @@ def evaluate_episode(
 
     meter.reset()
     t0 = time.perf_counter()
+    energy_start = gpu_energy.joules() if gpu_energy is not None else None
     with meter.controller():
         controller.reset(ep_key, obs.instruction)
 
@@ -95,6 +97,9 @@ def evaluate_episode(
         steps += 1
 
     wall_seconds = time.perf_counter() - t0
+    gpu_energy_joules = (
+        (gpu_energy.joules() - energy_start) if (gpu_energy is not None and energy_start is not None) else None
+    )
     success = bool(done)
     ep_stats = _plain_stats(last_info.get("episode_stats") or {})
     layout_truth = adapter.layout_truth(episode_id)
@@ -128,6 +133,7 @@ def evaluate_episode(
         wall_seconds=wall_seconds,
         controller_seconds=meter.controller_seconds,
         controller_cpu_seconds=meter.controller_cpu_seconds,
+        gpu_energy_joules=gpu_energy_joules,
         model_calls=meter.snapshot(),
         episode_stats=ep_stats,
         layout_truth=layout_truth,

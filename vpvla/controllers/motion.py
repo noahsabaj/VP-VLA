@@ -11,6 +11,7 @@ import os
 import shutil
 import time
 import zlib
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -201,10 +202,17 @@ class MotionExecutor:
         *,
         ignore_held: bool = False,
         held_radius: float = 0.08,
+        no_depth_ids: Sequence[int] = (),
     ) -> CameraView:
         spheres = self.robot_spheres(obs.robot.qpos) if self.robot_spheres is not None else None
         ignore = (obs.robot.ee_pose[:3].copy(), held_radius) if ignore_held else None
-        return CameraView(obs.camera, noise=depth_noise, robot_spheres=spheres, ignore_sphere=ignore)
+        return CameraView(
+            obs.camera,
+            noise=depth_noise,
+            robot_spheres=spheres,
+            ignore_sphere=ignore,
+            no_depth_ids=no_depth_ids,
+        )
 
     def in_workspace(self, xyz: np.ndarray) -> bool:
         lo, hi = WORKSPACE

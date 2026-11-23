@@ -37,11 +37,12 @@ class RobotState:
 
 @dataclass
 class SimTruth:
-    """Optional simulator ground-truth hooks (debugging target_source='sim' and transit-contact metrics)."""
+    """Optional simulator ground-truth hooks (debugging target_source='sim', missing depth, and transit contact)."""
 
     grasp_object: dict[str, Any] | None = None
     place_target: dict[str, Any] | None = None
     check_transit_contact: Callable[[bool], bool] | None = None
+    target_actor_ids: tuple[int, ...] = ()
 
 
 @dataclass

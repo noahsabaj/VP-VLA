@@ -66,7 +66,12 @@ def _cmd_eval(args: argparse.Namespace) -> None:
             tasks=args.tasks,
             layouts=LayoutConfig.parse(args.layouts, episodes=args.episodes),
             instruction_set=args.instruction_set,
-            noise=NoiseConfig(depth=args.depth_noise, rgb=args.rgb_noise, seed=args.noise_seed),
+            noise=NoiseConfig(
+                depth=args.depth_noise,
+                rgb=args.rgb_noise,
+                missing_depth=args.missing_depth,
+                seed=args.noise_seed,
+            ),
             planner=PlannerConfig(
                 task_source=args.task_source,
                 target_source=args.target_source,
@@ -95,10 +100,23 @@ def _cmd_eval(args: argparse.Namespace) -> None:
             episode_steps=args.episode_steps,
             save_videos=not args.no_videos,
             record_demos=args.record_demos,
+            measure_energy=args.measure_energy,
             resume=args.resume,
             episode_range=ep_range,  # type: ignore[arg-type]
         )
     run_eval(cfg, machine, dry_run=args.dry_run)
+
+
+def _cmd_energy_idle(args: argparse.Namespace) -> None:
+    from vpvla.sim.energy import GPUEnergy, measure_idle_power
+
+    res = measure_idle_power(GPUEnergy(args.gpu), seconds=args.seconds, settle=args.settle)
+    text = json.dumps(res, indent=2) + "\n"
+    if args.out:
+        out_path = Path(args.out)
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(text, encoding="utf-8")
+    print(text, end="")
 
 
 def _cmd_serve(args: argparse.Namespace) -> None:
@@ -139,7 +157,8 @@ def _cmd_selector(args: argparse.Namespace) -> None:
                 raise SystemExit(f"--pair must be PLANNER_DIR:POLICY_DIR[:POLICY_DIR...], got {spec!r}")
             pairs.append(TrainingPair(parts[0], tuple(parts[1:])))
         candidates = [c.split(",") for c in args.candidates] if args.candidates else None
-        asm = train_two_model_from_runs(pairs, planner_candidates=candidates)
+        task_cols = [] if args.no_task_columns else None
+        asm = train_two_model_from_runs(pairs, planner_candidates=candidates, task_columns=task_cols)
         print("\n".join(asm.describe()))
         asm.save(args.out)
         print(f"Saved TwoModelASM to {args.out}")
@@ -276,7 +295,9 @@ def build_parser() -> argparse.ArgumentParser:
     pe.add_argument("--machine-config", type=Path, default=None, help="Optional host paths config file")
     pe.add_argument("--name", type=str, default=None, help="Run directory name (or absolute path)")
     pe.add_argument(
-        "--controller", default="planner", choices=["vla", "planner", "selector", "takeover", "agent", "frames"]
+        "--controller",
+        default="planner",
+        choices=["vla", "planner", "selector", "takeover", "agent", "frames", "null"],
     )
     pe.add_argument("--suite", default="simpler", choices=["simpler", "harder", "novel", "choice"])
     pe.add_argument("--tasks", nargs="+", default=None)
@@ -286,6 +307,7 @@ def build_parser() -> argparse.ArgumentParser:
     pe.add_argument("--instruction-set", default="default")
     pe.add_argument("--depth-noise", default="none")
     pe.add_argument("--rgb-noise", default="none")
+    pe.add_argument("--missing-depth", default="none", choices=["none", "target"])
     pe.add_argument("--noise-seed", type=int, default=0)
     pe.add_argument("--task-source", default="rule", choices=["rule", "vlm", "vp"])
     pe.add_argument("--target-source", default="camera", choices=["camera", "sim"])
@@ -309,6 +331,7 @@ def build_parser() -> argparse.ArgumentParser:
     pe.add_argument("--episode-steps", type=int, default=None)
     pe.add_argument("--no-videos", action="store_true")
     pe.add_argument("--record-demos", action="store_true")
+    pe.add_argument("--measure-energy", action="store_true")
     pe.add_argument("--resume", action="store_true")
     pe.add_argument("--dry-run", action="store_true")
     pe.set_defaults(func=_cmd_eval)
@@ -346,6 +369,11 @@ def build_parser() -> argparse.ArgumentParser:
     pst.add_argument("--pair", action="append", required=True, help="PLANNER_DIR:POLICY_DIR[:POLICY_DIR...]")
     pst.add_argument("--out", required=True)
     pst.add_argument("--candidates", nargs="+", default=None)
+    pst.add_argument(
+        "--no-task-columns",
+        action="store_true",
+        help="Train a task-agnostic TwoModelASM (required for evaluating on unseen novel tasks)",
+    )
     pst.set_defaults(func=_cmd_selector)
     pse = sel_sub.add_parser("eval", help="Offline-score a TwoModelASM on paired runs")
     pse.add_argument("--model", required=True)
@@ -425,6 +453,14 @@ def build_parser() -> argparse.ArgumentParser:
     pgg = sub.add_parser("gpu-guard", help="Check or run a command under Landlock off-limits GPU guard")
     pgg.add_argument("guard_args", nargs=argparse.REMAINDER)
     pgg.set_defaults(func=lambda a: _run_gpu_guard(a.guard_args))
+
+    # energy-idle
+    pei = sub.add_parser("energy-idle", help="Measure idle GPU power via NVML (for energy baseline subtraction)")
+    pei.add_argument("--gpu", type=int, default=0)
+    pei.add_argument("--seconds", type=float, default=60.0)
+    pei.add_argument("--settle", type=float, default=10.0)
+    pei.add_argument("--out", default=None)
+    pei.set_defaults(func=_cmd_energy_idle)
 
     return p
 

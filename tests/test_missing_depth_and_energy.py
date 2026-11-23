@@ -1,0 +1,278 @@
+"""Tests for MissingDepth, NVML GPUEnergy, NullController, and Mimic+VLM selector validation."""
+
+from __future__ import annotations
+
+import json
+
+import numpy as np
+import pytest
+
+from vpvla.config import EvalConfig, MachineConfig, NoiseConfig, PlannerConfig, PolicyConfig
+from vpvla.controllers import (
+    CameraObservation,
+    CameraView,
+    MotionExecutor,
+    ObjectLocalizer,
+    Observation,
+    PickAndPlaceController,
+    PlanResult,
+    RobotState,
+    SimTruth,
+)
+from vpvla.runner import build_server_plan
+from vpvla.scenes import DepthNoise, MissingDepth, RGBNoise
+from vpvla.schema import EpisodeRecord, load_episodes
+from vpvla.sim.energy import GPUEnergy, NullController, energy_from_env, measure_idle_power
+from vpvla.sim.evaluator import evaluate_episode
+
+
+class _FakeNvmlLib:
+    def __init__(self, values_mj: list[int], fail_code: int = 0) -> None:
+        self._values = list(values_mj)
+        self._fail_code = fail_code
+
+    def nvmlInit_v2(self) -> int:
+        return self._fail_code
+
+    def nvmlDeviceGetHandleByIndex_v2(self, index, handle_ref) -> int:
+        handle_ref._obj.value = index.value + 1
+        return self._fail_code
+
+    def nvmlDeviceGetTotalEnergyConsumption(self, handle, val_ref) -> int:
+        val_ref._obj.value = self._values.pop(0)
+        return self._fail_code
+
+
+class _FakePlanner:
+    name = "fake"
+
+    def seed(self, value: int) -> None:
+        pass
+
+    def fk(self, q_arm: np.ndarray) -> np.ndarray:
+        return np.array([q_arm[0], q_arm[1], q_arm[2], 1.0, 0.0, 0.0, 0.0], dtype=np.float64)
+
+    def plan(self, qpos: np.ndarray, goal_pose: np.ndarray, view: CameraView) -> PlanResult:
+        start = np.r_[qpos[:3], 0.0, 0.0, 0.0]
+        end = np.r_[goal_pose[:3], 0.0, 0.0, 0.0]
+        return PlanResult(True, np.stack([start, end]), 0.01, "Success")
+
+
+class _FakeSAM:
+    model_name = "SAM31Model"
+
+    def segment(self, image: np.ndarray, prompt: str, threshold: float = 0.5):
+        mask = np.zeros(image.shape[:2], dtype=bool)
+        if "towel" in prompt or "plate" in prompt:
+            mask[16:28, 16:28] = True
+        else:
+            mask[4:12, 4:12] = True
+        return {"masks": [mask], "scores": np.array([0.92])}
+
+
+def _make_obs(actor_seg: np.ndarray | None = None, sim_truth: SimTruth | None = None) -> Observation:
+    h, w = 32, 32
+    rgb = np.full((h, w, 3), 128, dtype=np.uint8)
+    depth = np.full((h, w), 0.5, dtype=np.float64)
+    intrinsic = np.array([[50.0, 0.0, 16.0], [0.0, 50.0, 16.0], [0.0, 0.0, 1.0]], dtype=np.float64)
+    base_from_cam = np.eye(4, dtype=np.float64)
+    base_from_cam[:3, 3] = [0.2, 0.0, 0.0]
+    pose = np.array([0.1, 0.0, 0.2, 1.0, 0.0, 0.0, 0.0], dtype=np.float64)
+    qpos = np.array([0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.037, 0.037], dtype=np.float64)
+    return Observation(
+        rgb=rgb,
+        camera=CameraObservation(
+            rgb=rgb,
+            depth=depth,
+            intrinsic=intrinsic,
+            base_from_cam=base_from_cam,
+            actor_seg=actor_seg,
+        ),
+        robot=RobotState(qpos=qpos, target_pose=pose.copy(), ee_pose=pose.copy(), finger_mean=0.037),
+        instruction="put the spoon on the towel",
+        sim_truth=sim_truth,
+    )
+
+
+def test_missing_depth_determinism_and_stream_isolation() -> None:
+    md_a = MissingDepth("target", seed=7)
+    md_b = MissingDepth("target", seed=7)
+    draws_a = [md_a.new_episode(f"PutCarrotOnPlateInScene-v0/e16/{i}") for i in range(20)]
+    draws_b = [md_b.new_episode(f"PutCarrotOnPlateInScene-v0/e16/{i}") for i in range(20)]
+    assert draws_a == draws_b
+    assert any(draws_a) and not all(draws_a)
+
+    # Sink basket scene is never dropped
+    assert all(not md_a.new_episode(f"PutEggplantInBasketScene-v0/e16/{i}") for i in range(30))
+    assert not MissingDepth("none", seed=7).new_episode("PutCarrotOnPlateInScene-v0/e16/0")
+
+    # DepthNoise + RGBNoise RNG streams stay unchanged regardless of MissingDepth
+    dn1, dn2 = DepthNoise("harsh", seed=7), DepthNoise("harsh", seed=7)
+    rn1, rn2 = RGBNoise("harsh", seed=7), RGBNoise("harsh", seed=7)
+    dn1.new_episode("PutCarrotOnPlateInScene-v0/e16/3")
+    rn1.new_episode("PutCarrotOnPlateInScene-v0/e16/3")
+    MissingDepth("target", seed=7).new_episode("PutCarrotOnPlateInScene-v0/e16/3")
+    dn2.new_episode("PutCarrotOnPlateInScene-v0/e16/3")
+    rn2.new_episode("PutCarrotOnPlateInScene-v0/e16/3")
+
+    img = np.full((16, 16, 3), 120, dtype=np.uint8)
+    dep = np.full((16, 16), 0.5, dtype=np.float64)
+    np.testing.assert_array_equal(dn1.apply(dep), dn2.apply(dep))
+    np.testing.assert_array_equal(rn1.apply(img), rn2.apply(img))
+
+
+def test_camera_view_and_planner_mask_target_depth() -> None:
+    seg = np.zeros((32, 32), dtype=np.int32)
+    seg[16:28, 16:28] = 42  # target actor pixels
+    obs = _make_obs(actor_seg=seg, sim_truth=SimTruth(target_actor_ids=(42,)))
+
+    dn1 = DepthNoise("harsh", seed=3)
+    dn2 = DepthNoise("harsh", seed=3)
+    dn1.new_episode("PutSpoonOnTableClothInScene-v0/e16/1")
+    dn2.new_episode("PutSpoonOnTableClothInScene-v0/e16/1")
+    view_clean = CameraView(obs.camera, noise=dn1, no_depth_ids=())
+    view_masked = CameraView(obs.camera, noise=dn2, no_depth_ids=(42,))
+
+    # Non-target pixels match identically after DepthNoise
+    np.testing.assert_array_equal(view_clean.depth[seg != 42], view_masked.depth[seg != 42])
+    assert np.all(view_masked.depth[seg == 42] == 0.0)
+
+    # Pick with a key whose CRC32 MissingDepth("target", seed=0) draws True
+    md = MissingDepth("target", seed=0)
+    chosen_key = next(
+        f"PutSpoonOnTableClothInScene-v0/e16/{i}"
+        for i in range(50)
+        if md.new_episode(f"PutSpoonOnTableClothInScene-v0/e16/{i}")
+    )
+    ctrl = PickAndPlaceController(
+        MotionExecutor(_FakePlanner(), robot_spheres=lambda _q: np.zeros((0, 4)), planner_seed=0),
+        ObjectLocalizer(_FakeSAM(), target_source="camera"),
+        missing_depth=MissingDepth("target", seed=0),
+    )
+    ctrl.reset(chosen_key, obs.instruction)
+    stats = ctrl.first_look(obs)
+    assert stats["missing_depth"] == "target"
+    assert stats["target_depth_missing"] is True
+    assert stats["features"]["place_valid_depth_frac"] == pytest.approx(0.0)
+
+
+def test_gpu_energy_null_controller_and_evaluator_recording(tmp_path, monkeypatch) -> None:
+    lib = _FakeNvmlLib([10_000, 12_500, 20_000, 25_000])
+    meter = GPUEnergy(0, lib=lib)
+    assert meter.joules() == pytest.approx(10.0)
+    assert meter.joules() == pytest.approx(12.5)
+
+    t_calls = iter([100.0, 110.0])
+    slept: list[float] = []
+    idle = measure_idle_power(meter, 10.0, settle=2.0, clock=lambda: next(t_calls), sleep=slept.append)
+    assert slept == [2.0, 10.0]
+    assert idle["joules"] == pytest.approx(5.0)
+    assert idle["watts"] == pytest.approx(0.5)
+
+    monkeypatch.delenv("ENERGY_GPU", raising=False)
+    assert energy_from_env() is None
+    with pytest.raises(RuntimeError, match="nvmlInit_v2"):
+        GPUEnergy(0, lib=_FakeNvmlLib([], fail_code=3))
+
+    class _FakeAdapter:
+        def reset(self, *args, **kwargs):
+            return _make_obs()
+
+        def step(self, action, **kwargs):
+            return _make_obs(), True, True, {"episode_stats": {"moved": True}}
+
+        def layout_truth(self, ep_id: int):
+            return None
+
+    eval_meter = GPUEnergy(0, lib=_FakeNvmlLib([50_000, 53_250]))
+    run_dir = tmp_path / "energy_run"
+    rec = evaluate_episode(
+        _FakeAdapter(),
+        NullController(),
+        "PutSpoonOnTableClothInScene-v0",
+        0,
+        run_dir,
+        save_video=False,
+        gpu_energy=eval_meter,
+    )
+    assert rec.gpu_energy_joules == pytest.approx(3.25)
+    assert rec.controller["mode"] == "null"
+    reloaded = load_episodes(run_dir)
+    assert reloaded[0].gpu_energy_joules == pytest.approx(3.25)
+
+    # Backward compatibility when gpu_energy_joules is absent in legacy JSON
+    legacy_rec = EpisodeRecord.from_dict(
+        {
+            "episode_key": "k",
+            "task": "PutSpoonOnTableClothInScene-v0",
+            "episode_id": 1,
+            "layout_seed": 16,
+            "layout_per_episode": True,
+            "instruction": "put spoon on towel",
+            "success": False,
+            "steps": 10,
+            "wall_seconds": 1.0,
+        }
+    )
+    assert legacy_rec.gpu_energy_joules is None
+
+
+def test_config_validation_for_missing_depth_energy_and_mimic_vlm_selector(tmp_path) -> None:
+    cfg = EvalConfig(
+        name="mimic_vlm_sel",
+        controller="selector",
+        selector_path="asm.json",
+        noise=NoiseConfig(depth="harsh", missing_depth="target", seed=0),
+        planner=PlannerConfig(task_source="vlm"),
+        policy=PolicyConfig(kind="mimic"),
+        measure_energy=True,
+        workers=1,
+    )
+    cfg.validate()
+    roundtrip = EvalConfig.from_dict(json.loads(json.dumps(cfg.to_dict())))
+    assert roundtrip.noise.missing_depth == "target"
+    assert roundtrip.measure_energy is True
+
+    machine = MachineConfig(
+        sam31_python="/envs/sam31/bin/python",
+        vlm_python="/envs/sam3/bin/python",
+        mimic_python="/envs/mimic/bin/python",
+        mimic_checkpoints="/ckpts/mimic",
+    )
+    ep, specs = build_server_plan(cfg, machine, tmp_path, ports=[21001, 21002, 21003])
+    assert [s.name for s in specs] == ["policy", "planner_sam", "planner_vlm"]
+    assert ep.planner_vlm_port == 21003 and ep.vp_vlm_port is None
+
+    with pytest.raises(ValueError, match="task_source='rule' or 'vlm'"):
+        EvalConfig(
+            name="bad_mimic_vp",
+            controller="selector",
+            selector_path="asm.json",
+            planner=PlannerConfig(task_source="vp"),
+            policy=PolicyConfig(kind="mimic"),
+        ).validate()
+
+    with pytest.raises(ValueError, match="workers=1"):
+        EvalConfig(name="bad_energy", controller="vla", measure_energy=True, workers=4).validate()
+
+    with pytest.raises(ValueError, match="missing_depth"):
+        NoiseConfig(missing_depth="bogus").validate()
+
+    # Task-agnostic ASM (--no-task-columns -> task_columns=[]) scores unseen novel tasks
+    from vpvla.controllers.selector import fit_two_model
+
+    rec_train = EpisodeRecord(
+        episode_key="PutSpoonOnTableClothInScene-v0/e11/0",
+        task="PutSpoonOnTableClothInScene-v0",
+        episode_id=0,
+        layout_seed=11,
+        layout_per_episode=True,
+        instruction="put spoon on towel",
+        success=True,
+        steps=20,
+        wall_seconds=1.0,
+        controller={"plans": [{"success": True, "ee_path_length": 0.2, "ee_straight_length": 0.2}], "features": {}},
+    )
+    asm_agnostic = fit_two_model([rec_train, rec_train], np.array([0.0, 1.0]), task_columns=[])
+    dec = asm_agnostic.decide(rec_train.controller, "NovelThreeStep-v0")
+    assert dec["choice"] in ("planner", "vla")

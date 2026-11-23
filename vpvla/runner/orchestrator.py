@@ -166,6 +166,8 @@ def _launch_workers(
     existing_pp = env.get("PYTHONPATH", "")
     env["PYTHONPATH"] = f"{REPO_ROOT}{os.pathsep}{existing_pp}" if existing_pp else str(REPO_ROOT)
     env["CUDA_VISIBLE_DEVICES"] = str(cfg.gpu)
+    if cfg.measure_energy:
+        env["ENERGY_GPU"] = str(cfg.gpu)
     if machine.off_limits_gpus:
         env[OFF_LIMITS_ENV] = ",".join(str(i) for i in machine.off_limits_gpus)
 

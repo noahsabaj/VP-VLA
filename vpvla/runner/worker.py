@@ -33,10 +33,11 @@ from vpvla.controllers import (
     VpvlaPolicyController,
     scripted_reach,
 )
-from vpvla.scenes import DepthNoise, RGBNoise
+from vpvla.scenes import DepthNoise, MissingDepth, RGBNoise
 from vpvla.services.sam31 import SAMClient
 from vpvla.services.vlm import VLMClient
 from vpvla.sim.adapter import SimplerAdapter, ensure_headless_env
+from vpvla.sim.energy import NullController, energy_from_env
 from vpvla.sim.evaluator import evaluate_episode
 
 from .servers import ServerEndpoints
@@ -96,6 +97,7 @@ def build_controller(
             localizer=localizer,
             task_planner=task_planner,
             depth_noise=DepthNoise(cfg.noise.depth, cfg.noise.seed),
+            missing_depth=MissingDepth(cfg.noise.missing_depth, cfg.noise.seed),
             pregrasp_height=cfg.planner.pregrasp_height,
             place_height=cfg.planner.place_height,
         )
@@ -104,6 +106,8 @@ def build_controller(
         return make_policy()
     if cfg.controller == "planner":
         return make_planner()
+    if cfg.controller == "null":
+        return NullController()
     if cfg.controller == "selector":
         assert cfg.selector_path is not None
         return SelectorController(make_planner(), make_policy(), TwoModelASM.load(cfg.selector_path))
@@ -148,6 +152,7 @@ def run_worker_job(job: dict[str, Any]) -> list[bool]:
     for task_name, ep_id in items:
         by_task[str(task_name)].append(int(ep_id))
 
+    gpu_energy = energy_from_env() if cfg.measure_energy else None
     outcomes: list[bool] = []
     for task_name, ep_ids in by_task.items():
         adapter = SimplerAdapter(task_name, machine.simplerenv_path, max_episode_steps=cfg.episode_steps)
@@ -165,6 +170,7 @@ def run_worker_job(job: dict[str, Any]) -> list[bool]:
                     rgb_noise=rgb_noise,
                     save_video=cfg.save_videos,
                     demo_recorder=demo_recorder,
+                    gpu_energy=gpu_energy,
                 )
                 outcomes.append(rec.success)
                 print(

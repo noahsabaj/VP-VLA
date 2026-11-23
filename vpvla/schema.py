@@ -86,6 +86,7 @@ class EpisodeRecord:
     wall_seconds: float
     controller_seconds: float = 0.0
     controller_cpu_seconds: float = 0.0
+    gpu_energy_joules: float | None = None
     model_calls: dict[str, dict[str, int | float]] = field(default_factory=dict)
     episode_stats: dict[str, Any] = field(default_factory=dict)
     layout_truth: dict[str, Any] | None = None
@@ -97,6 +98,7 @@ class EpisodeRecord:
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> EpisodeRecord:
+        raw_energy = data.get("gpu_energy_joules")
         return cls(
             episode_key=data["episode_key"],
             task=data["task"],
@@ -109,6 +111,7 @@ class EpisodeRecord:
             wall_seconds=float(data.get("wall_seconds", 0.0)),
             controller_seconds=float(data.get("controller_seconds", 0.0)),
             controller_cpu_seconds=float(data.get("controller_cpu_seconds", 0.0)),
+            gpu_energy_joules=float(raw_energy) if raw_energy is not None else None,
             model_calls=dict(data.get("model_calls") or {}),
             episode_stats=dict(data.get("episode_stats") or {}),
             layout_truth=data.get("layout_truth"),

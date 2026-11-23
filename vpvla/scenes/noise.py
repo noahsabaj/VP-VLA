@@ -1,9 +1,10 @@
-"""Camera noise models (RGB and depth) seeded deterministically per episode.
+"""Camera noise models (RGB, depth, and missing depth) seeded deterministically per episode.
 
-Both models use pure NumPy (no SciPy or simulator dependency) and independent RNG streams
-so turning one on does not perturb the other's draws:
+All models use pure NumPy (no SciPy or simulator dependency) and independent RNG streams
+so turning one on does not perturb the others' draws:
 - DepthNoise: seeded with (seed, crc32(episode_key))
 - RGBNoise: seeded with (seed, crc32(episode_key), 1)
+- MissingDepth: seeded with (seed, crc32(episode_key), 2)
 """
 
 from __future__ import annotations
@@ -14,6 +15,7 @@ from typing import Any, ClassVar
 import numpy as np
 
 RGB_STREAM = 1
+MISSING_DEPTH_STREAM = 2
 HARSH_DEPTH: dict[str, float] = {
     "k": 0.012,
     "drop": 0.08,
@@ -174,3 +176,37 @@ class RGBNoise:
             if camera.get("rgb") is image:
                 camera["rgb"] = noisy
         return noisy
+
+
+class MissingDepth:
+    """Surfaces whose pixels drop out of depth completely (glass, dark cloth, mirror metal).
+
+    Mode ``target`` drops all depth pixels of the episode's place target with probability ``p``,
+    excluding fixed-scene targets in ``SCENE_TARGETS`` (such as the sink basket). Uses stream 2
+    so DepthNoise and RGBNoise RNG streams remain identical.
+    """
+
+    MODES: ClassVar[tuple[str, ...]] = ("none", "target")
+    STREAM: ClassVar[int] = MISSING_DEPTH_STREAM
+    SCENE_TARGETS: ClassVar[tuple[str, ...]] = ("PutEggplantInBasketScene-v0",)
+
+    def __init__(self, mode: str = "none", seed: int | None = None, p: float = 0.5) -> None:
+        if mode not in self.MODES:
+            raise ValueError(f"Unknown missing_depth mode {mode!r}; valid: {', '.join(self.MODES)}")
+        self.mode = mode
+        self.seed = seed
+        self.p = float(p)
+        self.rng = np.random.default_rng(seed)
+        self.missing = False
+
+    def new_episode(self, key: str | None = None) -> bool:
+        """Draw whether this episode's place target has no valid depth."""
+        self.missing = False
+        if self.mode == "none":
+            return False
+        if self.seed is not None and key is not None:
+            self.rng = np.random.default_rng([self.seed, zlib.crc32(key.encode()), self.STREAM])
+        draw = self.rng.random() < self.p
+        task_name = (key or "").split("/")[0]
+        self.missing = bool(draw) and task_name not in self.SCENE_TARGETS
+        return self.missing

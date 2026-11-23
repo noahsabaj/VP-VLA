@@ -8,6 +8,7 @@ only where needed for SLERP, rotation vectors, or morphological erosion).
 from __future__ import annotations
 
 import math
+from collections.abc import Sequence
 
 import numpy as np
 
@@ -192,6 +193,7 @@ class CameraView:
         noise: DepthNoise | None = None,
         robot_spheres: np.ndarray | None = None,
         ignore_sphere: tuple[np.ndarray, float] | None = None,
+        no_depth_ids: Sequence[int] = (),
     ) -> None:
         self.rgb = cam.rgb
         self.depth = np.asarray(cam.depth, dtype=np.float64).copy()
@@ -200,6 +202,8 @@ class CameraView:
         if noise is not None and noise.active:
             self.depth = noise.apply(self.depth)
             self.base_from_cam = self.base_from_cam @ noise.pose_error
+        if len(no_depth_ids) and cam.actor_seg is not None:
+            self.depth[np.isin(cam.actor_seg, np.asarray(list(no_depth_ids)))] = 0.0
         self.robot_spheres = robot_spheres
         self.ignore_sphere = ignore_sphere
         self._pixel_points_cache: np.ndarray | None = None
@@ -225,6 +229,8 @@ class CameraView:
     def inside_spheres(self, spheres: np.ndarray) -> np.ndarray:
         pts = self.pixel_points()
         inside = np.zeros(pts.shape[:2], dtype=bool)
+        if len(spheres) == 0:
+            return inside
         lo = spheres[:, :3].min(0) - spheres[:, 3].max()
         hi = spheres[:, :3].max(0) + spheres[:, 3].max()
         near = np.all((pts >= lo) & (pts <= hi), axis=-1) & (self.depth > 1e-3)

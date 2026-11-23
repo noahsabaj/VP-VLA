@@ -14,7 +14,7 @@ from typing import Any
 
 import numpy as np
 
-from vpvla.scenes.noise import DepthNoise
+from vpvla.scenes.noise import DepthNoise, MissingDepth
 from vpvla.sim.timing import METER
 
 from .base import GRIPPER_CLOSED, GRIPPER_OPEN, Observation, StepAction
@@ -34,6 +34,7 @@ class PickAndPlaceController:
         task_planner: TaskPlanner | None = None,
         *,
         depth_noise: DepthNoise | None = None,
+        missing_depth: MissingDepth | None = None,
         pregrasp_height: float = 0.06,
         place_height: float = 0.05,
         min_grip: float = 0.0165,
@@ -43,6 +44,7 @@ class PickAndPlaceController:
         self.localizer = localizer
         self.task_planner: TaskPlanner = task_planner if task_planner is not None else RuleTaskPlanner()
         self.depth_noise = depth_noise if depth_noise is not None else DepthNoise("none")
+        self.missing_depth = missing_depth if missing_depth is not None else MissingDepth("none")
         self.pregrasp_height = pregrasp_height
         self.place_height = place_height
         self.min_grip = min_grip
@@ -62,6 +64,7 @@ class PickAndPlaceController:
         self.place_top = 0.0
         self.retries_left = self.grasp_retries
         self.first_look_done = False
+        self.target_depth_missing = False
         self.step_count = 0
         self.ee_trace: list[np.ndarray] = []
         self.transit_contact = False
@@ -70,6 +73,8 @@ class PickAndPlaceController:
             "planner": getattr(self.motion.planner, "name", "mplib"),
             "task_source": self.task_planner.source,
             "depth_noise": self.depth_noise.level,
+            "missing_depth": self.missing_depth.mode,
+            "target_depth_missing": False,
             "sam_model": self.localizer.sam_model,
             "plans": [],
             "features": {},
@@ -81,6 +86,13 @@ class PickAndPlaceController:
         self.instruction = instruction
         self._clear()
         self.depth_noise.new_episode(episode_key)
+        self.target_depth_missing = self.missing_depth.new_episode(episode_key)
+        self.stats["target_depth_missing"] = self.target_depth_missing
+
+    def _no_depth_ids(self, obs: Observation) -> tuple[int, ...]:
+        if not self.target_depth_missing or obs.sim_truth is None:
+            return ()
+        return obs.sim_truth.target_actor_ids
 
     def first_look(self, obs: Observation) -> dict[str, Any]:
         """Run frame-0 task planning, object localization, feature extraction, and pregrasp planning.
@@ -117,7 +129,7 @@ class PickAndPlaceController:
         plan = self.task_planner.plan(self.episode_key, obs.instruction, obs.rgb)
         self.steps = plan.steps
         self.step_index = 0
-        view = self.motion.obstacle_view(obs, self.depth_noise)
+        view = self.motion.obstacle_view(obs, self.depth_noise, no_depth_ids=self._no_depth_ids(obs))
         held = self.localizer.locate(
             obs,
             view,
@@ -204,7 +216,7 @@ class PickAndPlaceController:
             self.step_index = 0
 
         move = self.steps[self.step_index]
-        view = self.motion.obstacle_view(obs, self.depth_noise)
+        view = self.motion.obstacle_view(obs, self.depth_noise, no_depth_ids=self._no_depth_ids(obs))
         feat_out = self.stats["features"] if is_first_look else None
         sam_log = self.stats.get("vlm_plan_sam")
 
@@ -296,7 +308,9 @@ class PickAndPlaceController:
                 return
 
             move = self.steps[self.step_index]
-            view = self.motion.obstacle_view(obs, self.depth_noise, ignore_held=True)
+            view = self.motion.obstacle_view(
+                obs, self.depth_noise, ignore_held=True, no_depth_ids=self._no_depth_ids(obs)
+            )
             place = self.localizer.locate(
                 obs,
                 view,

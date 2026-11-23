@@ -122,10 +122,13 @@ def _build_sim_truth(unwrapped: Any, base_from_world: np.ndarray, robot_link_ids
                 return True
         return False
 
+    target_actor = getattr(unwrapped, "episode_target_obj", None)
+    target_ids = (int(target_actor.id),) if target_actor is not None else ()
     return SimTruth(
         grasp_object=_sim_actor_box(unwrapped, base_from_world, "grasp"),
         place_target=_sim_actor_box(unwrapped, base_from_world, "place"),
         check_transit_contact=check_contact,
+        target_actor_ids=target_ids,
     )
 
 

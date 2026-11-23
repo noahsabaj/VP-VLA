@@ -13,9 +13,9 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Literal
 
-from .scenes import INSTRUCTION_NAMES, SUITES, TASKS, DepthNoise, RGBNoise, get_task, suite_tasks
+from .scenes import INSTRUCTION_NAMES, SUITES, TASKS, DepthNoise, MissingDepth, RGBNoise, get_task, suite_tasks
 
-ControllerKind = Literal["vla", "planner", "selector", "takeover", "agent", "frames"]
+ControllerKind = Literal["vla", "planner", "selector", "takeover", "agent", "frames", "null"]
 PolicyKind = Literal["vpvla", "mimic"]
 TaskSourceKind = Literal["rule", "vlm", "vp"]
 TargetSourceKind = Literal["camera", "sim"]
@@ -187,10 +187,11 @@ class LayoutConfig:
 
 @dataclass
 class NoiseConfig:
-    """Depth and RGB noise levels plus shared base seed."""
+    """Depth, RGB, and missing-depth noise levels plus shared base seed."""
 
     depth: str = "none"
     rgb: str = "none"
+    missing_depth: str = "none"
     seed: int = 0
 
     def validate(self) -> None:
@@ -203,6 +204,8 @@ class NoiseConfig:
                 )
         elif self.rgb not in RGBNoise.LEVELS:
             raise ValueError(f"Unknown RGB noise {self.rgb!r}; valid: {', '.join(RGBNoise.LEVELS)}")
+        if self.missing_depth not in MissingDepth.MODES:
+            raise ValueError(f"Unknown missing_depth {self.missing_depth!r}; valid: {', '.join(MissingDepth.MODES)}")
 
     @property
     def resolved_rgb(self) -> str:
@@ -302,6 +305,7 @@ class EvalConfig:
     episode_steps: int | None = None
     save_videos: bool = True
     record_demos: bool = False
+    measure_energy: bool = False
     resume: bool = False
     episode_range: tuple[int, int] | None = None
 
@@ -334,7 +338,7 @@ class EvalConfig:
     def validate(self) -> None:
         if not self.name or not self.name.strip():
             raise ValueError("EvalConfig.name must be non-empty")
-        if self.controller not in ("vla", "planner", "selector", "takeover", "agent", "frames"):
+        if self.controller not in ("vla", "planner", "selector", "takeover", "agent", "frames", "null"):
             raise ValueError(f"Unknown controller {self.controller!r}")
         if self.tasks:
             for t in self.tasks:
@@ -358,10 +362,8 @@ class EvalConfig:
         if self.controller == "selector":
             if not self.selector_path:
                 raise ValueError("controller='selector' requires selector_path")
-            if self.policy.kind == "mimic" and self.planner.task_source != "rule":
-                raise ValueError(
-                    "policy.kind='mimic' starts no VLM server; selector requires planner.task_source='rule'"
-                )
+            if self.policy.kind == "mimic" and self.planner.task_source == "vp":
+                raise ValueError("policy.kind='mimic' starts no VP VLM server; use planner.task_source='rule' or 'vlm'")
         if self.controller == "takeover":
             if self.takeover_steps is None or len(self.takeover_steps) != 2:
                 raise ValueError("controller='takeover' requires takeover_steps=(lo, hi)")
@@ -376,6 +378,8 @@ class EvalConfig:
             self.agent.validate()
         if self.workers <= 0:
             raise ValueError(f"workers must be positive, got {self.workers}")
+        if self.measure_energy and self.workers != 1:
+            raise ValueError("measure_energy=True requires workers=1 for exclusive per-episode GPU readings")
         if self.episode_steps is not None and self.episode_steps <= 0:
             raise ValueError(f"episode_steps must be positive, got {self.episode_steps}")
         if self.episode_range is not None:
@@ -431,6 +435,7 @@ class EvalConfig:
             episode_steps=raw.get("episode_steps"),
             save_videos=bool(raw.get("save_videos", True)),
             record_demos=bool(raw.get("record_demos", False)),
+            measure_energy=bool(raw.get("measure_energy", False)),
             resume=bool(raw.get("resume", False)),
             episode_range=ep_range,
         )

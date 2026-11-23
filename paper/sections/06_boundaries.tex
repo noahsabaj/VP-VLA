@@ -1,0 +1,20 @@
+\section{When Each Piece Stops Helping: Boundary Analysis}
+\label{sec:boundaries}
+
+Equally important as positive gains are four empirical failure boundaries surfaced by our pre-registered ablations (Fig.~\ref{fig:boundaries}).
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{figures/fig5_boundaries.pdf}
+\caption{(a)~Scaling demos beyond $\sim\!1.1\text{k}$ plateaus on $T_1$, ASM-targeted filtering (\texttt{VLA-PLT}) hurts ($-3.6\pp$, $H_6$), and a smaller backbone collapses to $50.7\%$. (b)~Blank/wrong instructions on single-task $T_1$ scenes drop \texttt{VLA-0} ($1.0\%/20.8\%$) while leaving \texttt{VLA-PL} unchanged ($76.0\%/78.1\%$), demonstrating why multi-pair \texttt{choice\_scenes} (Fig.~\ref{fig:marriage}b) is necessary to verify language grounding.}
+\label{fig:boundaries}
+\end{figure*}
+
+\subsection{Negative Result (\texorpdfstring{$H_6$}{H6}): Naive Active Sample Selection and Demo Plateaus}
+Contrary to our hypothesis $H_6$, filtering standard-task training demonstrations using ASM utility $\hat{P}(\text{plan})(1 - \hat{P}(\text{VLA-0}))$ (\texttt{VLA-PLT}) \emph{reduced} performance relative to uniform planner selection (\texttt{VLA-PL}) by \textbf{$-3.6\pp$} across $T_1{+}T_2$ ($78.5\%/77.3\%$ vs.\ $81.0\%/82.0\%$, exact $p{=}0.026$). Furthermore, increasing fixed-task demonstration counts from $450$ ($77.5\%$) to $1{,}125$ ($79.2\%$) to $2{,}006$ ($77.2\%$) saturated on $T_1$ (Fig.~\ref{fig:boundaries}a). Over-weighting hard initial poses within fixed scenes narrows workspace coverage rather than expanding skill breadth; \emph{task and object diversity}, not intra-task uncertainty mining, bounds distillation performance.
+
+\subsection{Single-Task Shortcut Exploitation vs.\ Visual Prompt Grounding}
+When evaluated on $96$ episodes of $T_1$ with blank or swapped-task text, \texttt{VLA-0} collapses ($55.2\% \to 1.0\% / 20.8\%$, $p \le 5.4\times 10^{-7}$), whereas \texttt{VLA-PL} sustains $76.0\%$ (blank) and $78.1\%$ (wrong) relative to $79.2\%$ normal ($p{=}0.58 / 1.0$; Fig.~\ref{fig:boundaries}b). Because every standard SimplerEnv scene contains a unique canonical source--target pair, fine-tuning teaches scene-level visual affordance shortcuts. Only our \texttt{choice\_scenes} control proves that \texttt{VLA-PL} is \emph{not} merely memorized: when four objects create conflicting destinations on the same layout, visual prompts cleanly redirect manipulation to novel object--target pairings ($89.6\%$, $0.0\%$ wrong target).
+
+\subsection{Unseen Long-Horizon VLA Collapse and Clean-Regime ASM Diminishing Returns}
+On completely unseen $T_5$ scenes, \texttt{VLA-PL} alone improves over \texttt{VLA-0} ($27.9\%$ vs.\ $19.8\%$, $p{=}0.0013$) but still fails badly---reaching $68.8\%$ on unseen pairings yet only $15.6\%$ on novel objects and \textbf{2.1\%} on multi-step horizon tasks. Thus, on unseen scenes ($H_5$), the VLM-guided planner ($68.8\%$--$80.2\%$) carries nearly the entire system score ($69.5\%$), while ASM serves primarily to rescue novel scenes when VLA predictions degrade. Conversely, once \texttt{VLA-PL} becomes strong on seen clean scenes, per-episode prediction within tasks approaches noise ($\hat{P}(\text{VLA-PL})$ within-task AUC $= 0.477$ on $T_1$), causing the uncalibrated VP-marks married ASM ($77.3\%$) to trail \texttt{VLA-PL} alone ($82.0\%$) on clean $T_2$. ASM's practical value therefore shifts from lifting a weak policy on easy clean layouts toward protecting against depth failures, novel multi-step scenes, and 5\,Hz energy waste.

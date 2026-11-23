@@ -1,0 +1,21 @@
+\section{Experimental Setup and Pre-Registered Protocol}
+\label{sec:setup}
+
+All experiments are conducted in SimplerEnv~\cite{li2024simpler} (ManiSkill2~\cite{gu2023maniskill2}) on the simulated WidowX-250S platform across a unified 21-task registry ($480{\times}640$ RGB-D, $5$\,Hz control, $120$ steps for single-move tasks and $240$/$360$ steps for two-/three-step tasks).
+
+\subsection{Benchmark Suites (\texorpdfstring{$T_1$--$T_5$}{T1-T5} and \texorpdfstring{\texttt{choice\_scenes}}{choice\_scenes})}
+Every evaluation uses deterministic per-episode layouts disjoint from all training seeds:
+\begin{itemize}
+    \item \textbf{$T_1$ Standard Seen (\texttt{iid16}, $400$\,eps):} SimplerEnv's 4 WidowX Bridge tasks (\emph{spoon on towel}, \emph{carrot on plate}, \emph{stack cubes}, \emph{eggplant in basket}) with fresh per-episode random poses.
+    \item \textbf{$T_2$ Leak-Checked Rewordings (\texttt{paper}, $384$\,eps):} The 4 standard tasks rewritten across four held-out linguistic families (\emph{synonyms}, \emph{visual attributes}, \emph{word order}, \emph{commonsense reasoning}), verified against a pre-fixed keyword exclusion list so no test phrasing or salient noun overlaps \texttt{VLA-PL}'s 8 training rewordings per family.
+    \item \textbf{$T_3$ Harder Seen Scenes (\texttt{iid17}, $240$\,eps):} 5 custom scenes introducing distractors (\emph{cluttered spoon/carrot}), a two-step compound task, and near/far plate disambiguation.
+    \item \textbf{$T_4$ Depth Sweep \& Camera Noise:} 7-level RealSense-modeled depth sweep ($\text{scale}\in\{0, 0.25, 0.5, 0.75, 1.0, 1.5, 2.0\}$ on \texttt{iid15}, $2{,}800$\,eps) injecting quadratic range noise ($\sigma_z{=}k z^2$), edge-weighted depth dropout, and per-episode extrinsic calibration perturbations ($10$\,mm / $1^\circ$ at $1.0\times$ harsh); a \texttt{missing\_depth} mode independently drops target-actor depth ($p{=}0.5$, isolated RNG stream); and an RGB camera-noise suite adds defocus blur, exposure/WB gain, and shot/read noise on \texttt{iid12}.
+    \item \textbf{$T_5$ Unseen Generalization (\texttt{iid18}, $384$\,eps):} 8 completely unseen tasks containing new objects (\emph{sponge}, \emph{soda can}), unseen object--target pairs, reasoning in clutter, and 2-/3-step long horizons.
+    \item \textbf{\texttt{choice\_scenes} (\texttt{iid19}, $192$\,eps/controller):} Identical 4-object kitchen layouts testing 2 trained pairings (\emph{spoon$\to$towel}, \emph{carrot$\to$plate}) against 2 never-trained pairings (\emph{spoon$\to$plate}, \emph{carrot$\to$towel}), logging wrong-target errors explicitly.
+\end{itemize}
+
+\subsection{NVML GPU Energy Measurement Protocol}
+To quantify real deployment efficiency without interference, energy runs execute one simulator process at a time (\texttt{workers=1}) on an otherwise idle GPU guarded against multi-GPU leaks via Linux Landlock (\texttt{OFF\_LIMITS\_GPUS}). Per-episode total GPU energy is sampled via \texttt{nvmlDeviceGetTotalEnergyConsumption} ($\sim\!0.1$\,s resolution). Controller energy isolates inference and planning overhead by subtracting per-task simulation-step energy measured with a zero-motion \texttt{NullController} across matched model server memory footprints, with idle power separately profiled.
+
+\subsection{Pre-Registered Statistical Inference}
+To eliminate post-hoc cherry-picking, every major study fixed its hypotheses, unit definitions, test order, and scoring script prior to execution. Success differences use the exact two-sided paired sign-flip test (reducing to exact McNemar for binary episode outcomes, or clustering by shared layout episode index across multi-task suites). Multiple hypotheses are controlled via Holm-Bonferroni step-down~\cite{holm1979simple} at $\alpha{=}0.05$ (or fixed-gate testing), with $95\%$ percentile bootstrap intervals ($10{,}000$ draws). Model calibration uses grouped AUCs with DeLong paired tests~\cite{delong1988comparing}, log-loss, Brier score, and Expected Calibration Error (ECE).

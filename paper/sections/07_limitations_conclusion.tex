@@ -1,0 +1,14 @@
+\section{Limitations and Conclusion}
+\label{sec:conclusion}
+
+\subsection{Limitations and Scope}
+Our conclusions carry four concrete limitations that define future extensions:
+\begin{enumerate}
+    \item \textbf{Single simulated platform:} All evaluated experiments run in SimplerEnv~\cite{li2024simpler} with the 6-DOF WidowX arm across tabletop pick-and-place primitives. Extending to articulated objects, bi-manual manipulation (e.g., RoboCasa), or physical RGB-D hardware---where shiny and dark materials induce natural depth dropouts---remains essential before asserting cross-embodiment generality.
+    \item \textbf{Parametric sensor degradation:} Our depth, missing-depth, and RGB noise models capture physical RealSense failure modes (quadratic error, edge dropouts, pose miscalibration, absorptive surfaces) deterministically, yet real hardware introduces correlated multipath artifacts not present in synthetic masking.
+    \item \textbf{Two remaining verification runs (\pending{Gap~\#1 / \#2}):} Pairing the stronger \texttt{vlmplan} front-end cleanly with \texttt{VLA-PL} across missing depth and NVML energy (\pending{Gap~\#1}), and completing \texttt{mimic-P} fine-tuning and evaluation (\pending{Gap~\#2}), are fully configured in the refactored \texttt{vpvla} v2 codebase and awaiting single-GPU server completion.
+    \item \textbf{Open frontier comparisons:} Preliminary \texttt{iid98} smoke tests with a cloud frontier VLM (\texttt{claude-mythos-5-2}) as a drop-in \texttt{vlmplan} front-end achieved $84.4\%$ (standard), $92.5\%$ (harder), and $79.7\%$ (novel) zero-shot on clean depth; full frontier test-set evaluation and physical-arm experiments are deferred cleanly beyond the current study freeze.
+\end{enumerate}
+
+\subsection{Conclusion}
+We have shown that VLM-guided classical motion planners and end-to-end Vision-Language-Action policies are strictly complementary---not competing endpoints. By coupling them both at training time (zero-human-label planner distillation with leak-checked instruction rewordings) and at inference time (calibrated frame-0 two-model adaptive routing), the resulting system simultaneously inherits depth-free sensor resilience, compositional grounding on novel object--target pairs (\texttt{choice\_scenes}: $89.6\%$), strong zero-shot multi-step generalization on unseen scenes ($T_5$: $69.5\%$--$80.2\%$), and dramatic GPU energy savings ($-89.9\%$ clean, $-28.6\%$ under harsh depth). Equally, our pre-registered failure analyses establish clear design rules for hybrid robotic systems: task diversity outweighs active intra-task filtering, single-task benchmarks require compositional controls to rule out shortcuts, and learned routing pays its largest dividends at the boundaries of depth degradation, out-of-distribution generalization, and deployment energy.

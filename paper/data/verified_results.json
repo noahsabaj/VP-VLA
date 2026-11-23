@@ -1,0 +1,248 @@
+{
+  "metadata": {
+    "generated_date": "2026-11-22",
+    "source_server": "yilab.cs.wayne.edu:/data2/noah/selector_dev",
+    "note": "Every completed number is transcribed directly from scored server outputs; pending Gap #1 / Gap #2 fields remain null until run on yilab."
+  },
+  "vlm_plan_study": {
+    "dataset": "iid15",
+    "depth_noise": "harsh",
+    "episodes": 400,
+    "units": 100,
+    "rows": {
+      "vlmplan": {"spoon": 41.0, "carrot": 41.0, "stack": 55.0, "eggplant": 43.0, "all": 45.0, "ci": [40.5, 49.8], "vla_picks": 0},
+      "vla0": {"spoon": 67.0, "carrot": 53.0, "stack": 19.0, "eggplant": 63.0, "all": 50.5, "ci": [45.2, 55.8], "vla_picks": 400},
+      "vlm_gate_only": {"all": 45.2, "ci": [40.5, 50.0], "vla_picks": 9},
+      "vlm_asm": {"spoon": 66.0, "carrot": 55.0, "stack": 58.0, "eggplant": 75.0, "all": 63.5, "ci": [58.8, 68.3], "vla_picks": 225},
+      "oracle": {"spoon": 77.0, "carrot": 73.0, "stack": 66.0, "eggplant": 78.0, "all": 73.5, "ci": [68.8, 78.2]},
+      "role_split": {"spoon": 62.0, "carrot": 42.0, "stack": 21.0, "eggplant": 68.0, "all": 48.2, "ci": [43.0, 53.5]},
+      "per_task_choice": {"spoon": 67.0, "carrot": 53.0, "stack": 55.0, "eggplant": 63.0, "all": 59.5, "ci": [54.0, 65.2], "vla_picks": 301},
+      "rule_a": {"spoon": 56.0, "carrot": 46.0, "stack": 56.0, "eggplant": 71.0, "all": 57.2, "ci": [52.8, 61.8], "vla_picks": 116},
+      "rule_c": {"spoon": 68.0, "carrot": 48.0, "stack": 57.0, "eggplant": 63.0, "all": 59.0, "ci": [53.8, 64.2], "vla_picks": 273},
+      "retrieval_router_k25": {"spoon": 60.0, "carrot": 55.0, "stack": 55.0, "eggplant": 74.0, "all": 61.0, "ci": [56.0, 66.2], "vla_picks": 186},
+      "random": {"all": 48.2, "ci": [44.3, 52.1]}
+    },
+    "planned_tests": {
+      "vs_vlmplan": {"diff_pp": 18.5, "ci": [13.8, 23.2], "up": 54, "down": 6, "p": 1.1e-11, "win": true},
+      "vs_vla0": {"diff_pp": 13.0, "ci": [9.2, 16.8], "up": 58, "down": 11, "p": 4.2e-9, "win": true},
+      "vs_role_split": {"diff_pp": 15.2, "ci": [9.2, 21.2], "up": 50, "down": 18, "p": 6.5e-6, "win": true},
+      "vs_per_task": {"diff_pp": 4.0, "ci": [1.0, 7.2], "up": 24, "down": 11, "p": 0.022, "win": true}
+    }
+  },
+  "depth_sweep": {
+    "dataset": "iid15",
+    "episodes_per_level": 400,
+    "overall_vs_better_single": {"diff_pp": 3.2, "ci": [1.1, 5.4], "up": 58, "down": 31, "p": 0.0045, "win": true},
+    "levels": [
+      {"level": "none", "scale": 0.0, "vlmplan": 85.2, "vla0": 50.5, "asm": 86.5, "oracle": 89.8, "gain_pp": 1.2, "vla_picks": 84},
+      {"level": "harsh_x0.25", "scale": 0.25, "vlmplan": 86.8, "vla0": 50.5, "asm": 88.2, "oracle": 92.0, "gain_pp": 1.5, "vla_picks": 87},
+      {"level": "harsh_x0.5", "scale": 0.5, "vlmplan": 77.2, "vla0": 50.5, "asm": 80.5, "oracle": 85.5, "gain_pp": 3.3, "vla_picks": 93},
+      {"level": "harsh_x0.75", "scale": 0.75, "vlmplan": 63.0, "vla0": 50.5, "asm": 71.8, "oracle": 80.0, "gain_pp": 8.8, "vla_picks": 115},
+      {"level": "harsh", "scale": 1.0, "vlmplan": 45.0, "vla0": 50.5, "asm": 60.5, "oracle": 73.5, "gain_pp": 10.0, "vla_picks": 156},
+      {"level": "harsh_x1.5", "scale": 1.5, "vlmplan": 25.8, "vla0": 50.5, "asm": 52.2, "oracle": 63.0, "gain_pp": 1.7, "vla_picks": 216},
+      {"level": "harsh_x2", "scale": 2.0, "vlmplan": 15.8, "vla0": 50.5, "asm": 46.5, "oracle": 58.0, "gain_pp": -4.0, "vla_picks": 239}
+    ]
+  },
+  "missing_depth": {
+    "dataset": "iid15",
+    "episodes": 400,
+    "episodes_missing_target_depth": 142,
+    "overall": {
+      "vlmplan": {"all": 56.0, "ci": [51.5, 60.8]},
+      "vla0": {"all": 50.5, "ci": [45.2, 55.8]},
+      "depth_aware_asm": {"all": 72.5, "ci": [68.0, 77.0], "vla_picks": 158},
+      "clean_asm_no_depth_feat": {"all": 58.0, "ci": [53.5, 62.7], "vla_picks": 28},
+      "planner_first_gate": {"all": 57.5, "ci": [53.0, 62.3], "vla_picks": 24},
+      "per_task_choice": {"all": 63.5, "ci": [58.8, 68.2], "vla_picks": 203},
+      "oracle": {"all": 74.2, "ci": [69.5, 78.8]}
+    },
+    "planned_tests": {
+      "vs_vlmplan": {"diff_pp": 16.5, "ci": [13.0, 20.0], "p": 4.4e-16},
+      "vs_vla0": {"diff_pp": 22.0, "ci": [17.5, 26.5], "p": 2.1e-15},
+      "vs_clean_asm": {"diff_pp": 14.5, "ci": [11.2, 17.8], "p": 3.6e-15}
+    },
+    "breakdown": {
+      "target_without_depth": {"n": 142, "vlmplan": 2.1, "vla0": 45.1, "depth_aware_asm": 45.1, "clean_asm": 4.2, "planner_first": 2.8, "oracle": 45.1, "asm_vla_picks": 142},
+      "target_with_depth": {"n": 258, "vlmplan": 85.7, "vla0": 53.5, "depth_aware_asm": 87.6, "clean_asm": 87.6, "planner_first": 87.6, "oracle": 90.3, "asm_vla_picks": 16}
+    }
+  },
+  "camera_noise": {
+    "dataset": "iid12_harsh_rgb_depth",
+    "episodes": 400,
+    "planner_only": 48.5,
+    "vla0": 36.0,
+    "heuristic": 55.0,
+    "rule_a": 56.5,
+    "rule_c": 57.2,
+    "asm": 58.8,
+    "oracle": 68.0,
+    "vs_planner": {"diff_pp": 10.2, "p": 2.3e-9},
+    "vs_rule_a": {"diff_pp": 2.2, "p": 0.022}
+  },
+  "vlm_router": {
+    "dataset": "iid14_harsh_depth",
+    "episodes": 400,
+    "planner_rule": 53.2,
+    "vla0": 55.5,
+    "asm": 72.0,
+    "vlm_router_described": 55.5,
+    "vlm_router_rates": 65.0,
+    "per_task_choice": 65.0,
+    "oracle": 80.8,
+    "vs_described": {"diff_pp": 16.5, "p": 9.4e-11},
+    "vs_rates": {"diff_pp": 7.0, "p": 0.00012}
+  },
+  "harder_system": {
+    "dataset": "iid13_harsh_depth",
+    "episodes": 720,
+    "vlmplan": 44.3,
+    "vla0": 40.6,
+    "asm": 52.2,
+    "per_task_choice": 48.2,
+    "oracle": 64.3,
+    "planned_tests": {
+      "vs_vlmplan": {"diff_pp": 7.9, "p": 0.016},
+      "vs_vla0": {"diff_pp": 11.7, "p": 1.3e-6},
+      "vs_per_task": {"diff_pp": 4.0, "p": 0.0095}
+    }
+  },
+  "energy_study": {
+    "dataset": "iid15_ep0_15",
+    "episodes": 64,
+    "planned_test_harsh_asm_vs_vla": {"diff_kj": -2.75, "ci": [-3.97, -1.63], "lower": 13, "higher": 3, "p": 0.00024},
+    "harsh": {
+      "vla0": {"success": 57.8, "ctrl_kj": 9.60, "ci": [9.24, 9.97], "saving_vs_vla_pct": 0.0, "kj_per_success": 16.60, "seconds": 37.1},
+      "asm": {"success": 60.9, "ctrl_kj": 6.85, "ci": [5.59, 8.02], "saving_vs_vla_pct": 28.6, "kj_per_success": 11.24, "seconds": 27.6},
+      "planner": {"success": 39.1, "ctrl_kj": 0.20, "ci": [0.19, 0.21], "saving_vs_vla_pct": 97.9, "kj_per_success": 0.52, "seconds": 2.6},
+      "oracle": {"success": 75.0, "ctrl_kj": 3.38, "ci": [2.28, 4.55], "saving_vs_vla_pct": 64.8, "kj_per_success": 4.51}
+    },
+    "clean": {
+      "vla0": {"success": 57.8, "ctrl_kj": 9.60, "ci": [9.24, 9.97], "saving_vs_vla_pct": 0.0, "kj_per_success": 16.60, "seconds": 37.1},
+      "asm": {"success": 89.1, "ctrl_kj": 0.97, "ci": [0.54, 1.50], "saving_vs_vla_pct": 89.9, "kj_per_success": 1.09, "seconds": 5.7},
+      "planner": {"success": 87.5, "ctrl_kj": 0.22, "ci": [0.21, 0.22], "saving_vs_vla_pct": 97.8, "kj_per_success": 0.25, "seconds": 2.6},
+      "oracle": {"success": 90.6, "ctrl_kj": 0.49, "ci": [0.22, 0.91], "saving_vs_vla_pct": 94.9, "kj_per_success": 0.54}
+    }
+  },
+  "marriage_study": {
+    "training_demos": {"VLA-P": 2006, "VLA-PL": 10030, "VLA-S": 10030, "VLA-PLTD": 15030, "planner_steps": 585550, "vla_s_steps": 1252200, "collection_rate_pct": 87.3},
+    "table": {
+      "VLA-0": {"T1": 55.5, "synonyms": 54.2, "attributes": 46.9, "order": 5.2, "reasoning": 46.9, "T2": 38.3, "T3": 38.8, "T5": 19.8},
+      "VLA-P": {"T1": 77.2, "synonyms": 87.5, "attributes": 74.0, "order": 10.4, "reasoning": 62.5, "T2": 58.6},
+      "VLA-PL": {"T1": 81.0, "synonyms": 87.5, "attributes": 87.5, "order": 66.7, "reasoning": 86.5, "T2": 82.0, "T3": 58.8, "T5": 27.9},
+      "VLA-PLT": {"T1": 78.5, "synonyms": 82.3, "attributes": 81.2, "order": 62.5, "reasoning": 83.3, "T2": 77.3},
+      "VLA-PLTD": {"T1": 81.8, "synonyms": 88.5, "attributes": 84.4, "order": 68.8, "reasoning": 81.2, "T2": 80.7},
+      "VLA-S": {"T1": 60.2, "synonyms": 64.6, "attributes": 57.3, "order": 43.8, "reasoning": 60.4, "T2": 56.5},
+      "VLA-P_450": {"T1": 77.5},
+      "VLA-P_1125": {"T1": 79.2},
+      "small_policy": {"T1": 50.7},
+      "VLA-0_subtask": {"synonyms": 51.0, "attributes": 47.9, "order": 43.8, "reasoning": 32.3, "T2": 43.8},
+      "planner_rule_clean": {"T1": 88.0, "synonyms": 70.8, "attributes": 91.7, "order": 0.0, "reasoning": 7.3, "T2": 42.4, "T3": 62.1, "T5": 41.1},
+      "planner_rule_realistic": {"T1": 83.8},
+      "planner_rule_harsh": {"T1": 51.0},
+      "planner_vp_clean": {"T1": 88.2, "synonyms": 77.1, "attributes": 77.1, "order": 74.0, "reasoning": 56.2, "T2": 71.1, "T3": 67.1, "T5": 68.8},
+      "planner_vp_realistic": {"T1": 83.0},
+      "planner_vp_harsh": {"T1": 49.8}
+    },
+    "planned_tests": {
+      "H1": {"diff_pp": 21.8, "ci": [15.5, 28.0], "p": 1.4e-9, "win": true},
+      "H2": {"diff_pp": 23.1, "ci": [18.2, 27.9], "p": 7.4e-18, "win": true},
+      "H3": {"min_diff_pp": 10.9, "ci": [6.0, 15.9], "p": 5.3e-5, "win": true},
+      "H4": {"diff_pp": 14.1, "ci": [11.0, 17.2], "p": 1.6e-16, "win": true},
+      "H5": {"diff_pp": 27.6, "ci": [23.2, 32.0], "p": 2.5e-32, "win": true},
+      "H6": {"diff_pp": -3.6, "ci": [-6.5, -0.5], "p": 0.026, "win": false}
+    },
+    "systems": {
+      "T1_harsh": {"old_asm": 69.2, "old_oracle": 79.5, "married_asm": 82.8, "married_oracle": 90.8, "p_vla_within_auc": 0.477},
+      "T2_clean": {"old_asm": 58.6, "old_oracle": 60.4, "married_asm": 77.3, "married_oracle": 89.3},
+      "T3_clean": {"old_asm": 64.6, "old_oracle": 67.9, "married_asm": 72.1, "married_oracle": 78.3},
+      "T5_clean": {
+        "old_asm": 41.9,
+        "old_oracle": 42.7,
+        "married_asm": 69.5,
+        "married_oracle": 69.8,
+        "t5_breakdown_married_asm": {"new_object": 47.9, "new_pair": 100.0, "reasoning": 72.9, "long": 57.3},
+        "t5_breakdown_vlapl": {"new_object": 15.6, "new_pair": 68.8, "reasoning": 25.0, "long": 2.1},
+        "t5_breakdown_vp_planner": {"new_object": 47.9, "new_pair": 96.9, "reasoning": 72.9, "long": 57.3}
+      }
+    },
+    "instruction_controls_t1_96": {
+      "vla0_own": 55.2,
+      "vla0_blank": 1.0,
+      "vla0_wrong": 20.8,
+      "vlapl_own": 79.2,
+      "vlapl_blank": 76.0,
+      "vlapl_wrong": 78.1
+    }
+  },
+  "instruction_study": {
+    "dataset": "choice_iid19",
+    "episodes_per_controller": 192,
+    "rates": {
+      "VLA-0": {"spoon_towel": 77.1, "carrot_plate": 68.8, "spoon_plate": 70.8, "carrot_towel": 45.8, "trained": 72.9, "new": 58.3, "all": 65.6, "following_score": 47.9, "wrong_target_pct": 0.0},
+      "VLA-PL": {"spoon_towel": 85.4, "carrot_plate": 89.6, "spoon_plate": 89.6, "carrot_towel": 89.6, "trained": 87.5, "new": 89.6, "all": 88.5, "following_score": 81.2, "wrong_target_pct": 0.0},
+      "planner_rule": {"spoon_towel": 95.8, "carrot_plate": 87.5, "spoon_plate": 97.9, "carrot_towel": 87.5, "trained": 91.7, "new": 92.7, "all": 92.2, "following_score": 91.7, "wrong_target_pct": 0.0},
+      "planner_vp": {"spoon_towel": 95.8, "carrot_plate": 87.5, "spoon_plate": 97.9, "carrot_towel": 87.5, "trained": 91.7, "new": 92.7, "all": 92.2, "following_score": 91.7, "wrong_target_pct": 0.0}
+    },
+    "planned_tests": {
+      "I1_vlapl_drop": {"diff_pp": -2.1, "ci": [-10.4, 6.2], "p": 0.82, "shown": false},
+      "I2_vlapl_vs_vla0_drop": {"diff_pp": -16.7, "ci": [-33.3, 1.0], "p": 0.08, "shown": false},
+      "I3_vp_planner_vs_vlapl_new": {"diff_pp": 3.1, "ci": [-5.2, 11.5], "p": 0.64, "shown": false}
+    },
+    "vla0_drop_secondary": {"diff_pp": 14.6, "ci": [2.1, 27.1], "p": 0.043}
+  },
+  "vlmplan_clean_t1_t5": {
+    "T1": 87.8,
+    "T2_synonyms": 88.5,
+    "T2_attributes": 93.8,
+    "T2_order": 70.8,
+    "T2_reasoning": 94.8,
+    "T2": 87.0,
+    "T3": 87.1,
+    "T5": 80.2
+  },
+  "frontier_smoke_mythos52_iid98": {
+    "standard": 84.4,
+    "harder": 92.5,
+    "novel": 79.7
+  },
+  "mimic_video_baseline": {
+    "protocol_60_paper": {"spoon": 50.0, "carrot": 29.2, "stack": 16.7, "eggplant": 100.0, "mean": 49.0},
+    "protocol_120": {"spoon": 66.7, "carrot": 29.2, "stack": 16.7, "eggplant": 100.0, "mean": 53.1},
+    "ft_profiling": {
+      "uncached_b4_s_per_sample": 3.31,
+      "cached_b8_s_per_sample": 1.24,
+      "speedup_x": 2.65,
+      "cached_b4_vram_gb": 26.2,
+      "cached_b8_vram_gb": 38.6
+    }
+  },
+  "pending_gap1": {
+    "status": "pending_yilab",
+    "cells": {
+      "T1_clean": null,
+      "T1_harsh": null,
+      "T1_miss": null,
+      "T2": null,
+      "T3_clean": null,
+      "T3_harsh": null,
+      "T5_clean": null
+    },
+    "closed_loop_t1_harsh_pct": null,
+    "energy": {
+      "g1_energy_vlmplan_t1_clean": null,
+      "g1_energy_vlapl_t1_clean": null,
+      "g1_energy_married_t1_clean": null,
+      "g1_energy_married_t1_harsh": null
+    }
+  },
+  "pending_gap2": {
+    "status": "pending_yilab",
+    "runs": {
+      "g2_mimic0_t1": null,
+      "g2_mimic0_choice": null,
+      "g2_mimicp_t1": null,
+      "g2_mimicp_choice": null,
+      "g2_closed_loop_mimic_asm_t1_harsh": null
+    }
+  }
+}

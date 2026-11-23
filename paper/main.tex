@@ -1,0 +1,43 @@
+\documentclass[letterpaper, 10pt, conference]{IEEEtran}
+
+\IEEEoverridecommandlockouts
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{cite}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{array}
+\usepackage{xcolor}
+\usepackage{microtype}
+\usepackage[hidelinks]{hyperref}
+
+% Highlight cells/metrics pending Gap #1 or Gap #2 GPU completion on yilab.cs.wayne.edu
+\newcommand{\pending}[1]{\textcolor{red!70!black}{\textbf{[#1]}}}
+\newcommand{\pp}{\,\text{pp}}
+
+\title{\LARGE \bf Planning Teaches, Routing Protects: Co-Adaptive Integration of VLM-Guided Motion Planners and Vision-Language-Action Policies}
+
+\author{Noah Sabaj and Zhu\thanks{Department of Computer Science, Wayne State University, Detroit, MI, USA. Draft prepared with verified pre-registered experimental results from \texttt{yilab.cs.wayne.edu}; cells marked \pending{Gap~\#1 / \#2} designate queued server verification runs.}
+}
+
+\begin{document}
+
+\maketitle
+
+\input{sections/00_abstract}
+
+\input{sections/01_introduction}
+\input{sections/02_related_work}
+\input{sections/03_method}
+\input{sections/04_setup}
+\input{sections/05_results}
+\input{sections/06_boundaries}
+\input{sections/07_limitations_conclusion}
+
+\bibliographystyle{IEEEtran}
+\bibliography{references}
+
+\end{document}

@@ -181,6 +181,11 @@ def build_controller(
             make_policy(),
             TwoModelASM.load(cfg.selector_path),
             handoff_first_look=cfg.policy.handoff_first_look,
+            energy_lambda=cfg.energy_lambda,
+            escalate_on_failure=cfg.escalate_on_failure,
+            escalate_margin=cfg.escalate_margin,
+            per_subtask_routing=cfg.per_subtask_routing,
+            vla_confidence_probe=cfg.vla_confidence_probe,
         )
     if cfg.controller == "takeover":
         assert cfg.takeover_steps is not None

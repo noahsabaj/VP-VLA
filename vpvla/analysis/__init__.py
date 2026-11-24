@@ -1,6 +1,14 @@
 """Statistical tests, composable Run comparison API, offline ASM scoring, and legacy importer."""
 
-from .compare import PairComparison, Run, compare_arms, compare_runs, holm_report, offline_asm_eval
+from .compare import (
+    PairComparison,
+    Run,
+    compare_arms,
+    compare_runs,
+    holm_report,
+    offline_asm_eval,
+    offline_energy_pareto,
+)
 from .legacy import import_legacy_run
 from .stats import (
     auc,
@@ -41,6 +49,7 @@ __all__ = [
     "mcnemar",
     "mh_risk_difference",
     "offline_asm_eval",
+    "offline_energy_pareto",
     "sign_flip",
     "unit_sums",
 ]

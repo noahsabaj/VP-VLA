@@ -1,8 +1,12 @@
 """Two-model Adaptive Selector (TwoModelASM) and SelectorController meta-controller.
 
-Pruned to the clean production model (v3 features + TwoModelASM logistic regression);
-legacy ThresholdASM, BoostedTrees, v1/v2 features, and .mp4-filename parsing are retired.
-Reads unified `EpisodeRecord` lists directly.
+Supports:
+- Rich depth-quality / geometry candidate feature sets (`RICH_PLANNER_CANDIDATES`) and optional
+  frame-0 VLA grounding / counterfactual sensitivity features (`VLA_CONFIDENCE_FEATURES`).
+- Lagrangian energy-aware decision boundary: `P(plan) - lambda * E_plan >= P(vla) - lambda * E_vla`.
+- Online `Planner -> VLA` escalation on hardware-real planner failures (grasp miss via `finger_mean`
+  or infeasible place plan) to close the oracle gap while avoiding premature VLA calls.
+- Per-subtask (`MoveStep`) mixed-controller execution for multi-step unseen (`T5`) tasks.
 """
 
 from __future__ import annotations
@@ -22,6 +26,45 @@ from .planner import PickAndPlaceController
 
 PLANNER_FEATURES = ["plan_ok", "plan_path_ratio"]
 VLA_FEATURES = ["grasp_turn_rad", "grasp_reach_m"]
+VLA_CONFIDENCE_FEATURES = [
+    "grasp_turn_rad",
+    "grasp_reach_m",
+    "vla_target_align",
+    "vla_vp_sensitivity",
+    "vla_chunk_disp_var",
+]
+RICH_PLANNER_CANDIDATES: tuple[list[str], ...] = (
+    ["plan_ok", "plan_path_ratio"],
+    ["plan_ok", "plan_path_ratio", "grasp_valid_depth_frac", "place_valid_depth_frac"],
+    [
+        "plan_ok",
+        "plan_path_ratio",
+        "grasp_valid_depth_frac",
+        "place_valid_depth_frac",
+        "grasp_depth_roughness_rel",
+        "place_depth_roughness_rel",
+    ],
+    [
+        "plan_ok",
+        "plan_path_ratio",
+        "grasp_valid_depth_frac",
+        "place_valid_depth_frac",
+        "grasp_depth_roughness_rel",
+        "grasp_depth_spread",
+        "grasp_grip_margin",
+        "pregrasp_corridor_points",
+    ],
+    [
+        "plan_ok",
+        "plan_path_ratio",
+        "grasp_valid_depth_frac",
+        "place_valid_depth_frac",
+        "grasp_depth_roughness",
+        "place_depth_roughness",
+        "grasp_sam3_score",
+        "place_sam3_score",
+    ],
+)
 DEFAULT_TASKS = list(suite_tasks("simpler"))
 
 
@@ -136,7 +179,7 @@ class SuccessModel:
 
 
 class TwoModelASM:
-    """Chooses planner when P(planner succeeds) >= P(policy succeeds), else policy."""
+    """Chooses planner when `P(plan) - lambda*E_plan >= P(vla) - lambda*E_vla`, else policy."""
 
     def __init__(self, planner: SuccessModel, vla: SuccessModel, trained_on: dict[str, Any] | None = None) -> None:
         self.planner = planner
@@ -147,12 +190,32 @@ class TwoModelASM:
         t = np.asarray(tasks)
         return self.planner.prob(controller_records, t), self.vla.prob(controller_records, t)
 
-    def decide(self, controller_data: dict[str, Any], task: str) -> dict[str, Any]:
+    def decide(
+        self,
+        controller_data: dict[str, Any],
+        task: str,
+        *,
+        energy_lambda: float = 0.0,
+        energy_planner_kj: float = 0.58,
+        energy_vla_kj: float = 9.5,
+    ) -> dict[str, Any]:
         gate = vlm_plan_gate(controller_data)
         if gate is not None:
             return gate
         p_plan, p_vla = (float(p[0]) for p in self.probs([controller_data], np.array([task])))
-        return {"p_planner": p_plan, "p_vla": p_vla, "choice": "planner" if p_plan >= p_vla else "vla"}
+        lam = float(energy_lambda)
+        u_plan = p_plan - lam * float(energy_planner_kj)
+        u_vla = p_vla - lam * float(energy_vla_kj)
+        out: dict[str, Any] = {
+            "p_planner": p_plan,
+            "p_vla": p_vla,
+            "choice": "planner" if u_plan >= u_vla else "vla",
+        }
+        if lam != 0.0:
+            out["energy_lambda"] = lam
+            out["utility_planner"] = u_plan
+            out["utility_vla"] = u_vla
+        return out
 
     def describe(self) -> list[str]:
         lines = []
@@ -241,6 +304,8 @@ def fit_two_model(
     *,
     planner_features: list[str] | None = None,
     planner_candidates: list[list[str]] | None = None,
+    vla_features: list[str] | None = None,
+    vla_candidates: list[list[str]] | None = None,
     task_columns: list[str] | None = None,
     trained_on: dict[str, Any] | None = None,
 ) -> TwoModelASM:
@@ -249,15 +314,22 @@ def fit_two_model(
     tasks = np.array([r.task for r in planner_records])
     y_plan = np.array([float(r.success) for r in planner_records], dtype=np.float64)
     cols = sorted(set(tasks.tolist())) if task_columns is None else list(task_columns)
+    groups = _layout_groups(planner_records) if (planner_candidates or vla_candidates) else None
 
     chosen_features = list(planner_features or PLANNER_FEATURES)
     if planner_candidates:
-        groups = _layout_groups(planner_records)
+        assert groups is not None
         losses = [cv_logloss(ctrl_dicts, tasks, y_plan, list(c), groups, task_columns=cols) for c in planner_candidates]
         chosen_features = list(planner_candidates[int(np.argmin(losses))])
 
+    chosen_vla = list(vla_features or VLA_FEATURES)
+    if vla_candidates:
+        assert groups is not None
+        v_losses = [cv_logloss(ctrl_dicts, tasks, y_policy, list(c), groups, task_columns=cols) for c in vla_candidates]
+        chosen_vla = list(vla_candidates[int(np.argmin(v_losses))])
+
     planner_model = SuccessModel(chosen_features, tasks=cols).fit(ctrl_dicts, tasks, y_plan)
-    policy_model = SuccessModel(VLA_FEATURES, tasks=cols).fit(ctrl_dicts, tasks, y_policy)
+    policy_model = SuccessModel(chosen_vla, tasks=cols).fit(ctrl_dicts, tasks, y_policy)
     return TwoModelASM(planner_model, policy_model, trained_on=trained_on)
 
 
@@ -265,6 +337,7 @@ def train_two_model_from_runs(
     pairs: list[TrainingPair],
     *,
     planner_candidates: list[list[str]] | None = None,
+    vla_candidates: list[list[str]] | None = None,
     task_columns: list[str] | None = None,
 ) -> TwoModelASM:
     """Load unified run folders, pair on (task, episode_id), filter gated episodes, and train TwoModelASM."""
@@ -289,17 +362,15 @@ def train_two_model_from_runs(
         matched_records,
         np.array(matched_y_vla, dtype=np.float64),
         planner_candidates=planner_candidates,
+        vla_candidates=vla_candidates,
         task_columns=task_columns,
         trained_on={"pairs": [str(p.planner_dir) for p in pairs]},
     )
 
 
 class SelectorController:
-    """Thin meta-controller: inspects frame 0 with planner + TwoModelASM, then delegates episode to planner or policy.
-
-    Defers `policy.reset()` until `choice == "vla"` so planner-routed episodes pay zero policy/VLM
-    setup cost, and optionally hands off Planner First Look's frame-0 VLM plan to avoid duplicate
-    frame-0 VLM queries on VLA fallback episodes.
+    """Meta-controller supporting frame-0 routing, Lagrangian energy weights, online Planner->VLA escalation,
+    per-subtask (`MoveStep`) mixed execution, and optional frame-0 VLA grounding confidence probing.
     """
 
     def __init__(
@@ -309,50 +380,227 @@ class SelectorController:
         asm: TwoModelASM,
         *,
         handoff_first_look: bool = True,
+        energy_lambda: float = 0.0,
+        energy_planner_kj: float = 0.58,
+        energy_vla_kj: float = 9.5,
+        escalate_on_failure: bool = False,
+        escalate_margin: float = 0.25,
+        per_subtask_routing: bool = False,
+        subtask_vla_max_steps: int = 55,
+        vla_confidence_probe: bool = False,
     ) -> None:
         self.planner = planner
         self.policy = policy
         self.asm = asm
         self.handoff_first_look = bool(handoff_first_look)
+        self.energy_lambda = float(energy_lambda)
+        self.energy_planner_kj = float(energy_planner_kj)
+        self.energy_vla_kj = float(energy_vla_kj)
+        self.escalate_on_failure = bool(escalate_on_failure)
+        self.escalate_margin = float(escalate_margin)
+        self.per_subtask_routing = bool(per_subtask_routing)
+        self.subtask_vla_max_steps = max(5, int(subtask_vla_max_steps))
+        self.vla_confidence_probe = bool(vla_confidence_probe)
+        if self.per_subtask_routing:
+            self.planner.pause_between_steps = True
+
         self.episode_key = ""
         self._instruction = ""
         self._policy_initialized = False
+        self._step_count = 0
         self.choice: str | None = None
         self.decision: dict[str, Any] = {}
+        self.escalated = False
+        self.escalation_events: list[dict[str, Any]] = []
+        self.subtask_decisions: list[dict[str, Any]] = []
+        self._vla_step_count = 0
+        self._vla_grasped = False
+        self._vla_open_streak = 0
+        self._escalated_steps: set[int] = set()
+        self._policy_ever_used = False
 
     def reset(self, episode_key: str, instruction: str) -> None:
         self.episode_key = episode_key
         self._instruction = instruction
         self._policy_initialized = False
+        self._step_count = 0
         self.choice = None
         self.decision = {}
+        self.escalated = False
+        self.escalation_events = []
+        self.subtask_decisions = []
+        self._vla_step_count = 0
+        self._vla_grasped = False
+        self._vla_open_streak = 0
+        self._escalated_steps = set()
+        self._policy_ever_used = False
         self.planner.reset(episode_key, instruction)
 
+    def _task_name(self) -> str:
+        return self.episode_key.split("/")[0] if "/" in self.episode_key else self.episode_key
+
+    def _maybe_probe_vla(self, obs: Observation, stats: dict[str, Any]) -> None:
+        if not self.vla_confidence_probe or not hasattr(self.policy, "probe_frame0_confidence"):
+            return
+        grasp_obj, place_tgt, grasp_xyz = "", None, None
+        steps = getattr(self.planner, "steps", None) or []
+        idx = int(getattr(self.planner, "step_index", 0))
+        if idx < len(steps):
+            grasp_obj = steps[idx].object_name
+            place_tgt = steps[idx].target_name or None
+        grasp = getattr(self.planner, "grasp", None)
+        if grasp is not None:
+            grasp_xyz = np.array([grasp.center[0], grasp.center[1], 0.5 * (grasp.top + grasp.bottom)])
+        probe = self.policy.probe_frame0_confidence(obs, grasp_obj, place_tgt, grasp_xyz, counterfactual=True)
+        stats.setdefault("features", {}).update(probe)
+
+    def _route_stats(self, stats: dict[str, Any], step_idx: int) -> dict[str, Any]:
+        dec = self.asm.decide(
+            stats,
+            self._task_name(),
+            energy_lambda=self.energy_lambda,
+            energy_planner_kj=self.energy_planner_kj,
+            energy_vla_kj=self.energy_vla_kj,
+        )
+        # Optimistic planner-first trial on borderline scenes when online Planner->VLA escalation is active
+        if self.escalate_on_failure and dec["choice"] == "vla" and "reason" not in dec:
+            plans = stats.get("plans") or []
+            plan_ok = bool(plans and plans[0].get("success", False))
+            u_plan = float(dec.get("utility_planner", dec.get("p_planner", 0.0)))
+            u_vla = float(dec.get("utility_vla", dec.get("p_vla", 1.0)))
+            if plan_ok and (u_vla - u_plan) <= self.escalate_margin:
+                dec = {**dec, "choice": "planner", "optimistic_try": True}
+        entry: dict[str, Any] = {"step_idx": step_idx, **dec}
+        steps = getattr(self.planner, "steps", None) or []
+        if step_idx < len(steps):
+            entry["object"] = steps[step_idx].object_name
+            entry["target"] = steps[step_idx].target_name
+        self.subtask_decisions.append(entry)
+        return dec
+
+    def _activate_policy(self, obs: Observation, stats: dict[str, Any], *, holding: bool = False) -> None:
+        self._policy_ever_used = True
+        self._vla_step_count = 0
+        self._vla_grasped = bool(holding)
+        self._vla_open_streak = 0
+        steps = getattr(self.planner, "steps", None) or []
+        idx = int(getattr(self.planner, "step_index", 0))
+
+        # Per-subtask atomic conditioning when routing individual MoveSteps (or escalating mid-episode)
+        if (
+            (self.per_subtask_routing or holding or len(steps) > 1)
+            and idx < len(steps)
+            and hasattr(self.policy, "reset_for_subtask")
+        ):
+            mv = steps[idx]
+            atomic = (
+                f"put the {mv.object_name} on the {mv.target_name}"
+                if mv.target_name
+                else f"pick up the {mv.object_name}"
+            )
+            self.policy.reset_for_subtask(
+                self.episode_key,
+                atomic,
+                mv.object_name,
+                mv.target_name or None,
+                obs.rgb,
+                holding=holding,
+            )
+            self._policy_initialized = True
+            return
+
+        if self.handoff_first_look and hasattr(self.policy, "reset_with_first_look"):
+            self.policy.reset_with_first_look(self.episode_key, self._instruction, stats, obs.rgb)
+        else:
+            self.policy.reset(self.episode_key, self._instruction)
+        self._policy_initialized = True
+
+    def _escalate_to_vla(self, obs: Observation, reason: str) -> StepAction:
+        step_idx = int(getattr(self.planner, "step_index", 0))
+        self.escalated = True
+        self._escalated_steps.add(step_idx)
+        holding = bool(self.planner.is_holding(obs)) if hasattr(self.planner, "is_holding") else False
+        self.escalation_events.append(
+            {"step": self._step_count, "subtask_idx": step_idx, "reason": reason, "holding": holding}
+        )
+        self.choice = "vla"
+        self._activate_policy(obs, getattr(self.planner, "stats", {}), holding=holding)
+        return self._step_vla(obs)
+
+    def _step_vla(self, obs: Observation) -> StepAction:
+        if not self._policy_initialized:
+            self._activate_policy(obs, getattr(self.planner, "stats", {}))
+        action = self.policy.step(obs)
+        self._vla_step_count += 1
+
+        # In per-subtask mode with remaining MoveSteps, watch proprioception for atomic step completion
+        steps = getattr(self.planner, "steps", None) or []
+        idx = int(getattr(self.planner, "step_index", 0))
+        if self.per_subtask_routing and idx + 1 < len(steps):
+            min_grip = float(getattr(self.planner, "min_grip", 0.0165))
+            if action.gripper < 0.0 and float(obs.robot.finger_mean) >= min_grip:
+                self._vla_grasped = True
+                self._vla_open_streak = 0
+            elif self._vla_grasped and action.gripper > 0.0:
+                self._vla_open_streak += 1
+            else:
+                self._vla_open_streak = 0
+
+            done_subtask = (self._vla_grasped and self._vla_open_streak >= 3) or (
+                self._vla_step_count >= self.subtask_vla_max_steps
+            )
+            if done_subtask:
+                next_idx = idx + 1
+                step_stats = self.planner.inspect_step(obs, next_idx)
+                self._maybe_probe_vla(obs, step_stats)
+                dec = self._route_stats(step_stats, next_idx)
+                self.choice = str(dec["choice"])
+                if self.choice == "vla":
+                    self._activate_policy(obs, step_stats)
+        return action
+
     def step(self, obs: Observation) -> StepAction:
+        self._step_count += 1
         if self.choice is None:
             stats = self.planner.first_look(obs)
-            task = self.episode_key.split("/")[0] if "/" in self.episode_key else self.episode_key
-            self.decision = self.asm.decide(stats, task)
+            self._maybe_probe_vla(obs, stats)
+            self.decision = self._route_stats(stats, 0)
             self.choice = str(self.decision["choice"])
             if self.choice == "vla":
-                if self.handoff_first_look and hasattr(self.policy, "reset_with_first_look"):
-                    self.policy.reset_with_first_look(self.episode_key, self._instruction, stats, obs.rgb)
-                else:
-                    self.policy.reset(self.episode_key, self._instruction)
-                self._policy_initialized = True
+                self._activate_policy(obs, stats)
+
         if self.choice == "vla":
-            if not self._policy_initialized:
-                self.policy.reset(self.episode_key, self._instruction)
-                self._policy_initialized = True
-            return self.policy.step(obs)
-        return self.planner.step(obs)
+            return self._step_vla(obs)
+
+        # Planner executing: check per-subtask boundary before stepping
+        if self.per_subtask_routing and getattr(self.planner, "phase", None) == "await_next_step":
+            next_idx = int(getattr(self.planner, "step_index", 0))
+            step_stats = self.planner.inspect_step(obs, next_idx)
+            self._maybe_probe_vla(obs, step_stats)
+            dec = self._route_stats(step_stats, next_idx)
+            self.choice = str(dec["choice"])
+            if self.choice == "vla":
+                self._activate_policy(obs, step_stats)
+                return self._step_vla(obs)
+
+        action = self.planner.step(obs)
+
+        # Online Planner -> VLA escalation on hardware-real failure (grasp miss / infeasible place plan)
+        step_idx = int(getattr(self.planner, "step_index", 0))
+        failure = getattr(self.planner, "runtime_failure", None)
+        if self.escalate_on_failure and failure is not None and step_idx not in self._escalated_steps:
+            return self._escalate_to_vla(obs, failure)
+        return action
 
     def finish_episode(self, success: bool, info: dict[str, Any]) -> dict[str, Any]:
         planner_data = self.planner.finish_episode(success, info)
-        policy_data = self.policy.finish_episode(success, info) if self.choice == "vla" else {}
+        policy_data = self.policy.finish_episode(success, info) if self._policy_ever_used else {}
         return {
             **planner_data,
             "mode": "selector",
             "selector": dict(self.decision),
+            "escalated": self.escalated,
+            "escalation_events": list(self.escalation_events),
+            "subtask_decisions": list(self.subtask_decisions),
             "policy_data": policy_data,
         }

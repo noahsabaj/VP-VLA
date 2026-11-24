@@ -291,6 +291,108 @@ class VpvlaPolicyController:
         self._subtasks_from_vlm = True
         self._handoff_used = True
 
+    def reset_for_subtask(
+        self,
+        episode_key: str,
+        atomic_instruction: str,
+        grasp_object: str,
+        place_target: str | None,
+        frame: np.ndarray,
+        *,
+        holding: bool = False,
+    ) -> None:
+        """Initialize controller for a single atomic MoveStep (per-subtask routing or online escalation)."""
+        self.episode_key = episode_key
+        self.task_description = atomic_instruction
+        self._clear()
+        self._cached_grasp_object = grasp_object
+        self._cached_place_target = place_target
+        self._is_first_frame = False
+        self._reference_image = frame.copy()
+        self._vlm_queried = True
+        self._subtasks = (
+            [f"pick up the {grasp_object}", f"place the {grasp_object} on the {place_target}"]
+            if place_target
+            else [f"pick up the {grasp_object}"]
+        )
+        self._subtasks_from_vlm = True
+        self._handoff_used = True
+        if holding:
+            self._recorded_gripper = "CLOSED"
+            self._last_action_gripper = "CLOSED"
+            if len(self._subtasks) > 1:
+                self._current_subtask_idx = 1
+
+    def probe_frame0_confidence(
+        self,
+        obs: Observation,
+        grasp_object: str,
+        place_target: str | None,
+        grasp_xyz: np.ndarray | None,
+        *,
+        counterfactual: bool = True,
+    ) -> dict[str, float]:
+        """Non-destructive frame-0 VLA grounding probe (target alignment + counterfactual VP sensitivity)."""
+        image = obs.rgb
+        resized_orig = self._resize(image)
+        if self.sam is not None and grasp_object:
+            overlay = detect_visual_prompt(
+                self.sam,
+                image,
+                grasp_object,
+                place_target,
+                threshold=self.sam_threshold,
+                mask_threshold=self.sam_mask_threshold,
+                batch_prompts=self.sam_batch_prompts,
+                top_score_only=True,
+            )
+            overlaid = apply_visual_prompt_overlay(image, overlay)
+            vp_images = [resized_orig, self._resize(overlaid)]
+            null_images = [resized_orig, resized_orig]
+        else:
+            vp_images = [resized_orig]
+            null_images = [resized_orig]
+
+        prompt = VP_INSTRUCTION_PREFIX + obs.instruction
+        reply = self.policy_rpc.call(
+            {
+                "examples": [{"image": vp_images, "lang": prompt}],
+                "do_sample": False,
+                "use_ddim": self.use_ddim,
+                "num_ddim_steps": self.num_ddim_steps,
+            }
+        )
+        raw_vp = unnormalize_actions(reply["data"]["normalized_actions"][0], self.action_norm_stats)
+        steps_k = min(3, len(raw_vp))
+        disp_vp = raw_vp[:steps_k, :3].sum(axis=0)
+        move_norm = float(np.linalg.norm(disp_vp))
+        chunk_var = float(np.var(raw_vp[:, :3], axis=0).mean()) if len(raw_vp) > 1 else 0.0
+
+        align = 0.0
+        if grasp_xyz is not None and move_norm > 1e-6:
+            to_obj = np.asarray(grasp_xyz, dtype=np.float64) - np.asarray(obs.robot.ee_pose[:3], dtype=np.float64)
+            dist = float(np.linalg.norm(to_obj))
+            if dist > 1e-6:
+                align = float(np.clip(np.dot(disp_vp, to_obj) / (move_norm * dist), -1.0, 1.0))
+
+        out: dict[str, float] = {
+            "vla_target_align": align,
+            "vla_move_norm": move_norm,
+            "vla_chunk_disp_var": chunk_var,
+        }
+        if counterfactual and self.sam is not None and grasp_object:
+            null_reply = self.policy_rpc.call(
+                {
+                    "examples": [{"image": null_images, "lang": VP_INSTRUCTION_PREFIX}],
+                    "do_sample": False,
+                    "use_ddim": self.use_ddim,
+                    "num_ddim_steps": self.num_ddim_steps,
+                }
+            )
+            raw_null = unnormalize_actions(null_reply["data"]["normalized_actions"][0], self.action_norm_stats)
+            out["vla_vp_sensitivity"] = float(np.linalg.norm(raw_vp[:steps_k, :3] - raw_null[:steps_k, :3]))
+        return out
+
     def _resize(self, image: np.ndarray) -> np.ndarray:
         import cv2
 

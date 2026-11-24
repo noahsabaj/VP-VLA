@@ -8,6 +8,7 @@ top of `Run`, `compare_runs`, `run_holm_family`, and `offline_asm_eval`.
 from __future__ import annotations
 
 from collections import Counter
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
@@ -211,8 +212,16 @@ def holm_report(comparisons: list[PairComparison], alpha: float = 0.05) -> tuple
     return flags, lines
 
 
-def offline_asm_eval(planner_run: Run, policy_run: Run, asm: TwoModelASM) -> dict[str, Any]:
-    """Score a trained TwoModelASM offline on paired planner & policy Runs."""
+def offline_asm_eval(
+    planner_run: Run,
+    policy_run: Run,
+    asm: TwoModelASM,
+    *,
+    energy_lambda: float = 0.0,
+    energy_planner_kj: float = 0.58,
+    energy_vla_kj: float = 9.5,
+) -> dict[str, Any]:
+    """Score a trained TwoModelASM offline on paired planner & policy Runs (optional Lagrangian energy weight)."""
     keys = sorted(set(planner_run.by_key) & set(policy_run.by_key))
     if not keys:
         raise ValueError("No matched episodes between planner_run and policy_run")
@@ -223,7 +232,13 @@ def offline_asm_eval(planner_run: Run, policy_run: Run, asm: TwoModelASM) -> dic
     choices: dict[tuple[str, int], str] = {}
     for k in keys:
         pr, vr = planner_run.by_key[k], policy_run.by_key[k]
-        decision = asm.decide(pr.controller, k[0])
+        decision = asm.decide(
+            pr.controller,
+            k[0],
+            energy_lambda=energy_lambda,
+            energy_planner_kj=energy_planner_kj,
+            energy_vla_kj=energy_vla_kj,
+        )
         choice = str(decision["choice"])
         choices[k] = choice
         yp, yv = float(pr.success), float(vr.success)
@@ -231,13 +246,48 @@ def offline_asm_eval(planner_run: Run, policy_run: Run, asm: TwoModelASM) -> dic
         policy_out[k] = yv
         asm_out[k] = yp if choice == "planner" else yv
         oracle_out[k] = max(yp, yv)
+    planner_share = float(np.mean([c == "planner" for c in choices.values()]))
+    est_kj = planner_share * energy_planner_kj + (1.0 - planner_share) * energy_vla_kj
     return {
         "n_episodes": len(keys),
         "planner_rate": float(np.mean(list(planner_out.values()))),
         "policy_rate": float(np.mean(list(policy_out.values()))),
         "asm_rate": float(np.mean(list(asm_out.values()))),
         "oracle_rate": float(np.mean(list(oracle_out.values()))),
-        "planner_share": float(np.mean([c == "planner" for c in choices.values()])),
+        "planner_share": planner_share,
+        "energy_lambda": float(energy_lambda),
+        "estimated_kj": est_kj,
         "outcomes": {"planner": planner_out, "policy": policy_out, "asm": asm_out, "oracle": oracle_out},
         "choices": choices,
     }
+
+
+def offline_energy_pareto(
+    planner_run: Run,
+    policy_run: Run,
+    asm: TwoModelASM,
+    *,
+    lambdas: Sequence[float] = (0.0, 0.005, 0.01, 0.02, 0.035, 0.05, 0.075, 0.1, 0.15),
+    energy_planner_kj: float = 0.58,
+    energy_vla_kj: float = 9.5,
+) -> list[dict[str, float]]:
+    """Sweep Lagrangian energy weight `lambda` to trace the accuracy-vs-energy Pareto frontier."""
+    curve: list[dict[str, float]] = []
+    for lam in lambdas:
+        res = offline_asm_eval(
+            planner_run,
+            policy_run,
+            asm,
+            energy_lambda=float(lam),
+            energy_planner_kj=energy_planner_kj,
+            energy_vla_kj=energy_vla_kj,
+        )
+        curve.append(
+            {
+                "lambda": float(lam),
+                "asm_rate": res["asm_rate"],
+                "planner_share": res["planner_share"],
+                "estimated_kj": res["estimated_kj"],
+            }
+        )
+    return curve

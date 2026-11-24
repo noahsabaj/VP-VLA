@@ -41,6 +41,7 @@ class PickAndPlaceController:
         grasp_retries: int = 1,
         retry_perturb_m: float = 0.015,
         retry_lower_z_m: float = 0.005,
+        pause_between_steps: bool = False,
     ) -> None:
         self.motion = motion
         self.localizer = localizer
@@ -53,6 +54,7 @@ class PickAndPlaceController:
         self.grasp_retries = grasp_retries
         self.retry_perturb_m = float(retry_perturb_m)
         self.retry_lower_z_m = float(retry_lower_z_m)
+        self.pause_between_steps = bool(pause_between_steps)
 
         self.episode_key = ""
         self.instruction = ""
@@ -98,6 +100,36 @@ class PickAndPlaceController:
         if not self.target_depth_missing or obs.sim_truth is None:
             return ()
         return obs.sim_truth.target_actor_ids
+
+    @property
+    def runtime_failure(self) -> str | None:
+        """Return failure reason when the planner terminated early due to grasp/plan failure."""
+        if self.phase != "done":
+            return None
+        fail = self.stats.get("failure")
+        return str(fail) if fail else None
+
+    def is_holding(self, obs: Observation) -> bool:
+        """Proprioceptive hardware-real check: gripper commanded closed and fingers resting on an object."""
+        return float(obs.robot.finger_mean) >= self.min_grip and self.motion.gripper < 0.0
+
+    def inspect_step(self, obs: Observation, step_index: int) -> dict[str, Any]:
+        """Inspect and pre-plan MoveStep `step_index` on live frame `obs`, returning step-local ASM stats."""
+        self.step_index = int(step_index)
+        self.retries_left = self.grasp_retries
+        self.retry_attempt = 0
+        self.stats["failure"] = None
+        step_features: dict[str, Any] = {}
+        plans_before = len(self.stats["plans"])
+        self._approach(obs, is_first_look=False, features_override=step_features, locate_place=True)
+        step_plans = self.stats["plans"][plans_before:]
+        return {
+            "task_source": self.task_planner.source,
+            "vlm_plan_feasible": bool(self.stats.get("vlm_plan_feasible", True)),
+            "plans": step_plans,
+            "features": step_features,
+            "failure": self.stats.get("failure"),
+        }
 
     def first_look(self, obs: Observation) -> dict[str, Any]:
         """Run frame-0 task planning, object localization, feature extraction, and pregrasp planning.
@@ -203,7 +235,14 @@ class PickAndPlaceController:
 
     # ---- State transitions --------------------------------------------------
 
-    def _approach(self, obs: Observation, *, is_first_look: bool) -> None:
+    def _approach(
+        self,
+        obs: Observation,
+        *,
+        is_first_look: bool,
+        features_override: dict[str, Any] | None = None,
+        locate_place: bool = False,
+    ) -> None:
         if is_first_look:
             self.first_look_done = True
             plan = self.task_planner.plan(self.episode_key, obs.instruction, obs.rgb)
@@ -222,7 +261,9 @@ class PickAndPlaceController:
 
         move = self.steps[self.step_index]
         view = self.motion.obstacle_view(obs, self.depth_noise, no_depth_ids=self._no_depth_ids(obs))
-        feat_out = self.stats["features"] if is_first_look else None
+        feat_out = (
+            features_override if features_override is not None else (self.stats["features"] if is_first_look else None)
+        )
         sam_log = self.stats.get("vlm_plan_sam")
 
         grasp = self.localizer.locate(
@@ -230,7 +271,7 @@ class PickAndPlaceController:
             view,
             move.object_name,
             "grasp",
-            point=move.object_point,
+            point=move.object_point if is_first_look else None,
             step_index=self.step_index,
             features_out=feat_out,
             vlm_sam_log=sam_log,
@@ -238,20 +279,20 @@ class PickAndPlaceController:
         if grasp is not None:
             self._record_loc_stats("grasp", grasp)
 
-        if is_first_look:
+        if is_first_look or locate_place:
             place = self.localizer.locate(
                 obs,
                 view,
                 move.target_name,
                 "place",
-                point=move.target_point,
+                point=move.target_point if is_first_look else None,
                 step_index=self.step_index,
                 features_out=feat_out,
                 vlm_sam_log=sam_log,
             )
             if place is not None:
                 self._record_loc_stats("place", place)
-            if sam_log and any(entry["rejected"] for entry in sam_log):
+            if is_first_look and sam_log and any(entry["rejected"] for entry in sam_log):
                 self.stats["failure"] = "VLM plan: SAM score below the minimum"
                 self.phase = "done"
                 return
@@ -271,12 +312,11 @@ class PickAndPlaceController:
         orient = grasp_orientation(home, grasp.points_xy)
         goal = np.concatenate([[grasp_xy[0], grasp_xy[1], grasp.top + self.pregrasp_height], orient])
 
-        if is_first_look:
-            f = self.stats["features"]
-            f["grasp_turn_rad"] = rotation_angle(np.r_[np.zeros(3), home], np.r_[np.zeros(3), orient])
-            f["grasp_reach_m"] = float(np.linalg.norm(grasp.center - obs.robot.target_pose[:2]))
+        if feat_out is not None:
+            feat_out["grasp_turn_rad"] = rotation_angle(np.r_[np.zeros(3), home], np.r_[np.zeros(3), orient])
+            feat_out["grasp_reach_m"] = float(np.linalg.norm(grasp.center - obs.robot.target_pose[:2]))
             cloud = view.obstacle_cloud(voxel=0.01, workspace=WORKSPACE)
-            f["pregrasp_corridor_points"] = corridor_points(cloud, obs.robot.ee_pose[:3], goal[:3])
+            feat_out["pregrasp_corridor_points"] = corridor_points(cloud, obs.robot.ee_pose[:3], goal[:3])
 
         if not self._plan_move(obs, goal, view, label="pregrasp"):
             self.phase = "done"
@@ -391,6 +431,9 @@ class PickAndPlaceController:
             self.phase = "retreat"
 
         elif phase == "retreat":
+            if self.pause_between_steps:
+                self.phase = "await_next_step"
+                return
             self._approach(obs, is_first_look=False)
 
     def _plan_move(self, obs: Observation, goal: np.ndarray, view: CameraView, *, label: str) -> bool:

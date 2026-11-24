@@ -474,6 +474,87 @@ def generate_optimized_configs(
         }
     )
 
+    # 4. Major research ablations (#1 online Planner->VLA escalation, #2 per-subtask T5, #3 rich ASM harsh_x2)
+    def selector_cfg(
+        name: str,
+        suite: str,
+        layouts: Any,
+        *,
+        depth: str = "none",
+        missing_depth: str = "none",
+        selector_file: str = "asm_rich_seen.json",
+        escalate: bool = False,
+        per_subtask: bool = False,
+        vla_probe: bool = False,
+        energy_lambda: float = 0.0,
+        measure_energy: bool = False,
+        ep_range: list[int] | None = None,
+    ) -> dict[str, Any]:
+        cfg_d: dict[str, Any] = {
+            "name": name,
+            "controller": "selector",
+            "suite": suite,
+            "layouts": layouts,
+            "noise": {"depth": depth, "rgb": "none", "missing_depth": missing_depth, "seed": 0},
+            "planner": dict(opt_planner),
+            "policy": dict(opt_vlapl),
+            "selector_path": str(models_dir / selector_file),
+            "energy_lambda": float(energy_lambda),
+            "escalate_on_failure": bool(escalate),
+            "escalate_margin": 0.25,
+            "per_subtask_routing": bool(per_subtask),
+            "vla_confidence_probe": bool(vla_probe),
+            "gpu": 0,
+            "workers": 1 if measure_energy else workers,
+            "save_videos": False,
+            "measure_energy": bool(measure_energy),
+            "resume": True,
+        }
+        if ep_range is not None:
+            cfg_d["episode_range"] = ep_range
+        return cfg_d
+
+    extra_specs.extend(
+        [
+            selector_cfg("ablation_escalate_t1_harsh", "simpler", "iid16", depth="harsh", escalate=True),
+            selector_cfg(
+                "ablation_escalate_t3_harsh",
+                "harder",
+                {"mode": "iid", "seed": 17, "episodes": 48},
+                depth="harsh",
+                escalate=True,
+            ),
+            selector_cfg(
+                "ablation_energy_escalate_t1_harsh",
+                "simpler",
+                "iid16",
+                depth="harsh",
+                escalate=True,
+                measure_energy=True,
+                ep_range=[0, 16],
+            ),
+            selector_cfg(
+                "ablation_per_subtask_t5_harsh",
+                "novel",
+                {"mode": "iid", "seed": 18, "episodes": 48},
+                depth="harsh",
+                selector_file="asm_rich_t5.json",
+                escalate=True,
+                per_subtask=True,
+            ),
+            selector_cfg(
+                "ablation_per_subtask_t5_miss",
+                "novel",
+                {"mode": "iid", "seed": 18, "episodes": 48},
+                missing_depth="target",
+                selector_file="asm_rich_t5.json",
+                escalate=True,
+                per_subtask=True,
+            ),
+            planner_cfg("ablation_vlmplan_t1_harsh_x2", "simpler", "iid16", depth="harsh_x2"),
+        ]
+    )
+
     for spec in extra_specs:
         write_cfg(f"{spec['name']}.json", spec)
     return written

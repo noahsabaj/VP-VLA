@@ -151,6 +151,32 @@ run_step fit_asm_fast \
                 'plan_ok,plan_path_ratio,grasp_sam3_score,place_sam3_score' \
                 'plan_ok,plan_path_ratio,grasp_valid_depth_frac,place_valid_depth_frac' \
             --out '$MODELS_DIR/asm_unified_t5.json'
+        # Rich depth-roughness & geometry ASM (#3: fixes harsh_x2 blind spot via grouped 10-fold CV)
+        '$VPVLA_PY' -m vpvla selector train \
+            --pair '$FAST_RUNS/vlmplan_iid11_none:$FAST_RUNS/vlapl_iid11' \
+            --pair '$FAST_RUNS/vlmplan_iid11_harsh:$FAST_RUNS/vlapl_iid11' \
+            --pair '$FAST_RUNS/miss_iid11_none:$FAST_RUNS/vlapl_iid11' \
+            --pair '$FAST_RUNS/g1_vlmplan_harder_paper_none:$FAST_RUNS/vlapl_harder_paper' \
+            --pair '$FAST_RUNS/vlmplan_harder_paper_harsh:$FAST_RUNS/vlapl_harder_paper' \
+            --candidates \
+                'plan_ok,plan_path_ratio,grasp_valid_depth_frac,place_valid_depth_frac' \
+                'plan_ok,plan_path_ratio,grasp_valid_depth_frac,place_valid_depth_frac,grasp_depth_roughness_rel,place_depth_roughness_rel' \
+                'plan_ok,plan_path_ratio,grasp_valid_depth_frac,place_valid_depth_frac,grasp_depth_roughness_rel,grasp_depth_spread,grasp_grip_margin,pregrasp_corridor_points' \
+                'plan_ok,plan_path_ratio,grasp_valid_depth_frac,place_valid_depth_frac,grasp_depth_roughness,place_depth_roughness,grasp_sam3_score,place_sam3_score' \
+            --out '$MODELS_DIR/asm_rich_seen.json'
+        '$VPVLA_PY' -m vpvla selector train \
+            --no-task-columns \
+            --pair '$FAST_RUNS/vlmplan_iid11_none:$FAST_RUNS/vlapl_iid11' \
+            --pair '$FAST_RUNS/vlmplan_iid11_harsh:$FAST_RUNS/vlapl_iid11' \
+            --pair '$FAST_RUNS/miss_iid11_none:$FAST_RUNS/vlapl_iid11' \
+            --pair '$FAST_RUNS/g1_vlmplan_harder_paper_none:$FAST_RUNS/vlapl_harder_paper' \
+            --pair '$FAST_RUNS/vlmplan_harder_paper_harsh:$FAST_RUNS/vlapl_harder_paper' \
+            --candidates \
+                'plan_ok,plan_path_ratio,grasp_valid_depth_frac,place_valid_depth_frac' \
+                'plan_ok,plan_path_ratio,grasp_valid_depth_frac,place_valid_depth_frac,grasp_depth_roughness_rel,place_depth_roughness_rel' \
+                'plan_ok,plan_path_ratio,grasp_valid_depth_frac,place_valid_depth_frac,grasp_depth_roughness_rel,grasp_depth_spread,grasp_grip_margin,pregrasp_corridor_points' \
+                'plan_ok,plan_path_ratio,grasp_valid_depth_frac,place_valid_depth_frac,grasp_depth_roughness,place_depth_roughness,grasp_sam3_score,place_sam3_score' \
+            --out '$MODELS_DIR/asm_rich_t5.json'
     "
 
 # 6. Full Gap #1 held-out regimes (T1, T2, T3, T5) + closed-loop Married T1 harsh
@@ -217,9 +243,19 @@ run_eval(EvalConfig.from_dict(data), MachineConfig.resolve())
 " || log "NOTE: bench_mimicp_64 skipped or checkpoint not present"
 fi
 
-# 9. Reviewer-defense & follow-up ablations (#7 monocular depth completion, #8 mimic-P shortcut controls & mimic-VP)
+# 9. Reviewer-defense & major research ablations (#1 escalation, #2 per-subtask T5, #3 rich ASM harsh_x2, #7 monodepth, #8 mimic)
 run_step ablation_t1_miss_monodepth \
     "$VPVLA_PY" -m vpvla eval --config "$OPT_CFGS/ablation_t1_miss_monodepth.json"
+
+for cfg in \
+    ablation_escalate_t1_harsh \
+    ablation_escalate_t3_harsh \
+    ablation_energy_escalate_t1_harsh \
+    ablation_per_subtask_t5_harsh \
+    ablation_per_subtask_t5_miss \
+    ablation_vlmplan_t1_harsh_x2; do
+    run_step "$cfg" "$VPVLA_PY" -m vpvla eval --config "$OPT_CFGS/${cfg}.json"
+done
 
 if [[ -f /data2/noah/mimic_check/ft/out/mimic_p/latest.pt ]]; then
     for ctrl in own blank wrong; do
@@ -245,12 +281,13 @@ if [[ -d /data2/noah/marriage/demos ]]; then
             --visual-prompts || log "NOTE: mimic-VP export skipped"
 fi
 
-# 10. Score complete fast Gap #1 results + ablation summary
+# 10. Score complete fast Gap #1 results + ablation summary + Rich ASM harsh_x2 + Lagrangian Energy Pareto curves
 run_step score_fast \
     "$VPVLA_PY" -c "
 import json, subprocess
 from pathlib import Path
-from vpvla.analysis import Run
+from vpvla.analysis import Run, offline_asm_eval, offline_energy_pareto
+from vpvla.controllers.selector import TwoModelASM
 
 subprocess.run(
     ['$VPVLA_PY', '$REPO_DIR/experiments/paper/score_paper.py', '--runs-dir', '$FAST_RUNS', '--out', '$FAST_RUNS/scores_fast.json'],
@@ -259,6 +296,12 @@ subprocess.run(
 ablations = {}
 for name in (
     'ablation_t1_miss_monodepth',
+    'ablation_escalate_t1_harsh',
+    'ablation_escalate_t3_harsh',
+    'ablation_energy_escalate_t1_harsh',
+    'ablation_per_subtask_t5_harsh',
+    'ablation_per_subtask_t5_miss',
+    'ablation_vlmplan_t1_harsh_x2',
     'ablation_mimicp_ctrl_own',
     'ablation_mimicp_ctrl_blank',
     'ablation_mimicp_ctrl_wrong',
@@ -269,12 +312,45 @@ for name in (
     p = Path('$FAST_RUNS') / name
     if (p / 'episodes.jsonl').is_file():
         r = Run.load(p)
+        esc = sum(1 for e in r.records if e.controller.get('escalated'))
         ablations[name] = {
             'episodes': len(r.records),
             'success_pct': round(100.0 * r.success_rate(), 1),
             'mean_seconds': round(sum(e.wall_seconds for e in r.records) / max(len(r.records), 1), 2),
+            'escalated_episodes': esc,
         }
 Path('$FAST_RUNS/ablations_summary.json').write_text(json.dumps(ablations, indent=2) + '\n', encoding='utf-8')
+
+# Offline Rich ASM vs Standard ASM on harsh_x2 + Lagrangian Energy Pareto curves
+pareto_out = {}
+models = Path('$MODELS_DIR')
+if (models / 'asm_unified_seen.json').is_file() and (models / 'asm_rich_seen.json').is_file():
+    asm_std = TwoModelASM.load(models / 'asm_unified_seen.json')
+    asm_rich = TwoModelASM.load(models / 'asm_rich_seen.json')
+    vlapl = Run.load(Path('$FAST_RUNS') / 'vlapl_iid16')
+    for label, pname in (
+        ('T1_clean', 'vlmplan_iid16_none'),
+        ('T1_harsh', 'g1_vlmplan_t1_harsh'),
+        ('T1_harsh_x2', 'ablation_vlmplan_t1_harsh_x2'),
+        ('T1_miss', 'g1_vlmplan_t1_miss'),
+    ):
+        pp = Path('$FAST_RUNS') / pname
+        if not (pp / 'episodes.jsonl').is_file():
+            continue
+        pr = Run.load(pp)
+        s_std = offline_asm_eval(pr, vlapl, asm_std)
+        s_rich = offline_asm_eval(pr, vlapl, asm_rich)
+        pareto_out[label] = {
+            'vlmplan_pct': round(100.0 * s_std['planner_rate'], 1),
+            'vlapl_pct': round(100.0 * s_std['policy_rate'], 1),
+            'std_asm_pct': round(100.0 * s_std['asm_rate'], 1),
+            'rich_asm_pct': round(100.0 * s_rich['asm_rate'], 1),
+            'oracle_pct': round(100.0 * s_std['oracle_rate'], 1),
+            'std_planner_share_pct': round(100.0 * s_std['planner_share'], 1),
+            'rich_planner_share_pct': round(100.0 * s_rich['planner_share'], 1),
+            'rich_energy_pareto': offline_energy_pareto(pr, vlapl, asm_rich),
+        }
+Path('$FAST_RUNS/pareto_and_rich_asm.json').write_text(json.dumps(pareto_out, indent=2) + '\n', encoding='utf-8')
 print(json.dumps(ablations, indent=2))
 "
 

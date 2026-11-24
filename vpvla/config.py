@@ -300,6 +300,11 @@ class EvalConfig:
     planner: PlannerConfig = field(default_factory=PlannerConfig)
     policy: PolicyConfig = field(default_factory=PolicyConfig)
     selector_path: str | None = None
+    energy_lambda: float = 0.0
+    escalate_on_failure: bool = False
+    escalate_margin: float = 0.25
+    per_subtask_routing: bool = False
+    vla_confidence_probe: bool = False
     takeover_steps: tuple[int, int] | None = None
     gpu: int = 0
     workers: int = 4
@@ -433,6 +438,11 @@ class EvalConfig:
             planner=sub("planner", PlannerConfig),
             policy=sub("policy", PolicyConfig),
             selector_path=raw.get("selector_path"),
+            energy_lambda=float(raw.get("energy_lambda", 0.0)),
+            escalate_on_failure=bool(raw.get("escalate_on_failure", False)),
+            escalate_margin=float(raw.get("escalate_margin", 0.25)),
+            per_subtask_routing=bool(raw.get("per_subtask_routing", False)),
+            vla_confidence_probe=bool(raw.get("vla_confidence_probe", False)),
             takeover_steps=takeover,
             gpu=int(raw.get("gpu", 0)),
             workers=int(raw.get("workers", 4)),

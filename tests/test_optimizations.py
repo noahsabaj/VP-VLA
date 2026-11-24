@@ -774,3 +774,255 @@ def test_mimic_vp_inference_and_export(tmp_path: Path) -> None:
     assert summary["written"] == 1 and summary["visual_prompts"] is True
     rgb_out = next(iter(saved.values()))["workspace_rgb"]
     assert rgb_out.shape == (steps, h, w, 3) and rgb_out.sum() > 0
+
+
+def test_lagrangian_energy_pareto_rich_asm_and_vla_confidence_probe() -> None:
+    from vpvla.analysis import Run, offline_energy_pareto
+    from vpvla.controllers.selector import RICH_PLANNER_CANDIDATES, fit_two_model
+    from vpvla.schema import EpisodeRecord
+
+    # 1. Rich depth-roughness candidates distinguish noisy harsh_x2 episodes (high roughness, valid_depth=1.0)
+    rng = np.random.default_rng(0)
+    recs: list[EpisodeRecord] = []
+    y_vla: list[float] = []
+    for i in range(40):
+        noisy = i >= 20
+        rough = float(0.18 + rng.uniform(0.0, 0.04)) if noisy else float(0.005 + rng.uniform(0.0, 0.004))
+        recs.append(
+            EpisodeRecord(
+                episode_key=f"PutSpoonOnTableClothInScene-v0/e11/{i}",
+                task="PutSpoonOnTableClothInScene-v0",
+                episode_id=i,
+                layout_seed=11,
+                layout_per_episode=True,
+                instruction="put spoon on towel",
+                success=not noisy,
+                steps=20,
+                wall_seconds=3.0,
+                controller={
+                    "plans": [{"success": True, "ee_path_length": 0.25, "ee_straight_length": 0.22}],
+                    "features": {
+                        "grasp_valid_depth_frac": 1.0,
+                        "place_valid_depth_frac": 1.0,
+                        "grasp_depth_roughness_rel": rough,
+                        "place_depth_roughness_rel": rough,
+                        "grasp_depth_roughness": rough * 0.05,
+                        "place_depth_roughness": rough * 0.05,
+                        "grasp_depth_spread": rough * 0.2,
+                        "grasp_grip_margin": 0.5,
+                        "pregrasp_corridor_points": 0,
+                        "grasp_sam3_score": 0.9,
+                        "place_sam3_score": 0.9,
+                        "grasp_turn_rad": 0.1,
+                        "grasp_reach_m": 0.2,
+                    },
+                },
+            )
+        )
+        y_vla.append(0.8)
+
+    asm = fit_two_model(
+        recs,
+        np.array(y_vla, dtype=np.float64),
+        planner_candidates=list(RICH_PLANNER_CANDIDATES),
+        task_columns=[],
+    )
+    assert any("roughness" in f or "spread" in f for f in asm.planner.features)
+    assert asm.decide(recs[0].controller, recs[0].task)["choice"] == "planner"
+    assert asm.decide(recs[-1].controller, recs[-1].task)["choice"] == "vla"
+
+    # 2. Lagrangian energy_lambda shifts borderline choices toward planner & builds monotonic Pareto frontier
+    d0 = asm.decide(recs[-1].controller, recs[-1].task, energy_lambda=0.0)
+    d_hi = asm.decide(recs[-1].controller, recs[-1].task, energy_lambda=0.15, energy_planner_kj=0.58, energy_vla_kj=9.5)
+    assert d0["choice"] == "vla" and d_hi["choice"] == "planner"
+    assert "utility_planner" in d_hi and "utility_vla" in d_hi
+
+    vla_recs = [
+        EpisodeRecord(
+            episode_key=r.episode_key,
+            task=r.task,
+            episode_id=r.episode_id,
+            layout_seed=11,
+            layout_per_episode=True,
+            instruction=r.instruction,
+            success=True,
+            steps=50,
+            wall_seconds=25.0,
+        )
+        for r in recs
+    ]
+    curve = offline_energy_pareto(
+        Run(Path("p"), None, recs),
+        Run(Path("v"), None, vla_recs),
+        asm,
+        lambdas=(0.0, 0.05, 0.15),
+    )
+    assert curve[0]["planner_share"] <= curve[-1]["planner_share"]
+    assert curve[0]["estimated_kj"] >= curve[-1]["estimated_kj"]
+
+    # 3. Frame-0 VLA confidence & counterfactual VP sensitivity probe
+    calls = {"n": 0}
+
+    class FakePolicyRpc:
+        def call(self, payload):
+            calls["n"] += 1
+            lang = payload["examples"][0]["lang"]
+            chunk = np.zeros((1, 7, 7), dtype=np.float32)
+            if "spoon" in lang:
+                chunk[0, :, 0] = 0.2  # moves +x directly toward grasp target
+            else:
+                chunk[0, :, 1] = -0.2  # counterfactual null prompt moves sideways
+            return {"data": {"normalized_actions": chunk}}
+
+    class FakeSAM:
+        def segment_many(self, image, prompts, threshold=0.5, mask_threshold=0.5):
+            h, w = image.shape[:2]
+            m = np.zeros((1, h, w), dtype=np.uint8)
+            m[0, 5:10, 5:10] = 1
+            res = {"masks": m, "boxes": np.array([[5, 5, 10, 10]], dtype=np.float32), "scores": np.array([0.9])}
+            return [res for _ in prompts]
+
+    norm_stats = {"q01": np.full(7, -1.0), "q99": np.full(7, 1.0), "mask": np.ones(7, dtype=bool)}
+    pol = VpvlaPolicyController(
+        "unused.pt",
+        policy_rpc=FakePolicyRpc(),  # type: ignore[arg-type]
+        sam_client=FakeSAM(),  # type: ignore[arg-type]
+        action_norm_stats=norm_stats,
+    )
+    obs = _dummy_obs("put spoon on towel")
+    probe = pol.probe_frame0_confidence(obs, "spoon", "towel", np.array([0.4, 0.0, 0.2]), counterfactual=True)
+    assert calls["n"] == 2
+    assert probe["vla_target_align"] == pytest.approx(1.0, abs=1e-5)
+    assert probe["vla_vp_sensitivity"] > 0.1
+
+
+def test_online_planner_to_vla_escalation_and_per_subtask_mixed_execution() -> None:
+    from vpvla.controllers.base import StepAction
+    from vpvla.controllers.task_planners import MoveStep
+
+    pm = SuccessModel(["plan_ok"], tasks=[])
+    pm.model.mean, pm.model.std, pm.model.w, pm.model.b = np.array([0.5]), np.array([0.5]), np.array([4.0]), -0.2
+    vm = SuccessModel(["grasp_reach_m"], tasks=[])
+    vm.model.mean, vm.model.std, vm.model.w, vm.model.b = np.array([0.2]), np.array([1.0]), np.array([0.0]), 0.1
+    asm = TwoModelASM(pm, vm)
+
+    # 1. Online Planner -> VLA escalation: planner tries first, fails with 'grasp missed', escalates cleanly to VLA!
+    class FailingPlanner:
+        def __init__(self) -> None:
+            self.pause_between_steps = False
+            self.steps = [MoveStep("spoon", "towel")]
+            self.step_index = 0
+            self.phase = "transit_pregrasp"
+            self.stats: dict[str, Any] = {"mode": "planner", "plans": [{"success": True}], "features": {}}
+            self.min_grip = 0.0165
+            self.ticks = 0
+
+        @property
+        def runtime_failure(self) -> str | None:
+            return str(self.stats["failure"]) if self.phase == "done" and self.stats.get("failure") else None
+
+        def is_holding(self, obs: Observation) -> bool:
+            return False
+
+        def reset(self, key: str, instr: str) -> None:
+            self.ticks = 0
+            self.phase = "transit_pregrasp"
+            self.stats = {"mode": "planner", "plans": [{"success": True}], "features": {}}
+
+        def first_look(self, obs: Observation) -> dict[str, Any]:
+            return self.stats
+
+        def step(self, obs: Observation) -> StepAction:
+            self.ticks += 1
+            if self.ticks >= 2:
+                self.phase = "done"
+                self.stats["failure"] = "grasp missed"
+                return StepAction(np.zeros(3), np.zeros(3), 1.0, terminate=True)
+            return StepAction(np.array([0.01, 0.0, 0.0]), np.zeros(3), 1.0, terminate=False)
+
+        def finish_episode(self, s: bool, info: dict[str, Any]) -> dict[str, Any]:
+            return dict(self.stats)
+
+    class RecordingPolicy:
+        def __init__(self) -> None:
+            self.subtask_resets: list[tuple[str, str, str | None, bool]] = []
+            self.steps = 0
+
+        def reset(self, key: str, instr: str) -> None:
+            pass
+
+        def reset_for_subtask(self, key, atomic, obj, tgt, frame, *, holding=False):
+            self.subtask_resets.append((atomic, obj, tgt, holding))
+
+        def step(self, obs: Observation) -> StepAction:
+            self.steps += 1
+            # Grasp on step 1 (gripper=-1), release on steps 2..4 (gripper=+1)
+            grip = -1.0 if self.steps == 1 else 1.0
+            return StepAction(np.array([0.0, 0.02, 0.0]), np.zeros(3), grip, terminate=False)
+
+        def finish_episode(self, s: bool, info: dict[str, Any]) -> dict[str, Any]:
+            return {"mode": "vla", "steps": self.steps}
+
+    obs = _dummy_obs("put spoon on towel")
+    pol = RecordingPolicy()
+    sel = SelectorController(FailingPlanner(), pol, asm, escalate_on_failure=True, escalate_margin=0.4)  # type: ignore[arg-type]
+    sel.reset("task/0", obs.instruction)
+    a1 = sel.step(obs)
+    assert sel.choice == "planner" and not a1.terminate
+    a2 = sel.step(obs)  # planner hits 'grasp missed' -> immediately escalates to VLA instead of terminating!
+    assert sel.escalated is True and sel.choice == "vla" and not a2.terminate
+    assert pol.steps == 1 and len(sel.escalation_events) == 1
+    fin = sel.finish_episode(True, {})
+    assert fin["escalated"] is True and fin["escalation_events"][0]["reason"] == "grasp missed"
+
+    # 2. Per-subtask mixed execution: MoveStep 0 goes to VLA (plan_ok=False), completes grasp->release,
+    #    then MoveStep 1 inspects live frame (plan_ok=True) and hands off back to Planner!
+    class TwoStepPlanner:
+        def __init__(self) -> None:
+            self.pause_between_steps = False
+            self.steps = [MoveStep("spoon", "towel"), MoveStep("carrot", "plate")]
+            self.step_index = 0
+            self.phase = "start"
+            self.min_grip = 0.0165
+            self.stats: dict[str, Any] = {}
+            self.planner_steps = 0
+
+        @property
+        def runtime_failure(self) -> str | None:
+            return None
+
+        def reset(self, key: str, instr: str) -> None:
+            self.step_index = 0
+            self.phase = "start"
+
+        def first_look(self, obs: Observation) -> dict[str, Any]:
+            # Step 0 has bad depth (plan_ok=False) -> routes to VLA!
+            self.stats = {"plans": [{"success": False}], "features": {"grasp_reach_m": 0.2}}
+            return self.stats
+
+        def inspect_step(self, obs: Observation, step_index: int) -> dict[str, Any]:
+            self.step_index = step_index
+            self.phase = "transit_pregrasp"
+            # Step 1 has clean depth (plan_ok=True) -> routes back to Planner!
+            return {"plans": [{"success": True}], "features": {"grasp_reach_m": 0.2}}
+
+        def step(self, obs: Observation) -> StepAction:
+            self.planner_steps += 1
+            return StepAction(np.array([0.01, 0.0, 0.0]), np.zeros(3), 1.0, terminate=False)
+
+        def finish_episode(self, s: bool, info: dict[str, Any]) -> dict[str, Any]:
+            return {"mode": "planner"}
+
+    p2 = TwoStepPlanner()
+    pol2 = RecordingPolicy()
+    sel2 = SelectorController(p2, pol2, asm, per_subtask_routing=True)  # type: ignore[arg-type]
+    assert p2.pause_between_steps is True
+    sel2.reset("novel/0", "put spoon on towel and put carrot on plate")
+    # 4 VLA steps: 1 closed grasp (finger_mean >= min_grip) + 3 open ticks -> hands off to Step 1!
+    for _ in range(4):
+        sel2.step(obs)
+    assert sel2.choice == "planner"
+    assert [d["choice"] for d in sel2.subtask_decisions] == ["vla", "planner"]
+    assert pol2.subtask_resets[0][:3] == ("put the spoon on the towel", "spoon", "towel")
+    sel2.step(obs)
+    assert p2.planner_steps == 1

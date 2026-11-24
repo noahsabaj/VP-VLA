@@ -181,26 +181,34 @@ class SimplerAdapter:
             camera_cfgs={"add_segmentation": True},
             rgb_overlay_path=str(overlay_path),
         )
+        u = self.env.unwrapped
+        self._orig_xy_configs = [np.array(c, copy=True) for c in getattr(u, "_xy_configs", [])]
+        self._orig_quat_configs = [np.array(c, copy=True) for c in getattr(u, "_quat_configs", [])]
         self.raw_obs: dict[str, Any] = {}
 
     def apply_layout(self, layout_seed: int | None, layout_per_episode: bool, episode_id: int) -> None:
-        if layout_seed is None:
-            return
         u = self.env.unwrapped
+        if layout_seed is None:
+            if self._orig_xy_configs:
+                u._xy_configs = [np.array(c, copy=True) for c in self._orig_xy_configs]
+                u._quat_configs = [np.array(c, copy=True) for c in self._orig_quat_configs]
+            return
         if self.spec.custom:
             if not layout_per_episode:
                 raise ValueError(f"{self.spec.name}: custom scenes require per-episode random layouts (iidN)")
             xy, quats = random_layout(self.spec.name, layout_seed, episode_id)
             u._xy_configs, u._quat_configs = [xy], [quats]
         else:
-            if len(u._xy_configs[0]) != 2:
+            orig_xy = self._orig_xy_configs or getattr(u, "_xy_configs", [])
+            orig_quat = self._orig_quat_configs or getattr(u, "_quat_configs", [])
+            if len(orig_xy[0]) != 2:
                 raise ValueError(f"{self.spec.name}: random layouts require 2-object bridge tasks")
             if layout_per_episode:
                 rng = np.random.default_rng([layout_seed, episode_id])
-                u._xy_configs, u._quat_configs = draw_bridge_layouts(u._xy_configs, u._quat_configs, rng, 1, 1)
+                u._xy_configs, u._quat_configs = draw_bridge_layouts(orig_xy, orig_quat, rng, 1, 1)
             else:
                 rng = np.random.default_rng(layout_seed)
-                u._xy_configs, u._quat_configs = draw_bridge_layouts(u._xy_configs, u._quat_configs, rng, 12, 4)
+                u._xy_configs, u._quat_configs = draw_bridge_layouts(orig_xy, orig_quat, rng, 12, 4)
 
     def reset(
         self,

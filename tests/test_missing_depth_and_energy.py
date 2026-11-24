@@ -295,3 +295,37 @@ def test_services_import_without_circular_import_and_gpu_guard_strips_delimiter(
 
     gpu_guard.main(["--", "true"])
     assert called == [("true", ["true"])]
+
+
+def test_simpler_adapter_apply_layout_does_not_drift_across_episodes() -> None:
+    from types import SimpleNamespace
+
+    from vpvla.scenes import draw_bridge_layouts, get_task
+    from vpvla.sim.adapter import SimplerAdapter
+
+    orig_xy = [
+        np.array([[-0.16, 0.0], [-0.16, 0.15]], dtype=np.float64),
+        np.array([[-0.08, -0.05], [-0.20, 0.05]], dtype=np.float64),
+    ]
+    orig_quat = [
+        np.array([[1.0, 0.0, 0.0, 0.0], [1.0, 0.0, 0.0, 0.0]], dtype=np.float64),
+    ]
+    fake_unwrapped = SimpleNamespace(
+        _xy_configs=[np.array(c, copy=True) for c in orig_xy],
+        _quat_configs=[np.array(c, copy=True) for c in orig_quat],
+    )
+    adapter = object.__new__(SimplerAdapter)
+    adapter.spec = get_task("PutSpoonOnTableClothInScene-v0")
+    adapter.env = SimpleNamespace(unwrapped=fake_unwrapped)
+    adapter._orig_xy_configs = [np.array(c, copy=True) for c in orig_xy]
+    adapter._orig_quat_configs = [np.array(c, copy=True) for c in orig_quat]
+
+    for ep in (0, 1, 2, 7, 50):
+        adapter.apply_layout(layout_seed=16, layout_per_episode=True, episode_id=ep)
+        exp_xy, exp_quat = draw_bridge_layouts(orig_xy, orig_quat, np.random.default_rng([16, ep]), 1, 1)
+        np.testing.assert_allclose(fake_unwrapped._xy_configs[0], exp_xy[0], atol=1e-12)
+        np.testing.assert_allclose(fake_unwrapped._quat_configs[0], exp_quat[0], atol=1e-12)
+
+    adapter.apply_layout(layout_seed=None, layout_per_episode=False, episode_id=0)
+    assert len(fake_unwrapped._xy_configs) == 2
+    np.testing.assert_allclose(fake_unwrapped._xy_configs[1], orig_xy[1], atol=1e-12)

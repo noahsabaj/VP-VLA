@@ -79,7 +79,7 @@ def validate_machine_for_config(cfg: EvalConfig, machine: MachineConfig) -> None
                 raise FileNotFoundError(f"VP-VLA checkpoint not found: {ckpt!r}")
     if cfg.needs_vp_servers() or cfg.needs_planner_sam():
         check_exe(machine.sam31_python, "SAM31_PYTHON")
-    if cfg.needs_vp_servers() or cfg.needs_planner_vlm():
+    if cfg.needs_vp_servers() or cfg.needs_planner_vlm() or cfg.needs_depth_server():
         check_exe(machine.vlm_python, "VLM_PYTHON (or SAM3_PYTHON)")
     if cfg.controller == "selector" and cfg.selector_path and not os.path.isfile(cfg.selector_path):
         raise FileNotFoundError(f"Selector model file not found: {cfg.selector_path!r}")

@@ -29,6 +29,7 @@ from vpvla.controllers import (
     VpvlaPolicyController,
 )
 from vpvla.scenes import DepthNoise, MissingDepth, RGBNoise
+from vpvla.services.depth import DepthClient
 from vpvla.services.sam31 import SAMClient
 from vpvla.services.vlm import VLMClient
 from vpvla.sim.adapter import SimplerAdapter, ensure_headless_env
@@ -50,11 +51,35 @@ def build_controller(
     def make_policy() -> Controller:
         if cfg.policy.kind == "mimic":
             assert endpoints.policy_port is not None
+            sam = (
+                SAMClient(
+                    host,
+                    endpoints.vp_sam_port,
+                    unix_socket=endpoints.vp_sam_socket,
+                    use_shm=cfg.use_shm,
+                )
+                if cfg.policy.mimic_visual_prompts and endpoints.vp_sam_port is not None
+                else None
+            )
+            vlm = (
+                VLMClient(
+                    host,
+                    endpoints.vp_vlm_port,
+                    unix_socket=endpoints.vp_vlm_socket,
+                    use_shm=cfg.use_shm,
+                )
+                if cfg.policy.mimic_visual_prompts and endpoints.vp_vlm_port is not None
+                else None
+            )
             return MimicPolicyController(
                 host=host,
                 port=endpoints.policy_port,
                 unix_socket=endpoints.policy_socket,
                 use_shm=cfg.use_shm,
+                sam_client=sam,
+                vlm_client=vlm,
+                sam_refresh_every=cfg.policy.sam_refresh_every,
+                sam_batch_prompts=cfg.policy.fast,
             )
         assert endpoints.policy_port is not None
         ckpt = cfg.policy.ckpt_path or (machine.default_ckpt if machine else "")
@@ -91,10 +116,22 @@ def build_controller(
             if cfg.planner.target_source == "camera" and endpoints.planner_sam_port is not None
             else None
         )
+        depth_client = (
+            DepthClient(
+                host,
+                endpoints.depth_port,
+                unix_socket=endpoints.depth_socket,
+                use_shm=cfg.use_shm,
+            )
+            if cfg.planner.depth_completion == "monocular" and endpoints.depth_port is not None
+            else None
+        )
         localizer = ObjectLocalizer(
             sam_client=sam,
             target_source=cfg.planner.target_source,
             min_score=cfg.planner.vlm_plan_min_score,
+            depth_client=depth_client,
+            depth_completion_threshold=cfg.planner.depth_completion_threshold,
         )
         if cfg.planner.task_source == "rule":
             task_planner: Any = RuleTaskPlanner()
@@ -127,6 +164,8 @@ def build_controller(
             missing_depth=MissingDepth(cfg.noise.missing_depth, cfg.noise.seed),
             pregrasp_height=cfg.planner.pregrasp_height,
             place_height=cfg.planner.place_height,
+            retry_perturb_m=cfg.planner.retry_perturb_m,
+            retry_lower_z_m=cfg.planner.retry_lower_z_m,
         )
 
     if cfg.controller == "vla":

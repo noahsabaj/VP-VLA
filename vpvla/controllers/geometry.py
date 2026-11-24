@@ -207,6 +207,13 @@ class CameraView:
         self.robot_spheres = robot_spheres
         self.ignore_sphere = ignore_sphere
         self._pixel_points_cache: np.ndarray | None = None
+        self._obstacle_cloud_cache: dict[tuple[float, object], np.ndarray] = {}
+
+    def fill_missing_depth(self, completed_depth: np.ndarray) -> None:
+        """Replace missing depth entries with scale-aligned completion and invalidate 3D caches."""
+        self.depth = np.asarray(completed_depth, dtype=np.float64).copy()
+        self._pixel_points_cache = None
+        self._obstacle_cloud_cache.clear()
 
     def pixel_points(self) -> np.ndarray:
         """(H, W, 3) float32 base-frame 3D point for every pixel (cached per view)."""
@@ -303,6 +310,11 @@ class CameraView:
         return mask
 
     def obstacle_cloud(self, voxel: float = 0.01, workspace=None) -> np.ndarray:
+        ws_key = (tuple(workspace[0]), tuple(workspace[1])) if workspace is not None else None
+        cache_key = (float(voxel), ws_key)
+        cached = self._obstacle_cloud_cache.get(cache_key)
+        if cached is not None:
+            return cached
         pts = self.points(max_depth=2.0)
         if workspace is not None and len(pts) > 0:
             lo = np.asarray(workspace[0], dtype=np.float32)
@@ -322,7 +334,9 @@ class CameraView:
             center, radius = self.ignore_sphere
             diff = pts - np.asarray(center, dtype=np.float32)
             pts = pts[(diff * diff).sum(axis=1) > np.float32(radius * radius)]
-        return voxel_downsample(pts, voxel)
+        cloud = voxel_downsample(pts, voxel)
+        self._obstacle_cloud_cache[cache_key] = cloud
+        return cloud
 
     def object_points(self, mask: np.ndarray, erode_px: int = 2) -> np.ndarray:
         mask_u8 = mask.astype(np.uint8)

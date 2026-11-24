@@ -217,10 +217,65 @@ run_eval(EvalConfig.from_dict(data), MachineConfig.resolve())
 " || log "NOTE: bench_mimicp_64 skipped or checkpoint not present"
 fi
 
-# 9. Score complete fast Gap #1 results
-run_step score_fast \
-    "$VPVLA_PY" "$REPO_DIR/experiments/paper/score_paper.py" \
-        --runs-dir "$FAST_RUNS" \
-        --out "$FAST_RUNS/scores_fast.json"
+# 9. Reviewer-defense & follow-up ablations (#7 monocular depth completion, #8 mimic-P shortcut controls & mimic-VP)
+run_step ablation_t1_miss_monodepth \
+    "$VPVLA_PY" -m vpvla eval --config "$OPT_CFGS/ablation_t1_miss_monodepth.json"
 
-log "=== ALL FAST OPTIMIZATION SWEEP + FULL GAP #1 RE-EVAL + MIMIC BENCHMARK COMPLETE ==="
+if [[ -f /data2/noah/mimic_check/ft/out/mimic_p/latest.pt ]]; then
+    for ctrl in own blank wrong; do
+        run_step "ablation_mimicp_ctrl_${ctrl}" \
+            "$VPVLA_PY" -m vpvla eval --config "$OPT_CFGS/ablation_mimicp_ctrl_${ctrl}.json"
+    done
+    run_step ablation_mimicp_vp_choice \
+        "$VPVLA_PY" -m vpvla eval --config "$OPT_CFGS/ablation_mimicp_vp_choice.json"
+else
+    log "NOTE: mimic-P checkpoint not found yet; skipping mimic-P shortcut & mimic-VP eval ablations"
+fi
+
+# Export visual-prompted mimic-VP demos from planner recordings when available
+if [[ -d /data2/noah/marriage/demos ]]; then
+    run_step ablation_mimicvp_export \
+        "$MIMIC_PYTHON" -m vpvla demos export-mimic \
+            /data2/noah/marriage/demos \
+            --out "$FAST_RUNS/mimic_vp_demos" \
+            --embeddings "$FAST_RUNS/mimic_vp_emb.npz" \
+            --checkpoints "$MIMIC_CHECKPOINTS" \
+            --t5-device cpu \
+            --limit 240 \
+            --visual-prompts || log "NOTE: mimic-VP export skipped"
+fi
+
+# 10. Score complete fast Gap #1 results + ablation summary
+run_step score_fast \
+    "$VPVLA_PY" -c "
+import json, subprocess
+from pathlib import Path
+from vpvla.analysis import Run
+
+subprocess.run(
+    ['$VPVLA_PY', '$REPO_DIR/experiments/paper/score_paper.py', '--runs-dir', '$FAST_RUNS', '--out', '$FAST_RUNS/scores_fast.json'],
+    check=True,
+)
+ablations = {}
+for name in (
+    'ablation_t1_miss_monodepth',
+    'ablation_mimicp_ctrl_own',
+    'ablation_mimicp_ctrl_blank',
+    'ablation_mimicp_ctrl_wrong',
+    'ablation_mimicp_vp_choice',
+    'fast_bench_mimic0_t1_64',
+    'fast_bench_mimicp_t1_64',
+):
+    p = Path('$FAST_RUNS') / name
+    if (p / 'episodes.jsonl').is_file():
+        r = Run.load(p)
+        ablations[name] = {
+            'episodes': len(r.records),
+            'success_pct': round(100.0 * r.success_rate(), 1),
+            'mean_seconds': round(sum(e.wall_seconds for e in r.records) / max(len(r.records), 1), 2),
+        }
+Path('$FAST_RUNS/ablations_summary.json').write_text(json.dumps(ablations, indent=2) + '\n', encoding='utf-8')
+print(json.dumps(ablations, indent=2))
+"
+
+log "=== ALL FAST OPTIMIZATION SWEEP + FULL GAP #1 RE-EVAL + MIMIC + ABLATIONS COMPLETE ==="

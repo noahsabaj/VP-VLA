@@ -542,3 +542,235 @@ def test_sweep_winner_selection_and_config_generation(tmp_path: Path) -> None:
     assert ep.policy_socket is not None and ep.planner_sam_socket == ep.vp_sam_socket
     assert any("--unix-socket" in s.cmd for s in specs)
     assert isinstance(RpcClient, type)
+
+
+def test_t2_order_prompt_smart_retry_and_obstacle_cloud_cache() -> None:
+    from vpvla.controllers.perception import LocatedObject
+    from vpvla.controllers.planner import PickAndPlaceController
+    from vpvla.controllers.task_planners import parse_vlm_plan, vlm_plan_prompt
+
+    prompt = vlm_plan_prompt("the plate should get the carrot")
+    assert "BEFORE" in prompt and '"summary"' in prompt
+    parsed = parse_vlm_plan(
+        '{"feasible": true, "summary": "carrot -> plate", '
+        '"steps": [{"object": "carrot", "object_point": [200, 300], "target": "plate", "target_point": [700, 300]}]}',
+        640,
+        480,
+    )
+    assert parsed.feasible and len(parsed.steps) == 1
+    assert parsed.steps[0].object_name == "carrot" and parsed.steps[0].target_name == "plate"
+
+    # Obstacle cloud cache returns identical array instance on repeated calls and clears on fill_missing_depth
+    obs = _dummy_obs()
+    view = CameraView(obs.camera)
+    c1 = view.obstacle_cloud(voxel=0.01, workspace=((-1.0, -1.0, -1.0), (1.0, 1.0, 1.0)))
+    c2 = view.obstacle_cloud(voxel=0.01, workspace=((-1.0, -1.0, -1.0), (1.0, 1.0, 1.0)))
+    assert c1 is c2
+    view.fill_missing_depth(np.full_like(view.depth, 0.7))
+    c3 = view.obstacle_cloud(voxel=0.01, workspace=((-1.0, -1.0, -1.0), (1.0, 1.0, 1.0)))
+    assert c3 is not c1
+
+    # Smart retry perturbs grasp center along major axis and flips sign across attempts
+    pts_xy = np.column_stack([np.linspace(-0.04, 0.04, 40), np.linspace(-0.005, 0.005, 40)])
+    loc = LocatedObject(center=np.array([0.2, 0.0]), top=0.05, bottom=0.01, points_xy=pts_xy)
+    ctrl = PickAndPlaceController(
+        motion=SimpleNamespace(reset_state=lambda: None, planner=SimpleNamespace(name="fake")),  # type: ignore[arg-type]
+        localizer=SimpleNamespace(sam_model=None),  # type: ignore[arg-type]
+        retry_perturb_m=0.015,
+        retry_lower_z_m=0.005,
+    )
+    off1 = ctrl._retry_offset_xy(loc, 1)
+    off2 = ctrl._retry_offset_xy(loc, 2)
+    assert abs(off1[0]) > 0.01 and abs(off1[1]) < 0.003
+    np.testing.assert_allclose(off1, -off2, atol=1e-9)
+
+
+def test_monocular_depth_alignment_localizer_and_server_plan(tmp_path: Path) -> None:
+    from vpvla.controllers.perception import ObjectLocalizer
+    from vpvla.services.depth import align_monocular_depth
+
+    h, w = 48, 64
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float64)
+    true_depth = 0.6 + 0.005 * yy + 0.002 * xx
+    sensor = true_depth.copy()
+    mask = np.zeros((h, w), dtype=bool)
+    mask[16:32, 20:40] = True
+    sensor[mask] = 0.0  # missing target depth
+
+    # Test with inverted disparity-like monocular prediction (higher = closer)
+    mono_disp = 2.0 - 1.5 * true_depth
+    completed = align_monocular_depth(sensor, mono_disp, fill_mask=mask)
+    np.testing.assert_allclose(completed[mask], true_depth[mask], atol=1e-3)
+    np.testing.assert_array_equal(completed[~mask], sensor[~mask])
+
+    # Localizer triggers depth_client when valid_depth_frac < 0.3 and preserves raw valid_depth_frac=0.0
+    class FakeSAM:
+        def segment(self, image, name, threshold=0.5):
+            return {"masks": mask[None].astype(np.uint8), "scores": np.array([0.92], dtype=np.float32)}
+
+    depth_calls = {"n": 0}
+
+    class FakeDepthClient:
+        def predict(self, image):
+            depth_calls["n"] += 1
+            return mono_disp.astype(np.float32)
+
+    cam = CameraObservation(
+        rgb=np.zeros((h, w, 3), dtype=np.uint8),
+        depth=sensor,
+        intrinsic=np.array([[200.0, 0.0, w / 2.0], [0.0, 200.0, h / 2.0], [0.0, 0.0, 1.0]]),
+        base_from_cam=np.eye(4),
+    )
+    obs = Observation(
+        rgb=cam.rgb,
+        camera=cam,
+        robot=RobotState(
+            qpos=np.zeros(8),
+            ee_pose=np.array([0.2, 0.0, 0.2, 1.0, 0.0, 0.0, 0.0]),
+            target_pose=np.array([0.2, 0.0, 0.2, 1.0, 0.0, 0.0, 0.0]),
+            finger_mean=0.037,
+        ),
+        instruction="put spoon on towel",
+    )
+    view = CameraView(cam)
+    loc = ObjectLocalizer(sam_client=FakeSAM(), depth_client=FakeDepthClient(), depth_completion_threshold=0.3)
+    feats: dict[str, Any] = {}
+    found = loc.locate(obs, view, "spoon", "grasp", features_out=feats)
+    assert found is not None
+    assert depth_calls["n"] == 1
+    assert feats["grasp_valid_depth_frac"] == pytest.approx(0.0)
+    assert feats["grasp_depth_completed"] is True
+    assert feats["grasp_completed_points"] >= 100
+
+    # Server plan launches depth server when depth_completion="monocular"
+    machine = MachineConfig(
+        starvla_python="/py/s",
+        sam31_python="/py/sam",
+        vlm_python="/py/vlm",
+        simpler_python="/py/sim",
+        mimic_python="/py/mimic",
+        mimic_checkpoints="/ckpts/mimic",
+        default_ckpt="/ckpt.pt",
+    )
+    ep, specs = build_server_plan(
+        EvalConfig(
+            name="md",
+            controller="planner",
+            planner=PlannerConfig(task_source="vlm", depth_completion="monocular"),
+        ),
+        machine,
+        tmp_path,
+        ports=[21001, 21002, 21003],
+    )
+    assert [s.name for s in specs] == ["planner_sam", "planner_vlm", "depth"]
+    assert ep.depth_port == 21003
+
+
+def test_mimic_vp_inference_and_export(tmp_path: Path) -> None:
+    from vpvla.controllers.mimic_policy import MimicPolicyController
+    from vpvla.training.demos import DemoEntry
+    from vpvla.training.export_mimic import export_mimic
+
+    # 1. Server plan starts VP SAM + VLM servers when mimic_visual_prompts=True
+    machine = MachineConfig(
+        sam31_python="/py/sam",
+        vlm_python="/py/vlm",
+        simpler_python="/py/sim",
+        mimic_python="/py/mimic",
+        mimic_checkpoints="/ckpts/mimic",
+    )
+    ep, specs = build_server_plan(
+        EvalConfig(name="mvp", controller="vla", policy=PolicyConfig(kind="mimic", mimic_visual_prompts=True)),
+        machine,
+        tmp_path,
+        ports=[22001, 22002, 22003],
+    )
+    assert [s.name for s in specs] == ["policy", "vp_sam", "vp_vlm"]
+    assert ep.vp_sam_port == 22002 and ep.vp_vlm_port == 22003
+
+    # 2. MimicPolicyController overlays visual prompts when sam_client is attached (and handles blank text)
+    seen_frames: list[np.ndarray] = []
+
+    class FakeMimicRpc:
+        def reset_session(self, s, task):
+            pass
+
+        def end_session(self, s):
+            pass
+
+        def step_session(self, s, image, task, ee_p, ee_q, gripper):
+            seen_frames.append(image.copy())
+            return {
+                "world_vector": np.zeros(3, dtype=np.float32),
+                "rot_axangle": np.zeros(3, dtype=np.float32),
+                "gripper": np.array([1.0], dtype=np.float32),
+                "terminate_episode": np.array([0.0], dtype=np.float32),
+                "new_chunk": True,
+            }
+
+    sam_calls = {"n": 0}
+
+    class FakeSAM:
+        def segment_many(self, image, prompts, threshold=0.5, mask_threshold=0.5):
+            sam_calls["n"] += 1
+            h, w = image.shape[:2]
+            m = np.zeros((1, h, w), dtype=np.uint8)
+            m[0, 10:20, 10:20] = 1
+            box = np.array([[10, 10, 20, 20]], dtype=np.float32)
+            sc = np.array([0.9], dtype=np.float32)
+            return [{"masks": m, "boxes": box, "scores": sc} for _ in prompts]
+
+    ctrl = MimicPolicyController(rpc_client=FakeMimicRpc(), sam_client=FakeSAM(), sam_refresh_every=2)  # type: ignore[arg-type]
+    obs = _dummy_obs("put the spoon on the towel")
+    ctrl.reset("ep/0", obs.instruction)
+    ctrl.step(obs)
+    ctrl.step(obs)
+    assert sam_calls["n"] == 1  # step 1 reused cached overlay onto live RGB!
+    assert seen_frames[0].sum() > 0  # crosshair + red box were drawn onto black RGB frame
+    fin = ctrl.finish_episode(True, {})
+    assert fin["policy"] == "mimic_vp" and fin["visual_prompts"] is True
+
+    # Blank-text shortcut control runs cleanly without triggering SAM
+    obs_blank = _dummy_obs("")
+    ctrl.reset("ep/1", "")
+    ctrl.step(obs_blank)
+    assert seen_frames[-1].sum() == 0
+
+    # 3. export_mimic(..., visual_prompts=True) burns crosshair + target box onto exported workspace_rgb
+    demo_dir = tmp_path / "demos" / "ep0"
+    demo_dir.mkdir(parents=True)
+    steps = 4
+    h, w = 480, 640
+    actions = np.zeros((steps, 7), dtype=np.float64)
+    actions[:, 6] = 1.0
+    states = np.zeros((steps, 8), dtype=np.float64)
+    states[:, 7] = 1.0
+    obj_map = np.zeros((steps, h, w), dtype=np.uint8)
+    obj_map[:, 100:140, 120:160] = 1  # spoon
+    obj_map[:, 200:260, 300:380] = 2  # towel
+    np.savez(demo_dir / "episode.npz", actions=actions, states=states, object_map=obj_map)
+    entry = DemoEntry(
+        folder=demo_dir,
+        meta={
+            "episode_key": "PutSpoonOnTableClothInScene-v0/e11/0",
+            "env_name": "PutSpoonOnTableClothInScene-v0",
+            "success": True,
+            "steps": steps,
+            "instructions": ["put the spoon on the towel"] * steps,
+            "objects": ["bridge_spoon_generated_modified", "table_cloth_generated_shorter"],
+            "goals": [[0, 1]],
+        },
+    )
+    saved: dict[str, dict[str, np.ndarray]] = {}
+    summary = export_mimic(
+        [entry],
+        tmp_path / "out_vp",
+        tmp_path / "emb.npz",
+        visual_prompts=True,
+        make_encoder=lambda: lambda _t: np.zeros((1, 512, 1024), dtype=np.float32),
+        frames_reader=lambda _p: np.zeros((steps, h, w, 3), dtype=np.uint8),
+        saver=lambda data, path: saved.__setitem__(path, data),
+    )
+    assert summary["written"] == 1 and summary["visual_prompts"] is True
+    rgb_out = next(iter(saved.values()))["workspace_rgb"]
+    assert rgb_out.shape == (steps, h, w, 3) and rgb_out.sum() > 0

@@ -17,8 +17,10 @@ from typing import Any
 import numpy as np
 
 from vpvla.services.mimic_video import GRIPPER_CLOSED, GRIPPER_OPEN
+from vpvla.services.visual_prompts import overlay_boxes, overlay_crosshair
 
 from .demos import FPS, DemoEntry, discover_demos, euler_to_matrix, filter_demos
+from .export_lerobot import episode_visual_prompts
 
 S_TO_NS = 1_000_000_000
 HEIGHT, WIDTH = 480, 640
@@ -124,12 +126,29 @@ def make_t5_encoder(device: str = "cpu", checkpoints: str | Path | None = None) 
     return lambda text: encoder.encode_prompts(text, max_length=512, return_mask=False).float().cpu().numpy()
 
 
+def apply_vp_to_frames(frames: np.ndarray, vp_data: dict[str, np.ndarray]) -> np.ndarray:
+    """Burn VP-VLA ground-truth crosshair (grasp) + red box (target) onto `(T, H, W, 3)` frames."""
+    t_masks = vp_data["target_masks"]
+    l_masks = vp_data["location_masks"]
+    l_boxes = vp_data["location_boxes"]
+    out = np.empty_like(frames)
+    for t in range(len(frames)):
+        img = frames[t]
+        if t_masks[t].any():
+            img = overlay_crosshair(img, t_masks[t : t + 1])
+        if l_masks[t].any():
+            img = overlay_boxes(img, l_boxes[t : t + 1])
+        out[t] = img
+    return out
+
+
 def export_mimic(
     entries: list[DemoEntry],
     out_dir: str | Path,
     embeddings_path: str | Path,
     *,
     limit: int | None = None,
+    visual_prompts: bool = False,
     make_encoder: Callable[[], Callable[[str], np.ndarray]] | None = None,
     frames_reader: Callable[[str | Path], np.ndarray] = read_video_frames,
     saver: Callable[[dict[str, np.ndarray], str], None] | None = None,
@@ -166,11 +185,19 @@ def export_mimic(
     gripper_sources: dict[str, int] = {}
     inst_counts: dict[str, int] = {}
 
-    for entry, text in chosen:
+    for ep_idx, (entry, text) in enumerate(chosen):
         name = entry.episode_key.replace("/", "__") + ".safetensors"
         with np.load(entry.folder / "episode.npz") as f:
             arrays = {k: f[k] for k in f.files if k in ("actions", "states", "fingers")}
-        data, source = episode_tensors(frames_reader(entry.folder / "frames.mp4"), arrays, text, embeddings[text])
+            object_map = f["object_map"] if "object_map" in f.files else None
+            object_xyz = f["object_xyz"] if "object_xyz" in f.files else None
+        frames = frames_reader(entry.folder / "frames.mp4")
+        if visual_prompts:
+            vp_data = episode_visual_prompts(
+                entry.folder, entry.meta, arrays["actions"], object_map, object_xyz, text, ep_idx
+            )
+            frames = apply_vp_to_frames(frames, vp_data)
+        data, source = episode_tensors(frames, arrays, text, embeddings[text])
         saver(data, str(out / name))
         written.append(name)
         gripper_sources[source] = gripper_sources.get(source, 0) + 1
@@ -185,6 +212,7 @@ def export_mimic(
         "left_out": left_out,
         "gripper_state": gripper_sources,
         "instructions": inst_counts,
+        "visual_prompts": bool(visual_prompts),
     }
 
 
@@ -196,11 +224,13 @@ def export_mimic_from_roots(
     checkpoints: str | Path | None = None,
     t5_device: str = "cpu",
     limit: int | None = None,
+    visual_prompts: bool = False,
 ) -> dict[str, Any]:
     return export_mimic(
         discover_demos(roots),
         out_dir,
         embeddings_path,
         limit=limit,
+        visual_prompts=visual_prompts,
         make_encoder=lambda: make_t5_encoder(t5_device, checkpoints),
     )

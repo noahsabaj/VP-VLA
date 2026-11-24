@@ -39,6 +39,8 @@ class PickAndPlaceController:
         place_height: float = 0.05,
         min_grip: float = 0.0165,
         grasp_retries: int = 1,
+        retry_perturb_m: float = 0.015,
+        retry_lower_z_m: float = 0.005,
     ) -> None:
         self.motion = motion
         self.localizer = localizer
@@ -49,6 +51,8 @@ class PickAndPlaceController:
         self.place_height = place_height
         self.min_grip = min_grip
         self.grasp_retries = grasp_retries
+        self.retry_perturb_m = float(retry_perturb_m)
+        self.retry_lower_z_m = float(retry_lower_z_m)
 
         self.episode_key = ""
         self.instruction = ""
@@ -63,6 +67,7 @@ class PickAndPlaceController:
         self.hold_offset = 0.0
         self.place_top = 0.0
         self.retries_left = self.grasp_retries
+        self.retry_attempt = 0
         self.first_look_done = False
         self.target_depth_missing = False
         self.step_count = 0
@@ -257,9 +262,14 @@ class PickAndPlaceController:
             return
 
         self.grasp = grasp
+        grasp_xy = grasp.center.copy()
+        if self.retry_attempt > 0 and self.retry_perturb_m > 0.0:
+            offset_xy = self._retry_offset_xy(grasp, self.retry_attempt)
+            grasp_xy = grasp_xy + offset_xy
+            self.stats.setdefault("retry_offsets_xy", []).append(offset_xy.tolist())
         home = self.motion.ensure_home(obs)
         orient = grasp_orientation(home, grasp.points_xy)
-        goal = np.concatenate([[grasp.center[0], grasp.center[1], grasp.top + self.pregrasp_height], orient])
+        goal = np.concatenate([[grasp_xy[0], grasp_xy[1], grasp.top + self.pregrasp_height], orient])
 
         if is_first_look:
             f = self.stats["features"]
@@ -273,6 +283,20 @@ class PickAndPlaceController:
             return
         self.phase = "transit_pregrasp"
 
+    def _retry_offset_xy(self, grasp: LocatedObject, attempt: int) -> np.ndarray:
+        """Perturb retry grasp along the object's major axis so retries don't repeat identical misses."""
+        sign = 1.0 if attempt % 2 == 1 else -1.0
+        pts = grasp.points_xy
+        if pts is None or len(pts) < 10:
+            return np.array([sign * self.retry_perturb_m, 0.0], dtype=np.float64)
+        centered = pts - pts.mean(axis=0)
+        _, evecs = np.linalg.eigh(centered.T @ centered)
+        major = evecs[:, -1]
+        proj = centered @ major
+        half_span = 0.5 * float(np.percentile(proj, 90) - np.percentile(proj, 10))
+        step = min(self.retry_perturb_m, max(0.004, 0.45 * half_span))
+        return (sign * step) * np.asarray(major, dtype=np.float64)
+
     def _advance_phase(self, obs: Observation) -> None:
         phase = self.phase
         target = obs.robot.target_pose
@@ -281,6 +305,8 @@ class PickAndPlaceController:
             assert self.grasp is not None and self.motion.active_goal is not None
             self.stats["pregrasp_error"] = self.motion.distance_to(obs, self.motion.active_goal)
             grasp_z = max(0.5 * (self.grasp.top + self.grasp.bottom), self.grasp.bottom + 0.01)
+            if self.retry_attempt > 0 and self.retry_lower_z_m > 0.0:
+                grasp_z = max(grasp_z - self.retry_lower_z_m, self.grasp.bottom + 0.004)
             self.hold_offset = grasp_z - self.grasp.bottom
             self.motion.start_straight(target, np.r_[target[:2], grasp_z, target[3:]])
             self.phase = "descend"
@@ -299,6 +325,7 @@ class PickAndPlaceController:
             if grip < self.min_grip:
                 if self.retries_left > 0:
                     self.retries_left -= 1
+                    self.retry_attempt += 1
                     self.stats["grasp_retries"] = self.stats.get("grasp_retries", 0) + 1
                     self.motion.start_gripper(GRIPPER_OPEN)
                     self.phase = "reopen"
@@ -359,6 +386,7 @@ class PickAndPlaceController:
                 return
             self.step_index += 1
             self.retries_left = self.grasp_retries
+            self.retry_attempt = 0
             self.motion.start_straight(target, np.r_[target[:2], target[2] + 0.06, target[3:]])
             self.phase = "retreat"
 

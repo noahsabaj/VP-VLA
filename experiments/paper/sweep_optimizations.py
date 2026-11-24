@@ -417,6 +417,63 @@ def generate_optimized_configs(
         )
         extra_specs.append(vla_cfg(f"vlapl_words_{word_set}_paper", "simpler", "paper", instruction_set=word_set))
 
+    # 3. Reviewer-defense & follow-up ablations (#7 monocular depth completion, #8 mimic-P controls & mimic-VP)
+    monodepth_cfg = planner_cfg("ablation_t1_miss_monodepth", "simpler", "iid16", missing_depth="target")
+    monodepth_cfg["planner"]["depth_completion"] = "monocular"
+    monodepth_cfg["planner"]["depth_completion_threshold"] = 0.3
+    extra_specs.append(monodepth_cfg)
+
+    mimicp_extra: list[str] = []
+    mimicp_src = base_configs_dir / "g2_mimicp_t1.json"
+    if mimicp_src.is_file():
+        mimicp_extra = list(
+            json.loads(mimicp_src.read_text(encoding="utf-8")).get("policy", {}).get("policy_extra_args", [])
+        )
+
+    for ctrl_name, iset in (("own", "default"), ("blank", "blank"), ("wrong", "wrong")):
+        extra_specs.append(
+            {
+                "name": f"ablation_mimicp_ctrl_{ctrl_name}",
+                "controller": "vla",
+                "suite": "simpler",
+                "layouts": "paper",
+                "instruction_set": iset,
+                "policy": {
+                    "kind": "mimic",
+                    "fast": True,
+                    "mimic_execute": int(mimic_win["mimic_execute"]),
+                    "mimic_action_steps": int(mimic_win["mimic_action_steps"]),
+                    "policy_extra_args": list(mimicp_extra),
+                },
+                "gpu": 0,
+                "workers": mimic_workers,
+                "save_videos": False,
+                "resume": True,
+            }
+        )
+
+    extra_specs.append(
+        {
+            "name": "ablation_mimicp_vp_choice",
+            "controller": "vla",
+            "suite": "choice",
+            "layouts": {"mode": "iid", "seed": 19, "episodes": 48},
+            "policy": {
+                "kind": "mimic",
+                "fast": True,
+                "sam_refresh_every": int(vlapl_win["sam_refresh_every"]),
+                "mimic_execute": int(mimic_win["mimic_execute"]),
+                "mimic_action_steps": int(mimic_win["mimic_action_steps"]),
+                "mimic_visual_prompts": True,
+                "policy_extra_args": list(mimicp_extra),
+            },
+            "gpu": 0,
+            "workers": mimic_workers,
+            "save_videos": False,
+            "resume": True,
+        }
+    )
+
     for spec in extra_specs:
         write_cfg(f"{spec['name']}.json", spec)
     return written

@@ -81,11 +81,13 @@ class ServerEndpoints:
     vp_vlm_port: int | None = None
     planner_sam_port: int | None = None
     planner_vlm_port: int | None = None
+    depth_port: int | None = None
     policy_socket: str | None = None
     vp_sam_socket: str | None = None
     vp_vlm_socket: str | None = None
     planner_sam_socket: str | None = None
     planner_vlm_socket: str | None = None
+    depth_socket: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -95,11 +97,13 @@ class ServerEndpoints:
             "vp_vlm_port": self.vp_vlm_port,
             "planner_sam_port": self.planner_sam_port,
             "planner_vlm_port": self.planner_vlm_port,
+            "depth_port": self.depth_port,
             "policy_socket": self.policy_socket,
             "vp_sam_socket": self.vp_sam_socket,
             "vp_vlm_socket": self.vp_vlm_socket,
             "planner_sam_socket": self.planner_sam_socket,
             "planner_vlm_socket": self.planner_vlm_socket,
+            "depth_socket": self.depth_socket,
         }
 
     @classmethod
@@ -141,8 +145,15 @@ def build_server_plan(
     share_sam = _can_share_sam(cfg)
     need_separate_planner_sam = cfg.needs_planner_sam() and not share_sam
     need_planner_vlm = cfg.needs_planner_vlm() and not need_vp
+    need_depth = cfg.needs_depth_server()
 
-    total_ports = int(need_policy) + (2 if need_vp else 0) + int(need_separate_planner_sam) + int(need_planner_vlm)
+    total_ports = (
+        int(need_policy)
+        + (2 if need_vp else 0)
+        + int(need_separate_planner_sam)
+        + int(need_planner_vlm)
+        + int(need_depth)
+    )
     allocated = list(ports) if ports is not None else allocate_ports(total_ports)
     if len(allocated) < total_ports:
         raise ValueError(f"Need {total_ports} ports, got {len(allocated)}")
@@ -319,6 +330,32 @@ def build_server_plan(
                     unix_socket=pvlm_sock,
                 )
             )
+
+    if need_depth:
+        ep.depth_port = next(it)
+        depth_sock, depth_sock_args = sock_for("depth")
+        ep.depth_socket = depth_sock
+        depth_fast = ["--tf32"] if cfg.planner.fast else []
+        specs.append(
+            ServerSpec(
+                "depth",
+                ep.depth_port,
+                [
+                    machine.vlm_python,
+                    "-m",
+                    "vpvla.services.depth",
+                    "--model-id",
+                    cfg.planner.depth_model,
+                    "--port",
+                    str(ep.depth_port),
+                    *depth_sock_args,
+                    *shm_args,
+                    *depth_fast,
+                ],
+                log_dir / "depth.log",
+                unix_socket=depth_sock,
+            )
+        )
 
     return ep, specs
 

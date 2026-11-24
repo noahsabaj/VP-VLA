@@ -104,6 +104,10 @@ def _cmd_serve(args: argparse.Namespace) -> None:
         from vpvla.services.vlm import main as run_srv
     elif args.service == "mimic":
         from vpvla.services.mimic_video import main as run_srv
+    elif args.service == "policy":
+        from vpvla.services.policy import main as run_srv
+    elif args.service == "depth":
+        from vpvla.services.depth import main as run_srv
     else:
         raise SystemExit(f"Unknown service {args.service!r}")
     run_srv(args.service_args)
@@ -172,6 +176,7 @@ def _cmd_demos(args: argparse.Namespace) -> None:
             checkpoints=args.checkpoints,
             t5_device=args.t5_device,
             limit=args.limit,
+            visual_prompts=args.visual_prompts,
         )
         summary.pop("files", None)
         print(json.dumps(summary, indent=2))
@@ -250,8 +255,8 @@ def build_parser() -> argparse.ArgumentParser:
     pe.set_defaults(func=_cmd_eval)
 
     # serve
-    ps = sub.add_parser("serve", help="Run a single model RPC server (sam31 | vlm | mimic)")
-    ps.add_argument("service", choices=["sam31", "vlm", "mimic"])
+    ps = sub.add_parser("serve", help="Run a single model RPC server (sam31 | vlm | mimic | policy | depth)")
+    ps.add_argument("service", choices=["sam31", "vlm", "mimic", "policy", "depth"])
     ps.add_argument("service_args", nargs=argparse.REMAINDER)
     ps.set_defaults(func=_cmd_serve)
 
@@ -316,6 +321,11 @@ def build_parser() -> argparse.ArgumentParser:
     pdm.add_argument("--checkpoints", default=None)
     pdm.add_argument("--t5-device", default="cpu")
     pdm.add_argument("--limit", type=int, default=None)
+    pdm.add_argument(
+        "--visual-prompts",
+        action="store_true",
+        help="Burn VP-VLA crosshair + target box visual prompts onto exported workspace_rgb frames (mimic-VP)",
+    )
     pdm.set_defaults(func=_cmd_demos)
 
     # finetune

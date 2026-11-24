@@ -60,9 +60,14 @@ class TaskPlanner(Protocol):
 
 def vlm_plan_prompt(instruction: str) -> str:
     return (
-        "The robot arm can only do pick-and-place moves. One move: pick up one object, "
-        "put it on or in one target, and let go.\n\n"
+        "The robot arm can only do pick-and-place moves. One move: pick up one movable object, "
+        "put it on or in one destination target, and let go.\n\n"
         f'Instruction: "{instruction}"\n\n'
+        "Read the grammar carefully before choosing object vs. target: the destination is often "
+        'mentioned BEFORE the object being moved (e.g., "the plate should get the carrot" means '
+        'pick up "carrot" and put it on "plate"; "A should end up under B" means pick up "B" '
+        'and put it on "A"). Always set "object" to the item that gets lifted and moved, and '
+        '"target" to the surface, container, or base item where it should land.\n\n'
         "Look at the picture. Can the instruction be done with pick-and-place moves only, "
         f"one after another? If yes, list the moves in order, at most {MAX_VLM_STEPS}. "
         "For each move give the object to pick up and the target to put it on or in: a short name "
@@ -70,8 +75,9 @@ def vlm_plan_prompt(instruction: str) -> str:
         "[x, y] in 0-1000 coordinates. When two objects look alike, the point tells them apart.\n\n"
         'If the instruction cannot be done with pick-and-place moves only, answer {"feasible": false, "steps": []}.\n\n'
         "OUTPUT JSON ONLY:\n"
-        '{"feasible": true, "steps": [{"object": "<name>", "object_point": [x, y], '
-        '"target": "<name>", "target_point": [x, y]}]}'
+        '{"feasible": true, "summary": "<moved object> -> <destination target>", '
+        '"steps": [{"object": "<moved object>", "object_point": [x, y], '
+        '"target": "<destination target>", "target_point": [x, y]}]}'
     )
 
 

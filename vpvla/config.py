@@ -223,6 +223,11 @@ class PlannerConfig:
     cloud_voxel: float = 0.01
     use_screw_precheck: bool = True
     fast: bool = True
+    retry_perturb_m: float = 0.015
+    retry_lower_z_m: float = 0.005
+    depth_completion: Literal["none", "monocular"] = "none"
+    depth_completion_threshold: float = 0.3
+    depth_model: str = "depth-anything/Depth-Anything-V2-Small-hf"
     sam_extra_args: list[str] = field(default_factory=list)
 
     def validate(self, controller: ControllerKind) -> None:
@@ -238,6 +243,10 @@ class PlannerConfig:
             raise ValueError(f"planning_time must be positive, got {self.planning_time}")
         if self.cloud_voxel <= 0:
             raise ValueError(f"cloud_voxel must be positive, got {self.cloud_voxel}")
+        if self.depth_completion not in ("none", "monocular"):
+            raise ValueError(f"depth_completion must be 'none' or 'monocular', not {self.depth_completion!r}")
+        if not 0.0 < self.depth_completion_threshold <= 1.0:
+            raise ValueError(f"depth_completion_threshold must be in (0, 1], got {self.depth_completion_threshold}")
 
 
 @dataclass
@@ -255,6 +264,7 @@ class PolicyConfig:
     mimic_execute: int | None = None
     mimic_action_steps: int | None = None
     mimic_compile: bool = False
+    mimic_visual_prompts: bool = False
     policy_extra_args: list[str] = field(default_factory=list)
     sam_extra_args: list[str] = field(default_factory=list)
     vlm_extra_args: list[str] = field(default_factory=list)
@@ -313,13 +323,20 @@ class EvalConfig:
         return self.controller in ("vla", "selector", "takeover")
 
     def needs_vp_servers(self) -> bool:
-        return self.needs_policy_server() and self.policy.kind == "vpvla"
+        return self.needs_policy_server() and (self.policy.kind == "vpvla" or self.policy.mimic_visual_prompts)
 
     def needs_planner_sam(self) -> bool:
         return self.controller in ("planner", "selector", "takeover") and self.planner.target_source == "camera"
 
     def needs_planner_vlm(self) -> bool:
         return self.controller in ("planner", "selector") and self.planner.task_source in ("vlm", "vp")
+
+    def needs_depth_server(self) -> bool:
+        return (
+            self.controller in ("planner", "selector", "takeover")
+            and self.planner.target_source == "camera"
+            and self.planner.depth_completion == "monocular"
+        )
 
     def resolved_mps(self) -> bool:
         if self.mps is not None:

@@ -7,6 +7,8 @@ from typing import Any
 
 import numpy as np
 
+from vpvla.services.depth import align_monocular_depth
+
 from .base import Observation
 from .geometry import CameraView, depth_roughness, short_width
 from .motion import FINGER_OPEN
@@ -58,10 +60,14 @@ class ObjectLocalizer:
         *,
         target_source: str = "camera",
         min_score: float = 0.0,
+        depth_client: Any | None = None,
+        depth_completion_threshold: float = 0.3,
     ) -> None:
         self.sam = sam_client
         self.target_source = target_source
         self.min_score = min_score
+        self.depth_client = depth_client
+        self.depth_completion_threshold = float(depth_completion_threshold)
 
     @property
     def sam_model(self) -> str | None:
@@ -114,8 +120,22 @@ class ObjectLocalizer:
         mask = np.asarray(masks[chosen])
         pts = view.object_points(mask)
 
+        # Record raw sensor features BEFORE optional monocular depth completion so ASM & audits see raw missingness
         if features_out is not None:
             self._record_features(features_out, which, scores, mask, pts, view)
+
+        # Optional scale-aligned monocular depth completion fallback when object depth is missing
+        if self.depth_client is not None:
+            m_bool = mask.astype(bool)
+            raw_valid_frac = float((m_bool & (view.depth > 1e-3) & (view.depth < 2.0)).sum() / max(int(m_bool.sum()), 1))
+            if raw_valid_frac < self.depth_completion_threshold:
+                mono = self.depth_client.predict(image)
+                completed = align_monocular_depth(view.depth, mono, fill_mask=m_bool)
+                view.fill_missing_depth(completed)
+                pts = view.object_points(mask)
+                if features_out is not None:
+                    features_out[f"{which}_depth_completed"] = True
+                    features_out[f"{which}_completed_points"] = len(pts)
 
         rejected = bool(self.min_score and score < self.min_score)
         covers = point is not None and mask_contains(mask, point)

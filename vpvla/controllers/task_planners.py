@@ -1,4 +1,4 @@
-"""Pluggable high-level TaskPlanner strategies (rule, VLM plan, VP-VLA VLM marks, saved answers).
+"""Pluggable high-level TaskPlanner strategies (rule, VLM plan, VP-VLA VLM marks).
 
 Every strategy maps `(episode_key, instruction, image)` -> `TaskPlan(feasible, steps, ...)`,
 so `PickAndPlaceController` never branches on how object/target names were produced.
@@ -9,7 +9,6 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import dataclass, field
-from pathlib import Path
 from typing import Any, Protocol
 
 import numpy as np
@@ -158,33 +157,6 @@ class VlmTaskPlanner:
                 "error": parsed.error,
             },
             "vlm_plan_text": answer["text"],
-        }
-        return parsed
-
-
-class SavedAnswersTaskPlanner:
-    """Offline replay of a frontier model's saved answers to `vlm_plan_prompt`."""
-
-    source = "vlm"
-
-    def __init__(self, saved_answers: Any) -> None:
-        self.saved_answers = saved_answers
-
-    def plan(self, episode_key: str, instruction: str, image: np.ndarray) -> TaskPlan:
-        answer = self.saved_answers.answer(episode_key, instruction, image)
-        parsed = parse_vlm_plan(answer["text"], image.shape[1], image.shape[0])
-        parsed.metadata = {
-            "vlm_plan": {
-                "feasible": parsed.feasible,
-                "steps": [s.to_dict() for s in parsed.steps],
-                "error": parsed.error,
-            },
-            "vlm_plan_text": answer["text"],
-            "vlm_plan_answer": {
-                "file": Path(self.saved_answers.path).name,
-                "model": answer["model"],
-                "error": answer["error"],
-            },
         }
         return parsed
 

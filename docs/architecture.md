@@ -11,10 +11,10 @@ This document summarizes the architectural boundaries introduced in the v2 clean
 
 2. **Shared robot motion primitive (`vpvla.controllers.motion.MotionExecutor`)**
    - `MotionExecutor` owns MPlib planning, joint-angle sphere masking (`widowx_spheres.json`), straight-line interpolation, trajectory resampling, waypoint queues, settling, gripper holds, and `ee_delta_action` emission.
-   - Both `PickAndPlaceController` and `AgentController` delegate directly to `MotionExecutor`.
+   - `PickAndPlaceController` delegates all low-level motion execution directly to `MotionExecutor`.
 
 3. **Composable controllers & meta-controllers**
-   - `PickAndPlaceController` composes `MotionExecutor` + `ObjectLocalizer` + a pluggable `TaskPlanner` (`RuleTaskPlanner`, `VlmTaskPlanner`, `VpMarksTaskPlanner`, `SavedAnswersTaskPlanner`).
+   - `PickAndPlaceController` composes `MotionExecutor` + `ObjectLocalizer` + a pluggable `TaskPlanner` (`RuleTaskPlanner`, `VlmTaskPlanner`, `VpMarksTaskPlanner`).
    - `VpvlaPolicyController` and `MimicPolicyController` implement the same `Controller` protocol.
    - `SelectorController(planner, policy, asm)` and `TakeoverController(policy, planner, takeover_steps)` are thin meta-controllers wrapping any two controllers.
 

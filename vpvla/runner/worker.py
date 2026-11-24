@@ -14,24 +14,18 @@ from typing import Any
 
 from vpvla.config import EvalConfig, MachineConfig
 from vpvla.controllers import (
-    AgentController,
     Controller,
-    FrameExporter,
-    HttpRelay,
     MimicPolicyController,
     MotionExecutor,
     ObjectLocalizer,
     PickAndPlaceController,
     RuleTaskPlanner,
-    SavedAnswers,
-    SavedAnswersTaskPlanner,
     SelectorController,
     TakeoverController,
     TwoModelASM,
     VlmTaskPlanner,
     VpMarksTaskPlanner,
     VpvlaPolicyController,
-    scripted_reach,
 )
 from vpvla.scenes import DepthNoise, MissingDepth, RGBNoise
 from vpvla.services.sam31 import SAMClient
@@ -83,11 +77,8 @@ def build_controller(
         if cfg.planner.task_source == "rule":
             task_planner: Any = RuleTaskPlanner()
         elif cfg.planner.task_source == "vlm":
-            if cfg.planner.vlm_plan_answers is not None:
-                task_planner = SavedAnswersTaskPlanner(SavedAnswers(cfg.planner.vlm_plan_answers))
-            else:
-                assert endpoints.planner_vlm_port is not None
-                task_planner = VlmTaskPlanner(VLMClient(host, endpoints.planner_vlm_port))
+            assert endpoints.planner_vlm_port is not None
+            task_planner = VlmTaskPlanner(VLMClient(host, endpoints.planner_vlm_port))
         else:
             assert endpoints.planner_vlm_port is not None
             task_planner = VpMarksTaskPlanner(VLMClient(host, endpoints.planner_vlm_port))
@@ -114,19 +105,6 @@ def build_controller(
     if cfg.controller == "takeover":
         assert cfg.takeover_steps is not None
         return TakeoverController(make_policy(), make_planner(), cfg.takeover_steps, seed=cfg.planner.planner_seed)
-    if cfg.controller == "frames":
-        return FrameExporter(run_dir)
-    if cfg.controller == "agent":
-        ask = HttpRelay(cfg.agent.relay) if cfg.agent.model_mode == "relay" and cfg.agent.relay else scripted_reach()
-        return AgentController(
-            motion=MotionExecutor(planner_seed=cfg.planner.planner_seed),
-            ask=ask,
-            out_dir=run_dir,
-            model=cfg.agent.model,
-            effort=cfg.agent.effort,
-            max_turns=cfg.agent.max_turns,
-            max_tokens=cfg.agent.max_tokens,
-        )
     raise ValueError(f"Unsupported controller {cfg.controller!r}")
 
 

@@ -1,7 +1,7 @@
 """Shared MPlib motion planner, joint-angle robot sphere masking, and waypoint MotionExecutor.
 
-Reused identically by both `PickAndPlaceController` and `AgentController`, eliminating the
-duplicated planning, waypoint queue, settling, gripper-hold, and action-emission stack.
+Owns the planning, waypoint queue, settling, gripper-hold, and action-emission stack used
+by `PickAndPlaceController`.
 """
 
 from __future__ import annotations

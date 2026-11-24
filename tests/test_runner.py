@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from vpvla.config import AgentConfig, EvalConfig, LayoutConfig, MachineConfig, PlannerConfig, PolicyConfig
+from vpvla.config import EvalConfig, LayoutConfig, MachineConfig, PlannerConfig, PolicyConfig
 from vpvla.runner import allocate_ports, build_server_plan, plan_work_items, run_eval, shard_work_items
 from vpvla.runner.gpu_guard import allowed, gpu_nodes, off_limits, wrap_command
 from vpvla.schema import EpisodeRecord, RunManifest, append_episode, write_manifest
@@ -64,18 +64,6 @@ def test_allocate_ports_and_server_plans(tmp_path) -> None:
     assert specs[0].cmd[0] == "/envs/sam31/bin/python"
     assert specs[1].cmd[0] == "/envs/sam3/bin/python"
 
-    # Planner (vlm + saved answers) -> 1 server (no VLM server!)
-    ep, specs = build_server_plan(
-        EvalConfig(
-            name="pf", controller="planner", planner=PlannerConfig(task_source="vlm", vlm_plan_answers="ans.jsonl")
-        ),
-        machine,
-        tmp_path,
-        ports=[20001],
-    )
-    assert [s.name for s in specs] == ["planner_sam"]
-    assert ep.planner_vlm_port is None
-
     # VLA (mimic) -> 1 server (policy only)
     ep, specs = build_server_plan(
         EvalConfig(name="m", controller="vla", policy=PolicyConfig(kind="mimic")),
@@ -101,14 +89,9 @@ def test_allocate_ports_and_server_plans(tmp_path) -> None:
     assert [s.name for s in specs] == ["policy", "vp_sam", "vp_vlm", "planner_sam"]
     assert ep.planner_vlm_port == ep.vp_vlm_port
 
-    # Agent & Frames -> 0 servers
-    _, agent_specs = build_server_plan(
-        EvalConfig(name="a", controller="agent", agent=AgentConfig(model_mode="scripted")),
-        machine,
-        tmp_path,
-        ports=[],
-    )
-    assert agent_specs == []
+    # Null controller -> 0 servers
+    _, null_specs = build_server_plan(EvalConfig(name="n", controller="null"), machine, tmp_path, ports=[])
+    assert null_specs == []
 
 
 def test_work_planning_sharding_and_resume(tmp_path) -> None:

@@ -2,9 +2,6 @@
 
 from __future__ import annotations
 
-import json
-import threading
-import urllib.request
 from types import SimpleNamespace
 from typing import Any
 
@@ -14,12 +11,8 @@ import pytest
 from vpvla.controllers import (
     GRIPPER_CLOSED,
     GRIPPER_OPEN,
-    AgentController,
     CameraObservation,
     CameraView,
-    FrameExporter,
-    FrontierRelay,
-    HttpRelay,
     MimicPolicyController,
     MotionExecutor,
     ObjectLocalizer,
@@ -28,8 +21,6 @@ from vpvla.controllers import (
     PlanResult,
     RobotState,
     RuleTaskPlanner,
-    SavedAnswers,
-    SavedAnswersTaskPlanner,
     SelectorController,
     SimTruth,
     StepAction,
@@ -38,9 +29,7 @@ from vpvla.controllers import (
     VlmTaskPlanner,
     VpMarksTaskPlanner,
     VpvlaPolicyController,
-    scripted_reach,
 )
-from vpvla.controllers.frontier import collect_answers, make_relay_server, read_frames
 from vpvla.controllers.geometry import (
     corridor_points,
     depth_roughness,
@@ -468,96 +457,4 @@ def test_takeover_controller() -> None:
     ctrl.step(_make_obs(finger_mean=0.025, sim_truth=truth))
     assert ctrl.phase == "planner" and ctrl.takeover_kind == "holding"
     assert ctrl.demo_metadata()["first_step"] == 2
-
-
-def test_agent_frontier_frames_answers_and_relay(tmp_path) -> None:
-    # 1. AgentController sharing MotionExecutor with scripted_reach
-    motion = MotionExecutor(planner=_FakePlanner(True), robot_spheres=lambda q: np.zeros((1, 4)))
-    agent = AgentController(motion, scripted_reach(), tmp_path / "agent_run")
-    adapter = _FakeAdapter(max_steps=60)
-    rec = evaluate_episode(
-        adapter,
-        agent,
-        "PutSpoonOnTableClothInScene-v0",
-        0,
-        tmp_path / "agent_run",
-        save_video=False,
-    )
-    assert rec.controller["mode"] == "agent"
-    assert rec.controller["end"] == "done"
-    assert (tmp_path / "agent_run" / "transcripts").is_dir()
-
-    # 2. FrameExporter -> collect_answers -> SavedAnswersTaskPlanner
-    frames_dir = tmp_path / "frames_run"
-    exporter = FrameExporter(frames_dir)
-    obs0 = adapter.reset(0)
-    exporter.reset("PutSpoonOnTableClothInScene-v0/e18/0", obs0.instruction)
-    assert exporter.step(obs0).terminate is True
-    frames = read_frames(frames_dir)
-    assert len(frames) == 1
-
-    ans_path = tmp_path / "answers.jsonl"
-    fake_msg = SimpleNamespace(
-        content=[
-            SimpleNamespace(
-                type="text",
-                text=(
-                    '{"feasible": true, "steps": [{"object": "spoon", "object_point": [500, 500], '
-                    '"target": "towel", "target_point": [500, 500]}]}'
-                ),
-            )
-        ],
-        stop_reason="end_turn",
-        model="claude-mythos-5-2",
-        id="msg_1",
-        usage=SimpleNamespace(
-            input_tokens=100, output_tokens=20, cache_creation_input_tokens=0, cache_read_input_tokens=0
-        ),
-    )
-    counts = collect_answers(frames, ans_path, lambda kw: fake_msg, (RuntimeError,), log=lambda _: None)
-    assert counts["asked"] == 1
-    saved = SavedAnswers(ans_path)
-    plan = SavedAnswersTaskPlanner(saved).plan("PutSpoonOnTableClothInScene-v0/e18/0", obs0.instruction, obs0.rgb)
-    assert plan.feasible and plan.steps[0].object_name == "spoon"
-
-    # 3. FrontierRelay + HttpRelay over loopback HTTP
-    relay = FrontierRelay(
-        ask=lambda req: {
-            "id": "msg_r",
-            "model": req["model"],
-            "stop_reason": "end_turn",
-            "content": [{"type": "text", "text": "ok"}],
-            "usage": {"input_tokens": 10, "output_tokens": 5},
-        },
-        errors=(RuntimeError,),
-        log_path=tmp_path / "relay.jsonl",
-        limit_usd=10.0,
-    )
-    server = make_relay_server(relay, port=0)
-    port = server.server_address[1]
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-    try:
-        http_client = HttpRelay(f"127.0.0.1:{port}", tries=1)
-        reply = http_client(
-            {
-                "model": "claude-mythos-5-2",
-                "output_config": {"effort": "high"},
-                "messages": [{"role": "user", "content": "hi"}],
-            }
-        )
-        assert reply["id"] == "msg_r"
-        # Bad model rejected with 400
-        req_bad = urllib.request.Request(
-            f"http://127.0.0.1:{port}/",
-            data=json.dumps({"model": "wrong", "output_config": {"effort": "high"}, "messages": []}).encode(),
-            headers={"Content-Type": "application/json"},
-            method="POST",
-        )
-        with pytest.raises(urllib.error.HTTPError) as exc_info:
-            urllib.request.urlopen(req_bad)
-        assert exc_info.value.code == 400
-    finally:
-        server.shutdown()
-        server.server_close()
     assert vlm_plan_prompt("x")

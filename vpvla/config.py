@@ -15,20 +15,17 @@ from typing import Any, Literal
 
 from .scenes import INSTRUCTION_NAMES, SUITES, TASKS, DepthNoise, MissingDepth, RGBNoise, get_task, suite_tasks
 
-ControllerKind = Literal["vla", "planner", "selector", "takeover", "agent", "frames", "null"]
+ControllerKind = Literal["vla", "planner", "selector", "takeover", "null"]
 PolicyKind = Literal["vpvla", "mimic"]
 TaskSourceKind = Literal["rule", "vlm", "vp"]
 TargetSourceKind = Literal["camera", "sim"]
 LayoutMode = Literal["paper", "seed", "iid"]
 ActionInstructionKind = Literal["task", "subtask"]
-AgentModelMode = Literal["relay", "scripted"]
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_VPVLA_CKPT = str(
     REPO_ROOT / "playground" / "Checkpoints" / "VP-VLA-OXE" / "checkpoints" / "steps_70000_pytorch_model.pt"
 )
-DEFAULT_FRONTIER_MODEL = "claude-mythos-5-2"
-DEFAULT_FRONTIER_EFFORT = "high"
 
 
 def _load_structured_file(path: Path) -> dict[str, Any]:
@@ -222,7 +219,6 @@ class PlannerConfig:
     pregrasp_height: float = 0.06
     place_height: float = 0.05
     vlm_plan_min_score: float = 0.0
-    vlm_plan_answers: str | None = None
     sam_extra_args: list[str] = field(default_factory=list)
 
     def validate(self, controller: ControllerKind) -> None:
@@ -230,11 +226,6 @@ class PlannerConfig:
             raise ValueError(f"task_source must be rule, vlm, or vp, not {self.task_source!r}")
         if self.target_source not in ("camera", "sim"):
             raise ValueError(f"target_source must be camera or sim, not {self.target_source!r}")
-        if self.vlm_plan_answers is not None:
-            if self.task_source != "vlm":
-                raise ValueError("vlm_plan_answers requires task_source='vlm'")
-            if controller != "planner":
-                raise ValueError(f"vlm_plan_answers is only supported for controller='planner', not {controller!r}")
         if self.task_source in ("vlm", "vp") and self.target_source != "camera":
             raise ValueError(f"task_source={self.task_source!r} requires target_source='camera'")
         if self.vlm_plan_min_score and self.task_source != "vlm":
@@ -264,26 +255,6 @@ class PolicyConfig:
 
 
 @dataclass
-class AgentConfig:
-    """Configuration for the frontier-model tool-use agent."""
-
-    model_mode: AgentModelMode = "relay"
-    relay: str | None = None
-    model: str = DEFAULT_FRONTIER_MODEL
-    effort: str = DEFAULT_FRONTIER_EFFORT
-    max_turns: int = 30
-    max_tokens: int = 16000
-
-    def validate(self) -> None:
-        if self.model_mode not in ("relay", "scripted"):
-            raise ValueError(f"agent.model_mode must be 'relay' or 'scripted', not {self.model_mode!r}")
-        if (self.model_mode == "relay") != (self.relay is not None):
-            raise ValueError("agent.model_mode='relay' requires agent.relay; 'scripted' takes none")
-        if self.max_turns <= 0:
-            raise ValueError("agent.max_turns must be positive")
-
-
-@dataclass
 class EvalConfig:
     """Complete, validated specification for one evaluation run."""
 
@@ -296,7 +267,6 @@ class EvalConfig:
     noise: NoiseConfig = field(default_factory=NoiseConfig)
     planner: PlannerConfig = field(default_factory=PlannerConfig)
     policy: PolicyConfig = field(default_factory=PolicyConfig)
-    agent: AgentConfig = field(default_factory=AgentConfig)
     selector_path: str | None = None
     takeover_steps: tuple[int, int] | None = None
     gpu: int = 0
@@ -324,11 +294,7 @@ class EvalConfig:
         return self.controller in ("planner", "selector", "takeover") and self.planner.target_source == "camera"
 
     def needs_planner_vlm(self) -> bool:
-        return (
-            self.controller in ("planner", "selector")
-            and self.planner.task_source in ("vlm", "vp")
-            and self.planner.vlm_plan_answers is None
-        )
+        return self.controller in ("planner", "selector") and self.planner.task_source in ("vlm", "vp")
 
     def resolved_mps(self) -> bool:
         if self.mps is not None:
@@ -338,7 +304,7 @@ class EvalConfig:
     def validate(self) -> None:
         if not self.name or not self.name.strip():
             raise ValueError("EvalConfig.name must be non-empty")
-        if self.controller not in ("vla", "planner", "selector", "takeover", "agent", "frames", "null"):
+        if self.controller not in ("vla", "planner", "selector", "takeover", "null"):
             raise ValueError(f"Unknown controller {self.controller!r}")
         if self.tasks:
             for t in self.tasks:
@@ -374,8 +340,6 @@ class EvalConfig:
                 raise ValueError("controller='takeover' only supports planner.task_source='rule'")
         elif self.takeover_steps is not None:
             raise ValueError("takeover_steps is only valid with controller='takeover'")
-        if self.controller == "agent":
-            self.agent.validate()
         if self.workers <= 0:
             raise ValueError(f"workers must be positive, got {self.workers}")
         if self.measure_energy and self.workers != 1:
@@ -426,7 +390,6 @@ class EvalConfig:
             noise=sub("noise", NoiseConfig),
             planner=sub("planner", PlannerConfig),
             policy=sub("policy", PolicyConfig),
-            agent=sub("agent", AgentConfig),
             selector_path=raw.get("selector_path"),
             takeover_steps=takeover,
             gpu=int(raw.get("gpu", 0)),

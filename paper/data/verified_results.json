@@ -200,11 +200,6 @@
     "T3": 87.1,
     "T5": 80.2
   },
-  "frontier_smoke_mythos52_iid98": {
-    "standard": 84.4,
-    "harder": 92.5,
-    "novel": 79.7
-  },
   "mimic_video_baseline": {
     "protocol_60_paper": {"spoon": 50.0, "carrot": 29.2, "stack": 16.7, "eggplant": 100.0, "mean": 49.0},
     "protocol_120": {"spoon": 66.7, "carrot": 29.2, "stack": 16.7, "eggplant": 100.0, "mean": 53.1},

@@ -83,8 +83,6 @@ def validate_machine_for_config(cfg: EvalConfig, machine: MachineConfig) -> None
         check_exe(machine.vlm_python, "VLM_PYTHON (or SAM3_PYTHON)")
     if cfg.controller == "selector" and cfg.selector_path and not os.path.isfile(cfg.selector_path):
         raise FileNotFoundError(f"Selector model file not found: {cfg.selector_path!r}")
-    if cfg.planner.vlm_plan_answers and not os.path.isfile(cfg.planner.vlm_plan_answers):
-        raise FileNotFoundError(f"Saved VLM plan answers file not found: {cfg.planner.vlm_plan_answers!r}")
 
 
 def _verify_gpu_guard(machine: MachineConfig) -> None:

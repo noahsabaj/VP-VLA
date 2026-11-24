@@ -79,8 +79,6 @@ Tests whether planner-demo distillation, compositional `choice_scenes` behavior 
 ## 4. Explicit Scope Freeze — Cut Out of Paper Scope (Item #4)
 
 To finish and submit cleanly without spinning into new local maxima, the following threads are **explicitly frozen/excluded** from the current manuscript:
-- **CUT:** Claude Mythos 5.2 **agent arm** (tool-use API loop, high API cost, orthogonal to planner–VLA marriage).
-- **DEFERRED / OPTIONAL:** Claude Mythos 5.2 **plan arm** on `T2`/`T3`/`T5` (frames already exported in `/data2/noah/selector_dev/frames_*`; only run as an optional 1-row frontier VLM ceiling if Dr. Zhu approves the ~\$50–\$170 API spend; not required for the core paper claim).
 - **CUT:** Further ASM feature engineering, tree/boosted selectors, VLM plan-check v3, and `VLA-PLT` active-selection variants (H6 negative result is already complete and informative).
 - **CUT:** Additional SimplerEnv WidowX custom scenes beyond the existing 21 tasks (`T1–T5` + `choice_scenes`).
-- **HELD AS VENUE DECISION GATE (Dr. Zhu):** Second simulator (RoboCasa) or 20–40 real-arm RGB-D missing-depth trials only if targeting ICRA/CoRL/RSS main track rather than RA-L / IROS.
+- **HELD AS VENUE DECISION GATE (Dr. Zhu):** Second simulator (RoboCasa) or 20–40 real-arm RGB-D missing-depth trials if required for target venue submission.

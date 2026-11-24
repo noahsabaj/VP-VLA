@@ -2,12 +2,11 @@
 \label{sec:conclusion}
 
 \subsection{Limitations and Scope}
-Our conclusions carry four concrete limitations that define future extensions:
+Our conclusions carry three concrete limitations that define future extensions:
 \begin{enumerate}
     \item \textbf{Single simulated platform:} All evaluated experiments run in SimplerEnv~\cite{li2024simpler} with the 6-DOF WidowX arm across tabletop pick-and-place primitives. Extending to articulated objects, bi-manual manipulation (e.g., RoboCasa), or physical RGB-D hardware---where shiny and dark materials induce natural depth dropouts---remains essential before asserting cross-embodiment generality.
     \item \textbf{Parametric sensor degradation:} Our depth, missing-depth, and RGB noise models capture physical RealSense failure modes (quadratic error, edge dropouts, pose miscalibration, absorptive surfaces) deterministically, yet real hardware introduces correlated multipath artifacts not present in synthetic masking.
-    \item \textbf{Two remaining verification runs (\pending{Gap~\#1 / \#2}):} Pairing the stronger \texttt{vlmplan} front-end cleanly with \texttt{VLA-PL} across missing depth and NVML energy (\pending{Gap~\#1}), and completing \texttt{mimic-P} fine-tuning and evaluation (\pending{Gap~\#2}), are fully configured in the refactored \texttt{vpvla} v2 codebase and awaiting single-GPU server completion.
-    \item \textbf{Open frontier comparisons:} Preliminary \texttt{iid98} smoke tests with a cloud frontier VLM (\texttt{claude-mythos-5-2}) as a drop-in \texttt{vlmplan} front-end achieved $84.4\%$ (standard), $92.5\%$ (harder), and $79.7\%$ (novel) zero-shot on clean depth; full frontier test-set evaluation and physical-arm experiments are deferred cleanly beyond the current study freeze.
+    \item \textbf{Remaining verification runs (\pending{Gap~\#1 / \#2}):} Finalizing the unified \texttt{vlmplan} + \texttt{VLA-PL} + depth-aware ASM evaluation across missing depth and solo NVML energy (\pending{Gap~\#1}), and completing \texttt{mimic-P} fine-tuning and evaluation (\pending{Gap~\#2}), are configured in the \texttt{vpvla} v2 codebase and executing on GPU~0.
 \end{enumerate}
 
 \subsection{Conclusion}

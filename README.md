@@ -1,6 +1,6 @@
 # VP-VLA
 
-Unified robotics evaluation, motion planning, adaptive selection, frontier-agent, analysis, and fine-tuning platform built alongside `starVLA/` and `deployment/` (from [VP-VLA, arXiv:2603.22003](https://arxiv.org/abs/2603.22003)).
+Unified robotics evaluation, motion planning, adaptive selection, analysis, and fine-tuning platform built alongside `starVLA/` and `deployment/` (from [VP-VLA, arXiv:2603.22003](https://arxiv.org/abs/2603.22003)).
 
 > **Historical studies archive:** All 17 pre-refactor studies, their 18 `score_*.py` scripts, legacy bash runners, and lab notebook are preserved intact in git tags `archive/pre-refactor-2026-11` and `archive/mimic-video-train-2026-11`. Use `python -m vpvla import-legacy` to convert any old `$RUNS_DIR` folder into the unified v2 format.
 
@@ -16,7 +16,7 @@ vpvla/               First-class platform package (`python -m vpvla ...`)
   sim/               SimplerAdapter (sole ManiSkill2 boundary), evaluator loop, ModelMeter
   services/          Shared WebSocket/msgpack RPC base + SAM 3.1, Qwen3-VL, mimic-video, visual prompts
   controllers/       Shared MotionExecutor + composable controllers (Planner, VP-VLA, mimic-video,
-                     TwoModelASM Selector, DAgger Takeover, Frontier Agent, FrameExporter)
+                     TwoModelASM Selector, DAgger Takeover)
   runner/            Pure-Python EvalOrchestrator, free-port ServerManager, worker, Landlock GPU guard
   analysis/          Exact nonparametric stats, composable Run/Holm comparisons, legacy importer
   training/          DemoRecorder (with finger joints), LeRobot & mimic-video exporters, rewordings, 1-GPU finetune
@@ -89,26 +89,7 @@ python -m vpvla selector train --pair runs/planner_train:runs/vla_train --out mo
 python -m vpvla selector eval --model models/asm.json --planner-run runs/planner_test --policy-run runs/vla_test
 ```
 
-### 4. Frontier Models (Plan Arm & Tool-Use Agent)
-
-```bash
-# 1. Export first frames (GPU server, no API key)
-python -m vpvla eval --name frames_novel --controller frames --suite novel --layouts iid18 --episodes 48
-
-# 2. Collect frontier plan answers (machine holding ANTHROPIC_API_KEY)
-python -m vpvla frontier answers runs/frames_novel answers/novel.jsonl
-
-# 3. Replay saved answers through the planner (GPU server)
-python -m vpvla eval --name fplan_novel --controller planner --task-source vlm \
-    --vlm-plan-answers answers/novel.jsonl --suite novel --layouts iid18 --episodes 48
-
-# Agent arm: run HTTP relay on key-holding machine and tunnel via SSH
-python -m vpvla frontier relay logs/relay.jsonl --port 8765 --limit-usd 500
-python -m vpvla eval --name fagent_novel --controller agent --agent-relay unix:/tmp/relay.sock \
-    --suite novel --layouts iid18 --episodes 48 --resume
-```
-
-### 5. Demonstrations & Fine-Tuning
+### 4. Demonstrations & Fine-Tuning
 
 ```bash
 # Record demonstrations during any planner or DAgger takeover eval

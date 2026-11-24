@@ -7,7 +7,7 @@ import json
 import numpy as np
 import pytest
 
-from vpvla.config import AgentConfig, EvalConfig, LayoutConfig, MachineConfig, NoiseConfig, PlannerConfig, PolicyConfig
+from vpvla.config import EvalConfig, LayoutConfig, MachineConfig, NoiseConfig, PlannerConfig, PolicyConfig
 from vpvla.scenes import (
     CUSTOM_TASKS,
     INSTRUCTION_SETS,
@@ -173,8 +173,6 @@ def test_eval_config_validation_and_serialization(tmp_path) -> None:
         EvalConfig(name="bad", controller="selector").validate()
     with pytest.raises(ValueError, match="takeover_steps"):
         EvalConfig(name="bad", controller="takeover").validate()
-    with pytest.raises(ValueError, match=r"agent\.relay"):
-        EvalConfig(name="bad", controller="agent", agent=AgentConfig(model_mode="relay", relay=None)).validate()
     with pytest.raises(ValueError, match="mimic"):
         EvalConfig(
             name="bad",

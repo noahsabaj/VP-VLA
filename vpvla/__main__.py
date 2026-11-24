@@ -4,31 +4,16 @@ from __future__ import annotations
 
 import argparse
 import json
-import sys
 from pathlib import Path
-from typing import Any
 
 from vpvla.analysis import Run, compare_runs, import_legacy_run, offline_asm_eval
 from vpvla.config import (
-    DEFAULT_FRONTIER_EFFORT,
-    DEFAULT_FRONTIER_MODEL,
-    AgentConfig,
     EvalConfig,
     LayoutConfig,
     MachineConfig,
     NoiseConfig,
     PlannerConfig,
     PolicyConfig,
-)
-from vpvla.controllers.frontier import (
-    DEFAULT_RELAY_PORT,
-    DEFAULT_RETRIES,
-    FrontierRelay,
-    collect_answers,
-    make_relay_server,
-    read_answers,
-    read_frames,
-    usage_cost,
 )
 from vpvla.controllers.selector import TrainingPair, TwoModelASM, train_two_model_from_runs
 from vpvla.runner import run_eval
@@ -77,7 +62,6 @@ def _cmd_eval(args: argparse.Namespace) -> None:
                 target_source=args.target_source,
                 planner_seed=args.planner_seed,
                 vlm_plan_min_score=args.vlm_plan_min_score,
-                vlm_plan_answers=args.vlm_plan_answers,
             ),
             policy=PolicyConfig(
                 kind=args.policy,
@@ -85,12 +69,6 @@ def _cmd_eval(args: argparse.Namespace) -> None:
                 action_instruction=args.action_instruction,
                 fast=not args.no_fast,
                 vlm_seed_offset=args.vlm_seed_offset,
-            ),
-            agent=AgentConfig(
-                model_mode=args.agent_model,
-                relay=args.agent_relay,
-                model=args.frontier_model,
-                effort=args.frontier_effort,
             ),
             selector_path=args.selector,
             takeover_steps=takeover,  # type: ignore[arg-type]
@@ -172,66 +150,6 @@ def _cmd_selector(args: argparse.Namespace) -> None:
         )
 
 
-def _cmd_frontier(args: argparse.Namespace) -> None:
-    if args.frontier_cmd == "answers":
-        frames = read_frames(args.frames)
-        done = read_answers(args.answers) if Path(args.answers).exists() else {}
-        left = [f for f in frames if (f["key"], f["instruction"]) not in done]
-        print(f"{len(frames)} frames: {len(frames) - len(left)} answered, {len(left)} remaining")
-        if args.dry_run or not left:
-            return
-        import anthropic
-
-        client = anthropic.Anthropic(max_retries=DEFAULT_RETRIES)
-        errors = (anthropic.APIStatusError, anthropic.APIConnectionError, anthropic.APITimeoutError)
-
-        def send(kw: dict[str, Any]):
-            with client.messages.stream(**kw) as stream:
-                return stream.get_final_message()
-
-        check = send(
-            {
-                "model": args.model,
-                "max_tokens": 1024,
-                "output_config": {"effort": args.effort},
-                "messages": [{"role": "user", "content": "Reply with the one word: ready"}],
-            }
-        )
-        print(f"API check OK: {check.model} ({check.stop_reason})")
-        counts = collect_answers(
-            frames, args.answers, send, errors, model=args.model, effort=args.effort, limit=args.limit
-        )
-        rows = list(read_answers(args.answers).values())
-        total_cost = sum(usage_cost(r.get("usage") or {}, args.model) or 0.0 for r in rows)
-        print(f"Done: {counts}; total saved={len(rows)}/{len(frames)} (~${total_cost:.2f})")
-        if counts["errors"]:
-            sys.exit(2)
-    elif args.frontier_cmd == "relay":
-        import anthropic
-
-        client = anthropic.Anthropic(max_retries=DEFAULT_RETRIES)
-        errors = (anthropic.APIStatusError, anthropic.APIConnectionError, anthropic.APITimeoutError)
-
-        def ask(req: dict[str, Any]) -> dict[str, Any]:
-            with client.messages.stream(**req) as stream:
-                return stream.get_final_message().to_dict()
-
-        relay = FrontierRelay(
-            ask,
-            errors,
-            args.log,
-            allowed_model=args.model,
-            allowed_effort=args.effort,
-            limit_usd=args.limit_usd,
-        )
-        server = make_relay_server(relay, port=args.port)
-        print(f"Frontier relay on 127.0.0.1:{args.port} ({args.model}, effort={args.effort}, spent=${relay.spent:.2f})")
-        try:
-            server.serve_forever()
-        except KeyboardInterrupt:
-            print(f"Relay stopped (total spent=${relay.spent:.2f})")
-
-
 def _cmd_demos(args: argparse.Namespace) -> None:
     if args.demos_cmd == "inspect":
         print("\n".join(summarize_demos(discover_demos(args.roots))))
@@ -297,7 +215,7 @@ def build_parser() -> argparse.ArgumentParser:
     pe.add_argument(
         "--controller",
         default="planner",
-        choices=["vla", "planner", "selector", "takeover", "agent", "frames", "null"],
+        choices=["vla", "planner", "selector", "takeover", "null"],
     )
     pe.add_argument("--suite", default="simpler", choices=["simpler", "harder", "novel", "choice"])
     pe.add_argument("--tasks", nargs="+", default=None)
@@ -313,7 +231,6 @@ def build_parser() -> argparse.ArgumentParser:
     pe.add_argument("--target-source", default="camera", choices=["camera", "sim"])
     pe.add_argument("--planner-seed", type=int, default=0)
     pe.add_argument("--vlm-plan-min-score", type=float, default=0.0)
-    pe.add_argument("--vlm-plan-answers", default=None)
     pe.add_argument("--policy", default="vpvla", choices=["vpvla", "mimic"])
     pe.add_argument("--ckpt", default=None)
     pe.add_argument("--action-instruction", default="task", choices=["task", "subtask"])
@@ -321,10 +238,6 @@ def build_parser() -> argparse.ArgumentParser:
     pe.add_argument("--vlm-seed-offset", type=int, default=0)
     pe.add_argument("--selector", default=None)
     pe.add_argument("--takeover-steps", type=int, nargs=2, default=None, metavar=("LO", "HI"))
-    pe.add_argument("--agent-model", default="relay", choices=["relay", "scripted"])
-    pe.add_argument("--agent-relay", default=None)
-    pe.add_argument("--frontier-model", default=DEFAULT_FRONTIER_MODEL)
-    pe.add_argument("--frontier-effort", default=DEFAULT_FRONTIER_EFFORT)
     pe.add_argument("--gpu", type=int, default=None)
     pe.add_argument("--workers", type=int, default=None)
     pe.add_argument("--mps", action=argparse.BooleanOptionalAction, default=None)
@@ -380,25 +293,6 @@ def build_parser() -> argparse.ArgumentParser:
     pse.add_argument("--planner-run", required=True)
     pse.add_argument("--policy-run", required=True)
     pse.set_defaults(func=_cmd_selector)
-
-    # frontier
-    pfr = sub.add_parser("frontier", help="Frontier-model batch answers collector and agent relay")
-    fr_sub = pfr.add_subparsers(dest="frontier_cmd", required=True)
-    pfa = fr_sub.add_parser("answers", help="Collect offline VLM-plan answers from exported frames")
-    pfa.add_argument("frames")
-    pfa.add_argument("answers")
-    pfa.add_argument("--model", default=DEFAULT_FRONTIER_MODEL)
-    pfa.add_argument("--effort", default=DEFAULT_FRONTIER_EFFORT)
-    pfa.add_argument("--limit", type=int, default=None)
-    pfa.add_argument("--dry-run", action="store_true")
-    pfa.set_defaults(func=_cmd_frontier)
-    pfr_rel = fr_sub.add_parser("relay", help="Serve SSH-tunneled HTTP API relay for AgentController")
-    pfr_rel.add_argument("log")
-    pfr_rel.add_argument("--port", type=int, default=DEFAULT_RELAY_PORT)
-    pfr_rel.add_argument("--model", default=DEFAULT_FRONTIER_MODEL)
-    pfr_rel.add_argument("--effort", default=DEFAULT_FRONTIER_EFFORT)
-    pfr_rel.add_argument("--limit-usd", type=float, default=None)
-    pfr_rel.set_defaults(func=_cmd_frontier)
 
     # demos
     pd = sub.add_parser("demos", help="Inspect or export recorded demonstrations")

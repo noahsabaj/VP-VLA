@@ -209,15 +209,25 @@ class CameraView:
         self._pixel_points_cache: np.ndarray | None = None
 
     def pixel_points(self) -> np.ndarray:
-        """(H, W, 3) base-frame 3D point for every pixel (cached per view)."""
+        """(H, W, 3) float32 base-frame 3D point for every pixel (cached per view)."""
         if self._pixel_points_cache is None:
             h, w = self.depth.shape
-            v, u = np.mgrid[0:h, 0:w]
-            z = self.depth
-            fx, fy = self.intrinsic[0, 0], self.intrinsic[1, 1]
-            cx, cy = self.intrinsic[0, 2], self.intrinsic[1, 2]
-            cam = np.stack([(u - cx) * z / fx, (v - cy) * z / fy, z, np.ones_like(z)], axis=-1)
-            self._pixel_points_cache = (cam @ self.base_from_cam.T)[..., :3]
+            z = self.depth.astype(np.float32, copy=False)
+            u = np.arange(w, dtype=np.float32)[None, :]
+            v = np.arange(h, dtype=np.float32)[:, None]
+            inv_fx = np.float32(1.0 / self.intrinsic[0, 0])
+            inv_fy = np.float32(1.0 / self.intrinsic[1, 1])
+            cx = np.float32(self.intrinsic[0, 2])
+            cy = np.float32(self.intrinsic[1, 2])
+            x_c = (u - cx) * z * inv_fx
+            y_c = (v - cy) * z * inv_fy
+            r = self.base_from_cam[:3, :3].astype(np.float32)
+            t = self.base_from_cam[:3, 3].astype(np.float32)
+            out = np.empty((h, w, 3), dtype=np.float32)
+            out[..., 0] = r[0, 0] * x_c + r[0, 1] * y_c + r[0, 2] * z + t[0]
+            out[..., 1] = r[1, 0] * x_c + r[1, 1] * y_c + r[1, 2] * z + t[1]
+            out[..., 2] = r[2, 0] * x_c + r[2, 1] * y_c + r[2, 2] * z + t[2]
+            self._pixel_points_cache = out
         return self._pixel_points_cache
 
     def points(self, mask: np.ndarray | None = None, max_depth: float = 2.0) -> np.ndarray:
@@ -226,19 +236,58 @@ class CameraView:
             valid &= mask.astype(bool)
         return self.pixel_points()[valid]
 
+    @staticmethod
+    def _filter_outside_spheres(pts: np.ndarray, spheres: np.ndarray) -> np.ndarray:
+        if len(pts) == 0 or len(spheres) == 0:
+            return pts
+        sph = np.asarray(spheres, dtype=np.float32)
+        centers = sph[:, :3]
+        r_max = float(sph[:, 3].max())
+        lo = centers.min(axis=0) - r_max
+        hi = centers.max(axis=0) + r_max
+        near = (
+            (pts[:, 0] >= lo[0])
+            & (pts[:, 0] <= hi[0])
+            & (pts[:, 1] >= lo[1])
+            & (pts[:, 1] <= hi[1])
+            & (pts[:, 2] >= lo[2])
+            & (pts[:, 2] <= hi[2])
+        )
+        if not near.any():
+            return pts
+        cand = pts[near]
+        d2 = ((cand[:, None, :] - centers[None, :, :]) ** 2).sum(-1)
+        inside_near = (d2 < (sph[None, :, 3] ** 2)).any(axis=1)
+        if not inside_near.any():
+            return pts
+        keep = np.ones(len(pts), dtype=bool)
+        keep[near] = ~inside_near
+        return pts[keep]
+
     def inside_spheres(self, spheres: np.ndarray) -> np.ndarray:
         pts = self.pixel_points()
         inside = np.zeros(pts.shape[:2], dtype=bool)
         if len(spheres) == 0:
             return inside
-        lo = spheres[:, :3].min(0) - spheres[:, 3].max()
-        hi = spheres[:, :3].max(0) + spheres[:, 3].max()
-        near = np.all((pts >= lo) & (pts <= hi), axis=-1) & (self.depth > 1e-3)
+        sph = np.asarray(spheres, dtype=np.float32)
+        centers = sph[:, :3]
+        r_max = float(sph[:, 3].max())
+        lo = centers.min(axis=0) - r_max
+        hi = centers.max(axis=0) + r_max
+        near = (
+            (self.depth > 1e-3)
+            & (pts[..., 0] >= lo[0])
+            & (pts[..., 0] <= hi[0])
+            & (pts[..., 1] >= lo[1])
+            & (pts[..., 1] <= hi[1])
+            & (pts[..., 2] >= lo[2])
+            & (pts[..., 2] <= hi[2])
+        )
         if not near.any():
             return inside
         cand = pts[near]
-        d2 = ((cand[:, None, :] - spheres[None, :, :3]) ** 2).sum(-1)
-        inside[near] = (d2 < spheres[None, :, 3] ** 2).any(axis=1)
+        d2 = ((cand[:, None, :] - centers[None, :, :]) ** 2).sum(-1)
+        inside[near] = (d2 < (sph[None, :, 3] ** 2)).any(axis=1)
         return inside
 
     def obstacle_mask(self) -> np.ndarray:
@@ -249,14 +298,30 @@ class CameraView:
             mask = np.ones(self.depth.shape, dtype=bool)
         if self.ignore_sphere is not None:
             center, radius = self.ignore_sphere
-            mask &= np.linalg.norm(self.pixel_points() - np.asarray(center, dtype=np.float64), axis=-1) > radius
+            diff = self.pixel_points() - np.asarray(center, dtype=np.float32)
+            mask &= (diff * diff).sum(axis=-1) > np.float32(radius * radius)
         return mask
 
     def obstacle_cloud(self, voxel: float = 0.01, workspace=None) -> np.ndarray:
-        pts = self.points(self.obstacle_mask())
-        if workspace is not None:
-            lo, hi = np.asarray(workspace[0]), np.asarray(workspace[1])
-            pts = pts[np.all((pts >= lo) & (pts <= hi), axis=1)]
+        pts = self.points(max_depth=2.0)
+        if workspace is not None and len(pts) > 0:
+            lo = np.asarray(workspace[0], dtype=np.float32)
+            hi = np.asarray(workspace[1], dtype=np.float32)
+            in_ws = (
+                (pts[:, 0] >= lo[0])
+                & (pts[:, 0] <= hi[0])
+                & (pts[:, 1] >= lo[1])
+                & (pts[:, 1] <= hi[1])
+                & (pts[:, 2] >= lo[2])
+                & (pts[:, 2] <= hi[2])
+            )
+            pts = pts[in_ws]
+        if self.robot_spheres is not None and len(pts) > 0:
+            pts = self._filter_outside_spheres(pts, self.robot_spheres)
+        if self.ignore_sphere is not None and len(pts) > 0:
+            center, radius = self.ignore_sphere
+            diff = pts - np.asarray(center, dtype=np.float32)
+            pts = pts[(diff * diff).sum(axis=1) > np.float32(radius * radius)]
         return voxel_downsample(pts, voxel)
 
     def object_points(self, mask: np.ndarray, erode_px: int = 2) -> np.ndarray:
@@ -310,6 +375,14 @@ def voxel_downsample(points: np.ndarray, voxel: float) -> np.ndarray:
     if len(points) == 0 or voxel <= 0:
         return points
     keys = np.floor(points / voxel).astype(np.int64)
+    mins = keys.min(axis=0)
+    shifted = keys - mins
+    spans = shifted.max(axis=0) + 1
+    # Fast 1D 64-bit packed unique when coordinate spans fit without overflow (~5-10x faster than axis=0 unique)
+    if int(spans[0]) * int(spans[1]) * int(spans[2]) < (1 << 62):
+        packed = shifted[:, 0] + int(spans[0]) * (shifted[:, 1] + int(spans[1]) * shifted[:, 2])
+        _, idx = np.unique(packed, return_index=True)
+        return points[idx]
     _, idx = np.unique(keys, axis=0, return_index=True)
     return points[idx]
 

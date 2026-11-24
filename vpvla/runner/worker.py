@@ -17,6 +17,7 @@ from vpvla.controllers import (
     Controller,
     MimicPolicyController,
     MotionExecutor,
+    MPlibPlanner,
     ObjectLocalizer,
     PickAndPlaceController,
     RuleTaskPlanner,
@@ -49,7 +50,12 @@ def build_controller(
     def make_policy() -> Controller:
         if cfg.policy.kind == "mimic":
             assert endpoints.policy_port is not None
-            return MimicPolicyController(host=host, port=endpoints.policy_port)
+            return MimicPolicyController(
+                host=host,
+                port=endpoints.policy_port,
+                unix_socket=endpoints.policy_socket,
+                use_shm=cfg.use_shm,
+            )
         assert endpoints.policy_port is not None
         ckpt = cfg.policy.ckpt_path or (machine.default_ckpt if machine else "")
         return VpvlaPolicyController(
@@ -58,14 +64,30 @@ def build_controller(
             port=endpoints.policy_port,
             sam_port=endpoints.vp_sam_port,
             vlm_port=endpoints.vp_vlm_port,
+            unix_socket=endpoints.policy_socket,
+            sam_unix_socket=endpoints.vp_sam_socket,
+            vlm_unix_socket=endpoints.vp_vlm_socket,
+            use_shm=cfg.use_shm,
+            action_stride=cfg.policy.action_stride,
+            sam_refresh_every=cfg.policy.sam_refresh_every,
             sam_batch_prompts=cfg.policy.fast,
             action_instruction=cfg.policy.action_instruction,
         )
 
     def make_planner() -> PickAndPlaceController:
-        motion = MotionExecutor(planner_seed=cfg.planner.planner_seed)
+        planner = MPlibPlanner(
+            planning_time=cfg.planner.planning_time,
+            cloud_voxel=cfg.planner.cloud_voxel,
+            use_screw_precheck=cfg.planner.use_screw_precheck,
+        )
+        motion = MotionExecutor(planner=planner, planner_seed=cfg.planner.planner_seed)
         sam = (
-            SAMClient(host, endpoints.planner_sam_port)
+            SAMClient(
+                host,
+                endpoints.planner_sam_port,
+                unix_socket=endpoints.planner_sam_socket,
+                use_shm=cfg.use_shm,
+            )
             if cfg.planner.target_source == "camera" and endpoints.planner_sam_port is not None
             else None
         )
@@ -78,10 +100,24 @@ def build_controller(
             task_planner: Any = RuleTaskPlanner()
         elif cfg.planner.task_source == "vlm":
             assert endpoints.planner_vlm_port is not None
-            task_planner = VlmTaskPlanner(VLMClient(host, endpoints.planner_vlm_port))
+            task_planner = VlmTaskPlanner(
+                VLMClient(
+                    host,
+                    endpoints.planner_vlm_port,
+                    unix_socket=endpoints.planner_vlm_socket,
+                    use_shm=cfg.use_shm,
+                )
+            )
         else:
             assert endpoints.planner_vlm_port is not None
-            task_planner = VpMarksTaskPlanner(VLMClient(host, endpoints.planner_vlm_port))
+            task_planner = VpMarksTaskPlanner(
+                VLMClient(
+                    host,
+                    endpoints.planner_vlm_port,
+                    unix_socket=endpoints.planner_vlm_socket,
+                    use_shm=cfg.use_shm,
+                )
+            )
 
         return PickAndPlaceController(
             motion=motion,
@@ -101,7 +137,12 @@ def build_controller(
         return NullController()
     if cfg.controller == "selector":
         assert cfg.selector_path is not None
-        return SelectorController(make_planner(), make_policy(), TwoModelASM.load(cfg.selector_path))
+        return SelectorController(
+            make_planner(),
+            make_policy(),
+            TwoModelASM.load(cfg.selector_path),
+            handoff_first_look=cfg.policy.handoff_first_look,
+        )
     if cfg.controller == "takeover":
         assert cfg.takeover_steps is not None
         return TakeoverController(make_policy(), make_planner(), cfg.takeover_steps, seed=cfg.planner.planner_seed)

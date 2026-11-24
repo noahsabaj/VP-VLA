@@ -59,11 +59,13 @@ def widowx_asset_dir() -> Path:
 class RobotSpheres:
     """Collision spheres of the WidowX arm placed via FK from joint angles (real-robot masking)."""
 
-    def __init__(self, margin: float = 0.02) -> None:
-        import mplib
+    def __init__(self, margin: float = 0.02, mplib_planner: Any | None = None) -> None:
+        if mplib_planner is None:
+            import mplib
 
-        urdf = widowx_asset_dir() / "wx250s.urdf"
-        self._planner = mplib.Planner(urdf=str(urdf), move_group=EE_LINK)
+            urdf = widowx_asset_dir() / "wx250s.urdf"
+            mplib_planner = mplib.Planner(urdf=str(urdf), move_group=EE_LINK)
+        self._planner = mplib_planner
         names = self._planner.user_link_names
         spheres = json.loads(SPHERES_JSON.read_text(encoding="utf-8"))
         self._links: list[tuple[int, np.ndarray, np.ndarray]] = []
@@ -98,15 +100,22 @@ class MPlibPlanner:
 
     name = "mplib"
 
-    def __init__(self, planning_time: float = 2.0, cloud_voxel: float = 0.01) -> None:
+    def __init__(
+        self,
+        planning_time: float = 2.0,
+        cloud_voxel: float = 0.01,
+        *,
+        use_screw_precheck: bool = True,
+    ) -> None:
         import mplib
 
         self._mplib = mplib
         urdf = widowx_asset_dir() / "wx250s.urdf"
         self.planner = mplib.Planner(urdf=str(urdf), move_group=EE_LINK)
         self._ee_idx = self.planner.user_link_names.index(EE_LINK)
-        self.planning_time = planning_time
-        self.cloud_voxel = cloud_voxel
+        self.planning_time = float(planning_time)
+        self.cloud_voxel = float(cloud_voxel)
+        self.use_screw_precheck = bool(use_screw_precheck)
 
     def seed(self, seed: int) -> None:
         self._mplib.set_global_seed(seed)
@@ -123,6 +132,11 @@ class MPlibPlanner:
         self.planner.update_point_cloud(cloud, resolution=self.cloud_voxel)
         q = np.concatenate([qpos[:ARM_DOF], [FINGER_OPEN, FINGER_OPEN]])
         goal = self._mplib.Pose(goal_pose[:3], goal_pose[3:])
+        if self.use_screw_precheck and hasattr(self.planner, "plan_screw"):
+            screw = self.planner.plan_screw(goal, q, time_step=0.1)
+            if screw.get("status") == "Success":
+                elapsed = time.perf_counter() - t0
+                return PlanResult(True, np.asarray(screw["position"])[:, :ARM_DOF], elapsed, "Screw")
         result = self.planner.plan_pose(goal, q, time_step=0.1, planning_time=self.planning_time)
         elapsed = time.perf_counter() - t0
         if result["status"] != "Success":
@@ -157,7 +171,11 @@ class MotionExecutor:
         hold_steps: int = 5,
     ) -> None:
         self.planner = planner if planner is not None else MPlibPlanner()
-        self.robot_spheres = robot_spheres if robot_spheres is not None else RobotSpheres()
+        if robot_spheres is not None:
+            self.robot_spheres = robot_spheres
+        else:
+            shared_mplib = self.planner.planner if isinstance(self.planner, MPlibPlanner) else None
+            self.robot_spheres = RobotSpheres(mplib_planner=shared_mplib)
         self.planner_seed = planner_seed
         self.max_step_pos = max_step_pos
         self.max_step_rot = max_step_rot

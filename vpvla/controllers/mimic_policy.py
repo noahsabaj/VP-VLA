@@ -15,8 +15,16 @@ from .base import Observation, StepAction
 class MimicPolicyController:
     """Learned world-action-model controller communicating with `vpvla.services.mimic_video`."""
 
-    def __init__(self, rpc_client: MimicRpcClient | None = None, host: str = "127.0.0.1", port: int = 10093) -> None:
-        self.client = rpc_client or MimicRpcClient(host, port)
+    def __init__(
+        self,
+        rpc_client: MimicRpcClient | None = None,
+        host: str = "127.0.0.1",
+        port: int = 10093,
+        *,
+        unix_socket: str | None = None,
+        use_shm: bool | None = None,
+    ) -> None:
+        self.client = rpc_client or MimicRpcClient(host, port, unix_socket=unix_socket, use_shm=use_shm)
         self.session: str | None = None
         self.task_description = ""
         self.chunks = 0

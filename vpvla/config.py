@@ -219,6 +219,10 @@ class PlannerConfig:
     pregrasp_height: float = 0.06
     place_height: float = 0.05
     vlm_plan_min_score: float = 0.0
+    planning_time: float = 2.0
+    cloud_voxel: float = 0.01
+    use_screw_precheck: bool = True
+    fast: bool = True
     sam_extra_args: list[str] = field(default_factory=list)
 
     def validate(self, controller: ControllerKind) -> None:
@@ -230,6 +234,10 @@ class PlannerConfig:
             raise ValueError(f"task_source={self.task_source!r} requires target_source='camera'")
         if self.vlm_plan_min_score and self.task_source != "vlm":
             raise ValueError("vlm_plan_min_score is only valid with task_source='vlm'")
+        if self.planning_time <= 0:
+            raise ValueError(f"planning_time must be positive, got {self.planning_time}")
+        if self.cloud_voxel <= 0:
+            raise ValueError(f"cloud_voxel must be positive, got {self.cloud_voxel}")
 
 
 @dataclass
@@ -241,6 +249,12 @@ class PolicyConfig:
     action_instruction: ActionInstructionKind = "task"
     fast: bool = True
     vlm_seed_offset: int = 0
+    action_stride: int = 1
+    sam_refresh_every: int = 1
+    handoff_first_look: bool = True
+    mimic_execute: int | None = None
+    mimic_action_steps: int | None = None
+    mimic_compile: bool = False
     policy_extra_args: list[str] = field(default_factory=list)
     sam_extra_args: list[str] = field(default_factory=list)
     vlm_extra_args: list[str] = field(default_factory=list)
@@ -252,6 +266,14 @@ class PolicyConfig:
             raise ValueError(f"action_instruction must be 'task' or 'subtask', not {self.action_instruction!r}")
         if self.kind == "mimic" and self.action_instruction != "task":
             raise ValueError("policy.kind='mimic' does not support action_instruction='subtask'")
+        if self.action_stride <= 0:
+            raise ValueError(f"action_stride must be positive, got {self.action_stride}")
+        if self.sam_refresh_every <= 0:
+            raise ValueError(f"sam_refresh_every must be positive, got {self.sam_refresh_every}")
+        if self.mimic_execute is not None and self.mimic_execute <= 0:
+            raise ValueError(f"mimic_execute must be positive, got {self.mimic_execute}")
+        if self.mimic_action_steps is not None and self.mimic_action_steps <= 0:
+            raise ValueError(f"mimic_action_steps must be positive, got {self.mimic_action_steps}")
 
 
 @dataclass
@@ -272,6 +294,9 @@ class EvalConfig:
     gpu: int = 0
     workers: int = 4
     mps: bool | None = None
+    batch_wait_ms: float = 6.0
+    use_unix_sockets: bool | None = None
+    use_shm: bool | None = None
     episode_steps: int | None = None
     save_videos: bool = True
     record_demos: bool = False
@@ -395,6 +420,9 @@ class EvalConfig:
             gpu=int(raw.get("gpu", 0)),
             workers=int(raw.get("workers", 4)),
             mps=raw.get("mps"),
+            batch_wait_ms=float(raw.get("batch_wait_ms", 6.0)),
+            use_unix_sockets=raw.get("use_unix_sockets"),
+            use_shm=raw.get("use_shm"),
             episode_steps=raw.get("episode_steps"),
             save_videos=bool(raw.get("save_videos", True)),
             record_demos=bool(raw.get("record_demos", False)),

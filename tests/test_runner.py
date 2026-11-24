@@ -74,7 +74,7 @@ def test_allocate_ports_and_server_plans(tmp_path) -> None:
     assert [s.name for s in specs] == ["policy"]
     assert "vpvla.services.mimic_video" in specs[0].cmd
 
-    # Selector (vpvla + task_source=vp) -> 4 servers (policy, vp_sam, vp_vlm, planner_sam; planner_vlm reuses vp_vlm!)
+    # Selector (vpvla + task_source=vp) -> 3 servers (policy, vp_sam, vp_vlm; planner reuses BOTH vp_sam and vp_vlm!)
     ep, specs = build_server_plan(
         EvalConfig(
             name="s",
@@ -84,10 +84,28 @@ def test_allocate_ports_and_server_plans(tmp_path) -> None:
         ),
         machine,
         tmp_path,
+        ports=[20001, 20002, 20003],
+    )
+    assert [s.name for s in specs] == ["policy", "vp_sam", "vp_vlm"]
+    assert "vpvla.services.policy" in specs[0].cmd
+    assert "--max-batch-size" in specs[0].cmd
+    assert ep.planner_sam_port == ep.vp_sam_port
+    assert ep.planner_vlm_port == ep.vp_vlm_port
+
+    # Selector with conflicting planner SAM args still spawns a dedicated planner_sam server
+    ep2, specs2 = build_server_plan(
+        EvalConfig(
+            name="s2",
+            controller="selector",
+            selector_path="asm.json",
+            planner=PlannerConfig(task_source="vp", sam_extra_args=["--cache-size", "4"]),
+        ),
+        machine,
+        tmp_path,
         ports=[20001, 20002, 20003, 20004],
     )
-    assert [s.name for s in specs] == ["policy", "vp_sam", "vp_vlm", "planner_sam"]
-    assert ep.planner_vlm_port == ep.vp_vlm_port
+    assert [s.name for s in specs2] == ["policy", "vp_sam", "vp_vlm", "planner_sam"]
+    assert ep2.planner_sam_port != ep2.vp_sam_port
 
     # Null controller -> 0 servers
     _, null_specs = build_server_plan(EvalConfig(name="n", controller="null"), machine, tmp_path, ports=[])

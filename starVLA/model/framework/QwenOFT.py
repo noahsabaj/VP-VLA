@@ -175,8 +175,13 @@ class Qwenvl_OFT(baseframework):
     
         train_obs_image_size = getattr(self.config.datasets.vla_data, "image_size", None)
         if train_obs_image_size:
-            batch_images = resize_images(batch_images, target_size=train_obs_image_size)
-    
+            target_wh = tuple(train_obs_image_size)
+            needs_resize = any(
+                getattr(im, "size", None) != target_wh for imgs in batch_images for im in imgs
+            )
+            if needs_resize:
+                batch_images = resize_images(batch_images, target_size=train_obs_image_size)
+
         # step 0: add special action token to instruction
         action_tokens = self.action_token* self.chunk_len #can't add " " between two tokens, otherwise will be tokenized to multiple tokens
         prompt_suffix = f" Please predict the next {self.chunk_len} robot actions: <action>{action_tokens}<action>."
@@ -185,14 +190,28 @@ class Qwenvl_OFT(baseframework):
         # Step 1: QWenVL input format
         qwen_inputs = self.qwen_vl_interface.build_qwenvl_inputs(images=batch_images, instructions=instructions)
         with torch.autocast("cuda", dtype=torch.bfloat16):
-            qwenvl_outputs = self.qwen_vl_interface(
-                **qwen_inputs,
-                output_attentions=False,
-                output_hidden_states=True,
-                return_dict=True,
-            )
-            # last_hidden_state: [B, seq_len, H]
-            last_hidden = qwenvl_outputs.hidden_states[-1]   # [B, L, H]
+            # Call the base transformer directly when available to skip the unused 152k-vocab lm_head,
+            # 36-layer KV cache, and 37-layer hidden_states tuple allocation (exact same last_hidden_state).
+            inner_vlm = getattr(self.qwen_vl_interface, "model", None)
+            base_model = getattr(inner_vlm, "model", None)
+            if base_model is not None and callable(base_model):
+                base_out = base_model(
+                    **qwen_inputs,
+                    use_cache=False,
+                    output_attentions=False,
+                    output_hidden_states=False,
+                    return_dict=True,
+                )
+                last_hidden = base_out.last_hidden_state
+            else:
+                qwenvl_outputs = self.qwen_vl_interface(
+                    **qwen_inputs,
+                    use_cache=False,
+                    output_attentions=False,
+                    output_hidden_states=True,
+                    return_dict=True,
+                )
+                last_hidden = qwenvl_outputs.hidden_states[-1]   # [B, L, H]
 
         # Step 4: Action Expert Forward and Loss
         with torch.autocast("cuda", dtype=torch.float32):

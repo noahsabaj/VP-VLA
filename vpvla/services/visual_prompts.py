@@ -7,6 +7,7 @@ are pure functions decoupled from RPC networking. Drawing pixels match VP-VLA tr
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
@@ -111,6 +112,79 @@ def _apply_overlay(image: np.ndarray, masks: np.ndarray, boxes: np.ndarray, mode
     raise ValueError(f"Unsupported visual prompt mode {mode!r}; supported: 'crosshair', 'box'")
 
 
+@dataclass(frozen=True)
+class VisualPromptOverlay:
+    """Cached SAM detections (grasp + optional place) ready to composite onto live RGB frames."""
+
+    grasp_masks: np.ndarray
+    grasp_boxes: np.ndarray
+    place_masks: np.ndarray | None = None
+    place_boxes: np.ndarray | None = None
+    grasp_mode: str = "crosshair"
+    place_mode: str = "box"
+
+
+def detect_visual_prompt(
+    sam_client: Any,
+    image: np.ndarray,
+    grasp_object: str,
+    place_target: str | None = None,
+    *,
+    grasp_mode: str = "crosshair",
+    place_mode: str = "box",
+    threshold: float = 0.5,
+    mask_threshold: float = 0.5,
+    batch_prompts: bool = True,
+    top_score_only: bool = True,
+) -> VisualPromptOverlay:
+    """Query SAM for grasp object (+ optional place target) and return reusable overlay geometry."""
+    if batch_prompts and place_target:
+        grasp_res, place_res = sam_client.segment_many(
+            image, [grasp_object, place_target], threshold=threshold, mask_threshold=mask_threshold
+        )
+    else:
+        grasp_res = sam_client.segment(image, grasp_object, threshold=threshold, mask_threshold=mask_threshold)
+        place_res = (
+            sam_client.segment(image, place_target, threshold=threshold, mask_threshold=mask_threshold)
+            if place_target
+            else None
+        )
+
+    g_masks = grasp_res.get("masks", np.zeros((0, *image.shape[:2]), dtype=np.uint8))
+    g_boxes = grasp_res.get("boxes", np.zeros((0, 4), dtype=np.float32))
+    g_scores = grasp_res.get("scores", np.array([]))
+    if top_score_only and len(g_masks) > 0 and len(g_scores) > 0:
+        g_masks, g_boxes = filter_top_score(g_masks, g_boxes, g_scores)
+
+    p_masks: np.ndarray | None = None
+    p_boxes: np.ndarray | None = None
+    if place_res is not None:
+        p_masks = place_res.get("masks", np.zeros((0, *image.shape[:2]), dtype=np.uint8))
+        p_boxes = place_res.get("boxes", np.zeros((0, 4), dtype=np.float32))
+        p_scores = place_res.get("scores", np.array([]))
+        if top_score_only and len(p_masks) > 0 and len(p_scores) > 0:
+            p_masks, p_boxes = filter_top_score(p_masks, p_boxes, p_scores)
+
+    return VisualPromptOverlay(
+        grasp_masks=g_masks,
+        grasp_boxes=g_boxes,
+        place_masks=p_masks,
+        place_boxes=p_boxes,
+        grasp_mode=grasp_mode,
+        place_mode=place_mode,
+    )
+
+
+def apply_visual_prompt_overlay(image: np.ndarray, overlay: VisualPromptOverlay) -> np.ndarray:
+    """Composite cached SAM overlay geometry onto a live RGB frame in < 0.1 ms on CPU."""
+    result = image.copy()
+    if len(overlay.grasp_masks) > 0:
+        result = _apply_overlay(result, overlay.grasp_masks, overlay.grasp_boxes, overlay.grasp_mode)
+    if overlay.place_masks is not None and overlay.place_boxes is not None and len(overlay.place_masks) > 0:
+        result = _apply_overlay(result, overlay.place_masks, overlay.place_boxes, overlay.place_mode)
+    return result
+
+
 def render_visual_prompt(
     sam_client: Any,
     image: np.ndarray,
@@ -125,34 +199,16 @@ def render_visual_prompt(
     top_score_only: bool = True,
 ) -> np.ndarray:
     """Segment grasp object (+ optional place target) via SAM and overlay VP-VLA visual prompts."""
-    if batch_prompts and place_target:
-        grasp_res, place_res = sam_client.segment_many(
-            image, [grasp_object, place_target], threshold=threshold, mask_threshold=mask_threshold
-        )
-    else:
-        grasp_res = sam_client.segment(image, grasp_object, threshold=threshold, mask_threshold=mask_threshold)
-        place_res = (
-            sam_client.segment(image, place_target, threshold=threshold, mask_threshold=mask_threshold)
-            if place_target
-            else None
-        )
-
-    result = image.copy()
-    g_masks = grasp_res.get("masks", np.zeros((0, *image.shape[:2]), dtype=np.uint8))
-    g_boxes = grasp_res.get("boxes", np.zeros((0, 4), dtype=np.float32))
-    g_scores = grasp_res.get("scores", np.array([]))
-    if top_score_only and len(g_masks) > 0 and len(g_scores) > 0:
-        g_masks, g_boxes = filter_top_score(g_masks, g_boxes, g_scores)
-    if len(g_masks) > 0:
-        result = _apply_overlay(result, g_masks, g_boxes, grasp_mode)
-
-    if place_res is not None:
-        p_masks = place_res.get("masks", np.zeros((0, *image.shape[:2]), dtype=np.uint8))
-        p_boxes = place_res.get("boxes", np.zeros((0, 4), dtype=np.float32))
-        p_scores = place_res.get("scores", np.array([]))
-        if top_score_only and len(p_masks) > 0 and len(p_scores) > 0:
-            p_masks, p_boxes = filter_top_score(p_masks, p_boxes, p_scores)
-        if len(p_masks) > 0:
-            result = _apply_overlay(result, p_masks, p_boxes, place_mode)
-
-    return result
+    overlay = detect_visual_prompt(
+        sam_client,
+        image,
+        grasp_object,
+        place_target,
+        grasp_mode=grasp_mode,
+        place_mode=place_mode,
+        threshold=threshold,
+        mask_threshold=mask_threshold,
+        batch_prompts=batch_prompts,
+        top_score_only=top_score_only,
+    )
+    return apply_visual_prompt_overlay(image, overlay)

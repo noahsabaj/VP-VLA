@@ -295,22 +295,38 @@ def train_two_model_from_runs(
 
 
 class SelectorController:
-    """Thin meta-controller: inspects frame 0 with planner + TwoModelASM, then delegates episode to planner or policy."""
+    """Thin meta-controller: inspects frame 0 with planner + TwoModelASM, then delegates episode to planner or policy.
 
-    def __init__(self, planner: PickAndPlaceController, policy: Controller, asm: TwoModelASM) -> None:
+    Defers `policy.reset()` until `choice == "vla"` so planner-routed episodes pay zero policy/VLM
+    setup cost, and optionally hands off Planner First Look's frame-0 VLM plan to avoid duplicate
+    frame-0 VLM queries on VLA fallback episodes.
+    """
+
+    def __init__(
+        self,
+        planner: PickAndPlaceController,
+        policy: Controller,
+        asm: TwoModelASM,
+        *,
+        handoff_first_look: bool = True,
+    ) -> None:
         self.planner = planner
         self.policy = policy
         self.asm = asm
+        self.handoff_first_look = bool(handoff_first_look)
         self.episode_key = ""
+        self._instruction = ""
+        self._policy_initialized = False
         self.choice: str | None = None
         self.decision: dict[str, Any] = {}
 
     def reset(self, episode_key: str, instruction: str) -> None:
         self.episode_key = episode_key
+        self._instruction = instruction
+        self._policy_initialized = False
         self.choice = None
         self.decision = {}
         self.planner.reset(episode_key, instruction)
-        self.policy.reset(episode_key, instruction)
 
     def step(self, obs: Observation) -> StepAction:
         if self.choice is None:
@@ -318,7 +334,16 @@ class SelectorController:
             task = self.episode_key.split("/")[0] if "/" in self.episode_key else self.episode_key
             self.decision = self.asm.decide(stats, task)
             self.choice = str(self.decision["choice"])
+            if self.choice == "vla":
+                if self.handoff_first_look and hasattr(self.policy, "reset_with_first_look"):
+                    self.policy.reset_with_first_look(self.episode_key, self._instruction, stats, obs.rgb)
+                else:
+                    self.policy.reset(self.episode_key, self._instruction)
+                self._policy_initialized = True
         if self.choice == "vla":
+            if not self._policy_initialized:
+                self.policy.reset(self.episode_key, self._instruction)
+                self._policy_initialized = True
             return self.policy.step(obs)
         return self.planner.step(obs)
 

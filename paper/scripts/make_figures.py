@@ -74,160 +74,152 @@ def _arrow(ax, x0: float, y0: float, x1: float, y1: float, label: str = "", dx: 
 
 
 def make_fig1(data: dict) -> None:
-    fig, (ax_l, ax_r) = plt.subplots(1, 2, figsize=(7.2, 2.65), gridspec_kw={"width_ratios": [1.02, 1.18]})
-    fig.subplots_adjust(wspace=0.22)
+    fig, (ax_l, ax_r) = plt.subplots(1, 2, figsize=(7.2, 2.52), gridspec_kw={"width_ratios": [1.0, 1.22]})
+    fig.subplots_adjust(wspace=0.20)
 
     ax_l.set_xlim(0, 1)
     ax_l.set_ylim(0, 1)
     ax_l.axis("off")
     ax_l.grid(False)
-    ax_l.set_title("(a) Bidirectional Planner-VLA Marriage & ASM Loop", fontweight="bold", pad=4)
+    ax_l.set_title("(a) Bidirectional Planner-VLA Marriage & ASM", fontweight="bold", pad=4)
 
     _draw_box(
         ax_l,
-        0.03,
+        0.02,
         0.72,
-        0.42,
-        0.20,
-        "1. Automated Teacher\nVLM + SAM 3.1 + MPlib\n(2,006 demos x 5 reword.)",
+        0.41,
+        0.21,
+        "1. Offline Teacher\nVLM + SAM 3.1 + MPlib\n(2,006 demos x 5 text)",
         "#FFF1E5",
         C_ORANGE,
+        fs=6.0,
     )
     _draw_box(
         ax_l,
-        0.55,
+        0.57,
         0.72,
-        0.42,
-        0.20,
-        "2. Policy Distillation\nVLA-PL (or mimic-P)\nLearns robust RGB skills",
+        0.41,
+        0.21,
+        "2. Policy Distillation\nVLA-PL (or mimic-P)\nFrozen at test time",
         "#E6F2FA",
         C_BLUE,
+        fs=6.0,
     )
-    _arrow(ax_l, 0.455, 0.82, 0.545, 0.82, "train", dy=0.055)
+    _arrow(ax_l, 0.455, 0.825, 0.545, 0.825, "train", dy=0.065)
 
     _draw_box(
         ax_l,
-        0.03,
-        0.38,
-        0.30,
-        0.20,
-        "Test Frame + Text\nFirst Look (frame 0)\n4 geometry/depth feats",
+        0.02,
+        0.37,
+        0.33,
+        0.21,
+        "Live Frame 0 + Text\nVLM + SAM + MPlib\ngeom. & depth feats",
         "#F3F4F6",
         C_GRAY,
+        fs=5.9,
     )
     _draw_box(
         ax_l,
-        0.41,
-        0.38,
-        0.30,
-        0.20,
-        "TwoModelASM\nGate + P(plan) vs P(VLA)\n(~5 ms, calibrated)",
+        0.45,
+        0.37,
+        0.36,
+        0.21,
+        "TwoModelASM\nGate + P(plan) vs P(VLA)\n(<1 ms, calibrated)",
         "#EFE8F6",
         C_PURPLE,
+        fs=5.9,
     )
-    _arrow(ax_l, 0.335, 0.48, 0.405, 0.48)
+    _arrow(ax_l, 0.375, 0.475, 0.425, 0.475)
 
     _draw_box(
         ax_l,
-        0.38,
-        0.05,
-        0.28,
-        0.19,
-        "Planner Route\n0.22 kJ/ep, 2.6 s\nClean / unseen T5",
+        0.33,
+        0.04,
+        0.30,
+        0.20,
+        "Planner Route\n0.58 kJ, 4.5 s\nClean / unseen T5",
         "#FFF1E5",
         C_ORANGE,
+        fs=5.9,
     )
     _draw_box(
         ax_l,
-        0.70,
-        0.05,
-        0.28,
-        0.19,
-        "VLA-PL Route\n9.60 kJ/ep (RGB)\nNoise / missing depth",
+        0.69,
+        0.04,
+        0.29,
+        0.20,
+        "VLA-PL Route\nRGB-only policy\nNoise / miss. depth",
         "#E6F2FA",
         C_BLUE,
+        fs=5.9,
     )
-    _arrow(ax_l, 0.51, 0.375, 0.51, 0.245, "P>=VLA", dx=-0.10)
-    _arrow(ax_l, 0.62, 0.375, 0.80, 0.245, "else", dx=0.06, dy=0.03)
+    _arrow(ax_l, 0.54, 0.35, 0.49, 0.26, "P>=VLA", dx=-0.10, dy=0.01)
+    _arrow(ax_l, 0.69, 0.35, 0.81, 0.26, "else", dx=0.06, dy=0.02)
 
-    ax_l.plot([0.18, 0.18, 0.375], [0.715, 0.145, 0.145], linestyle=":", color=C_ORANGE, lw=0.9)
-    ax_l.plot([0.84, 0.84], [0.715, 0.245], linestyle=":", color=C_BLUE, lw=0.9)
+    ax_l.plot([0.16, 0.16, 0.31], [0.70, 0.14, 0.14], linestyle=":", color=C_ORANGE, lw=0.9)
+    ax_l.plot([0.85, 0.85], [0.70, 0.26], linestyle=":", color=C_BLUE, lw=0.9)
 
+    g1 = data["pending_gap1"]["cells"]
     regimes = [
-        "T1 Harsh\n(Depth Noise)",
-        "T2 Reworded\n(4 Families)",
-        "T3 Harder\n(Clutter/2-Step)",
-        "T5 Unseen\n(Novel Tasks)",
+        "T1 Clean\n(400)",
+        "T1 Harsh\n(400)",
+        "T1 Miss.\n(400)",
+        "T2 Rew.\n(384)",
+        "T3 Harsh\n(240)",
+        "T5 New\n(384)",
     ]
-    m_tab = data["marriage_study"]["systems"]
-    old_asm = [
-        m_tab["T1_harsh"]["old_asm"],
-        m_tab["T2_clean"]["old_asm"],
-        m_tab["T3_clean"]["old_asm"],
-        m_tab["T5_clean"]["old_asm"],
-    ]
-    vla_pl = [
-        data["marriage_study"]["table"]["VLA-PL"]["T1"],
-        data["marriage_study"]["table"]["VLA-PL"]["T2"],
-        data["marriage_study"]["table"]["VLA-PL"]["T3"],
-        data["marriage_study"]["table"]["VLA-PL"]["T5"],
-    ]
-    vp_plan = [
-        data["marriage_study"]["table"]["planner_vp_harsh"]["T1"],
-        data["marriage_study"]["table"]["planner_vp_clean"]["T2"],
-        data["marriage_study"]["table"]["planner_vp_clean"]["T3"],
-        data["marriage_study"]["table"]["planner_vp_clean"]["T5"],
-    ]
-    married_asm = [
-        m_tab["T1_harsh"]["married_asm"],
-        m_tab["T2_clean"]["married_asm"],
-        m_tab["T3_clean"]["married_asm"],
-        m_tab["T5_clean"]["married_asm"],
-    ]
-    vlmplan_clean = [
-        None,
-        data["vlmplan_clean_t1_t5"]["T2"],
-        data["vlmplan_clean_t1_t5"]["T3"],
-        data["vlmplan_clean_t1_t5"]["T5"],
-    ]
+    keys = ["T1_clean", "T1_harsh", "T1_miss", "T2", "T3_harsh", "T5_clean"]
+    vlm_vals = [g1[k]["vlmplan_pct"] for k in keys]
+    vla_vals = [g1[k]["vlapl_pct"] for k in keys]
+    mar_vals = [g1[k]["married_asm_pct"] for k in keys]
+    orc_vals = [g1[k]["oracle_pct"] for k in keys]
 
     x = np.arange(len(regimes))
-    w = 0.19
-    b1 = ax_r.bar(x - 1.5 * w, old_asm, w, label="Old System (Rule+VLA-0+ASM)", color="#B8C0C8")
-    ax_r.bar(x - 0.5 * w, vp_plan, w, label="VP-Marks Planner Alone", color=C_ORANGE)
-    ax_r.bar(x + 0.5 * w, vla_pl, w, label="Fine-Tuned VLA-PL Alone", color=C_BLUE)
-    b4 = ax_r.bar(x + 1.5 * w, married_asm, w, label="Married System (ASM, H4/H5)", color=C_GREEN)
+    w = 0.25
+    ax_r.bar(x - w, vlm_vals, w, label="Qwen3-VL vlmplan", color=C_ORANGE)
+    ax_r.bar(x, vla_vals, w, label="Distilled VLA-PL", color=C_BLUE)
+    b_mar = ax_r.bar(x + w, mar_vals, w, label="Unified Married (Ours)", color=C_GREEN)
+    ax_r.scatter(x + w, orc_vals, marker="*", s=34, color=C_DARK, zorder=5, label="Oracle Bound")
 
-    for idx, val in enumerate(vlmplan_clean):
-        if val is not None:
-            ax_r.scatter(
-                x[idx] + 1.5 * w,
-                val,
-                marker="D",
-                s=22,
+    for bar, orc in zip(b_mar, orc_vals, strict=True):
+        h = bar.get_height()
+        if orc - h < 6.5:
+            ax_r.text(
+                bar.get_x() + bar.get_width() / 2,
+                h - 3.0,
+                f"{h:.1f}",
+                ha="center",
+                va="top",
+                fontsize=5.6,
+                fontweight="bold",
+                color="white",
+            )
+        else:
+            ax_r.text(
+                bar.get_x() + bar.get_width() / 2,
+                h + 1.2,
+                f"{h:.1f}",
+                ha="center",
+                va="bottom",
+                fontsize=5.6,
+                fontweight="bold",
                 color=C_DARK,
-                zorder=5,
-                label="Qwen3-VL vlmplan (clean)" if idx == 1 else "",
             )
 
-    for bars in (b1, b4):
-        for bar in bars:
-            h = bar.get_height()
-            ax_r.text(bar.get_x() + bar.get_width() / 2, h + 1.2, f"{h:.1f}", ha="center", va="bottom", fontsize=5.8)
-
     ax_r.set_xticks(x)
-    ax_r.set_xticklabels(regimes)
-    ax_r.set_ylim(0, 105)
+    ax_r.set_xticklabels(regimes, fontsize=6.7)
+    ax_r.set_ylim(0, 118)
+    ax_r.set_yticks([0, 20, 40, 60, 80, 100])
     ax_r.set_ylabel("Success Rate (%)")
-    ax_r.set_title("(b) Married System Covers Both Noise & Novelty", fontweight="bold", pad=4)
-    ax_r.legend(loc="upper right", frameon=True, framealpha=0.92, ncol=2)
+    ax_r.set_title("(b) Unified Married System Covers All Regimes", fontweight="bold", pad=4)
+    ax_r.legend(loc="upper center", frameon=True, framealpha=0.95, ncol=2, fontsize=5.9)
 
     fig.savefig(FIG_DIR / "fig1_overview.pdf")
     plt.close(fig)
 
 
 def make_fig2(data: dict) -> None:
-    fig, (ax_a, ax_b) = plt.subplots(1, 2, figsize=(7.2, 2.75), gridspec_kw={"width_ratios": [1.15, 1.0]})
+    fig, (ax_a, ax_b) = plt.subplots(1, 2, figsize=(7.2, 2.48), gridspec_kw={"width_ratios": [1.15, 1.0]})
     fig.subplots_adjust(wspace=0.25)
 
     tab = data["marriage_study"]["table"]
@@ -303,7 +295,7 @@ def make_fig2(data: dict) -> None:
 
 
 def make_fig3(data: dict) -> None:
-    fig, (ax_a, ax_b) = plt.subplots(1, 2, figsize=(7.2, 2.7), gridspec_kw={"width_ratios": [1.1, 1.0]})
+    fig, (ax_a, ax_b) = plt.subplots(1, 2, figsize=(7.2, 2.40), gridspec_kw={"width_ratios": [1.1, 1.0]})
     fig.subplots_adjust(wspace=0.25)
 
     levels = data["depth_sweep"]["levels"]
@@ -381,19 +373,20 @@ def make_fig3(data: dict) -> None:
 
 
 def make_fig4(data: dict) -> None:
-    fig, axes = plt.subplots(1, 2, figsize=(6.8, 2.55), sharey=True)
+    fig, axes = plt.subplots(1, 2, figsize=(6.8, 2.48), sharey=True)
     fig.subplots_adjust(wspace=0.12)
     en = data["energy_study"]
+    g1_en = data["pending_gap1"]["energy"]
 
     configs = [
-        ("clean", "(a) Clean Depth (ASM picks planner 60/64)"),
-        ("harsh", "(b) Harsh Depth (ASM picks VLA 44/64)"),
+        ("clean", "(a) Clean Depth (VLA-0 ASM & Unified)"),
+        ("harsh", "(b) Harsh Depth (VLA-0 ASM & Unified)"),
     ]
     styles = [
-        ("planner", "Planner Alone", C_ORANGE, "s"),
-        ("asm", "ASM System (Ours)", C_GREEN, "o"),
-        ("oracle", "Oracle (Upper Bound)", C_DARK, "^"),
-        ("vla0", "VLA Alone", C_BLUE, "D"),
+        ("planner", "Planner Alone (rule)", C_ORANGE, "s"),
+        ("asm", "ASM + VLA-0 (iid15)", C_GREEN, "o"),
+        ("oracle", "VLA-0 Oracle", C_DARK, "^"),
+        ("vla0", "VLA-0 Alone", C_BLUE, "D"),
     ]
 
     for ax, (key, title) in zip(axes, configs, strict=True):
@@ -407,55 +400,107 @@ def make_fig4(data: dict) -> None:
                 xerr=xerr,
                 fmt=mk,
                 color=col,
-                ms=6,
-                capsize=2.5,
-                lw=1.2,
+                ms=5.2,
+                capsize=2.2,
+                lw=1.1,
                 label=label if key == "clean" else "",
             )
-            dy = -6.0 if (key == "clean" and mod == "planner") else 3.2
-            dx = -0.3 if mod == "vla0" else 0.28
+            if key == "clean":
+                if mod == "planner":
+                    ax.text(pt["ctrl_kj"] + 0.15, pt["success"] - 10.5, "87.5%\n(0.22)", fontsize=5.4, color=col)
+                elif mod == "asm":
+                    ax.text(pt["ctrl_kj"] + 0.35, pt["success"] + 1.2, "89.1% (0.97)", fontsize=5.5, color=col)
+                elif mod == "vla0":
+                    ax.text(
+                        pt["ctrl_kj"] - 0.1, pt["success"] + 3.5, "57.8%\n(9.60)", fontsize=5.5, color=col, ha="center"
+                    )
+            else:
+                if mod == "planner":
+                    ax.text(pt["ctrl_kj"] + 0.30, pt["success"] - 2.5, "39.1% (0.20)", fontsize=5.5, color=col)
+                elif mod == "asm":
+                    ax.text(
+                        pt["ctrl_kj"] - 0.25, pt["success"] - 10.5, "60.9% (6.85)", fontsize=5.5, color=col, ha="center"
+                    )
+                elif mod == "oracle":
+                    ax.text(pt["ctrl_kj"] + 0.25, pt["success"] + 3.0, "75.0%", fontsize=5.4, color=col)
+                elif mod == "vla0":
+                    ax.text(
+                        pt["ctrl_kj"] - 0.1, pt["success"] + 3.5, "57.8%\n(9.60)", fontsize=5.5, color=col, ha="center"
+                    )
+
+        # Overlay solo-verified Unified Married System (vlmplan + VLA-PL, iid16[0:16])
+        um_key = "g1_energy_married_t1_clean" if key == "clean" else "g1_energy_married_t1_harsh"
+        um = g1_en.get(um_key)
+        if um is not None:
+            ux = um["controller_gpu_kj"]
+            uy = um["success_pct"]
+            uxerr = [[ux - um["controller_gpu_kj_ci"][0]], [um["controller_gpu_kj_ci"][1] - ux]]
+            ax.errorbar(
+                ux,
+                uy,
+                xerr=uxerr,
+                fmt="*",
+                color=C_PURPLE,
+                ms=8.2,
+                capsize=2.4,
+                lw=1.3,
+                zorder=6,
+                label="Unified Married (Ours)" if key == "clean" else "",
+            )
             ax.text(
-                pt["ctrl_kj"] + dx,
-                pt["success"] + dy,
-                f"{pt['success']:.1f}%\n({pt['ctrl_kj']:.2f} kJ)",
-                fontsize=6.0,
-                color=col,
-                ha="center" if mod == "vla0" else "left",
+                ux + (0.40 if key == "clean" else -0.45),
+                uy + (-2.0 if key == "clean" else 3.2),
+                f"Unified {uy:.1f}% ({ux:.2f} kJ)",
+                fontsize=5.8,
+                fontweight="bold",
+                color=C_PURPLE,
+                ha="left" if key == "clean" else "right",
             )
 
         if key == "clean":
+            vp = g1_en.get("g1_energy_vlmplan_t1_clean")
+            if vp is not None:
+                ax.scatter(
+                    vp["controller_gpu_kj"],
+                    vp["success_pct"],
+                    marker="P",
+                    s=30,
+                    color="#B45309",
+                    zorder=5,
+                    label="vlmplan Alone (0.58 kJ)",
+                )
             ax.annotate(
-                "-89.9% GPU energy\nvs. VLA alone\n(5.7 s vs. 37.1 s)",
+                "-89.9% GPU energy\n(VLA-0 ASM vs. VLA-0)",
                 xy=(0.97, 89.1),
-                xytext=(3.8, 72),
-                arrowprops={"arrowstyle": "->", "color": C_GREEN, "lw": 0.9},
-                fontsize=6.3,
-                bbox={"boxstyle": "round,pad=0.25", "fc": "#ECFDF5", "ec": C_GREEN, "lw": 0.8},
+                xytext=(4.2, 72),
+                arrowprops={"arrowstyle": "->", "color": C_GREEN, "lw": 0.85},
+                fontsize=5.8,
+                bbox={"boxstyle": "round,pad=0.22", "fc": "#ECFDF5", "ec": C_GREEN, "lw": 0.75},
             )
         else:
             ax.annotate(
-                "-28.6% GPU energy\n(-2.75 kJ, p = 0.00024)",
+                "-28.6% GPU energy\n(p = 0.00024)",
                 xy=(6.85, 60.9),
-                xytext=(2.6, 78),
-                arrowprops={"arrowstyle": "->", "color": C_GREEN, "lw": 0.9},
-                fontsize=6.3,
-                bbox={"boxstyle": "round,pad=0.25", "fc": "#ECFDF5", "ec": C_GREEN, "lw": 0.8},
+                xytext=(1.1, 61),
+                arrowprops={"arrowstyle": "->", "color": C_GREEN, "lw": 0.85},
+                fontsize=5.8,
+                bbox={"boxstyle": "round,pad=0.22", "fc": "#ECFDF5", "ec": C_GREEN, "lw": 0.75},
             )
 
         ax.set_xlim(-0.6, 11.4)
-        ax.set_ylim(30, 104)
+        ax.set_ylim(28, 108)
         ax.set_xlabel("Controller GPU Energy per Episode (kJ)")
         ax.set_title(title, fontweight="bold", pad=4)
 
     axes[0].set_ylabel("Task Success Rate (%)")
-    axes[0].legend(loc="lower right", frameon=True, framealpha=0.92)
+    axes[0].legend(loc="lower right", frameon=True, framealpha=0.92, fontsize=5.3)
 
     fig.savefig(FIG_DIR / "fig4_energy_pareto.pdf")
     plt.close(fig)
 
 
 def make_fig5(data: dict) -> None:
-    fig, (ax_a, ax_b) = plt.subplots(1, 2, figsize=(7.2, 2.65))
+    fig, (ax_a, ax_b) = plt.subplots(1, 2, figsize=(7.2, 2.38))
     fig.subplots_adjust(wspace=0.26)
 
     tab = data["marriage_study"]["table"]

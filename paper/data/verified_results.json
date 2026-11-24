@@ -212,29 +212,51 @@
     }
   },
   "pending_gap1": {
-    "status": "pending_yilab",
+    "status": "complete_except_solo_vlapl_energy",
     "cells": {
-      "T1_clean": null,
-      "T1_harsh": null,
-      "T1_miss": null,
-      "T2": null,
-      "T3_clean": null,
-      "T3_harsh": null,
-      "T5_clean": null
+      "T1_clean": {"n": 400, "vlmplan_pct": 87.8, "vlapl_pct": 81.0, "married_asm_pct": 94.2, "oracle_pct": 96.8, "planner_share_pct": 74.2},
+      "T1_harsh": {"n": 400, "vlmplan_pct": 49.2, "vlapl_pct": 81.0, "married_asm_pct": 82.5, "oracle_pct": 90.5, "planner_share_pct": 18.8},
+      "T1_miss": {"n": 400, "vlmplan_pct": 52.8, "vlapl_pct": 81.0, "married_asm_pct": 85.8, "oracle_pct": 87.5, "planner_share_pct": 37.2},
+      "T2": {"n": 384, "vlmplan_pct": 87.0, "vlapl_pct": 82.0, "married_asm_pct": 86.5, "oracle_pct": 92.2, "planner_share_pct": 75.0},
+      "T2_synonyms": {"n": 96, "vlmplan_pct": 88.5, "vlapl_pct": 87.5, "married_asm_pct": 89.6, "oracle_pct": 97.9, "planner_share_pct": 75.0},
+      "T2_attributes": {"n": 96, "vlmplan_pct": 93.8, "vlapl_pct": 87.5, "married_asm_pct": 93.8, "oracle_pct": 99.0, "planner_share_pct": 75.0},
+      "T2_order": {"n": 96, "vlmplan_pct": 70.8, "vlapl_pct": 66.7, "married_asm_pct": 68.8, "oracle_pct": 74.0, "planner_share_pct": 75.0},
+      "T2_reasoning": {"n": 96, "vlmplan_pct": 94.8, "vlapl_pct": 86.5, "married_asm_pct": 93.8, "oracle_pct": 97.9, "planner_share_pct": 75.0},
+      "T3_clean": {"n": 240, "vlmplan_pct": 87.1, "vlapl_pct": 58.8, "married_asm_pct": 85.8, "oracle_pct": 94.2, "planner_share_pct": 85.4},
+      "T3_harsh": {"n": 240, "vlmplan_pct": 43.8, "vlapl_pct": 58.8, "married_asm_pct": 64.2, "oracle_pct": 74.6, "planner_share_pct": 30.8},
+      "T5_clean": {"n": 384, "vlmplan_pct": 80.2, "vlapl_pct": 27.9, "married_asm_pct": 81.0, "oracle_pct": 81.0, "planner_share_pct": 99.2}
     },
-    "closed_loop_t1_harsh_pct": null,
+    "tests": {
+      "U1_married_vs_vlmplan_degraded": {"diff_pp": 33.1, "ci_pp": [28.9, 37.4], "p_value": 7.189362745822213e-26, "significant": true},
+      "U2_married_vs_vlapl_T5": {"diff_pp": 53.1, "ci_pp": [49.2, 57.3], "p_value": 7.778769097326427e-62, "significant": true},
+      "U3_married_vs_vlapl_degraded_plus_T5": {"diff_pp": 19.3, "ci_pp": [17.4, 21.3], "p_value": 1.9971288529721308e-48, "significant": true}
+    },
+    "closed_loop_t1_harsh_pct": 83.2,
+    "closed_loop_t1_harsh_planner_share_pct": 18.8,
     "energy": {
-      "g1_energy_vlmplan_t1_clean": null,
+      "idle_watts": 36.7,
+      "g1_energy_vlmplan_t1_clean": {"episodes": 64, "success_pct": 92.2, "total_gpu_kj": 0.68, "controller_gpu_kj": 0.58, "controller_gpu_kj_ci": [0.56, 0.59], "mean_seconds": 4.5, "solo_verified": true},
       "g1_energy_vlapl_t1_clean": null,
-      "g1_energy_married_t1_clean": null,
-      "g1_energy_married_t1_harsh": null
+      "g1_energy_vlapl_t1_clean_note": "Solo re-run queued in after_vlapl_energy.sh after concurrent user overlap on GPU 0 during 2026-11-24 04:20-05:26 UTC",
+      "g1_energy_married_t1_clean": {"episodes": 64, "success_pct": 98.4, "total_gpu_kj": 2.96, "controller_gpu_kj": 2.81, "controller_gpu_kj_ci": [2.79, 2.83], "mean_seconds": 12.6, "planner_share_pct": 75.0, "solo_verified": true},
+      "g1_energy_married_t1_harsh": {"episodes": 64, "success_pct": 87.5, "total_gpu_kj": 8.39, "controller_gpu_kj": 8.15, "controller_gpu_kj_ci": [7.62, 8.75], "mean_seconds": 32.3, "planner_share_pct": 14.1, "solo_verified": true}
     }
   },
   "pending_gap2": {
-    "status": "pending_yilab",
+    "status": "in_progress_yilab",
     "runs": {
-      "g2_mimic0_t1": null,
-      "g2_mimic0_choice": null,
+      "g2_mimic0_t1": {
+        "episodes": 400,
+        "success_pct": 47.8,
+        "per_task": {"spoon": 54.0, "carrot": 50.0, "stack": 11.0, "eggplant": 76.0}
+      },
+      "g2_mimic0_choice": {
+        "episodes": 192,
+        "success_pct": 50.0,
+        "trained_pct": 50.0,
+        "unseen_pct": 50.0,
+        "per_task": {"spoon_towel": 54.2, "carrot_plate": 45.8, "spoon_plate": 54.2, "carrot_towel": 45.8}
+      },
       "g2_mimicp_t1": null,
       "g2_mimicp_choice": null,
       "g2_closed_loop_mimic_asm_t1_harsh": null

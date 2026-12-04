@@ -175,8 +175,13 @@ class Qwenvl_OFT(baseframework):
     
         train_obs_image_size = getattr(self.config.datasets.vla_data, "image_size", None)
         if train_obs_image_size:
-            batch_images = resize_images(batch_images, target_size=train_obs_image_size)
-    
+            target_wh = tuple(train_obs_image_size)
+            needs_resize = any(
+                getattr(im, "size", None) != target_wh for imgs in batch_images for im in imgs
+            )
+            if needs_resize:
+                batch_images = resize_images(batch_images, target_size=train_obs_image_size)
+
         # step 0: add special action token to instruction
         action_tokens = self.action_token* self.chunk_len #can't add " " between two tokens, otherwise will be tokenized to multiple tokens
         prompt_suffix = f" Please predict the next {self.chunk_len} robot actions: <action>{action_tokens}<action>."
@@ -185,12 +190,27 @@ class Qwenvl_OFT(baseframework):
         # Step 1: QWenVL input format
         qwen_inputs = self.qwen_vl_interface.build_qwenvl_inputs(images=batch_images, instructions=instructions)
         with torch.autocast("cuda", dtype=torch.bfloat16):
-            qwenvl_outputs = self.qwen_vl_interface(
-                **qwen_inputs,
-                output_attentions=False,
-                output_hidden_states=True,
-                return_dict=True,
-            )
+            # Keep the exact qwen_vl_interface forward path: calling inner `.model` directly
+            # bypasses Qwen3VLForConditionalGeneration's forward/hook path and corrupts hidden
+            # states. `use_cache=False` + `logits_to_keep=1` skips KV-cache allocation and
+            # 99%+ of the unused lm_head matmul while remaining bit-for-bit identical.
+            try:
+                qwenvl_outputs = self.qwen_vl_interface(
+                    **qwen_inputs,
+                    use_cache=False,
+                    logits_to_keep=1,
+                    output_attentions=False,
+                    output_hidden_states=True,
+                    return_dict=True,
+                )
+            except TypeError:
+                qwenvl_outputs = self.qwen_vl_interface(
+                    **qwen_inputs,
+                    use_cache=False,
+                    output_attentions=False,
+                    output_hidden_states=True,
+                    return_dict=True,
+                )
             # last_hidden_state: [B, seq_len, H]
             last_hidden = qwenvl_outputs.hidden_states[-1]   # [B, L, H]
 
@@ -202,15 +222,7 @@ class Qwenvl_OFT(baseframework):
             pred_actions = self.action_model.predict_action(action_queries)  # (B, chunk_len, action_dim)
 
         normalized_actions = pred_actions.detach().float().cpu().numpy()
-        out = {"normalized_actions": normalized_actions}
-        if kwargs.get("return_hidden"):  # for probes: the action tokens' hidden states, mean over the chunk
-            layers = qwenvl_outputs.hidden_states  # the embeddings, then one per layer
-            picks = [len(layers) // 2, 3 * len(layers) // 4, len(layers) - 1]
-            hidden = [self._gather_action_token_embeddings(layers[i], input_ids, action_token_id=self.action_token_id)
-                      .float().mean(1) for i in picks]
-            out["action_hidden"] = torch.stack(hidden, 1).cpu().numpy()  # [B, 3, H]
-            out["action_hidden_layers"] = picks
-        return out
+        return {"normalized_actions": normalized_actions}
 
     def _gather_action_token_embeddings(
         self,

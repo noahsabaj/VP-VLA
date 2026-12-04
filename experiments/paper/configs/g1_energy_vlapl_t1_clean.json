@@ -1,0 +1,17 @@
+{
+  "name": "g1_energy_vlapl_t1_clean",
+  "controller": "vla",
+  "suite": "simpler",
+  "layouts": "iid16",
+  "episode_range": [0, 16],
+  "policy": {
+    "kind": "vpvla",
+    "ckpt_path": "/data2/noah/marriage/runs/vlapl/checkpoints/steps_20000_pytorch_model.pt",
+    "fast": true
+  },
+  "gpu": 0,
+  "workers": 1,
+  "save_videos": false,
+  "measure_energy": true,
+  "resume": true
+}

@@ -1,294 +1,125 @@
-# VP-VLA: Visual Prompting as an Interface for Vision-Language-Action Models
+# VP-VLA
 
-<p align="center">
-  <a href="https://visualprompt-vla.github.io/">
-    <img src="https://img.shields.io/badge/Project%20Page-blue?style=for-the-badge&logo=homeassistant&logoColor=white" alt="Project Page">
-  </a>
-  <a href="https://arxiv.org/abs/2603.22003">
-    <img src="https://img.shields.io/badge/Paper%20(arXiv)-B31B1B?style=for-the-badge&logo=arxiv&logoColor=white" alt="Paper (arXiv)">
-  </a>
-  <a href="https://huggingface.co/collections/Vincent2311/vp-vla">
-    <img src="https://img.shields.io/badge/Model%20Weights-0066cc?style=for-the-badge&logo=huggingface&logoColor=white" alt="Hugging Face Model">
-  </a>
-</p>
+Unified robotics evaluation, motion planning, adaptive selection, analysis, and fine-tuning platform built alongside `starVLA/` and `deployment/` (from [VP-VLA, arXiv:2603.22003](https://arxiv.org/abs/2603.22003)).
 
-
-> Vision-Language-Action (VLA) models often struggle with precise spatial grounding and robustness due to monolithic end-to-end designs. In this project, we introduce that decouples high-level reasoning and low-level execution via a structured visual prompting interface, enabling more precise and reliable robotic manipulation.  
+> **Historical studies archive:** All 17 pre-refactor studies, their 18 `score_*.py` scripts, legacy bash runners, and lab notebook are preserved intact in git tags `archive/pre-refactor-2026-11` and `archive/mimic-video-train-2026-11`. Use `python -m vpvla import-legacy` to convert any old `$RUNS_DIR` folder into the unified v2 format.
 
 ---
 
+## Package Layout
 
-https://github.com/user-attachments/assets/9b17ca16-3fba-4962-9116-6cf27e8242fa
-
-
-
-## Overview of VP-VLA
-
-<div align=center>
-<img width="98%" src="assets/teaser.png"/>
-</div>
-
-VP-VLA demonstrates the following features:
-
-1. **Dual-System Architecture**: VP-VLA decomposes robotic manipulation into:
-   - **System 2 Planner** (high-level reasoning)
-   - **System 1 Controller** (low-level execution)  
-
-2. **Visual Prompt Interface**: Instead of relying solely on text, VP-VLA converts language instructions into **structured visual prompts** (crosshairs and bounding boxes), enabling precise spatial grounding.  
-
-3. **Improved Spatial Precision & Robustness**: By grounding actions in visual space, the framework significantly improves performance in:
-   - Novel object scenarios  
-   - Out-of-distribution (OOD) spatial configurations  
-
-4. **General Multi-Stage Manipulation**: VP-VLA supports complex, multi-step tasks via:
-   - Task decomposition  
-   - Event-driven planning  
-   - Dynamic visual prompt updates  
-
----
-
-## News
-
-[Apr 12th, 2026] 🔥 Code released!
-
-[Mar 24th, 2026] 🔥 [📖 Paper](https://arxiv.org/abs/2603.22003) released!
-
----
-
-## Contents
-- [Model](#model)
-- [Installation](#installation)
-- [Evaluation](#evaluation)
-- [Data Preparation](#data-preparation)
-- [Training](#training)
-- [Citation](#citation)
-- [Acknowledgement](#acknowledgement)
-
----
-
-## Model
-
-<div align=center>
-<img width="98%" src="assets/pipeline.png"/>
-</div>
-  
-
-Instead of solving everything in one forward pass, VP-VLA does the following:
-- **Language → Visual Prompts → Actions**
-
-This transforms the problem into **visuomotor tracking of explicit spatial cues**, improving precision and interpretability.  
-
----
-
-## Installation
-First, prepare the training environment. We follow the same installation from starVLA:
-
-```bash
-git clone https://github.com/JIA-Lab-research/VP-VLA.git
-cd VP-VLA
-# Create conda environment
-conda create -n starVLA python=3.10 -y
-conda activate starVLA
-
-# Install requirements
-pip install -r requirements.txt
-
-# Install FlashAttention2
-pip install flash-attn --no-build-isolation
-
-# Install StarVLA
-pip install -e .
+```text
+vpvla/               First-class platform package (`python -m vpvla ...`)
+  config.py          Typed MachineConfig & EvalConfig (YAML/TOML/JSON + CLI overrides)
+  schema.py          Unified run storage: run.json manifest + episodes.jsonl records
+  scenes/            Single TaskSpec registry (21 tasks across 4 suites), layouts, noise, instructions
+  sim/               SimplerAdapter (sole ManiSkill2 boundary), evaluator loop, ModelMeter
+  services/          Shared WebSocket/msgpack RPC base + SAM 3.1, Qwen3-VL, mimic-video, visual prompts
+  controllers/       Shared MotionExecutor + composable controllers (Planner, VP-VLA, mimic-video,
+                     TwoModelASM Selector, DAgger Takeover)
+  runner/            Pure-Python EvalOrchestrator, free-port ServerManager, worker, Landlock GPU guard
+  analysis/          Exact nonparametric stats, composable Run/Holm comparisons, legacy importer
+  training/          DemoRecorder (with finger joints), LeRobot & mimic-video exporters, rewordings, 1-GPU finetune
+starVLA/             VP-VLA model & training framework (QwenOFT)
+deployment/          VP-VLA WebSocket policy server (`server_policy.py`)
+scripts/             Environment setup helpers (`build_env_sam31.sh`)
+docs/                Architecture overview (`docs/architecture.md`)
+tests/               Fast CPU unit tests (full ruff + pytest CI)
 ```
 
-Next, construct the evaluation environment:
-1. Robocasa-Tabletop
-Please first follow the [RoboCasa installation](https://github.com/starVLA/starVLA/tree/starVLA_dev/examples/Robocasa_tabletop#-1-environment-setup) guide in ``starVLA`` to install the base robocasa environment.
+See [docs/architecture.md](docs/architecture.md) for detailed design notes.
 
-**Note:** Please install the robosuite package with ``robosuite==1.5.1``. Install it with:
-
-```bash
-pip install robosuite==1.5.1
-```
-
-2. SimplerEnv
-Please first follow the [SimplerEnv installation](https://github.com/starVLA/starVLA/tree/starVLA_dev/examples/SimplerEnv#-1-environment-setup) guide in ``starVLA`` to install the SimplerEnv environment.
-
-3. SAM Environment
-Please follow the [SAM3 installation](https://github.com/facebookresearch/sam3?tab=readme-ov-file#installation) guide in ``sam3`` to install the SAM 3 environment. Additionally, install ``transformers`` to support loading the VLM:
-``
-pip install git+https://github.com/huggingface/transformers
-``
-
-
-### Pre-trained Models
-1. Download the base VLM model: [Qwen3-VL-4B-Instruct](https://huggingface.co/Qwen/Qwen3-VL-4B-Instruct) — place it under `./playground/Pretrained_models/Qwen3-VL-4B-Instruct`.
-
-2. Download the SAM 3 checkpoint. Remember to change the default path in ``examples/Robocasa_tabletop/visual_prompt_utility/sam3_server.py``
 ---
 
-## Evaluation
+## Quick Start
 
-VP-VLA evaluation requires three concurrent services — a **Policy Server** (the trained VLA model), a **SAM3 Server** (for visual prompt generation), and a **VLM Server** (for task decomposition and subtask detection) — plus the environment-specific evaluation entry point.
+### 1. Configure Host Environments
 
-### Prerequisites
+Because `starVLA`, `sam31` (Meta SAM 3.1), `sam3` (Qwen3-VL), `simpler_env` (ManiSkill2/MPlib), and `mimic_video` require separate Python environments, configure paths via environment variables or a single machine config file (`VPVLA_MACHINE_CONFIG=/path/to/machine.yaml`):
 
-The evaluation relies on three separate conda environments:
-
-| Environment | Purpose |
-|---|---|
-| `starVLA` | Policy server |
-| `sam3` | SAM3 + VLM servers |
-| `simpler_env` (SimplerEnv only) | Simulation environment | 
-| `robocasa` (Robocasa only) | Simulation environment |
-
-### Configuring paths
-
-Both evaluation scripts source [`examples/eval_env.sh`](examples/eval_env.sh), which resolves every interpreter and path from environment variables, so you don't need to edit the scripts. Any variable already set in your environment wins; otherwise the default below is used.
-
-| Variable | Default | Used by |
+| Variable / Key | Default | Role |
 |---|---|---|
-| `CONDA_ENVS_ROOT` | `~/miniconda3/envs` | Base for the three python defaults below |
-| `STARVLA_PYTHON` | `$CONDA_ENVS_ROOT/starVLA/bin/python` | Both (policy server) |
-| `SAM3_PYTHON` | `$CONDA_ENVS_ROOT/sam3/bin/python` | Both (SAM3 + VLM servers) |
-| `SAM31_PYTHON` | `$CONDA_ENVS_ROOT/sam31/bin/python` | SimplerEnv with `SAM_VERSION=sam3.1` (SAM 3.1 server) |
-| `SIMPLER_PYTHON` | `$CONDA_ENVS_ROOT/simpler_env/bin/python` | SimplerEnv |
-| `ROBOCASA_PYTHON` | `$CONDA_ENVS_ROOT/robocasa/bin/python` | Robocasa |
-| `SIMPLERENV_PATH` | `~/Development/SimplerEnv` | SimplerEnv (your SimplerEnv clone) |
-| `NUM_GPUS` | Number of ids in `CUDA_VISIBLE_DEVICES`, else every GPU `nvidia-smi` lists | Both |
+| `CONDA_ENVS_ROOT` | `~/miniconda3/envs` | Base directory for default conda Pythons |
+| `STARVLA_PYTHON` | `$CONDA_ENVS_ROOT/starVLA/bin/python` | VP-VLA policy server & fine-tuning |
+| `SAM31_PYTHON` | `$CONDA_ENVS_ROOT/sam31/bin/python` | SAM 3.1 detector server (`scripts/build_env_sam31.sh`) |
+| `VLM_PYTHON` (or `SAM3_PYTHON`) | `$CONDA_ENVS_ROOT/sam3/bin/python` | Qwen3-VL subtask / plan server |
+| `SIMPLER_PYTHON` | `$CONDA_ENVS_ROOT/simpler_env/bin/python` | SimplerEnv simulation workers & MPlib |
+| `MIMIC_PYTHON` / `MIMIC_CHECKPOINTS` | *(unset)* | mimic-video policy server & T5 exporter |
+| `SIMPLERENV_PATH` | `~/Development/SimplerEnv` | SimplerEnv checkout |
+| `RUNS_DIR` | `./runs` | Output root for run directories |
+| `OFF_LIMITS_GPUS` | *(unset)* | Comma-separated GPU indices blocked via Linux Landlock |
 
-If your conda envs use the standard names, setting `CONDA_ENVS_ROOT` is usually enough. Before launching anything, the scripts check that each python is executable (and that `SIMPLERENV_PATH` is a directory) and exit with an error naming the bad variable, then print the resolved configuration.
+### 2. Run Evaluations
 
-### SimplerEnv
-
-```bash
-cd VP-VLA
-
-CONDA_ENVS_ROOT=/path/to/conda/envs SIMPLERENV_PATH=/path/to/SimplerEnv \
-CUDA_VISIBLE_DEVICES=0,1,2,3,4,5,6,7 \
-  bash examples/SimplerEnv/eval_files/auto_eval_scripts/run_eval.sh /path/to/checkpoint.pt
-```
-
-Jobs are spread across the GPU ids in `CUDA_VISIBLE_DEVICES`; if it is unset, the script uses GPUs `0..NUM_GPUS-1`.
-
-The script automatically:
-1. Launches policy / SAM3 / VLM servers on each GPU
-2. Runs all bridge tasks with visual prompting
-3. Collects results and saves overlay videos
-
-### Robocasa
+No bash runners or manual port math — `vpvla eval` validates configs upfront, allocates free ports, boots only required servers (with optional MPS and Landlock GPU guard), runs `K` sim workers in parallel, and writes `<run_dir>/run.json` + `<run_dir>/episodes.jsonl`:
 
 ```bash
-cd VP-VLA
+# Planner-only eval (MPlib + SAM 3.1 + VLM plan) on novel scenes
+python -m vpvla eval --name planner_novel --controller planner --task-source vlm \
+    --suite novel --layouts iid18 --episodes 48 --gpu 0 --workers 4
 
-CONDA_ENVS_ROOT=/path/to/conda/envs NUM_GPUS=8 \
-  bash examples/Robocasa_tabletop/eval_files/run_eval.sh /path/to/checkpoint.pt
+# VP-VLA learned policy on SimplerEnv with reworded instructions
+python -m vpvla eval --name vpvla_syn --controller vla --policy vpvla \
+    --suite simpler --layouts paper --instruction-set synonyms --gpu 0 --workers 4
+
+# mimic-video learned policy
+python -m vpvla eval --name mimic_smoke --controller vla --policy mimic \
+    --suite simpler --layouts iid98 --episodes 8 --gpu 0 --workers 1
+
+# Or drive from a versioned YAML/JSON config file, with automatic --resume
+python -m vpvla eval --config experiment.yaml --resume
 ```
 
-The script uses GPUs `0..NUM_GPUS-1` and ignores which ids are in `CUDA_VISIBLE_DEVICES` (only their count sets the default `NUM_GPUS`), so `CUDA_VISIBLE_DEVICES=2,3` still runs on GPUs 0 and 1.
+Add `--dry-run` to validate config, inspect server topology, and count pending episodes without launching any GPU process.
 
-The script automatically:
-1. Launches policy / SAM3 / VLM servers (one per GPU)
-2. Dispatches 24 tabletop environments across GPUs
-3. Monitors for crashes and re-queues failed evaluations (up to 5 retries)
+### 3. Summarize, Compare & Train Selectors
+
+```bash
+# Summarize runs (success rate per task + failure breakdown)
+python -m vpvla summarize runs/planner_novel runs/vpvla_novel
+
+# Exact paired comparison (McNemar / sign-flip + 95% bootstrap CI)
+python -m vpvla compare runs/planner_novel runs/vpvla_novel --unit episode
+
+# Import a pre-refactor $RUNS_DIR folder into v2 format
+python -m vpvla import-legacy /old/runs/vp_novel_iid18_none runs/vp_novel_v2
+
+# Train and offline-score a TwoModelASM selector
+python -m vpvla selector train --pair runs/planner_train:runs/vla_train --out models/asm.json
+python -m vpvla selector eval --model models/asm.json --planner-run runs/planner_test --policy-run runs/vla_test
+```
+
+### 4. Demonstrations & Fine-Tuning
+
+```bash
+# Record demonstrations during any planner or DAgger takeover eval
+python -m vpvla eval --name demos_train --controller planner --suite harder --layouts iid11 --record-demos
+
+# Inspect and export demonstrations to LeRobot v2.0 (VP-VLA) or safetensors (mimic-video)
+python -m vpvla demos inspect runs/demos_train/demos
+python -m vpvla demos export-lerobot runs/demos_train/demos --out data/my_ds \
+    --stats checkpoint/dataset_statistics.json --visual-prompts vp_data --reword
+python -m vpvla demos export-mimic runs/demos_train/demos --out mimic_data/my_ds \
+    --embeddings mimic_data/t5_cache.npz --checkpoints "$MIMIC_CHECKPOINTS"
+
+# Launch 1-GPU VP-VLA fine-tuning
+python -m vpvla finetune my_run vla_p --data-root data --vp-dir vp_data --gpu 0
+```
 
 ---
 
-## Data Preparation
+## Development & CI
 
-VP-VLA requires pre-computed visual prompt data for training. The data preparation pipeline uses VLM (for subtask decomposition and target identification) and SAM3 (for segmentation-based visual prompt generation) to process each episode in the dataset. The below scripts require pre-extract the frames from the dataset. The pre-extracted frames will also be used during training for visual prompt prediction.
- 
-### Robocasa
+CI enforces `ruff check vpvla tests`, `ruff format --check vpvla tests`, and `pytest -v` on every push and pull request.
 
 ```bash
-cd VP-VLA
-
-# Edit the paths at the top of the script first (DATASET_ROOT, FRAMES_ROOT, OUTPUT_DIR, SAM_MODEL_PATH, VLM_MODEL_PATH)
-bash data_preparation/Robocasa_tabletop/run_parallel_processing.sh [NUM_GPUS] [SAM_SERVERS_PER_GPU] [VLM_SERVERS_PER_GPU] [WORKERS_PER_TASK]
+ruff check vpvla tests
+ruff format --check vpvla tests
+pytest -v
 ```
-
-The script:
-1. Launches multiple SAM3 and VLM servers across GPUs
-2. Distributes episode processing across worker processes, each paired with a dedicated SAM+VLM server
-3. Outputs `.npz` files containing visual prompt overlays for each episode
-
-Required paths to configure:
-- `DATASET_ROOT`: path to the Robocasa dataset (LeRobot format)
-- `FRAMES_ROOT`: path to pre-extracted JPEG frames
-- `OUTPUT_DIR`: output directory for visual prompt `.npz` files
-- `SAM_MODEL_PATH`: path to the SAM3 checkpoint
-- `VLM_MODEL_PATH`: path to the Qwen3-VL-4B-Instruct checkpoint
-
-### SimplerEnv (OXE)
-
-```bash
-cd VP-VLA
-
-# Edit the paths at the top of the script first (DATASETS_ROOT, OUTPUT_DIR, SAM_MODEL_PATH, VLM_MODEL_PATH)
-bash data_preparation/SimplerEnv/run_parallel_processing.sh [NUM_GPUS] [SAM_SERVERS_PER_GPU] [VLM_SERVERS_PER_GPU]
-```
-
-The script processes `bridge_orig_lerobot` and `fractal20220817_data_lerobot` datasets with the same parallel SAM+VLM server architecture.
-
-Required paths to configure:
-- `DATASETS_ROOT`: path to the OXE datasets directory
-- `OUTPUT_DIR`: output directory for visual prompt `.npz` files
-- `SAM_MODEL_PATH`: path to the SAM3 checkpoint
-- `VLM_MODEL_PATH`: path to the Qwen3-VL-4B-Instruct checkpoint
-
----
-
-## Training
-
-VP-VLA's System 1 Controller is trained with two concurrent objectives:
-1. **VLA action prediction** — predicts continuous robot actions from observations with visual prompt overlays
-2. **VP location prediction** — predicts visual prompt coordinates (crosshair center, bounding box) from the overlayed image
-
-### RoboCasa
-
-```bash
-cd VP-VLA
-bash examples/Robocasa_tabletop/train_files/run_train.sh
-```
-
-Before running, modify the following paths in the script:
-- `base_vlm`: path to the Qwen3-VL checkpoint
-- `data_root_dir`: path to the RoboCasa dataset (LeRobot format)
-- `visual_prompt_dir`: path to the pre-computed visual prompt data
-- `extracted_frames_dir`: path to the pre-extracted frame images for VP prediction
-
-Config file: [`examples/Robocasa_tabletop/train_files/starvla_cotrain_robocasa_visual_prompt.yaml`](examples/Robocasa_tabletop/train_files/starvla_cotrain_robocasa_visual_prompt.yaml)
-
-### SimplerEnv (OXE)
-
-```bash
-cd VP-VLA
-bash examples/SimplerEnv/train_files/run_train.sh
-```
-
-Before running, modify the following paths in the script:
-- `base_vlm`: path to the Qwen3-VL checkpoint
-- `data_root_dir`: path to the OXE dataset (LeRobot format)
-- `visual_prompt_dir`: path to the pre-computed visual prompt data
-- `extracted_frames_dir`: path to the pre-extracted frame images for VP prediction
-
-Config file: [`examples/SimplerEnv/train_files/starvla_cotrain_oxe_visual_prompt.yaml`](examples/SimplerEnv/train_files/starvla_cotrain_oxe_visual_prompt.yaml)
-
-### Key Training Arguments
-
-| Argument | Description |
-|---|---|
-| `--framework.name` | Model framework (default: `QwenOFT`) |
-| `--framework.qwenvl.base_vlm` | Path to base VLM checkpoint |
-| `--datasets.vla_data.data_mix` | Dataset mixture name |
-| `--datasets.vla_data.feed_both_images true` | Feed both original and overlayed images to the VLA |
-| `--trainer.loss_scale.visual_prompt` | Loss weight for VP prediction (default: `0.1`) |
-| `--trainer.max_train_steps` | Total training steps |
-| `--trainer.learning_rate.base` | Base learning rate |
-| `--trainer.learning_rate.qwen_vl_interface` | Learning rate for the Qwen VL interface |
-
----
 
 ## Citation
+
 ```bibtex
 @article{wang2026vp,
   title={VP-VLA: Visual Prompting as an Interface for Vision-Language-Action Models},
@@ -297,7 +128,3 @@ Config file: [`examples/SimplerEnv/train_files/starvla_cotrain_oxe_visual_prompt
   year={2026}
 }
 ```
-## Acknowledgement
-We would like to thank the following repos for their great work:
-- This work is built upon [starVLA](https://github.com/starVLA/starVLA)
-- This work utilizes models from [Qwen3-VL](https://huggingface.co/Qwen/Qwen3-VL-4B-Instruct) and [SAM3](https://huggingface.co/facebook/sam3) 

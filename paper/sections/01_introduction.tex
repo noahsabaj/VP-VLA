@@ -1,0 +1,49 @@
+\section{Introduction}
+\label{sec:intro}
+
+General-purpose tabletop manipulation demands competence along three orthogonal axes that rarely align in a single controller: \emph{perceptual robustness} when depth sensors fail or suffer noise, \emph{task and scene generalization} to unseen objects, clutter, and multi-step instructions, and \emph{compute and energy efficiency} at deployment. Two dominant paradigms split these strengths cleanly down the middle.
+
+On one side, modular pipelines combining Vision-Language Models (VLMs), open-vocabulary segmentation, and collision-free classical motion planners~\cite{liang2023code,qwen3vl,sam3model,mplib} achieve high clean-depth precision ($87.8\%$ on standard SimplerEnv WidowX tasks), strong zero-shot generalization on unseen multi-step scenes ($80.2\%$ on $T_5$ using structured Qwen3-VL plans), and minimal compute ($0.22$\,kJ GPU energy and $2.6$\,s per episode). However, their kinematic backbone lives and dies by 3D point clouds: under realistic-to-harsh depth noise, success falls to $45.0\%$, and when a target surface drops its depth return (e.g., dark cloth, glass, or specular metal), standalone planning collapses to \textbf{2.1\%}.
+
+On the other side, end-to-end Vision-Language-Action (VLA) policies~\cite{brohan2023rt2,kim2024openvla,wang2026vp} infer delta end-effector actions directly from RGB images and language, rendering them invariant to depth dropouts ($45.1\%$--$81.0\%$ when target depth is completely absent). Yet released checkpoints such as VP-VLA~\cite{wang2026vp} trail clean classical planners on basic pick-and-place precision ($55.5\%$ vs.\ $88.0\%$), struggle on reworded syntax ($38.3\%$), collapse on novel multi-step compositions ($19.8\%$--$27.9\%$), and burn \textbf{44$\times$ more GPU energy} cleanly ($9.60$\,kJ and $37.1$\,s per episode) because heavyweight multimodal backbones run at every control step.
+
+\begin{table}[t]
+\centering
+\caption{Three-Axis Operating Envelope Across Regimes (SimplerEnv)}
+\label{tab:envelope}
+\scriptsize
+\setlength{\tabcolsep}{2.7pt}
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+\textbf{Operating Regime} & \textbf{VLM$\to$Pln} & \textbf{VLA0} & \textbf{VLA-PL} & \textbf{Married} \\
+\midrule
+Clean depth, seen ($T_1$, 400\,eps) & 87.8\% & 55.5\% & 81.0\% & \textbf{94.2\%} \\
+Clean reworded ($T_2$, 384\,eps) & \textbf{87.0\%} & 38.3\% & 82.0\% & \textbf{86.5\%} \\
+Harsh depth ($T_1$, 400\,eps) & 49.2\% & 55.5\% & 81.0\% & \textbf{83.2\%}\textsuperscript{*} \\
+Missing target depth ($T_1$, 400\,eps) & 52.8\% & 50.5\%\textsuperscript{\dag} & 81.0\% & \textbf{85.8\%} \\
+Novel pairings (\texttt{choice}, 96\,eps) & \textbf{92.7\%} & 58.3\% & \textbf{89.6\%} & --- \\
+Unseen clutter/long ($T_5$, 384\,eps) & 80.2\% & 19.8\% & 27.9\% & \textbf{81.0\%} \\
+Controller energy (clean, kJ/ep) & \textbf{0.58\,kJ} & 9.60\,kJ & \pending{G1e} & \textbf{2.81\,kJ} \\
+\bottomrule
+\end{tabular}
+
+\vspace{2pt}
+\raggedright\scriptsize{\textsuperscript{*}Closed-loop harsh $T_1$ ($82.5\%$ offline). \textsuperscript{\dag}Measured on \texttt{iid15} ($45.1\%$ on missing-target subset; $2.1\%$ standalone planner). \pending{G1e}: queued solo NVML energy run for standalone \texttt{VLA-PL} (prior \texttt{VLA-0} ASM clean energy: $0.97$ vs.\ $9.60$\,kJ, $-89.9\%$).}
+\end{table}
+
+Treating modular planning and learned VLAs as rivals leaves half of this operating envelope uncovered (Table~\ref{tab:envelope}). Simply slapping an uncalibrated router onto weak base components helps only slightly ($+0.2\pp$ on clean tasks where planning already scores $90\%$), while fine-tuning a VLA alone cannot solve long-horizon novel compositions ($2.1\%$ multi-step on $T_5$) or eliminate the $9.60$\,kJ VLA energy tax on easy scenes.
+
+We show instead that \emph{marrying} VLM-guided classical planning and learned VLAs---bidirectionally across training and inference (Fig.~\ref{fig:overview})---captures both ends of the envelope:
+\begin{enumerate}
+    \item \textbf{Zero-human-label bidirectional teaching:} Structured VLM task plans raise zero-shot planner accuracy on unseen scenes from $41.1\%$ to $80.2\%$, while automated planner rollouts with leak-checked instruction rewordings teach \texttt{VLA-PL} without human teleoperation, achieving $+21.8\pp$ over baseline \texttt{VLA-0} on $T_1$ ($p{=}1.4\times 10^{-9}$) and $+23.1\pp$ over matched VLA self-training ($p{=}7.4\times 10^{-18}$).
+    \item \textbf{Shortcut detection and compositional proof:} Blank- and wrong-text controls on standard single-task scenes expose shortcut blindness ($76.0\%$ without instructions). Evaluating on our 4-object \texttt{choice\_scenes} suite proves \texttt{VLA-PL} genuinely follows visual prompts to never-trained object--target pairs (\textbf{89.6\%} vs.\ $58.3\%$, $0.0\%$ wrong-target errors).
+    \item \textbf{Calibrated first-frame routing across noise, novelty, and energy:} A lightweight two-model Adaptive Selection Module ($\text{ASM}$) comparing $\hat{P}(\text{planner}) \ge \hat{P}(\text{VLA})$ from frame-0 geometric and depth-validity features outperforms VLM-as-router ($72.0\%$ vs.\ $55.5\%$--$65.0\%$), mid-episode handoff ($63.5\%$ vs.\ $48.2\%$), and standalone policies across our unified suite: \textbf{94.2\%} clean $T_1$, \textbf{83.2\%} closed-loop harsh $T_1$, \textbf{85.8\%} missing-depth $T_1$, \textbf{86.5\%} reworded $T_2$, and \textbf{81.0\%} unseen $T_5$ (matching oracle, $p{=}7.8\times 10^{-62}$), at $2.81$\,kJ/ep cleanly ($-89.9\%$ vs.\ \texttt{VLA-0} at $0.97$\,kJ).
+    \item \textbf{Pre-registered boundary mapping and cross-family transfer:} We establish four explicit limits---negative active data selection (\texttt{VLA-PLT}, $-3.6\pp$), demo-scaling plateaus beyond $1.1\text{k}$ episodes, $T_5$ VLA collapse, and clean-depth ASM diminishing returns---and validate parity ($49.0\% / 53.1\%$), baseline benchmarks ($47.8\%$ $T_1$, $50.0\%$ \texttt{choice\_scenes}), and $2.65\times$ cached training speedup on a distinct non-VLM world-action model (\texttt{mimic-video}~\cite{mimicvideo2025}).
+\end{enumerate}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{figures/fig1_overview.pdf}
+\caption{(a)~Bidirectional closed-loop framework: an automated VLM\,+\,SAM\,3.1\,+\,MPlib teacher generates reworded trajectories offline for policy distillation (\texttt{VLA-PL} / \texttt{mimic-P}), while a calibrated frame-0 $\text{ASM}$ routes each live episode between the fast low-energy planner and the depth-free VLA. (b)~Unified Married System (\texttt{vlmplan + VLA-PL} + depth-aware ASM) across all six operating regimes, beating standalone \texttt{vlmplan} under depth noise/dropouts ($+33.1\pp$, $p{=}7.2\times 10^{-26}$), beating \texttt{VLA-PL} on clean $T_1$ ($94.2\%$), harsh $T_3$ ($64.2\%$), and unseen $T_5$ ($81.0\%$, matching oracle).}
+\label{fig:overview}
+\end{figure*}

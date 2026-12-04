@@ -1,0 +1,13 @@
+\section{Limitations and Conclusion}
+\label{sec:conclusion}
+
+\subsection{Limitations and Scope}
+Our conclusions carry three concrete limitations that define future extensions:
+\begin{enumerate}
+    \item \textbf{Single simulated platform:} All evaluated experiments run in SimplerEnv~\cite{li2024simpler} with the 6-DOF WidowX arm across tabletop pick-and-place primitives. Extending to articulated objects, bi-manual manipulation (e.g., RoboCasa), or physical RGB-D hardware---where shiny and dark materials induce natural depth dropouts---remains essential before asserting cross-embodiment generality.
+    \item \textbf{Parametric sensor degradation:} Our depth, missing-depth, and RGB noise models capture physical RealSense failure modes (quadratic error, edge dropouts, pose miscalibration, absorptive surfaces) deterministically, yet real hardware introduces correlated multipath artifacts not present in synthetic masking.
+    \item \textbf{Remaining queued runs (\pending{G1e} / \pending{G2}):} All unified Gap~\#1 accuracy, closed-loop, and married NVML energy evaluations are complete; only a 38-minute solo-GPU energy re-run of standalone \texttt{VLA-PL} (\pending{G1e}) and the fine-tuned \texttt{mimic-P} evaluations (\pending{G2}) remain running in the GPU~0 queue.
+\end{enumerate}
+
+\subsection{Conclusion}
+We have shown that VLM-guided classical motion planners and end-to-end Vision-Language-Action policies are strictly complementary---not competing endpoints. By coupling them at training time (zero-human-label planner distillation with leak-checked instruction rewordings) and at inference time (calibrated frame-0 two-model adaptive routing), our unified system achieves \textbf{94.2\%} on clean $T_1$ ($2.81$\,kJ/ep, $98.4\%$ on the energy subset), \textbf{83.2\%} closed-loop under harsh depth, \textbf{85.8\%} under missing target depth, \textbf{86.5\%} on reworded $T_2$, \textbf{89.6\%} on novel \texttt{choice\_scenes} pairings, and \textbf{81.0\%} on unseen $T_5$ (matching the oracle, $p{=}7.8\times 10^{-62}$), while cutting GPU energy dramatically ($-89.9\%$ cleanly and $-28.6\%$ under harsh depth with \texttt{VLA-0}). Equally, our pre-registered failure analyses establish clear design rules for hybrid robotic systems: task diversity outweighs active intra-task filtering, single-task benchmarks require compositional controls to rule out shortcuts, and learned routing pays its largest dividends at the boundaries of depth degradation, out-of-distribution generalization, and deployment energy.

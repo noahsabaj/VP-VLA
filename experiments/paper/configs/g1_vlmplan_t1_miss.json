@@ -1,0 +1,21 @@
+{
+  "name": "g1_vlmplan_t1_miss",
+  "controller": "planner",
+  "suite": "simpler",
+  "layouts": "iid16",
+  "noise": {
+    "depth": "none",
+    "rgb": "none",
+    "missing_depth": "target",
+    "seed": 0
+  },
+  "planner": {
+    "task_source": "vlm",
+    "target_source": "camera",
+    "planner_seed": 0
+  },
+  "gpu": 0,
+  "workers": 4,
+  "save_videos": true,
+  "resume": true
+}

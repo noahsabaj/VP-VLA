@@ -1,0 +1,34 @@
+{
+  "name": "g2_closed_loop_mimic_asm_t1_harsh",
+  "controller": "selector",
+  "suite": "simpler",
+  "layouts": "iid16",
+  "noise": {
+    "depth": "harsh",
+    "rgb": "none",
+    "missing_depth": "none",
+    "seed": 0
+  },
+  "planner": {
+    "task_source": "rule",
+    "target_source": "camera",
+    "planner_seed": 0
+  },
+  "policy": {
+    "kind": "mimic",
+    "fast": true,
+    "policy_extra_args": [
+      "--experiment",
+      "w2a_bridge_planner_v2w_bridge_lora_rank256_lr1.778e-04_bsz64_iter_000070043_fused_lr1.000e-04_layer20_bsz8",
+      "--action-model",
+      "/data2/noah/mimic_check/ft/out/mimic_p/latest.pt",
+      "--stats",
+      "/data2/noah/mimic_check/ft/out/mimic_p/statistics.json"
+    ]
+  },
+  "selector_path": "/data2/noah/paper_runs/models/asm_mimic_t1.json",
+  "gpu": 0,
+  "workers": 1,
+  "save_videos": true,
+  "resume": true
+}

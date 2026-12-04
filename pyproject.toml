@@ -29,6 +29,9 @@ classifiers = [
 dependencies = [
 ]
 
+[project.scripts]
+vpvla = "vpvla.__main__:main"
+
 [project.optional-dependencies]
 dev = [
     "black>=24.2.0",
@@ -68,6 +71,7 @@ exclude = [
 
 [tool.setuptools.package-data]
 "cogact" = ["py.typed"]
+"vpvla" = ["controllers/widowx_spheres.json"]
 
 [tool.black]
 line-length = 121

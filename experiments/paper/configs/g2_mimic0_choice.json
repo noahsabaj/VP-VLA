@@ -1,0 +1,18 @@
+{
+  "name": "g2_mimic0_choice",
+  "controller": "vla",
+  "suite": "choice",
+  "layouts": {
+    "mode": "iid",
+    "seed": 19,
+    "episodes": 48
+  },
+  "policy": {
+    "kind": "mimic",
+    "fast": true
+  },
+  "gpu": 0,
+  "workers": 1,
+  "save_videos": true,
+  "resume": true
+}

@@ -37,6 +37,6 @@ jobs:
       - name: Install dependencies
         run: |
           pip install torch==2.6.0 torchvision==0.21.0 --index-url https://download.pytorch.org/whl/cpu
-          pip install transformers==4.57.0 accelerate==1.5.2 numpy==1.26.4 pillow omegaconf rich msgpack opencv-python-headless pytest
+          pip install transformers==4.57.0 accelerate==1.5.2 numpy==1.26.4 pillow omegaconf rich msgpack opencv-python-headless matplotlib pytest
       - name: Run test suite
         run: pytest -v

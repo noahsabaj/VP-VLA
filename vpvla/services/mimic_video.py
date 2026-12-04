@@ -128,7 +128,7 @@ def _batched_chunk_inference(
         prompt_embedding=prompt_emb,
         num_sampling_step=35,
         stop_after_step=first_policy.stop_video_denoising_step,
-        use_cuda_graphs=True,
+        use_cuda_graphs=False,
     )
     arr = pred_actions.float().cpu().numpy()  # (B, HA, 10)
     return [arr[i] for i in range(len(pending))]
@@ -295,13 +295,22 @@ class MimicSessions:
                 results[idx] = self.handle(reqs[idx])
             return [r if r is not None else {} for r in results]
 
-        # Snapshot pre-step histories only needed if batched forward fails
+        # Snapshot pre-step histories so fallback never double-appends on OOM/error
+        snapshots: list[tuple[Any, list[Any], list[Any], Any]] = []
         prepared: list[tuple[int, Any, dict[str, Any], np.ndarray, np.ndarray]] = []
         t0 = time.perf_counter()
         try:
             for idx in chunk_indices:
                 req = reqs[idx]
                 policy = self._sessions[req["session"]]
+                snapshots.append(
+                    (
+                        policy,
+                        list(getattr(policy, "_image_history", [])),
+                        list(getattr(policy, "_lowdim_history", [])),
+                        getattr(policy, "task_description", None),
+                    )
+                )
                 images, lowdims = _prepare_session_for_chunk(policy, req)
                 prepared.append((idx, policy, req, images, lowdims))
             chunks = self._batch_chunk_fn([(p, r, im, ld) for _, p, r, im, ld in prepared])
@@ -319,6 +328,20 @@ class MimicSessions:
         except Exception as exc:
             logging.warning("mimic-video batched chunk inference failed (%s); falling back to sequential chunks", exc)
             self._batch_failed_once = True
+            for policy, img_hist, ld_hist, task_desc in snapshots:
+                if hasattr(policy, "_image_history"):
+                    policy._image_history = img_hist
+                if hasattr(policy, "_lowdim_history"):
+                    policy._lowdim_history = ld_hist
+                if hasattr(policy, "task_description"):
+                    policy.task_description = task_desc
+            try:
+                import torch
+
+                if torch.cuda.is_available():
+                    torch.cuda.empty_cache()
+            except Exception:
+                pass
             for idx in chunk_indices:
                 results[idx] = self.handle(reqs[idx])
 
@@ -466,7 +489,25 @@ def main(argv: list[str] | None = None) -> None:
         args.action_steps,
         args.max_batch_size,
     )
-    sessions = MimicSessions(lambda: copy.copy(loaded), enable_batching=args.max_batch_size > 1)
+    # Cosmos-Predict2 2B + B=1 CUDA graphs already occupy ~42 GiB; only enable multi-B chunk
+    # batching on >=60 GiB GPUs (e.g. A100/H100 80 GB) to avoid OOM on 48 GB GPUs.
+    can_batch_chunks = args.max_batch_size > 1
+    if can_batch_chunks:
+        try:
+            import torch
+
+            if torch.cuda.is_available():
+                total_gib = torch.cuda.get_device_properties(0).total_memory / (1024**3)
+                if total_gib < 60.0:
+                    logging.info(
+                        "Disabling mimic-video multi-B chunk batching on %.1f GiB GPU (<60 GiB); "
+                        "using B=1 CUDA graphs + T5 prompt cache",
+                        total_gib,
+                    )
+                    can_batch_chunks = False
+        except Exception:
+            pass
+    sessions = MimicSessions(lambda: copy.copy(loaded), enable_batching=can_batch_chunks)
     RpcServer(
         handler=sessions.handle,
         batch_handler=sessions.handle_batch,

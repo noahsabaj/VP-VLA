@@ -494,3 +494,77 @@ def test_end_to_end_synthetic_benchmark_and_plotting(tmp_path: Path) -> None:
     pdf_p, png_p = plot_summary(out_json, tmp_path / "summary_fig")
     assert pdf_p.is_file() and pdf_p.stat().st_size > 1000
     assert png_p.is_file() and png_p.stat().st_size > 1000
+
+
+def test_snapshot_restores_joint_drives_and_canonicalizes_quats() -> None:
+    from experiments.counterfactual_jepa.disturbances import _canonicalize_state_quats
+
+    class _FakeJoint:
+        def __init__(self, dt: float, dvt: float) -> None:
+            self.drive_target = dt
+            self.drive_velocity_target = dvt
+
+        def set_drive_target(self, val: float) -> None:
+            self.drive_target = val
+
+        def set_drive_velocity_target(self, val: float) -> None:
+            self.drive_velocity_target = val
+
+    class _FakeRobot:
+        def __init__(self) -> None:
+            self.joints = [_FakeJoint(0.25, -0.1), _FakeJoint(-0.5, 0.2)]
+            self.dof = 2
+            self.qf = np.array([3.0, -2.0], dtype=np.float32)
+
+        def get_active_joints(self):
+            return self.joints
+
+        def set_qf(self, qf: np.ndarray) -> None:
+            self.qf = qf.copy()
+
+    class _FakeSubCtrl:
+        def __init__(self) -> None:
+            self._last_drive_qpos_targets = np.array([0.25, -0.5], dtype=np.float64)
+            self.applied_targets: np.ndarray | None = None
+
+        def set_drive_targets(self, t: np.ndarray) -> None:
+            self.applied_targets = t.copy()
+
+    class _FakeEnv:
+        def __init__(self) -> None:
+            self._state = np.array([1.0, 2.0], dtype=np.float64)
+            self.sub = _FakeSubCtrl()
+            self.agent = type(
+                "A",
+                (),
+                {"robot": _FakeRobot(), "controller": type("C", (), {"controllers": {"arm": self.sub}})()},
+            )()
+
+        def get_state(self) -> np.ndarray:
+            return self._state.copy()
+
+        def set_state(self, s: np.ndarray) -> None:
+            self._state = s.copy()
+
+    env = _FakeEnv()
+    snap = capture_snapshot(env)
+    assert snap.joint_drives == [(0.25, -0.1), (-0.5, 0.2)]
+
+    # Mutate joint drives, qf, and controller targets, then restore
+    env.agent.robot.joints[0].set_drive_target(9.9)
+    env.agent.robot.joints[0].set_drive_velocity_target(8.8)
+    env.sub._last_drive_qpos_targets = np.array([7.0, 7.0])
+    restore_snapshot(env, snap)
+
+    assert env.agent.robot.joints[0].drive_target == pytest.approx(0.25)
+    assert env.agent.robot.joints[0].drive_velocity_target == pytest.approx(-0.1)
+    assert np.allclose(env.agent.robot.qf, 0.0)
+    assert np.allclose(env.sub.applied_targets, [0.25, -0.5])
+
+    s_pos = np.zeros(STATE_DIM, dtype=np.float64)
+    s_pos[3:7] = [0.7, 0.0, 0.7, 0.0]
+    s_pos[11:15] = [0.0, 0.0, 0.0, 1.0]
+    s_neg = s_pos.copy()
+    s_neg[3:7] *= -1.0
+    s_neg[11:15] *= -1.0
+    assert np.allclose(_canonicalize_state_quats(s_pos), _canonicalize_state_quats(s_neg))

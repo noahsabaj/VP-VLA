@@ -23,6 +23,7 @@ LANDLOCK_CREATE_RULESET_VERSION = 1
 LANDLOCK_RULE_PATH_BENEATH = 1
 WRITE_FILE = 1 << 1
 READ_FILE = 1 << 2
+REFER = 1 << 13  # LANDLOCK_ACCESS_FS_REFER (ABI >= 2): permit cross-dir rename() inside allowed subtrees
 PR_SET_NO_NEW_PRIVS = 38
 O_PATH = 0o10000000
 
@@ -125,11 +126,14 @@ def _stop(what: str) -> None:
 
 def restrict(hidden: Sequence[str], others: Sequence[str] = ()) -> None:
     """Apply irreversible Landlock rules forbidding read/write opens of `hidden` and verify enforcement."""
-    if landlock_version() < 1:
+    ver = landlock_version()
+    if ver < 1:
         raise SystemExit("gpu_guard: this kernel has no Landlock support (command not started)")
     libc = _libc()
     resolved_hidden = [os.path.realpath(p) for p in hidden]
-    attr = _RulesetAttr(WRITE_FILE | READ_FILE)
+    file_access = WRITE_FILE | READ_FILE
+    dir_access = file_access | (REFER if ver >= 2 else 0)
+    attr = _RulesetAttr(dir_access)
     ruleset = libc.syscall(
         SYS_LANDLOCK_CREATE_RULESET,
         ctypes.byref(attr),
@@ -144,7 +148,9 @@ def restrict(hidden: Sequence[str], others: Sequence[str] = ()) -> None:
         except OSError:
             continue
         try:
-            rule = _PathBeneathAttr(WRITE_FILE | READ_FILE, fd)
+            # LANDLOCK_ACCESS_FS_REFER is directory-only; passing it on a file/device fd yields EINVAL.
+            rule_access = dir_access if os.path.isdir(path) else file_access
+            rule = _PathBeneathAttr(rule_access, fd)
             rc = libc.syscall(
                 SYS_LANDLOCK_ADD_RULE,
                 ctypes.c_int(ruleset),

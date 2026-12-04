@@ -190,20 +190,20 @@ class Qwenvl_OFT(baseframework):
         # Step 1: QWenVL input format
         qwen_inputs = self.qwen_vl_interface.build_qwenvl_inputs(images=batch_images, instructions=instructions)
         with torch.autocast("cuda", dtype=torch.bfloat16):
-            # Call the base transformer directly when available to skip the unused 152k-vocab lm_head,
-            # 36-layer KV cache, and 37-layer hidden_states tuple allocation (exact same last_hidden_state).
-            inner_vlm = getattr(self.qwen_vl_interface, "model", None)
-            base_model = getattr(inner_vlm, "model", None)
-            if base_model is not None and callable(base_model):
-                base_out = base_model(
+            # Keep the exact qwen_vl_interface forward path: calling inner `.model` directly
+            # bypasses Qwen3VLForConditionalGeneration's forward/hook path and corrupts hidden
+            # states. `use_cache=False` + `logits_to_keep=1` skips KV-cache allocation and
+            # 99%+ of the unused lm_head matmul while remaining bit-for-bit identical.
+            try:
+                qwenvl_outputs = self.qwen_vl_interface(
                     **qwen_inputs,
                     use_cache=False,
+                    logits_to_keep=1,
                     output_attentions=False,
-                    output_hidden_states=False,
+                    output_hidden_states=True,
                     return_dict=True,
                 )
-                last_hidden = base_out.last_hidden_state
-            else:
+            except TypeError:
                 qwenvl_outputs = self.qwen_vl_interface(
                     **qwen_inputs,
                     use_cache=False,
@@ -211,7 +211,8 @@ class Qwenvl_OFT(baseframework):
                     output_hidden_states=True,
                     return_dict=True,
                 )
-                last_hidden = qwenvl_outputs.hidden_states[-1]   # [B, L, H]
+            # last_hidden_state: [B, seq_len, H]
+            last_hidden = qwenvl_outputs.hidden_states[-1]   # [B, L, H]
 
         # Step 4: Action Expert Forward and Loss
         with torch.autocast("cuda", dtype=torch.float32):

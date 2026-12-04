@@ -372,7 +372,8 @@ def collect_counterfactual_triplets(
             a_fac[idx] = seq_fac.astype(np.float32)
             a_cf[idx] = seq_cf.astype(np.float32)
 
-            # Factual rollout under hidden disturbance u
+            # Factual rollout under hidden disturbance u (canonicalized via restore_snapshot to match cf branch)
+            restore_snapshot(adapter.env, snap, dist=dist)
             cur_obs = obs
             for step_i in range(1, MAX_H + 1):
                 cur_obs = _exec_step(adapter, seq_fac[step_i - 1], dist)
@@ -591,6 +592,11 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--hindsight-horizon", type=int, default=5, help="Action-chunk horizon for hindsight planning.")
     parser.add_argument("--hindsight-candidates", type=int, default=24, help="Candidate actions per hindsight task.")
     parser.add_argument("--seed", type=int, default=2026, help="Master random seed.")
+    parser.add_argument(
+        "--force",
+        action="store_true",
+        help="Overwrite existing stage .npz outputs instead of resuming.",
+    )
     args = parser.parse_args(argv)
 
     from vpvla.sim.adapter import SimplerAdapter, ensure_headless_env
@@ -607,45 +613,82 @@ def main(argv: list[str] | None = None) -> None:
 
     try:
         n_cells = len(TASKS) * len(REGIMES)
-        print(
-            f"[collect_data] 1/3 Collecting unpaired factual rollouts "
-            f"({args.factual_eps_per_cell} eps/cell x {n_cells} cells x {args.factual_steps} steps)...",
-            flush=True,
-        )
-        t1 = time.perf_counter()
-        factual = collect_factual_rollouts(
-            adapters,
-            episodes_per_task_regime=args.factual_eps_per_cell,
-            val_fraction=args.val_fraction,
-            episode_steps=args.factual_steps,
-            seed=args.seed,
-        )
-        np.savez(args.out_dir / "factual_rollouts.npz", **factual)
-        n_tr = int((~factual["is_val"]).sum())
-        n_va = int(factual["is_val"].sum())
-        print(
-            f"[collect_data] Saved factual_rollouts.npz: {factual['rgb'].shape[0]} eps "
-            f"(train={n_tr}, val={n_va}) in {time.perf_counter() - t1:.1f}s",
-            flush=True,
-        )
+        expected_factual_eps = args.factual_eps_per_cell * n_cells
+        factual_path = args.out_dir / "factual_rollouts.npz"
+        n_factual_eps = -1
+        n_tr = 0
+        n_va = 0
+        if not args.force and factual_path.is_file():
+            with np.load(factual_path) as existing:
+                if (
+                    existing["rgb"].shape[0] == expected_factual_eps
+                    and existing["rgb"].shape[1] == args.factual_steps + 1
+                ):
+                    n_factual_eps = int(existing["rgb"].shape[0])
+                    n_tr = int((~existing["is_val"]).sum())
+                    n_va = int(existing["is_val"].sum())
+                    print(
+                        f"[collect_data] 1/3 Reusing existing factual_rollouts.npz: {n_factual_eps} eps "
+                        f"(train={n_tr}, val={n_va})",
+                        flush=True,
+                    )
 
-        print(
-            f"[collect_data] 2/3 Collecting exact paired counterfactual test triplets "
-            f"({args.test_anchors_per_regime} anchors/regime x {len(REGIMES)} regimes x {len(HORIZONS)} horizons)...",
-            flush=True,
-        )
-        t2 = time.perf_counter()
-        cf_test, max_det_err = collect_counterfactual_triplets(
-            adapters,
-            anchors_per_regime=args.test_anchors_per_regime,
-            seed=args.seed + 1000,
-        )
-        np.savez(args.out_dir / "counterfactual_test.npz", **cf_test)
-        print(
-            f"[collect_data] Saved counterfactual_test.npz: {cf_test['rgb_t'].shape[0]} anchors "
-            f"(snapshot max_det_err={max_det_err:.2e}) in {time.perf_counter() - t2:.1f}s",
-            flush=True,
-        )
+        if n_factual_eps < 0:
+            print(
+                f"[collect_data] 1/3 Collecting unpaired factual rollouts "
+                f"({args.factual_eps_per_cell} eps/cell x {n_cells} cells x {args.factual_steps} steps)...",
+                flush=True,
+            )
+            t1 = time.perf_counter()
+            factual = collect_factual_rollouts(
+                adapters,
+                episodes_per_task_regime=args.factual_eps_per_cell,
+                val_fraction=args.val_fraction,
+                episode_steps=args.factual_steps,
+                seed=args.seed,
+            )
+            np.savez(factual_path, **factual)
+            n_factual_eps = int(factual["rgb"].shape[0])
+            n_tr = int((~factual["is_val"]).sum())
+            n_va = int(factual["is_val"].sum())
+            print(
+                f"[collect_data] Saved factual_rollouts.npz: {n_factual_eps} eps "
+                f"(train={n_tr}, val={n_va}) in {time.perf_counter() - t1:.1f}s",
+                flush=True,
+            )
+
+        cf_path = args.out_dir / "counterfactual_test.npz"
+        expected_cf_anchors = args.test_anchors_per_regime * len(REGIMES)
+        max_det_err = 0.0
+        reuse_cf = False
+        if not args.force and cf_path.is_file():
+            with np.load(cf_path) as existing_cf:
+                if existing_cf["rgb_t"].shape[0] == expected_cf_anchors:
+                    reuse_cf = True
+                    print(
+                        f"[collect_data] 2/3 Reusing existing counterfactual_test.npz ({expected_cf_anchors} anchors)",
+                        flush=True,
+                    )
+
+        if not reuse_cf:
+            print(
+                f"[collect_data] 2/3 Collecting exact paired counterfactual test triplets "
+                f"({args.test_anchors_per_regime} anchors/regime x {len(REGIMES)} regimes "
+                f"x {len(HORIZONS)} horizons)...",
+                flush=True,
+            )
+            t2 = time.perf_counter()
+            cf_test, max_det_err = collect_counterfactual_triplets(
+                adapters,
+                anchors_per_regime=args.test_anchors_per_regime,
+                seed=args.seed + 1000,
+            )
+            np.savez(cf_path, **cf_test)
+            print(
+                f"[collect_data] Saved counterfactual_test.npz: {cf_test['rgb_t'].shape[0]} anchors "
+                f"(snapshot pos max_det_err={max_det_err:.2e}) in {time.perf_counter() - t2:.1f}s",
+                flush=True,
+            )
 
         print(
             f"[collect_data] 3/3 Collecting 1-shot hindsight planning tasks "
@@ -678,9 +721,9 @@ def main(argv: list[str] | None = None) -> None:
         "image_size": IMAGE_SIZE,
         "state_dim": STATE_DIM,
         "readout_indices": list(READOUT_INDICES),
-        "factual_episodes": int(factual["rgb"].shape[0]),
-        "factual_train_episodes": int((~factual["is_val"]).sum()),
-        "factual_val_episodes": int(factual["is_val"].sum()),
+        "factual_episodes": n_factual_eps,
+        "factual_train_episodes": n_tr,
+        "factual_val_episodes": n_va,
         "factual_steps": args.factual_steps,
         "test_anchors_per_regime": args.test_anchors_per_regime,
         "hindsight_tasks_per_regime": args.hindsight_tasks_per_regime,

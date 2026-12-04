@@ -7,6 +7,9 @@
 # - GPU 0 ONLY: OFF_LIMITS_GPUS=1 (Landlock kernel guard) + CUDA_VISIBLE_DEVICES=0 + solo GPU check.
 # - Writes exclusively to /data2/noah/paper_runs_final; never modifies /data2/noah/paper_runs.
 # - Per-step .done resume markers + STOP file support.
+#
+# Phase C (2026-12-04) adds the planner alone on T5 with harsh and with missing depth. Start the script again to make
+# those two runs: the steps that are done are skipped.
 
 set -euo pipefail
 
@@ -366,5 +369,24 @@ if (models / 'asm_mimic0_seen.json').is_file() and (base_runs / 'g2_mimic0_t1' /
 (out_runs / 'final_tests_summary.json').write_text(json.dumps(summary, indent=2) + '\n', encoding='utf-8')
 print(json.dumps(summary, indent=2))
 "
+
+# ---- PHASE C (added 2026-12-04): the planner alone on unseen T5 with harsh depth and with missing target depth ----
+# The base that the per-subtask runs of Phase A did not have: without it their gain has only VLA-PL to compare with.
+# The steps have names of their own, so a second start of this script skips every step above (their .done markers)
+# and makes only these two runs (384 episodes each, the planner settings of the per-subtask runs).
+for cfg in ablation_vlmplan_t5_harsh ablation_vlmplan_t5_miss; do
+    run_step "$cfg" "$VPVLA_PY" -m vpvla eval --config "$REPO_DIR/experiments/paper/configs/${cfg}.json"
+done
+
+# All runs again with the paper's scorer (CPU only, so it does not wait for the GPU as run_step does).
+if [[ ! -f "$STATE/score_with_t5_planner_baselines.done" ]]; then
+    check_stop
+    log "[START] score_with_t5_planner_baselines"
+    "$VPVLA_PY" "$REPO_DIR/experiments/paper/score_paper.py" \
+        --runs-dir "$BASE_RUNS" --final-runs-dir "$OUT_RUNS" --out "$OUT_RUNS/scores_final.json" \
+        > "$STEP_LOGS/score_with_t5_planner_baselines.log" 2>&1
+    touch "$STATE/score_with_t5_planner_baselines.done"
+    log "[DONE] score_with_t5_planner_baselines -> $OUT_RUNS/scores_final.json"
+fi
 
 log "=== ALL FINAL ROBUSTNESS TESTS + SECOND POLICY ROUTING COMPLETE ==="

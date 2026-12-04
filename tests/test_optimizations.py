@@ -46,7 +46,7 @@ from vpvla.services.mimic_video import (
     install_prompt_cache,
 )
 from vpvla.services.policy import make_policy_handlers
-from vpvla.services.rpc import RpcClient, RpcServer, ShmRecvCache, ShmSendPool, packb, unpackb
+from vpvla.services.rpc import SHM_NAME_MAX, RpcClient, RpcServer, ShmRecvCache, ShmSendPool, packb, unpackb
 from vpvla.services.sam31 import make_sam_batch_handler
 from vpvla.services.vlm import VLMModel, make_vlm_batch_handler
 
@@ -75,6 +75,18 @@ def test_shm_pool_roundtrip_resize_and_cleanup() -> None:
         recv.close()
         pool.close()
         assert len(pool._slots) == 0
+
+
+def test_shm_slot_names_fit_the_macos_limit() -> None:
+    # Linux accepts a long name, so only this test finds a name that macOS refuses ("File name too long").
+    pool = ShmSendPool(threshold_bytes=1024, prefix="a_prefix_much_longer_than_the_limit")
+    try:
+        names = [pool.encode_array(np.zeros(4096, dtype=np.uint8))[b"name"] for _ in range(3)]
+        assert all(len(name) <= SHM_NAME_MAX for name in names)
+        assert all(name.startswith("a_prefix_") for name in names)
+        assert len(set(names)) == 3
+    finally:
+        pool.close()
 
 
 def test_rpc_server_dynamic_batching_and_error_isolation() -> None:

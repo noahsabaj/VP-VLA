@@ -347,6 +347,8 @@ FINAL_RUNS = (
     "g2_mimic0_iid11",
     "g2_closed_loop_mimic0_asm_t1_harsh",
 )
+# The planner alone on T5, ablation_vlmplan_t5_harsh and ablation_vlmplan_t5_miss: scored when their runs are there.
+T5_DEPTHS = ("harsh", "miss")
 
 
 def _run_summary(run: Any) -> dict[str, Any]:
@@ -501,10 +503,43 @@ def score_final_tests(final_dir: Path, base_dir: Path, models_dir: Path) -> dict
         test("escalate_vs_unified_asm_T3_harsh", escalate_t3, unified_t3)
     test("escalate_vs_vlapl_T3_harsh", escalate_t3, vlapl_t3)
 
-    # T5 has no run of the planner alone with harsh or missing depth: VLA-PL (no depth input) is the one base.
     vlapl_t5 = base["vlapl_novel_iid18"]
     test("per_subtask_harsh_vs_vlapl_T5", final["ablation_per_subtask_t5_harsh"], vlapl_t5, unit_mode="episode")
     test("per_subtask_miss_vs_vlapl_T5", final["ablation_per_subtask_t5_miss"], vlapl_t5, unit_mode="episode")
+
+    # The planner alone on T5 with harsh and with missing depth (Phase C of run_final_tests_yilab.sh). Until these two
+    # runs are made they are listed in "not_run", and VLA-PL (no depth input) is the one base of the per-subtask runs.
+    asm_t5 = None
+    for depth in T5_DEPTHS:
+        name = f"ablation_vlmplan_t5_{depth}"
+        planner_t5 = _try_load(final_dir, name)
+        if planner_t5 is None:
+            out.setdefault("not_run", []).append(name)
+            continue
+        out["runs"][name] = _run_summary(planner_t5)
+        per_subtask = final[f"ablation_per_subtask_t5_{depth}"]
+        test(f"per_subtask_{depth}_vs_vlmplan_T5", per_subtask, planner_t5, unit_mode="episode")
+        asm_t5_path = models_dir / "asm_unified_t5.json"
+        if asm_t5 is None and asm_t5_path.is_file():
+            asm_t5 = TwoModelASM.load(asm_t5_path)
+        if asm_t5 is None:
+            if asm_t5_path.name not in out["missing"]:
+                out["missing"].append(asm_t5_path.name)
+            continue
+        if vlapl_t5 is None:
+            continue
+        res = offline_asm_eval(planner_t5, vlapl_t5, asm_t5)
+        out["offline"][f"T5_{depth}"] = {
+            "n": res["n_episodes"],
+            "vlmplan_pct": round(100.0 * res["planner_rate"], 1),
+            "vlapl_pct": round(100.0 * res["policy_rate"], 1),
+            "unified_asm_pct": round(100.0 * res["asm_rate"], 1),
+            "oracle_pct": round(100.0 * res["oracle_rate"], 1),
+            "unified_planner_share_pct": round(100.0 * res["planner_share"], 1),
+        }
+        test(f"unified_asm_vs_vlmplan_T5_{depth}", res["outcomes"]["asm"], res["outcomes"]["planner"], "episode")
+        test(f"unified_asm_vs_vlapl_T5_{depth}", res["outcomes"]["asm"], res["outcomes"]["policy"], "episode")
+        test(f"per_subtask_{depth}_vs_unified_asm_T5", per_subtask, res["outcomes"]["asm"], unit_mode="episode")
 
     out["status"] = "complete" if not out["missing"] else "partial"
     return out
@@ -540,7 +575,7 @@ def validate_verified_json(path: Path) -> None:
     g1_energy = data["pending_gap1"]["energy"]
     assert g1_energy["g1_energy_vlapl_t1_clean"]["controller_gpu_kj"] == 8.79
     assert data["pending_gap1"]["tests"]["U4_married_vs_vlapl_energy"]["significant"] is True
-    assert set(data["final_tests"]["runs"]) == set(FINAL_RUNS)
+    assert set(data["final_tests"]["runs"]) >= set(FINAL_RUNS)
     print(f"OK: verified_results.json validated ({len(required_sections)} sections, zero inconsistencies)")
 
 

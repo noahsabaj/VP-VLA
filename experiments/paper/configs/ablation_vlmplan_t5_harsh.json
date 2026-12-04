@@ -1,0 +1,28 @@
+{
+  "name": "ablation_vlmplan_t5_harsh",
+  "controller": "planner",
+  "suite": "novel",
+  "layouts": {
+    "mode": "iid",
+    "seed": 18,
+    "episodes": 48
+  },
+  "noise": {
+    "depth": "harsh",
+    "rgb": "none",
+    "missing_depth": "none",
+    "seed": 0
+  },
+  "planner": {
+    "task_source": "vlm",
+    "target_source": "camera",
+    "planner_seed": 0,
+    "planning_time": 0.75,
+    "use_screw_precheck": true,
+    "fast": true
+  },
+  "gpu": 0,
+  "workers": 4,
+  "save_videos": false,
+  "resume": true
+}

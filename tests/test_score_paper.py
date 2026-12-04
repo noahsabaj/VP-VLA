@@ -11,9 +11,11 @@ from experiments.paper.score_paper import (
     _planner_share_pct,
     _run_summary,
     _sim_joules_per_step,
+    score_final_tests,
     validate_verified_json,
 )
 from vpvla.analysis import Run
+from vpvla.config import EvalConfig
 from vpvla.schema import EpisodeRecord, RunManifest, append_episode, write_manifest
 
 TASK_A = "PutSpoonOnTableClothInScene-v0"
@@ -101,3 +103,50 @@ def test_energy_test_is_paired_by_episode_index_without_the_simulator_part(tmp_p
 
 def test_results_ledger_is_valid() -> None:
     validate_verified_json(DEFAULT_VERIFIED_JSON)
+
+
+@pytest.mark.parametrize(
+    ("name", "depth", "missing_depth"),
+    [("ablation_vlmplan_t5_harsh", "harsh", "none"), ("ablation_vlmplan_t5_miss", "none", "target")],
+)
+def test_t5_planner_baseline_configs_match_the_per_subtask_runs(name: str, depth: str, missing_depth: str) -> None:
+    # The base of ablation_per_subtask_t5_*: the same scenes, layouts, noise and planner settings, with no policy.
+    cfg = EvalConfig.load(DEFAULT_VERIFIED_JSON.parents[2] / "experiments" / "paper" / "configs" / f"{name}.json")
+    cfg.validate()
+    assert (cfg.name, cfg.controller, cfg.suite) == (name, "planner", "novel")
+    assert (cfg.layouts.mode, cfg.layouts.seed, cfg.layouts.episodes) == ("iid", 18, 48)
+    assert (cfg.noise.depth, cfg.noise.rgb, cfg.noise.missing_depth, cfg.noise.seed) == (depth, "none", missing_depth, 0)
+    planner = cfg.planner
+    assert (planner.task_source, planner.target_source, planner.planner_seed) == ("vlm", "camera", 0)
+    assert (planner.planning_time, planner.use_screw_precheck, planner.fast) == (0.75, True, True)
+    assert planner.depth_completion == "none"
+    assert cfg.gpu == 0 and cfg.selector_path is None and not cfg.escalate_on_failure and not cfg.per_subtask_routing
+
+
+def test_final_tests_score_the_t5_planner_baseline_when_its_run_is_there(tmp_path) -> None:
+    final_dir, base_dir = tmp_path / "final", tmp_path / "base"
+    episodes = range(8)
+    _write_run(
+        final_dir,
+        "ablation_per_subtask_t5_harsh",
+        [
+            {"task": TASK_A, "episode_id": i, "success": i < 6, "controller": {"selector": {"choice": "planner"}}}
+            for i in episodes
+        ],
+    )
+    _write_run(
+        final_dir, "ablation_vlmplan_t5_harsh", [{"task": TASK_A, "episode_id": i, "success": i < 2} for i in episodes]
+    )
+    _write_run(base_dir, "vlapl_novel_iid18", [{"task": TASK_A, "episode_id": i, "success": i < 1} for i in episodes])
+
+    out = score_final_tests(final_dir, base_dir, final_dir / "models")
+
+    assert out["runs"]["ablation_vlmplan_t5_harsh"]["success_pct"] == 25.0
+    assert out["not_run"] == ["ablation_vlmplan_t5_miss"]
+    vs_planner = out["tests"]["per_subtask_harsh_vs_vlmplan_T5"]
+    assert (vs_planner["new_pct"], vs_planner["base_pct"], vs_planner["diff_pp"]) == (75.0, 25.0, 50.0)
+    assert (vs_planner["up"], vs_planner["down"], vs_planner["units"]) == (4, 0, 8)
+    assert vs_planner["p_value"] == pytest.approx(2 / 2**4)
+    assert out["tests"]["per_subtask_harsh_vs_vlapl_T5"]["diff_pp"] == 62.5
+    # No ASM file in this folder: the offline T5 cell cannot be made, and the report says which file is missing.
+    assert "asm_unified_t5.json" in out["missing"] and "T5_harsh" not in out["offline"]

@@ -21,7 +21,7 @@ Whenever $\pi_{\text{plan}}$ succeeds in randomized training layouts without dep
     \item \textbf{\texttt{VLA-PLT} \& \texttt{VLA-PLTD}:} Active sample selection via ASM utility $P(\text{plan})(1 - P(\text{VLA-0}))$ on standard tasks (\texttt{VLA-PLT}), optionally augmented with $1{,}000$ DAgger~\cite{ross2011reduction} takeovers where the planner rescues a rollout after $10$--$40$ VLA steps (\texttt{VLA-PLTD}).
 \end{itemize}
 
-To test cross-architecture generality beyond VP-VLA's visual prompts, the exact same recorded planner demonstrations (with measured finger opening) export directly to \texttt{mimic-video}~\cite{mimicvideo2025} \texttt{.safetensors} with cached T5 embeddings, enabling fine-tuning of a latent video-action decoder (\texttt{mimic-P}) with zero VLM prompting.
+To test cross-architecture generality beyond VP-VLA's visual prompts, the exact same recorded planner demonstrations (with measured finger opening) export directly to \texttt{mimic-video}~\cite{mimicvideo2025} \texttt{.safetensors} with cached T5 embeddings, for fine-tuning of its latent video-action decoder (\texttt{mimic-P}) with zero VLM prompting. That fine-tuning did not give a usable policy (Section~\ref{sec:mimic}), so the released \texttt{mimic-0} is the second policy in our routing test.
 
 \subsection{Two-Model Adaptive Selection Module (ASM)}
 Before commanding any motion at $t{=}0$, $\pi_{\text{plan}}$ executes one lightweight \emph{first look} on $(I_0, D_0)$: running the language front-end, segmenting object/target masks, extracting geometric/depth features $\mathbf{x}_0$, and attempting the initial pregrasp plan.

@@ -109,7 +109,7 @@ Harder+Rew (\texttt{iid13}) & 720 & 44.3 & 40.6 & \textbf{52.2} & 48.2\textsuper
 \subsection{Full Married System Evaluation (\texorpdfstring{$H_4$, $H_5$}{H4, H5}, and Unified Matrix)}
 In Marriage Study tests $H_4$ and $H_5$ (Table~\ref{tab:married_system}), upgrading every component simultaneously (VP-marks planner\,+\,\texttt{VLA-PL}\,+\,retrained ASM) beats the previous system (fixed rule\,+\,\texttt{VLA-0}\,+\,ASM) by \textbf{+14.1\pp} across combined $T_1$-harsh\,+\,$T_2$\,+\,$T_3$ ($1{,}024$ episodes, CI $+11.0$ to $+17.2$, $p{=}1.6\times 10^{-16}$) and by \textbf{+27.6\pp} on unseen $T_5$ ($384$ episodes, $69.5\%$ vs.\ $41.9\%$, CI $+23.2$ to $+32.0$, $p{=}2.5\times 10^{-32}$).
 
-Replacing VP-marks with structured \texttt{Qwen3-VL vlmplan} and training our unified depth-aware \texttt{TwoModelASM} (10-fold grouped CV automatically selects \texttt{plan\_ok}, \texttt{plan\_path\_ratio}, \texttt{grasp\_valid\_depth\_frac}, \texttt{place\_valid\_depth\_frac} for both seen-task and task-free $T_5$ models) pushes performance higher in every column (Table~\ref{tab:married_system}, bottom block): \textbf{94.2\%} clean $T_1$ ($+6.4\pp$ over \texttt{vlmplan}, $+13.2\pp$ over \texttt{VLA-PL}, $74.2\%$ planner share), \textbf{82.5\%} offline / \textbf{83.2\%} closed-loop harsh $T_1$ ($18.8\%$ planner share in both), \textbf{85.8\%} missing-target-depth $T_1$ ($+4.8\pp$ over \texttt{VLA-PL}, within $1.7\pp$ of oracle), \textbf{86.5\%} reworded $T_2$ (eliminating H4's $77.3\%$ regression), \textbf{85.8\% / 64.2\%} clean / harsh $T_3$ ($+5.4\pp$ over \texttt{VLA-PL} under harsh depth), and \textbf{81.0\%} unseen $T_5$---matching the $81.0\%$ oracle exactly ($204$ up, $0$ down). All three pre-registered Holm-Bonferroni hypotheses pass overwhelmingly:
+Replacing VP-marks with structured \texttt{Qwen3-VL vlmplan} and training our unified depth-aware \texttt{TwoModelASM} (10-fold grouped CV automatically selects \texttt{plan\_ok}, \texttt{plan\_path\_ratio}, \texttt{grasp\_valid\_depth\_frac}, \texttt{place\_valid\_depth\_frac} for both seen-task and task-free $T_5$ models) pushes performance higher in every column (Table~\ref{tab:married_system}, bottom block): \textbf{94.2\%} clean $T_1$ ($+6.4\pp$ over \texttt{vlmplan}, $+13.2\pp$ over \texttt{VLA-PL}, $74.2\%$ planner share), \textbf{82.5\%} offline / \textbf{83.2\%} closed-loop harsh $T_1$ ($18.8\%$ planner share in both), \textbf{85.8\%} missing-target-depth $T_1$ ($+4.8\pp$ over \texttt{VLA-PL}, within $1.7\pp$ of oracle), \textbf{86.5\%} reworded $T_2$ (eliminating H4's $77.3\%$ regression), \textbf{85.8\% / 64.2\%} clean / harsh $T_3$ ($+5.4\pp$ over \texttt{VLA-PL} under harsh depth), and \textbf{81.0\%} unseen $T_5$---matching the $81.0\%$ oracle exactly ($204$ up, $0$ down). The three pre-registered accuracy hypotheses pass Holm-Bonferroni overwhelmingly (the fourth, $U_4$ on energy, is in Section~\ref{sec:energy}):
 \begin{itemize}
     \item \textbf{$U_1$ (Degraded $T_1$ harsh+miss vs.\ \texttt{vlmplan}):} $84.1\%$ vs.\ $51.0\%$ (\textbf{+33.1\pp}, CI $+28.9$ to $+37.4$, $90/2$ up/down units, $p{=}7.2\times 10^{-26}$).
     \item \textbf{$U_2$ (Unseen $T_5$ vs.\ \texttt{VLA-PL}):} $81.0\%$ vs.\ $27.9\%$ (\textbf{+53.1\pp}, CI $+49.2$ to $+57.3$, $204/0$ up/down, $p{=}7.8\times 10^{-62}$).
@@ -145,7 +145,8 @@ Unified Oracle (bound) & 96.8 & 90.5 & 87.5 & 92.2 & 94.2 & 81.0 \\
 \end{table}
 
 \subsection{GPU Energy and Latency Savings}
-NVML hardware counters ($64$ solo-GPU episodes per condition, Table~\ref{tab:energy}, Fig.~\ref{fig:energy}) show that routing away from unnecessary 5\,Hz VLA inference transforms energy efficiency. Paired with \texttt{VLA-0} (\texttt{iid15}), ASM cuts controller GPU energy by \textbf{89.9\%} cleanly ($0.97$ vs.\ $9.60$\,kJ/ep, $5.7$\,s vs.\ $37.1$\,s) and \textbf{28.6\%} under harsh depth ($6.85$ vs.\ $9.60$\,kJ, $p{=}0.00024$). On our unified \texttt{vlmplan + VLA-PL} system (\texttt{iid16}$[0{:}16]$, idle $36.7$\,W), clean routing ($48/64$ planner, $16/64$ \texttt{VLA-PL}) reaches \textbf{98.4\%} success at just \textbf{2.81\,kJ/ep} ($12.6$\,s; $2.86$\,kJ/success vs.\ $0.58$\,kJ standalone \texttt{vlmplan} at $92.2\%$), while harsh-depth routing ($9/64$ planner) maintains \textbf{87.5\%} success at \textbf{8.15\,kJ/ep} ($32.3$\,s); a solo-GPU re-run for standalone \texttt{VLA-PL} energy (\pending{G1e}) is queued to replace an earlier run affected by concurrent shared-GPU contention.
+\label{sec:energy}
+NVML hardware counters ($64$ solo-GPU episodes per condition, Table~\ref{tab:energy}, Fig.~\ref{fig:energy}) show that routing away from unnecessary 5\,Hz VLA inference transforms energy efficiency. Paired with \texttt{VLA-0} (\texttt{iid15}), ASM cuts controller GPU energy by \textbf{89.9\%} cleanly ($0.97$ vs.\ $9.60$\,kJ/ep, $5.7$\,s vs.\ $37.1$\,s) and \textbf{28.6\%} under harsh depth ($6.85$ vs.\ $9.60$\,kJ, $p{=}0.00024$). On our unified \texttt{vlmplan + VLA-PL} system (\texttt{iid16}$[0{:}16]$, idle $36.7$\,W), clean routing ($48/64$ planner, $16/64$ \texttt{VLA-PL}) reaches \textbf{98.4\%} success at just \textbf{2.81\,kJ/ep} ($12.6$\,s; $2.86$\,kJ/success vs.\ $0.58$\,kJ standalone \texttt{vlmplan} at $92.2\%$), while harsh-depth routing ($9/64$ planner) maintains \textbf{87.5\%} success at \textbf{8.15\,kJ/ep} ($32.3$\,s). Standalone \texttt{VLA-PL}, measured again alone on the GPU after an earlier run overlapped another user's job, uses $8.79$\,kJ/ep ($34.4$\,s, $84.4\%$ success), so the unified system saves \textbf{68.0\%} of the controller energy with clean depth and $7.3\%$ with harsh depth. This passes the pre-registered energy hypothesis $U_4$ (Holm-Bonferroni together with $U_1$--$U_3$; both parts must pass): $-5.98$\,kJ/ep clean ($95\%$ CI $-6.10$ to $-5.89$, $16/16$ episode-index units lower, exact $p{=}3.1\times 10^{-5}$) and $-0.64$\,kJ/ep harsh (CI $-1.18$ to $-0.10$, $9$ units lower and $7$ higher, $p{=}0.039$). The harsh-depth saving is small because the ASM sends $55/64$ of those episodes to the VLA.
 
 \begin{table}[t]
 \centering
@@ -165,9 +166,9 @@ Planner alone (clean) & 87.5\% & 0.22 & 0.25 & 97.8\% & 2.6\,s \\
 \midrule
 \multicolumn{6}{@{}l}{\emph{Unified System (\texttt{iid16}[0:16], solo-GPU verified, idle $36.7$\,W):}} \\
 \texttt{vlmplan} alone (clean) & 92.2\% & 0.58 & 0.63 & --- & 4.5\,s \\
-\texttt{VLA-PL} alone (clean) & 84.4\% & \pending{G1e} & \pending{G1e} & 0.0\% & \pending{G1e} \\
-\textbf{Unified (clean, 16/64 VLA)} & \textbf{98.4\%} & \textbf{2.81} & \textbf{2.86} & \pending{G1e} & \textbf{12.6\,s} \\
-\textbf{Unified (harsh, 55/64 VLA)} & \textbf{87.5\%} & \textbf{8.15} & \textbf{9.31} & \pending{G1e} & \textbf{32.3\,s} \\
+\texttt{VLA-PL} alone (clean) & 84.4\% & 8.79 & 10.42 & 0.0\% & 34.4\,s \\
+\textbf{Unified (clean, 16/64 VLA)} & \textbf{98.4\%} & \textbf{2.81} & \textbf{2.86} & \textbf{68.0\%} & \textbf{12.6\,s} \\
+\textbf{Unified (harsh, 55/64 VLA)} & \textbf{87.5\%} & \textbf{8.15} & \textbf{9.31} & \textbf{7.3\%} & \textbf{32.3\,s} \\
 \bottomrule
 \end{tabular}
 \end{table}
@@ -175,12 +176,17 @@ Planner alone (clean) & 87.5\% & 0.22 & 0.25 & 97.8\% & 2.6\,s \\
 \begin{figure}[t]
 \centering
 \includegraphics[width=\columnwidth]{figures/fig4_energy_pareto.pdf}
-\caption{NVML controller GPU energy ($95\%$ CI) vs.\ task success rate ($64$ paired episodes). Both \texttt{VLA-0} ASM (\texttt{iid15}) and our Unified Married System (\texttt{iid16}, stars: $98.4\%$ at $2.81$\,kJ clean, $87.5\%$ at $8.15$\,kJ harsh) dominate the upper-left Pareto frontier.}
+\caption{NVML controller GPU energy ($95\%$ CI) vs.\ task success rate ($64$ paired episodes). Both \texttt{VLA-0} ASM (\texttt{iid15}) and our Unified Married System (\texttt{iid16}, stars: $98.4\%$ at $2.81$\,kJ clean, $87.5\%$ at $8.15$\,kJ harsh) dominate the upper-left Pareto frontier; standalone \texttt{VLA-PL} (\texttt{iid16}) is at $84.4\%$ and $8.79$\,kJ.}
 \label{fig:energy}
 \end{figure}
 
 \subsection{Cross-Architecture Transfer (\texorpdfstring{\texttt{mimic-video}}{mimic-video} Integration)}
-To verify that our pipeline does not depend on VP-VLA's VLM or visual prompt mechanism, we integrated \texttt{mimic-video}~\cite{mimicvideo2025} (Cosmos-Predict2 2B\,+\,action decoder, no visual prompts) into the identical SimplerEnv RPC evaluator. On the 96 fixed SimplerEnv episodes, our harness matches \texttt{mimic-video}'s native loop on every episode ($49.0\%$ under its 60/120-step protocol; $53.1\%$ under uniform 120-step horizons, Table~\ref{tab:mimic}). On our full $T_1$ test set ($400$ eps, \texttt{iid16}), released \texttt{mimic-0} achieves \textbf{47.8\%} ($54.0\%$ spoon, $50.0\%$ carrot, $11.0\%$ stack, $76.0\%$ eggplant), and on \texttt{choice\_scenes} ($192$ eps, \texttt{iid19}) it achieves a perfectly symmetric \textbf{50.0\%} on both trained pairings ($54.2\%/45.8\%$) and unseen pairings ($54.2\%/45.8\%$), giving a zero-bias baseline for isolating visual-prompt vs.\ world-model compositional grounding. Our demo converter matches recorded robot end-effector kinematics within $2.98\times 10^{-8}$\,m position error and $8.47\times 10^{-8}$ gripper opening error, while precomputing Cosmos video embeddings accelerates single-GPU (48\,GB) fine-tuning by \textbf{2.65$\times$} ($1.24$\,s/sample at batch $8$, $38.6$\,GB VRAM vs.\ $3.31$\,s/sample uncached). Fine-tuning \texttt{mimic-P} (5k iterations) and running $T_1$, \texttt{choice\_scenes}, and harsh-depth ASM routing are executing in \pending{Gap~\#2}.
+\label{sec:mimic}
+To verify that our pipeline does not depend on VP-VLA's VLM or visual prompt mechanism, we integrated \texttt{mimic-video}~\cite{mimicvideo2025} (Cosmos-Predict2 2B\,+\,action decoder, no visual prompts) into the identical SimplerEnv RPC evaluator. On the 96 fixed SimplerEnv episodes, our harness matches \texttt{mimic-video}'s native loop on every episode ($49.0\%$ under its 60/120-step protocol; $53.1\%$ under uniform 120-step horizons, Table~\ref{tab:mimic}). On our full $T_1$ test set ($400$ eps, \texttt{iid16}), released \texttt{mimic-0} achieves \textbf{47.8\%} ($54.0\%$ spoon, $50.0\%$ carrot, $11.0\%$ stack, $76.0\%$ eggplant), and on \texttt{choice\_scenes} ($192$ eps, \texttt{iid19}) it achieves a perfectly symmetric \textbf{50.0\%} on both trained pairings ($54.2\%/45.8\%$) and unseen pairings ($54.2\%/45.8\%$), giving a zero-bias baseline for isolating visual-prompt vs.\ world-model compositional grounding. Our demo converter matches recorded robot end-effector kinematics within $2.98\times 10^{-8}$\,m position error and $8.47\times 10^{-8}$ gripper opening error, while precomputing Cosmos video embeddings accelerates single-GPU (48\,GB) fine-tuning by \textbf{2.65$\times$} ($1.24$\,s/sample at batch $8$, $38.6$\,GB VRAM vs.\ $3.31$\,s/sample uncached).
+
+Planner-to-\texttt{mimic-video} distillation itself did not succeed, so the pre-registered hypotheses on \texttt{mimic-P} ($M_1$--$M_3$) have no test. Full-parameter fine-tuning (5k iterations) collapsed in closed loop ($17/188$ episodes, $9.0\%$, before we halted the run). A LoRA retrain that kept the pretrained normalization statistics failed its smoke gate: its best checkpoint solved $7/16$ unseen-layout episodes ($43.8\%$) against $12/16$ ($75.0\%$) for \texttt{mimic-0}, and later checkpoints were worse ($37.5\%$, $18.8\%$, $6.2\%$).
+
+As an exploratory substitute that was not pre-registered, we route between the planner and the released \texttt{mimic-0}. Offline with \texttt{vlmplan}, an ASM fitted on \texttt{iid11} reaches $89.5\%$ / $65.0\%$ / $67.8\%$ on clean / harsh / missing-depth $T_1$ (oracle $94.2\%$ / $73.0\%$ / $71.5\%$), above \texttt{mimic-0} ($47.8\%$) and above \texttt{vlmplan} ($87.8\%$ / $49.2\%$ / $52.8\%$) in every cell. Closed-loop on harsh $T_1$ with the rule planner ($400$ eps, $56.0\%$ planner share) it reaches \textbf{66.8\%}: $+19.0\pp$ over \texttt{mimic-0} alone (CI $+13.5$ to $+24.5$, $62/9$ up/down units, exact $p{=}4.4\times 10^{-10}$) and $+15.8\pp$ over the rule planner alone ($51.0\%$, CI $+11.5$ to $+20.0$, $55/9$, $p{=}4.0\times 10^{-10}$). The routing therefore carries over to a second policy family; the distillation does not yet.
 
 \begin{table}[t]
 \centering
@@ -198,8 +204,49 @@ To verify that our pipeline does not depend on VP-VLA's VLM or visual prompt mec
 \midrule
 \texttt{mimic-0} ($T_1$, \texttt{iid16}, 400) & 54.0 & 50.0 & 11.0 & 76.0 & 47.8 \\
 \texttt{mimic-0} (\texttt{choice}, Tr./Un., 192) & \multicolumn{2}{c}{50.0 (Tr.)} & \multicolumn{2}{c}{50.0 (Un.)} & 50.0 \\
-\texttt{mimic-P} ($T_1$ / \texttt{choice}) & --- & --- & --- & --- & \pending{G2} \\
-\texttt{Plan+mimic-P+ASM} ($T_1$ hsh.) & --- & --- & --- & --- & \pending{G2} \\
+\texttt{mimic-P} (LoRA, smoke gate, 16) & --- & --- & --- & --- & 43.8\textsuperscript{a} \\
+\midrule
+Rule planner ($T_1$ harsh, 400) & 47.0 & 57.0 & 55.0 & 45.0 & 51.0 \\
+\textbf{\texttt{Plan+mimic-0+ASM}} ($T_1$ harsh, 400)\textsuperscript{b} & \textbf{73.0} & \textbf{67.0} & 53.0 & 74.0 & \textbf{66.8} \\
 \bottomrule
 \end{tabular}
+
+\vspace{2pt}
+\raggedright\scriptsize{\textsuperscript{a}Best of four checkpoints; \texttt{mimic-0} solves $75.0\%$ of the same $16$ episodes, so the full \texttt{mimic-P} evaluations were not run. \textsuperscript{b}Closed loop, exploratory (released \texttt{mimic-0} in place of the planned \texttt{mimic-P}).}
 \end{table}
+
+\subsection{Exploratory Ablations After the Scope Freeze}
+\label{sec:exploratory}
+The runs in this subsection were made after the pre-registered scope was frozen. They are exploratory, and their exact paired tests carry no correction for their number (Table~\ref{tab:exploratory}).
+
+\begin{table}[t]
+\centering
+\caption{Exploratory Ablations (Not Pre-Registered, \%)}
+\label{tab:exploratory}
+\scriptsize
+\setlength{\tabcolsep}{2.2pt}
+\begin{tabular}{@{}lccccc@{}}
+\toprule
+\textbf{Ablation (Set, Depth)} & \textbf{Eps} & \textbf{New} & \textbf{Ref.} & \textbf{$\Delta$ ($95\%$ CI)} & \textbf{$p$} \\
+\midrule
+Mono.\ depth, planner ($T_1$, miss.) & 400 & 80.8 & 52.8\textsuperscript{a} & $+28.0$ ($+23.5$, $+32.5$) & $1.4{\times}10^{-20}$ \\
+\quad vs.\ unified ASM & 400 & 80.8 & 85.8\textsuperscript{b} & $-5.0$ ($-8.8$, $-1.2$) & $0.018$ \\
+Escalation ($T_1$, harsh) & 400 & 82.0 & 83.2\textsuperscript{c} & $-1.2$ ($-4.2$, $+1.8$) & $0.51$ \\
+Escalation ($T_3$, harsh) & 240 & 62.5 & 64.2\textsuperscript{b} & $-1.7$ ($-8.3$, $+5.0$) & $0.72$ \\
+Rich-feature ASM ($T_1$, harsh) & 400 & 82.8 & 82.5\textsuperscript{b} & $+0.2$ ($0.0$, $+0.8$) & $1.0$ \\
+Per-subtask ($T_5$, harsh) & 384 & 59.4 & 27.9\textsuperscript{d} & $+31.5$ ($+26.8$, $+36.5$) & $4.8{\times}10^{-28}$ \\
+Per-subtask ($T_5$, miss.) & 384 & 59.1 & 27.9\textsuperscript{d} & $+31.2$ ($+26.8$, $+35.7$) & $7.3{\times}10^{-34}$ \\
+\bottomrule
+\end{tabular}
+
+\vspace{2pt}
+\raggedright\scriptsize{Reference: \textsuperscript{a}\texttt{vlmplan} alone; \textsuperscript{b}unified ASM, offline; \textsuperscript{c}unified ASM, closed loop; \textsuperscript{d}\texttt{VLA-PL} alone (no depth input). $T_5$ has no run of the planner alone with harsh or missing depth.}
+\end{table}
+
+\begin{itemize}
+    \item \textbf{Monocular depth completion} for the planner recovers most of the loss from missing target depth ($80.8\%$ vs.\ $52.8\%$) at planner cost ($6.3$\,s/ep). It is level with \texttt{VLA-PL} alone ($81.0\%$, $p{=}1.0$) but below the unified ASM ($85.8\%$).
+    \item \textbf{At $2\times$ harsh depth} the planner falls to $18.2\%$ ($400$ eps), and the unified ASM, offline, sends every episode to \texttt{VLA-PL} ($81.0\%$; oracle $84.8\%$).
+    \item \textbf{Escalation on failure} (when the ASM prefers the VLA by at most $0.25$ and a first plan exists, the planner goes first and the VLA takes over if a planner step fails) does not improve on frame-0 routing, on harsh $T_1$ or on harsh $T_3$.
+    \item \textbf{An ASM with more depth features} (depth roughness and spread, grip margin, pregrasp corridor points) changes the outcome of one episode in $1{,}600$ across clean, harsh, $2\times$ harsh, and missing-depth $T_1$.
+    \item \textbf{Per-subtask routing with escalation on unseen $T_5$} reaches $59.4\%$ under harsh depth and $59.1\%$ under missing target depth, against $27.9\%$ for \texttt{VLA-PL} alone. We did not run the planner alone in these two conditions, so its part of that gain is not known; with clean depth the unified system reaches $81.0\%$.
+\end{itemize}

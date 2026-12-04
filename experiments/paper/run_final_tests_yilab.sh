@@ -309,7 +309,7 @@ for name in (
     if (p / 'episodes.jsonl').is_file():
         r = Run.load(p)
         esc = sum(1 for e in r.records if e.controller.get('escalated'))
-        pln = sum(1 for e in r.records if e.controller.get('choice') == 'planner')
+        pln = sum(1 for e in r.records if (e.controller.get('selector') or {}).get('choice') == 'planner')
         summary['runs'][name] = {
             'episodes': len(r.records),
             'success_pct': round(100.0 * r.success_rate(), 2),

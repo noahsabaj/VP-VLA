@@ -100,7 +100,7 @@ def make_fig1(data: dict) -> None:
         0.72,
         0.41,
         0.21,
-        "2. Policy Distillation\nVLA-PL (or mimic-P)\nFrozen at test time",
+        "2. Policy Distillation\nVLA-PL\nFrozen at test time",
         "#E6F2FA",
         C_BLUE,
         fs=6.0,
@@ -457,6 +457,23 @@ def make_fig4(data: dict) -> None:
                 ha="left" if key == "clean" else "right",
             )
 
+        # VLA-PL alone (iid16[0:16], measured alone on the GPU). It has no depth input, so the two panels show one run.
+        vl = g1_en.get("g1_energy_vlapl_t1_clean")
+        if vl is not None:
+            vx, vy = vl["controller_gpu_kj"], vl["success_pct"]
+            ax.errorbar(
+                vx,
+                vy,
+                xerr=[[vx - vl["controller_gpu_kj_ci"][0]], [vl["controller_gpu_kj_ci"][1] - vx]],
+                fmt="X",
+                color=C_GOLD,
+                ms=5.6,
+                capsize=2.2,
+                lw=1.1,
+                zorder=5,
+                label=f"VLA-PL Alone ({vx:.2f} kJ)" if key == "clean" else "",
+            )
+
         if key == "clean":
             vp = g1_en.get("g1_energy_vlmplan_t1_clean")
             if vp is not None:
@@ -493,7 +510,7 @@ def make_fig4(data: dict) -> None:
         ax.set_title(title, fontweight="bold", pad=4)
 
     axes[0].set_ylabel("Task Success Rate (%)")
-    axes[0].legend(loc="lower right", frameon=True, framealpha=0.92, fontsize=5.3)
+    axes[0].legend(loc="lower left", ncol=2, frameon=True, framealpha=0.92, fontsize=5.3)
 
     fig.savefig(FIG_DIR / "fig4_energy_pareto.pdf")
     plt.close(fig)

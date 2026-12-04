@@ -30,6 +30,9 @@ import numpy as np
 from vpvla.sim.timing import METER, ModelMeter
 
 SHM_THRESHOLD_BYTES = 32_768
+# A POSIX shared-memory name: macOS permits 31 characters with the leading slash (PSHMNAMLEN), Linux 255.
+SHM_NAME_MAX = 30
+_SHM_RANDOM_CHARS = 12
 _LOCAL_HOSTS = frozenset({"127.0.0.1", "localhost", "::1", ""})
 
 
@@ -42,7 +45,10 @@ class ShmSendPool:
 
     def __init__(self, threshold_bytes: int = SHM_THRESHOLD_BYTES, prefix: str = "vpvla") -> None:
         self.threshold_bytes = int(threshold_bytes)
-        self._prefix = f"{prefix}_{os.getpid()}_{uuid.uuid4().hex[:8]}"
+        # A slot's name is TAG_PID_RANDOM. The tag is cut so that the whole name fits in SHM_NAME_MAX.
+        pid = f"{os.getpid():x}"
+        tag = prefix[: SHM_NAME_MAX - len(pid) - _SHM_RANDOM_CHARS - 2]
+        self._prefix = f"{tag}_{pid}"
         self._slots: list[shared_memory.SharedMemory] = []
         self._slot_idx = 0
         self._closed = False
@@ -91,7 +97,7 @@ class ShmSendPool:
         return shm
 
     def _create_shm(self, size: int) -> shared_memory.SharedMemory:
-        name = f"{self._prefix}_{uuid.uuid4().hex[:8]}"
+        name = f"{self._prefix}_{uuid.uuid4().hex[:_SHM_RANDOM_CHARS]}"
         return shared_memory.SharedMemory(name=name, create=True, size=size)
 
     @staticmethod

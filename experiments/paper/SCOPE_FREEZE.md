@@ -82,3 +82,23 @@ To finish and submit cleanly without spinning into new local maxima, the followi
 - **CUT:** Further ASM feature engineering, tree/boosted selectors, VLM plan-check v3, and `VLA-PLT` active-selection variants (H6 negative result is already complete and informative).
 - **CUT:** Additional SimplerEnv WidowX custom scenes beyond the existing 21 tasks (`T1–T5` + `choice_scenes`).
 - **HELD AS VENUE DECISION GATE (Dr. Zhu):** Second simulator (RoboCasa) or 20–40 real-arm RGB-D missing-depth trials if required for target venue submission.
+
+---
+
+## 5. Addendum of 2026-12-04: What Changed After the Freeze
+
+Sections 1 to 4 are the text as frozen on 2026-11-22 and are not changed. This addendum records the outcome of the pre-registered work and the deviations from it.
+
+### Pre-Registered Work
+- **Gap #1 is complete.** `g1_energy_vlapl_t1_clean` was run again alone on GPU 0 on 2026-11-25, because the first run overlapped another user's job. U1 to U4 pass Holm-Bonferroni. U4: the married system uses 5.98 kJ less per episode than `VLA-PL` alone with clean depth (p = 3.1e-5) and 0.64 kJ less with harsh depth (p = 0.039).
+- **Gap #2 is not complete, and M1 to M3 have no test.** `mimic-P` did not reach a full evaluation. Its first training was halted during `g2_mimicp_iid11` (17/188 episodes, 9.0%). Its LoRA retrain did not pass the smoke gate (43.8% against 75.0% for `mimic-0` on 16 episodes). Runs 5 to 7 of Section 3 were not made.
+
+### Deviations (Exploratory, Not Pre-Registered)
+- **`mimic-0` in place of `mimic-P`.** `g2_mimic0_iid11` and `g2_closed_loop_mimic0_asm_t1_harsh` repeat the routing test of M2 with the released `mimic-0`: 66.8% closed-loop on harsh `T1`, against 47.8% for `mimic-0` alone and 51.0% for the rule planner alone.
+- **Final tests of 2026-11-27 and 2026-11-28** (`/data2/noah/paper_runs_final`): monocular depth completion for the planner, 2x harsh depth, escalation on failure, per-subtask routing on `T5`, and an ASM with more depth features. The last three are ASM work of the kind that Section 4 cut.
+
+### Decision (Noah, 2026-12-04)
+These results stay in the manuscript. They are in one subsection ("Exploratory Ablations After the Scope Freeze") and one table, each marked exploratory, and their exact paired tests have no correction for their number. With them the manuscript has 9 pages; it had 8.
+
+### Where the Numbers Are
+`paper/data/verified_results.json` (`pending_gap1`, `pending_gap2`, `final_tests`), written by `experiments/paper/score_paper.py`. The work of the `refactor/vpvla-v2` branch has been on `main` since 2026-12-04.

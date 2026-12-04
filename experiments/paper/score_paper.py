@@ -549,6 +549,7 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--runs-dir", type=Path, default=None)
     p.add_argument("--models-dir", type=Path, default=None)
     p.add_argument("--final-runs-dir", type=Path, default=None, help="also score the final tests in this folder")
+    p.add_argument("--out", type=Path, default=None, help="write the report to this file as well as to stdout")
     p.add_argument("--merge-into", type=Path, default=None)
     p.add_argument("--check-verified", action="store_true")
     p.add_argument("--verified-json", type=Path, default=DEFAULT_VERIFIED_JSON)
@@ -567,6 +568,8 @@ def main(argv: list[str] | None = None) -> None:
     if args.final_runs_dir is not None:
         report["final_tests"] = score_final_tests(args.final_runs_dir, args.runs_dir, args.final_runs_dir / "models")
     print(json.dumps(report, indent=2))
+    if args.out is not None:
+        args.out.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     if args.merge_into is not None:
         base = json.loads(args.merge_into.read_text(encoding="utf-8"))
         base.update(report)

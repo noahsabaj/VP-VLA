@@ -1,21 +1,60 @@
-\section{Experimental Setup and Pre-Registered Protocol}
+\section{Experimental Setup}
 \label{sec:setup}
 
-All experiments are conducted in SimplerEnv~\cite{li2024simpler} (ManiSkill2~\cite{gu2023maniskill2}) on the simulated WidowX-250S platform across a unified 21-task registry ($480{\times}640$ RGB-D, $5$\,Hz control, $120$ steps for single-move tasks and $240$/$360$ steps for two-/three-step tasks).
+We use SimplerEnv~\cite{li2024simpler}, built on ManiSkill2~\cite{gu2023maniskill2}, with the simulated WidowX-250S: $480{\times}640$ RGB-D, $5$\,Hz control, and $120$ steps for a one-move task ($240$ and $360$ for two and three moves). There are $21$ tasks. A layout set \lay{$N$} holds one random layout per episode, drawn with seed $N$. The ASMs are fitted on \lay{11} and on separate training layouts of the harder scenes; every result below is on other layouts.
 
-\subsection{Benchmark Suites (\texorpdfstring{$T_1$--$T_5$}{T1-T5} and \texorpdfstring{\texttt{choice\_scenes}}{choice\_scenes})}
-Every evaluation uses deterministic per-episode layouts disjoint from all training seeds:
+\subsection{Suites}
 \begin{itemize}
-    \item \textbf{$T_1$ Standard Seen (\texttt{iid16}, $400$\,eps):} SimplerEnv's 4 WidowX Bridge tasks (\emph{spoon on towel}, \emph{carrot on plate}, \emph{stack cubes}, \emph{eggplant in basket}) with fresh per-episode random poses.
-    \item \textbf{$T_2$ Leak-Checked Rewordings (\texttt{paper}, $384$\,eps):} The 4 standard tasks rewritten across four held-out linguistic families (\emph{synonyms}, \emph{visual attributes}, \emph{word order}, \emph{commonsense reasoning}), verified against a pre-fixed keyword exclusion list so no test phrasing or salient noun overlaps \texttt{VLA-PL}'s 8 training rewordings per family.
-    \item \textbf{$T_3$ Harder Seen Scenes (\texttt{iid17}, $240$\,eps):} 5 custom scenes introducing distractors (\emph{cluttered spoon/carrot}), a two-step compound task, and near/far plate disambiguation.
-    \item \textbf{$T_4$ Depth Sweep \& Camera Noise:} 7-level RealSense-modeled depth sweep ($\text{scale}\in\{0, 0.25, 0.5, 0.75, 1.0, 1.5, 2.0\}$ on \texttt{iid15}, $2{,}800$\,eps) injecting quadratic range noise ($\sigma_z{=}k z^2$), edge-weighted depth dropout, and per-episode extrinsic calibration perturbations ($10$\,mm / $1^\circ$ at $1.0\times$ harsh); a \texttt{missing\_depth} mode independently drops target-actor depth ($p{=}0.5$, isolated RNG stream); and an RGB camera-noise suite adds defocus blur, exposure/WB gain, and shot/read noise on \texttt{iid12}.
-    \item \textbf{$T_5$ Unseen Generalization (\texttt{iid18}, $384$\,eps):} 8 completely unseen tasks containing new objects (\emph{sponge}, \emph{soda can}), unseen object--target pairs, reasoning in clutter, and 2-/3-step long horizons.
-    \item \textbf{\texttt{choice\_scenes} (\texttt{iid19}, $192$\,eps/controller):} Identical 4-object kitchen layouts testing 2 trained pairings (\emph{spoon$\to$towel}, \emph{carrot$\to$plate}) against 2 never-trained pairings (\emph{spoon$\to$plate}, \emph{carrot$\to$towel}), logging wrong-target errors explicitly.
+    \item \textbf{$T_1$, standard} (\lay{16}, $400$ episodes): SimplerEnv's four WidowX tasks (spoon on towel, carrot on plate, stack cubes, eggplant in basket).
+    \item \textbf{$T_2$, reworded} ($384$ episodes): the same tasks with instructions from four held-out families (synonyms, visual attributes, word order, reasoning). A keyword list fixed in advance ensures that no test wording shares its key words with VLA-PL's training rewordings.
+    \item \textbf{$T_3$, harder} (\lay{17}, $240$ episodes): five scenes with distractors, a two-step task, and a choice between a near and a far plate. These tasks are in the policies' training set.
+    \item \textbf{$T_4$, degraded sensing:} conditions applied to the other suites. \emph{Harsh depth} models a RealSense camera: range noise that grows as $\sigma_z = k z^2$, dropout weighted toward depth edges, and a camera calibration error per episode ($10$\,mm, $1^\circ$); a sweep scales it from $0$ to $2$ in seven levels. \emph{Missing target depth} removes every depth pixel of the place target with probability $0.5$ per episode (never for the basket, which is part of the scene). \emph{Camera noise} adds blur, exposure and white-balance gain, and sensor noise to the RGB image.
+    \item \textbf{$T_5$, unseen} (\lay{18}, $384$ episodes): eight tasks that no model trained on, in four groups: new objects, new object--target pairs, reasoning in clutter, and two- or three-step tasks.
+    \item \textbf{Choice scenes} (\lay{19}, $192$ episodes): one four-object layout serves four instructions, two with trained pairings (spoon to towel, carrot to plate) and two with pairings never trained (spoon to plate, carrot to towel).
 \end{itemize}
 
-\subsection{NVML GPU Energy Measurement Protocol}
-To quantify real deployment efficiency without interference, energy runs execute one simulator process at a time (\texttt{workers=1}) on an otherwise idle GPU guarded against multi-GPU leaks via Linux Landlock (\texttt{OFF\_LIMITS\_GPUS}). Per-episode total GPU energy is sampled via \texttt{nvmlDeviceGetTotalEnergyConsumption} ($\sim\!0.1$\,s resolution). Controller energy isolates inference and planning overhead by subtracting per-task simulation-step energy measured with a zero-motion \texttt{NullController} across matched model server memory footprints, with idle power separately profiled.
+\subsection{Systems, Offline Routing, and the Oracle}
+We compare three systems, in the order in which they were built. The \emph{baseline system} routes between the rule planner and VLA-0. The \emph{VP-marks system} routes between the VP-marks planner and VLA-PL. The \emph{unified system} routes between the VLM-plan planner and VLA-PL with the depth-aware ASM. Our pre-registration calls the last two the ``married'' systems.
 
-\subsection{Pre-Registered Statistical Inference}
-To eliminate post-hoc cherry-picking, every major study fixed its hypotheses, unit definitions, test order, and scoring script prior to execution. Success differences use the exact two-sided paired sign-flip test (reducing to exact McNemar for binary episode outcomes, or clustering by shared layout episode index across multi-task suites). Multiple hypotheses are controlled via Holm-Bonferroni step-down~\cite{holm1979simple} at $\alpha{=}0.05$ (or fixed-gate testing), with $95\%$ percentile bootstrap intervals ($10{,}000$ draws). Model calibration uses grouped AUCs with DeLong paired tests~\cite{delong1988comparing}, log-loss, Brier score, and Expected Calibration Error (ECE).
+Because the ASM decides before any motion, a routed result can be computed \emph{offline}: for each episode we take the outcome of the chosen controller's standalone run on the same layout. Routed results are offline unless marked \emph{closed loop}, where one process makes the choice and then runs the chosen controller. The two agree closely. In a closed-loop run of the harsh-depth study of Section~\ref{sec:routing}, all $400$ choices and outcomes matched the offline result, and for the unified system on harsh $T_1$ the closed-loop success is $83.2\%$ against $82.5\%$ offline. The \emph{oracle} takes the better of the two standalone outcomes in each episode; no router between these two controllers can exceed it.
+
+\subsection{Energy Measurement}
+Energy runs execute one episode at a time on a GPU with no other job. We read the GPU's energy counter through NVML at a resolution of about $0.1$\,s. \emph{Controller energy} is the episode's GPU energy minus the energy that the simulator uses for the same number of steps, which we measure for each task with a controller that does not move, with the same models loaded. It covers model inference for planning, prompting, and control, and leaves out the simulator's own cost.
+
+\subsection{Statistics and Pre-Registration}
+Each study fixed its hypotheses, units, test order, and scoring script before its runs. Differences in success are tested with the exact two-sided paired sign-flip test. Its unit is the episode index, which pools the tasks that share an index; on $T_5$ it is the single episode. A few secondary comparisons, marked as such, use the exact McNemar test on single episodes. Intervals are $95\%$ percentile bootstrap intervals over units ($10{,}000$ draws). Within a study, hypotheses are tested in a fixed order or with Holm's correction~\cite{holm1979simple} at $\alpha = 0.05$. Table~\ref{tab:hypotheses} lists the sixteen hypotheses of the three main studies with their outcomes; the earlier routing studies of Section~\ref{sec:routing} each had planned tests of the same kind. Runs made after the scope was frozen are labelled exploratory, and their tests carry no correction.
+
+\begin{table}[t]
+\centering
+\caption{Pre-Registered Hypotheses and Their Outcomes}
+\label{tab:hypotheses}
+\scriptsize
+\setlength{\tabcolsep}{1.6pt}
+\begin{tabular}{@{}llccc@{}}
+\toprule
+ & \textbf{Comparison (suite)} & \textbf{$\Delta$, pp [$95\%$ CI]} & \textbf{$p$} & \\
+\midrule
+$H_1$ & VLA-P vs.\ VLA-0 ($T_1$) & $+21.8$ [$15.5$, $28.0$] & $1.4{\times}10^{-9}$ & pass \\
+$H_2$ & VLA-PL vs.\ VLA-S ($T_1$, $T_2$) & $+23.1$ [$18.2$, $27.9$] & $7.4{\times}10^{-18}$ & pass \\
+$H_3$ & VLA-PL vs.\ best untrained\tn{a} ($T_2$) & $+10.9$ [$6.0$, $15.9$] & $5.3{\times}10^{-5}$ & pass \\
+$H_4$ & VP-marks vs.\ baseline ($T_1^{\text{h}}$, $T_2$, $T_3$) & $+14.1$ [$11.0$, $17.2$] & $1.6{\times}10^{-16}$ & pass \\
+$H_5$ & VP-marks vs.\ baseline ($T_5$) & $+27.6$ [$23.2$, $32.0$] & $2.5{\times}10^{-32}$ & pass \\
+$H_6$ & VLA-PLT vs.\ VLA-PL ($T_1$, $T_2$) & $-3.6$ [$-6.5$, $-0.5$] & $0.026$ & fail \\
+\midrule
+$I_1$ & VLA-PL: trained minus new pairs & $-2.1$ [$-10.4$, $6.2$] & $0.82$ & n.s. \\
+$I_2$ & That drop: VLA-PL minus VLA-0 & $-16.7$ [$-33.3$, $1.0$] & $0.08$ & n.s. \\
+$I_3$ & Planner vs.\ VLA-PL (new pairs) & $+3.1$ [$-5.2$, $11.5$] & $0.64$ & n.s. \\
+\midrule
+$U_1$ & Unified vs.\ planner ($T_1^{\text{h,m}}$) & $+33.1$ [$28.9$, $37.4$] & $7.2{\times}10^{-26}$ & pass \\
+$U_2$ & Unified vs.\ VLA-PL ($T_5$) & $+53.1$ [$49.2$, $57.3$] & $7.8{\times}10^{-62}$ & pass \\
+$U_3$ & Unified vs.\ VLA-PL ($T_1^{\text{h,m}}$, $T_5$) & $+19.3$ [$17.4$, $21.3$] & $2.0{\times}10^{-48}$ & pass \\
+$U_4$ & Energy saved vs.\ VLA-PL\tn{b}, clean & $+5.98$ [$5.89$, $6.10$] & $3.1{\times}10^{-5}$ & pass \\
+ & \quad the same, harsh depth & $+0.64$ [$0.10$, $1.18$] & $0.039$ & pass \\
+\midrule
+$M_{1\text{--}3}$ & mimic-P: three hypotheses & \multicolumn{2}{c}{no test\tn{c}} & --- \\
+\bottomrule
+\end{tabular}
+
+\vspace{2pt}
+\raggedright\scriptsize{Last column: outcome of the planned test. Superscripts h and m: harsh depth and missing target depth. $H$: distillation study (fixed test order). $I$: instruction study and $U$: unified system (Holm). \tn{a}The smallest of four gaps, against the VP-marks planner; the test is the intersection--union of the four. \tn{b}Controller GPU energy that the unified system saves, in kJ per episode, not pp; both parts must pass. \tn{c}mimic-P did not pass its gate (Section~\ref{sec:mimic}).}
+\end{table}

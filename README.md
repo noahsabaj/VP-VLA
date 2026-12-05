@@ -126,10 +126,11 @@ The manuscript is in `paper/` (`main.tex`, `sections/`). Its numbers come from o
 # Score the paper's runs (Gap #1, Gap #2 and the final tests) from their run folders
 python experiments/paper/score_paper.py --runs-dir "$PAPER_RUNS" --final-runs-dir "$PAPER_RUNS_FINAL"
 
-# Check the ledger, draw the figures from it, and build the PDF
+# Check the ledger, draw the figures from it, build the PDF, and check the text's numbers against the ledger
 python experiments/paper/score_paper.py --check-verified
 python paper/scripts/make_figures.py
 (cd paper && tectonic main.tex)   # or pdflatex + bibtex
+python paper/scripts/check_numbers.py
 ```
 
 `experiments/paper/SCOPE_FREEZE.md` has the pre-registered hypotheses. Results that came after it are marked exploratory in the ledger and in the text.

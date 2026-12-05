@@ -234,13 +234,13 @@ Mono.\ depth ($T_1$, miss.) & 400 & 80.8 & 52.8\textsuperscript{a} & $+28.0$ ($+
 Escalation ($T_1$, harsh) & 400 & 82.0 & 83.2\textsuperscript{c} & $-1.2$ ($-4.2$, $+1.8$) & $0.51$ \\
 Escalation ($T_3$, harsh) & 240 & 62.5 & 64.2\textsuperscript{b} & $-1.7$ ($-8.3$, $+5.0$) & $0.72$ \\
 Rich ASM ($T_1$, harsh) & 400 & 82.8 & 82.5\textsuperscript{b} & $+0.2$ ($0.0$, $+0.8$) & $1.0$ \\
-Per-subtask ($T_5$, harsh) & 384 & 59.4 & 27.9\textsuperscript{d} & $+31.5$ ($+26.8$, $+36.5$) & $4.8{\times}10^{-28}$ \\
-Per-subtask ($T_5$, miss.) & 384 & 59.1 & 27.9\textsuperscript{d} & $+31.2$ ($+26.8$, $+35.7$) & $7.3{\times}10^{-34}$ \\
+Per-subtask ($T_5$, harsh) & 384 & 59.4 & 52.1\textsuperscript{a} & $+7.3$ ($+3.1$, $+11.5$) & $0.0013$ \\
+Per-subtask ($T_5$, miss.) & 384 & 59.1 & 50.3\textsuperscript{a} & $+8.9$ ($+4.9$, $+12.8$) & $1.2{\times}10^{-4}$ \\
 \bottomrule
 \end{tabular}
 
 \vspace{2pt}
-\raggedright\scriptsize{Reference: \textsuperscript{a}\texttt{vlmplan} alone; \textsuperscript{b}unified ASM, offline; \textsuperscript{c}unified ASM, closed loop; \textsuperscript{d}\texttt{VLA-PL} alone (no depth input). $T_5$ has no run of the planner alone with harsh or missing depth.}
+\raggedright\scriptsize{Reference: \textsuperscript{a}\texttt{vlmplan} alone; \textsuperscript{b}unified ASM, offline; \textsuperscript{c}unified ASM, closed loop.}
 \end{table}
 
 \begin{itemize}
@@ -248,5 +248,5 @@ Per-subtask ($T_5$, miss.) & 384 & 59.1 & 27.9\textsuperscript{d} & $+31.2$ ($+2
     \item \textbf{At $2\times$ harsh depth} the planner falls to $18.2\%$ ($400$ eps), and the unified ASM, offline, sends every episode to \texttt{VLA-PL} ($81.0\%$; oracle $84.8\%$).
     \item \textbf{Escalation on failure} (when the ASM prefers the VLA by at most $0.25$ and a first plan exists, the planner goes first and the VLA takes over if a planner step fails) does not improve on frame-0 routing, on harsh $T_1$ or on harsh $T_3$.
     \item \textbf{An ASM with more depth features} (depth roughness and spread, grip margin, pregrasp corridor points) changes the outcome of one episode in $1{,}600$ across clean, harsh, $2\times$ harsh, and missing-depth $T_1$.
-    \item \textbf{Per-subtask routing with escalation on unseen $T_5$} reaches $59.4\%$ under harsh depth and $59.1\%$ under missing target depth, against $27.9\%$ for \texttt{VLA-PL} alone. We did not run the planner alone in these two conditions, so its part of that gain is not known; with clean depth the unified system reaches $81.0\%$.
+    \item \textbf{Per-subtask routing with escalation on unseen $T_5$} reaches $59.4\%$ under harsh depth and $59.1\%$ under missing target depth, above \texttt{vlmplan} alone ($52.1\%$ and $50.3\%$) and \texttt{VLA-PL} alone ($27.9\%$, $p \le 4.8\times 10^{-28}$). Frame-0 routing with the unified ASM, offline, is less stable here: under harsh depth it sends $88.5\%$ of episodes to \texttt{VLA-PL} and reaches $32.8\%$, $19.3\pp$ below the planner alone ($p{=}8.7\times 10^{-10}$); under missing depth it reaches $57.0\%$, level with per-subtask routing ($p{=}0.18$). With clean depth the unified system reaches $81.0\%$.
 \end{itemize}

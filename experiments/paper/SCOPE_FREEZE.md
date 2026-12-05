@@ -96,6 +96,7 @@ Sections 1 to 4 are the text as frozen on 2026-11-22 and are not changed. This a
 ### Deviations (Exploratory, Not Pre-Registered)
 - **`mimic-0` in place of `mimic-P`.** `g2_mimic0_iid11` and `g2_closed_loop_mimic0_asm_t1_harsh` repeat the routing test of M2 with the released `mimic-0`: 66.8% closed-loop on harsh `T1`, against 47.8% for `mimic-0` alone and 51.0% for the rule planner alone.
 - **Final tests of 2026-11-27 and 2026-11-28** (`/data2/noah/paper_runs_final`): monocular depth completion for the planner, 2x harsh depth, escalation on failure, per-subtask routing on `T5`, and an ASM with more depth features. The last three are ASM work of the kind that Section 4 cut.
+- **Added 2026-12-05: the planner alone on `T5` with harsh and with missing depth** (`ablation_vlmplan_t5_harsh`, `ablation_vlmplan_t5_miss`, 384 episodes each): 52.1% and 50.3%. They are the base that the per-subtask runs did not have. Per-subtask routing is above them (59.4%, +7.3 pp, p = 0.0013; 59.1%, +8.9 pp, p = 0.00012). The unified ASM, offline, is below the planner alone with harsh depth (32.8%, -19.3 pp) and above it with missing depth (57.0%, +6.8 pp).
 
 ### Decision (Noah, 2026-12-04)
 These results stay in the manuscript. They are in one subsection ("Exploratory Ablations After the Scope Freeze") and one table, each marked exploratory, and their exact paired tests have no correction for their number. With them the manuscript has 9 pages; it had 8.

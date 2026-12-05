@@ -269,7 +269,7 @@
   "final_tests": {
     "status": "complete",
     "source": "yilab.cs.wayne.edu:/data2/noah/paper_runs_final",
-    "note": "Exploratory: run on 2026-11-27 and 2026-11-28, after the scope freeze of 2026-11-22, and not pre-registered. The tests are exact paired sign-flip tests (units: episode index, or episode on T5) with no correction for their number. T5 has no run of the planner alone with harsh or missing depth.",
+    "note": "Exploratory: run on 2026-11-27 and 2026-11-28 (the planner alone on T5 with harsh and with missing depth: 2026-12-05), after the scope freeze of 2026-11-22, and not pre-registered. The tests are exact paired sign-flip tests (units: episode index, or episode on T5) with no correction for their number.",
     "runs": {
       "ablation_t1_miss_monodepth": {"episodes": 400, "success_pct": 80.8, "ci_pct": [77.0, 84.2], "mean_seconds": 6.3},
       "ablation_vlmplan_t1_harsh_x2": {"episodes": 400, "success_pct": 18.2, "ci_pct": [14.5, 22.2], "mean_seconds": 5.9},
@@ -278,7 +278,9 @@
       "ablation_per_subtask_t5_harsh": {"episodes": 384, "success_pct": 59.4, "ci_pct": [55.2, 63.3], "mean_seconds": 45.7, "planner_share_pct": 81.2, "escalated_episodes": 78},
       "ablation_per_subtask_t5_miss": {"episodes": 384, "success_pct": 59.1, "ci_pct": [54.9, 63.3], "mean_seconds": 51.8, "planner_share_pct": 55.2, "escalated_episodes": 11},
       "g2_mimic0_iid11": {"episodes": 400, "success_pct": 51.2, "ci_pct": [47.0, 55.5], "mean_seconds": 93.3},
-      "g2_closed_loop_mimic0_asm_t1_harsh": {"episodes": 400, "success_pct": 66.8, "ci_pct": [62.3, 71.2], "mean_seconds": 22.9, "planner_share_pct": 56.0, "escalated_episodes": 0}
+      "g2_closed_loop_mimic0_asm_t1_harsh": {"episodes": 400, "success_pct": 66.8, "ci_pct": [62.3, 71.2], "mean_seconds": 22.9, "planner_share_pct": 56.0, "escalated_episodes": 0},
+      "ablation_vlmplan_t5_harsh": {"episodes": 384, "success_pct": 52.1, "ci_pct": [47.4, 56.5], "mean_seconds": 8.6},
+      "ablation_vlmplan_t5_miss": {"episodes": 384, "success_pct": 50.3, "ci_pct": [45.8, 54.7], "mean_seconds": 7.6}
     },
     "offline": {
       "T1_clean": {"n": 400, "vlmplan_pct": 87.8, "vlapl_pct": 81.0, "unified_asm_pct": 94.2, "rich_asm_pct": 94.2, "oracle_pct": 96.8, "unified_planner_share_pct": 74.2, "rich_planner_share_pct": 74.2},
@@ -287,7 +289,9 @@
       "T1_miss": {"n": 400, "vlmplan_pct": 52.8, "vlapl_pct": 81.0, "unified_asm_pct": 85.8, "rich_asm_pct": 85.8, "oracle_pct": 87.5, "unified_planner_share_pct": 37.2, "rich_planner_share_pct": 37.2},
       "mimic0_T1_clean": {"n": 400, "vlmplan_pct": 87.8, "mimic0_pct": 47.8, "asm_pct": 89.5, "oracle_pct": 94.2, "planner_share_pct": 93.2},
       "mimic0_T1_harsh": {"n": 400, "vlmplan_pct": 49.2, "mimic0_pct": 47.8, "asm_pct": 65.0, "oracle_pct": 73.0, "planner_share_pct": 55.2},
-      "mimic0_T1_miss": {"n": 400, "vlmplan_pct": 52.8, "mimic0_pct": 47.8, "asm_pct": 67.8, "oracle_pct": 71.5, "planner_share_pct": 56.5}
+      "mimic0_T1_miss": {"n": 400, "vlmplan_pct": 52.8, "mimic0_pct": 47.8, "asm_pct": 67.8, "oracle_pct": 71.5, "planner_share_pct": 56.5},
+      "T5_harsh": {"n": 384, "vlmplan_pct": 52.1, "vlapl_pct": 27.9, "unified_asm_pct": 32.8, "oracle_pct": 61.7, "unified_planner_share_pct": 11.5},
+      "T5_miss": {"n": 384, "vlmplan_pct": 50.3, "vlapl_pct": 27.9, "unified_asm_pct": 57.0, "oracle_pct": 61.2, "unified_planner_share_pct": 54.4}
     },
     "tests": {
       "rich_asm_vs_unified_asm_T1_clean": {"new_pct": 94.2, "base_pct": 94.2, "diff_pp": 0.0, "ci_pp": [0.0, 0.0], "episodes": 400, "units": 100, "up": 0, "down": 0, "p_value": 1.0},
@@ -310,7 +314,15 @@
       "escalate_vs_unified_asm_T3_harsh": {"new_pct": 62.5, "base_pct": 64.2, "diff_pp": -1.7, "ci_pp": [-8.3, 5.0], "episodes": 240, "units": 48, "up": 13, "down": 17, "p_value": 0.7235367558896542},
       "escalate_vs_vlapl_T3_harsh": {"new_pct": 62.5, "base_pct": 58.8, "diff_pp": 3.8, "ci_pp": [-4.6, 12.5], "episodes": 240, "units": 48, "up": 19, "down": 17, "p_value": 0.44822877054684795},
       "per_subtask_harsh_vs_vlapl_T5": {"new_pct": 59.4, "base_pct": 27.9, "diff_pp": 31.5, "ci_pp": [26.8, 36.5], "episodes": 384, "units": 384, "up": 131, "down": 10, "p_value": 4.789729026756024e-28},
-      "per_subtask_miss_vs_vlapl_T5": {"new_pct": 59.1, "base_pct": 27.9, "diff_pp": 31.2, "ci_pp": [26.8, 35.7], "episodes": 384, "units": 384, "up": 122, "down": 2, "p_value": 7.28900537057884e-34}
+      "per_subtask_miss_vs_vlapl_T5": {"new_pct": 59.1, "base_pct": 27.9, "diff_pp": 31.2, "ci_pp": [26.8, 35.7], "episodes": 384, "units": 384, "up": 122, "down": 2, "p_value": 7.28900537057884e-34},
+      "per_subtask_harsh_vs_vlmplan_T5": {"new_pct": 59.4, "base_pct": 52.1, "diff_pp": 7.3, "ci_pp": [3.1, 11.5], "episodes": 384, "units": 384, "up": 50, "down": 22, "p_value": 0.001293584962676288},
+      "unified_asm_vs_vlmplan_T5_harsh": {"new_pct": 32.8, "base_pct": 52.1, "diff_pp": -19.3, "ci_pp": [-24.7, -13.8], "episodes": 384, "units": 384, "up": 37, "down": 111, "p_value": 8.746613299159049e-10},
+      "unified_asm_vs_vlapl_T5_harsh": {"new_pct": 32.8, "base_pct": 27.9, "diff_pp": 4.9, "ci_pp": [3.1, 7.0], "episodes": 384, "units": 384, "up": 19, "down": 0, "p_value": 3.814697265625e-06},
+      "per_subtask_harsh_vs_unified_asm_T5": {"new_pct": 59.4, "base_pct": 32.8, "diff_pp": 26.6, "ci_pp": [21.9, 31.5], "episodes": 384, "units": 384, "up": 118, "down": 16, "p_value": 2.153838254824553e-20},
+      "per_subtask_miss_vs_vlmplan_T5": {"new_pct": 59.1, "base_pct": 50.3, "diff_pp": 8.9, "ci_pp": [4.9, 12.8], "episodes": 384, "units": 384, "up": 55, "down": 21, "p_value": 0.00012062911599790316},
+      "unified_asm_vs_vlmplan_T5_miss": {"new_pct": 57.0, "base_pct": 50.3, "diff_pp": 6.8, "ci_pp": [3.4, 10.2], "episodes": 384, "units": 384, "up": 42, "down": 16, "p_value": 0.0008617822405421263},
+      "unified_asm_vs_vlapl_T5_miss": {"new_pct": 57.0, "base_pct": 27.9, "diff_pp": 29.2, "ci_pp": [25.0, 33.3], "episodes": 384, "units": 384, "up": 112, "down": 0, "p_value": 3.851859888774472e-34},
+      "per_subtask_miss_vs_unified_asm_T5": {"new_pct": 59.1, "base_pct": 57.0, "diff_pp": 2.1, "ci_pp": [-0.5, 4.7], "episodes": 384, "units": 384, "up": 18, "down": 10, "p_value": 0.1849333420395851}
     }
   }
 }

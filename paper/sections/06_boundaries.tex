@@ -3,7 +3,7 @@
 
 \textbf{Choosing where to collect demonstrations hurt ($H_6$).} We expected that demonstrations at layouts which the planner solves and VLA-0 does not would teach more. Instead VLA-PLT is $3.6\pp$ below VLA-PL on $T_1$ and $T_2$ together ($p = 0.026$). One round of DAgger corrections recovers the loss ($+3.3\pp$ for VLA-PLTD over VLA-PLT, $p = 0.05$) without passing VLA-PL. A likely reason is that hard layouts cover less of the workspace.
 
-\textbf{More demonstrations of the same tasks did not help.} VLA-P reaches $77.5\%$, $79.2\%$, and $77.2\%$ on $T_1$ with $450$, $1{,}125$, and $2{,}006$ demonstrations. We suspect that the limit is the variety of tasks and objects, not the count.
+\textbf{More demonstrations of the same tasks did not help.} VLA-P reaches $77.5\%$, $79.2\%$, and $77.2\%$ on $T_1$ with $406$, $1{,}006$, and $2{,}006$ demonstrations (up to $50$, $125$, and $250$ per task). We suspect that the limit is the variety of tasks and objects, not the count.
 
 \textbf{Distillation does not reach unseen tasks.} On $T_5$, VLA-PL is above VLA-0 ($27.9\%$ against $19.8\%$; McNemar $p = 0.0013$) but far below the planner. It solves $68.8\%$ of the episodes with new object--target pairs, $15.6\%$ of those with new objects, and $2.1\%$ of the multi-step ones. On unseen tasks the system's success is the planner's.
 

@@ -140,7 +140,7 @@ python paper/scripts/check_numbers.py
 ```bibtex
 @article{wang2026vp,
   title={VP-VLA: Visual Prompting as an Interface for Vision-Language-Action Models},
-  author={Wang, Zixuan and Chen, Yuxin and Liu, Yuqi and Ye, Jinhui and Chen, Pengguang and Lu, Changsheng and Liu, Shu and Jia, Jiaya},
+  author={Wang, Zixuan and Chen, Yuxin and Liu, Yuqi and Ye, Jinhui and Chen, Pengguang and Lu, Changsheng and Liu, Shu and Yu, Bei and Jia, Jiaya},
   journal={arXiv preprint arXiv:2603.22003},
   year={2026}
 }

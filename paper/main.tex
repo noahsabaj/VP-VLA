@@ -2,8 +2,13 @@
 
 \IEEEoverridecommandlockouts
 
-\usepackage[utf8]{inputenc}
-\usepackage[T1]{fontenc}
+\usepackage{iftex}
+\ifPDFTeX
+  \usepackage[utf8]{inputenc}
+  \usepackage[T1]{fontenc}
+\else
+  \usepackage[T1]{fontenc}
+\fi
 \usepackage{cite}
 \usepackage{amsmath,amssymb}
 \usepackage{graphicx}
@@ -21,6 +26,7 @@
 \newcommand{\pp}{\,\text{pp}}
 \newcommand{\lay}[1]{\texttt{iid#1}}
 \newcommand{\tn}[1]{\textsuperscript{#1}}
+\newcommand{\vla}[1]{\mbox{VLA-#1}}
 
 \setlength{\textfloatsep}{7pt plus 2pt minus 2pt}
 \setlength{\dbltextfloatsep}{7pt plus 2pt minus 2pt}

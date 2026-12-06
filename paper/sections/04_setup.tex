@@ -7,7 +7,7 @@ We use SimplerEnv~\cite{li2024simpler}, built on ManiSkill2~\cite{gu2023maniskil
 \begin{itemize}
     \item \textbf{$T_1$, standard} (\lay{16}, $400$ episodes): SimplerEnv's four WidowX tasks (spoon on towel, carrot on plate, stack cubes, eggplant in basket).
     \item \textbf{$T_2$, reworded} ($384$ episodes): the same tasks with instructions from four held-out families (synonyms, visual attributes, word order, reasoning). A keyword list fixed in advance ensures that no test wording shares its key words with VLA-PL's training rewordings.
-    \item \textbf{$T_3$, harder} (\lay{17}, $240$ episodes): five scenes with distractors, a two-step task, and a choice between a near and a far plate. These tasks are in the policies' training set.
+    \item \textbf{$T_3$, harder} (\lay{17}, $240$ episodes): five seen tasks with distractors, a two-step task, and a near- vs.\ far-plate choice.
     \item \textbf{$T_4$, degraded sensing:} conditions applied to the other suites. \emph{Harsh depth} models a RealSense camera: range noise that grows as $\sigma_z = k z^2$, dropout weighted toward depth edges, and a camera calibration error per episode ($10$\,mm, $1^\circ$); a sweep scales it from $0$ to $2$ in seven levels. \emph{Missing target depth} removes every depth pixel of the place target with probability $0.5$ per episode (never for the basket, which is part of the scene). \emph{Camera noise} adds blur, exposure and white-balance gain, and sensor noise to the RGB image.
     \item \textbf{$T_5$, unseen} (\lay{18}, $384$ episodes): eight tasks that no model trained on, in four groups: new objects, new object--target pairs, reasoning in clutter, and two- or three-step tasks.
     \item \textbf{Choice scenes} (\lay{19}, $192$ episodes): one four-object layout serves four instructions, two with trained pairings (spoon to towel, carrot to plate) and two with pairings never trained (spoon to plate, carrot to towel).
@@ -16,13 +16,13 @@ We use SimplerEnv~\cite{li2024simpler}, built on ManiSkill2~\cite{gu2023maniskil
 \subsection{Systems, Offline Routing, and the Oracle}
 We compare three systems, in the order in which they were built. The \emph{baseline system} routes between the rule planner and VLA-0. The \emph{VP-marks system} routes between the VP-marks planner and VLA-PL. The \emph{unified system} routes between the VLM-plan planner and VLA-PL with the depth-aware ASM. Our pre-registration calls the last two the ``married'' systems.
 
-Because the ASM decides before any motion, a routed result can be computed \emph{offline}: for each episode we take the outcome of the chosen controller's standalone run on the same layout. Routed results are offline unless marked \emph{closed loop}, where one process makes the choice and then runs the chosen controller. The two agree closely. In a closed-loop run of the harsh-depth study of Section~\ref{sec:routing}, all $400$ choices and outcomes matched the offline result, and for the unified system on harsh $T_1$ the closed-loop success is $83.2\%$ against $82.5\%$ offline. The \emph{oracle} takes the better of the two standalone outcomes in each episode; no router between these two controllers can exceed it.
+Because the ASM decides before motion, routed results can be computed \emph{offline} from each chosen controller's standalone outcome on the same layout; results are offline unless marked \emph{closed loop}, where one process selects and runs the controller. The two agree closely: in the harsh-depth study of Section~\ref{sec:routing}, all $400$ closed-loop choices and outcomes matched offline routing, and for the unified system on harsh $T_1$ closed-loop success is $83.2\%$ vs.\ $82.5\%$ offline (frame-0 routing also hands VLM-plan object and target names directly to VLA-PL). The \emph{oracle} takes the better standalone outcome per episode and upper-bounds any router.
 
 \subsection{Energy Measurement}
-Energy runs execute one episode at a time on a GPU with no other job. We read the GPU's energy counter through NVML at a resolution of about $0.1$\,s. \emph{Controller energy} is the episode's GPU energy minus the energy that the simulator uses for the same number of steps, which we measure for each task with a controller that does not move, with the same models loaded. It covers model inference for planning, prompting, and control, and leaves out the simulator's own cost.
+Energy runs execute one episode at a time on an otherwise idle GPU, reading NVML energy at $\approx 0.1$\,s resolution. \emph{Controller energy} subtracts simulator energy for the same step count, measured per task with a stationary null controller (with servers loaded in the first study, and without servers in the unified study); it covers planning, prompting, and control inference without simulator overhead.
 
 \subsection{Statistics and Pre-Registration}
-Each study fixed its hypotheses, units, test order, and scoring script before its runs. Differences in success are tested with the exact two-sided paired sign-flip test. Its unit is the episode index, which pools the tasks that share an index; on $T_5$ it is the single episode. A few secondary comparisons, marked as such, use the exact McNemar test on single episodes. Intervals are $95\%$ percentile bootstrap intervals over units ($10{,}000$ draws). Within a study, hypotheses are tested in a fixed order or with Holm's correction~\cite{holm1979simple} at $\alpha = 0.05$. Table~\ref{tab:hypotheses} lists the sixteen hypotheses of the three main studies with their outcomes; the earlier routing studies of Section~\ref{sec:routing} each had planned tests of the same kind. Runs made after the scope was frozen are labelled exploratory, and their tests carry no correction.
+Each study fixed its hypotheses, units, test order, and scoring script before its runs. Differences in success are tested with the exact two-sided paired sign-flip test. Its unit is the episode index, which pools the tasks that share an index; on $T_5$ and in the pooled test $U_3$ it is the single episode. A few secondary comparisons, marked as such, use the exact McNemar test on single episodes. Intervals are $95\%$ percentile bootstrap intervals over units ($10{,}000$ draws). Within a study, hypotheses are tested in a fixed order or with Holm's correction~\cite{holm1979simple} at $\alpha = 0.05$. Table~\ref{tab:hypotheses} lists the sixteen hypotheses of the three main studies with their outcomes; the earlier routing studies of Section~\ref{sec:routing} each had planned tests of the same kind. Runs made after the scope was frozen are labelled exploratory, and their tests carry no correction.
 
 \begin{table}[t]
 \centering
@@ -47,14 +47,14 @@ $I_3$ & Planner vs.\ VLA-PL (new pairs) & $+3.1$ [$-5.2$, $11.5$] & $0.64$ & n.s
 \midrule
 $U_1$ & Unified vs.\ planner ($T_1^{\text{h,m}}$) & $+33.1$ [$28.9$, $37.4$] & $7.2{\times}10^{-26}$ & pass \\
 $U_2$ & Unified vs.\ VLA-PL ($T_5$) & $+53.1$ [$49.2$, $57.3$] & $7.8{\times}10^{-62}$ & pass \\
-$U_3$ & Unified vs.\ VLA-PL ($T_1^{\text{h,m}}$, $T_5$) & $+19.3$ [$17.4$, $21.3$] & $2.0{\times}10^{-48}$ & pass \\
-$U_4$ & Energy saved vs.\ VLA-PL\tn{b}, clean & $+5.98$ [$5.89$, $6.10$] & $3.1{\times}10^{-5}$ & pass \\
+$U_3$ & Unified vs.\ VLA-PL ($T_1^{\text{h,m}}$, $T_5$)\tn{b} & $+19.3$ [$17.4$, $21.3$] & $2.0{\times}10^{-48}$ & pass \\
+$U_4$ & Energy saved vs.\ VLA-PL\tn{c}, clean & $+5.98$ [$5.89$, $6.10$] & $3.1{\times}10^{-5}$ & pass \\
  & \quad the same, harsh depth & $+0.64$ [$0.10$, $1.18$] & $0.039$ & pass \\
 \midrule
-$M_{1\text{--}3}$ & mimic-P: three hypotheses & \multicolumn{2}{c}{no test\tn{c}} & --- \\
+$M_{1\text{--}3}$ & mimic-P: three hypotheses & \multicolumn{2}{c}{no test\tn{d}} & --- \\
 \bottomrule
 \end{tabular}
 
 \vspace{2pt}
-\raggedright\scriptsize{Last column: outcome of the planned test. Superscripts h and m: harsh depth and missing target depth. $H$: distillation study (fixed test order). $I$: instruction study and $U$: unified system (Holm). \tn{a}The smallest of four gaps, against the VP-marks planner; the test is the intersection--union of the four. \tn{b}Controller GPU energy that the unified system saves, in kJ per episode, not pp; both parts must pass. \tn{c}mimic-P did not pass its gate (Section~\ref{sec:mimic}).}
+\raggedright\scriptsize{Last column: outcome of the planned test. Superscripts h and m: harsh depth and missing target depth. $H$: distillation study (fixed test order). $I$: instruction study and $U$: unified system (Holm). \tn{a}The smallest of four gaps, against the VP-marks planner; the test is the intersection--union of the four. \tn{b}Pre-registered on single-episode units; clustering $T_1$ by index ($484$ units) gives $+19.3$ [$16.2$, $23.0$], $p = 7.5{\times}10^{-45}$. \tn{c}Controller GPU energy that the unified system saves, in kJ per episode, not pp; both parts must pass. \tn{d}mimic-P did not pass its gate (Section~\ref{sec:mimic}).}
 \end{table}

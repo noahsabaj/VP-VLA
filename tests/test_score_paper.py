@@ -6,10 +6,12 @@ import pytest
 
 from experiments.paper.score_paper import (
     DEFAULT_VERIFIED_JSON,
+    _choice_metrics,
     _controller_joules,
     _energy_test,
     _planner_share_pct,
     _run_summary,
+    _score_energy_run,
     _sim_joules_per_step,
     score_final_tests,
     validate_verified_json,
@@ -150,3 +152,56 @@ def test_final_tests_score_the_t5_planner_baseline_when_its_run_is_there(tmp_pat
     assert out["tests"]["per_subtask_harsh_vs_vlapl_T5"]["diff_pp"] == 62.5
     # No ASM file in this folder: the offline T5 cell cannot be made, and the report says which file is missing.
     assert "asm_unified_t5.json" in out["missing"] and "T5_harsh" not in out["offline"]
+
+
+def test_choice_metrics_and_energy_ci(tmp_path) -> None:
+    eps = [
+        {"task": "ChoiceSpoonOnTowel-v0", "episode_id": 0, "success": True},
+        {"task": "ChoiceSpoonOnTowel-v0", "episode_id": 1, "success": False},
+        {"task": "ChoiceCarrotOnPlate-v0", "episode_id": 0, "success": True},
+        {"task": "ChoiceCarrotOnPlate-v0", "episode_id": 1, "success": True},
+        {"task": "ChoiceSpoonOnPlate-v0", "episode_id": 0, "success": True},
+        {
+            "task": "ChoiceSpoonOnPlate-v0",
+            "episode_id": 1,
+            "success": False,
+            "episode_stats": {"spoon_on_towel": True},
+        },
+        {"task": "ChoiceCarrotOnTowel-v0", "episode_id": 0, "success": False},
+        {"task": "ChoiceCarrotOnTowel-v0", "episode_id": 1, "success": True},
+    ]
+    d = tmp_path / "choice_run"
+    write_manifest(d, RunManifest(run_name="choice_run", config={"controller": "vla"}))
+    for ep in eps:
+        append_episode(
+            d,
+            EpisodeRecord(
+                episode_key=f"{ep['task']}/e19/{ep['episode_id']}",
+                task=ep["task"],
+                episode_id=ep["episode_id"],
+                layout_seed=19,
+                layout_per_episode=True,
+                instruction="put object on target",
+                success=ep["success"],
+                steps=10,
+                wall_seconds=1.0,
+                episode_stats=ep.get("episode_stats", {}),
+            ),
+        )
+    m = _choice_metrics(Run.load(d))
+    assert m == {
+        "trained_pct": 75.0,
+        "unseen_pct": 50.0,
+        "following_score": 50.0,
+        "wrong_target_pct": 25.0,
+        "wrong_target_count": 1,
+    }
+
+    null_run = _write_run(
+        tmp_path, "null_ci", [{"task": TASK_A, "episode_id": i, "steps": 10, "joules": 500.0} for i in range(4)]
+    )
+    e_run = _write_run(
+        tmp_path, "e_ci", [{"task": TASK_A, "episode_id": i, "steps": 10, "joules": 2500.0} for i in range(4)]
+    )
+    scored = _score_energy_run(e_run, null_run, 30.0)
+    assert scored["controller_gpu_kj"] == 2.0 and scored["controller_gpu_kj_ci"] == [2.0, 2.0]

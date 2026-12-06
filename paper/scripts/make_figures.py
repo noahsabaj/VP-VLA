@@ -80,10 +80,10 @@ def _arrow(ax, x0: float, y0: float, x1: float, y1: float, label: str = "", dx: 
         ax.text(0.5 * (x0 + x1) + dx, 0.5 * (y0 + y1) + dy, label, ha="center", va="center", fontsize=6.2, color=C_DARK)
 
 
-def _label_bars(ax, bars, fs: float = 5.8, dy: float = 1.0) -> None:
+def _label_bars(ax, bars, fs: float = 5.8, dy: float = 1.0, dx: float = 0.0) -> None:
     for bar in bars:
         h = bar.get_height()
-        ax.text(bar.get_x() + bar.get_width() / 2, h + dy, f"{h:.1f}", ha="center", va="bottom", fontsize=fs)
+        ax.text(bar.get_x() + bar.get_width() / 2 + dx, h + dy, f"{h:.1f}", ha="center", va="bottom", fontsize=fs)
 
 
 def _legend_on_top(ax, ncol: int, fs: float = 6.4) -> None:
@@ -92,7 +92,7 @@ def _legend_on_top(ax, ncol: int, fs: float = 6.4) -> None:
 
 
 def make_fig1(data: dict) -> None:
-    fig, (ax_l, ax_r) = plt.subplots(1, 2, figsize=(TEXT_WIDTH_IN, 2.05), gridspec_kw={"width_ratios": [1.0, 1.22]})
+    fig, (ax_l, ax_r) = plt.subplots(1, 2, figsize=(TEXT_WIDTH_IN, 1.92), gridspec_kw={"width_ratios": [1.0, 1.22]})
     fig.subplots_adjust(wspace=0.2)
 
     ax_l.set_xlim(-0.01, 1.01)
@@ -110,15 +110,15 @@ def make_fig1(data: dict) -> None:
         ax_l,
         0.00,
         0.70,
-        0.52,
+        0.54,
         0.19,
-        "Planner: VLM, SAM 3.1, MPlib\n2,006 rollouts \u00d7 5 wordings",
+        "Planner (rule/VP, SAM 3.1, MPlib)\n2,006 rollouts \u00d7 5 wordings",
         "#FFF1E5",
         C_ORANGE,
-        fs=6.0,
+        fs=5.4,
     )
     _draw_box(ax_l, 0.66, 0.70, 0.34, 0.19, "Policy VLA-PL\n(fine-tuned VP-VLA)", "#E6F2FA", C_BLUE, fs=6.0)
-    _arrow(ax_l, 0.535, 0.795, 0.645, 0.795, "train", dy=0.055)
+    _arrow(ax_l, 0.555, 0.795, 0.645, 0.795, "train", dy=0.055)
 
     ax_l.text(0.0, 0.60, "Online: the ASM gives each episode to one controller", **head)
     _draw_box(
@@ -191,7 +191,7 @@ def make_fig1(data: dict) -> None:
 
     ax_r.set_xticks(x)
     ax_r.set_xticklabels(regimes, fontsize=6.6)
-    ax_r.set_ylim(0, 124)
+    ax_r.set_ylim(0, 121)
     ax_r.set_yticks([0, 20, 40, 60, 80, 100])
     ax_r.set_ylabel("Success (%)")
     ax_r.grid(axis="x", visible=False)
@@ -214,17 +214,17 @@ def make_fig1(data: dict) -> None:
 
 
 def make_fig2(data: dict) -> None:
-    fig, (ax_a, ax_b) = plt.subplots(1, 2, figsize=(TEXT_WIDTH_IN, 1.95), gridspec_kw={"width_ratios": [1.0, 1.0]})
+    fig, (ax_a, ax_b) = plt.subplots(1, 2, figsize=(TEXT_WIDTH_IN, 1.82), gridspec_kw={"width_ratios": [1.0, 1.0]})
     fig.subplots_adjust(wspace=0.18)
 
     tab = data["marriage_study"]["table"]
     names = ["VLA-0", "VLA-S", "VLA-P", "VLA-PL", "VLA-PLT", "VLA-PLTD"]
     x = np.arange(len(names))
-    w = 0.38
+    w = 0.37
     bars1 = ax_a.bar(x - w / 2, [tab[m]["T1"] for m in names], w, label="$T_1$ standard", color=C_BLUE)
     bars2 = ax_a.bar(x + w / 2, [tab[m]["T2"] for m in names], w, label="$T_2$ reworded", color=C_GREEN)
-    _label_bars(ax_a, bars1, fs=5.6)
-    _label_bars(ax_a, bars2, fs=5.6)
+    _label_bars(ax_a, bars1, fs=5.1, dy=1.2, dx=-0.025)
+    _label_bars(ax_a, bars2, fs=5.1, dy=1.2, dx=0.025)
     ax_a.axhline(
         tab["planner_vp_clean"]["T2"],
         linestyle=":",
@@ -274,7 +274,7 @@ def make_fig2(data: dict) -> None:
 
 
 def make_fig3(data: dict) -> None:
-    fig, (ax_a, ax_b) = plt.subplots(1, 2, figsize=(TEXT_WIDTH_IN, 1.95), gridspec_kw={"width_ratios": [1.0, 1.1]})
+    fig, (ax_a, ax_b) = plt.subplots(1, 2, figsize=(TEXT_WIDTH_IN, 1.82), gridspec_kw={"width_ratios": [1.0, 1.1]})
     fig.subplots_adjust(wspace=0.2)
 
     levels = data["depth_sweep"]["levels"]
@@ -341,27 +341,59 @@ def make_fig3(data: dict) -> None:
         ),
     ]
     for i, (label, color, vals) in enumerate(rows):
-        _label_bars(ax_b, ax_b.bar(xc + (i - 1.5) * wm, vals, wm, label=label, color=color), fs=5.6)
+        bars = ax_b.bar(xc + (i - 1.5) * wm, vals, wm, label=label, color=color)
+        for bar, v in zip(bars, vals, strict=True):
+            if v >= 20.0:
+                ax_b.text(
+                    bar.get_x() + bar.get_width() / 2,
+                    v - 2.5,
+                    f"{v:.1f}",
+                    ha="center",
+                    va="top",
+                    rotation=90,
+                    fontsize=5.6,
+                    fontweight="bold",
+                    color="white" if color != C_LIGHT else C_DARK,
+                )
+            else:
+                ax_b.text(
+                    bar.get_x() + bar.get_width() / 2,
+                    v + 1.5,
+                    f"{v:.1f}",
+                    ha="center",
+                    va="bottom",
+                    fontsize=5.4,
+                    color=C_DARK,
+                )
     oracle = [with_d["oracle"], without_d["oracle"], ov["oracle"]["all"]]
     for xi, o in zip(xc, oracle, strict=True):
-        ax_b.plot([xi + wm, xi + 2 * wm], [o, o], color=C_DARK, lw=1.1, zorder=5)
-    ax_b.plot([], [], color=C_DARK, lw=1.1, label="Oracle")
+        ax_b.plot([xi + wm, xi + 2 * wm], [o, o], color=C_DARK, lw=1.2, zorder=5)
+    ax_b.plot(xc + 1.5 * wm, [o + 3.2 for o in oracle], "*", ms=4.6, color=C_DARK, zorder=5, label="Oracle")
 
     ax_b.set_xticks(xc)
     ax_b.set_xticklabels(cats)
-    ax_b.set_ylim(0, 136)
+    ax_b.set_ylim(0, 144)
     ax_b.set_yticks([0, 20, 40, 60, 80, 100])
     ax_b.set_ylabel("Success (%)")
     ax_b.grid(axis="x", visible=False)
     ax_b.set_title("(b) Missing target depth", fontweight="bold", pad=4)
-    _legend_on_top(ax_b, ncol=2)
+    ax_b.legend(
+        loc="upper center",
+        ncol=2,
+        frameon=False,
+        fontsize=6.3,
+        columnspacing=1.1,
+        handlelength=1.4,
+        labelspacing=0.25,
+        borderaxespad=0.15,
+    )
 
     fig.savefig(FIG_DIR / "fig3_depth_and_missing.pdf")
     plt.close(fig)
 
 
 def make_fig4(data: dict) -> None:
-    fig, ax = plt.subplots(figsize=(COLUMN_WIDTH_IN, 2.15))
+    fig, ax = plt.subplots(figsize=(COLUMN_WIDTH_IN, 2.02))
     en = data["energy_study"]
     g1 = data["pending_gap1"]["energy"]
 
@@ -416,16 +448,34 @@ def make_fig4(data: dict) -> None:
             uni["success_pct"],
             saving,
             C_PURPLE,
-            4.0,
+            10.6,
+            "arc3,rad=0.14",
         ),
-        (vla0["ctrl_kj"], vla0["success"], asm["ctrl_kj"], asm["success"], asm["saving_vs_vla_pct"], C_GREEN, -6.5),
+        (
+            vla0["ctrl_kj"],
+            vla0["success"],
+            asm["ctrl_kj"],
+            asm["success"],
+            asm["saving_vs_vla_pct"],
+            C_GREEN,
+            -6.5,
+            "arc3,rad=0.0",
+        ),
     ]
-    for x0, y0, x1, y1, pct, color, dy in arrows:
+    for x0, y0, x1, y1, pct, color, dy, conn in arrows:
         ax.annotate(
             "",
             xy=(x1, y1),
             xytext=(x0, y0),
-            arrowprops={"arrowstyle": "->", "color": color, "lw": 0.7, "ls": (0, (4, 3)), "shrinkA": 5, "shrinkB": 6},
+            arrowprops={
+                "arrowstyle": "->",
+                "color": color,
+                "lw": 0.75,
+                "ls": (0, (4, 3)),
+                "shrinkA": 5,
+                "shrinkB": 6,
+                "connectionstyle": conn,
+            },
             zorder=2,
         )
         ax.text(
@@ -438,7 +488,7 @@ def make_fig4(data: dict) -> None:
         )
 
     ax.set_xlim(-0.5, 10.7)
-    ax.set_ylim(12, 106)
+    ax.set_ylim(12, 109)
     ax.set_yticks([40, 60, 80, 100])
     ax.set_xlabel("Controller GPU energy per episode (kJ)")
     ax.set_ylabel("Success (%)")

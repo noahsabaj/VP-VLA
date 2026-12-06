@@ -102,8 +102,9 @@ def test_missing_depth_determinism_and_stream_isolation() -> None:
     assert draws_a == draws_b
     assert any(draws_a) and not all(draws_a)
 
-    # Sink basket scene is never dropped
+    # Sink basket scenes are never dropped
     assert all(not md_a.new_episode(f"PutEggplantInBasketScene-v0/e16/{i}") for i in range(30))
+    assert all(not md_a.new_episode(f"NovelCarrotInBasket-v0/e18/{i}") for i in range(30))
     assert not MissingDepth("none", seed=7).new_episode("PutCarrotOnPlateInScene-v0/e16/0")
 
     # DepthNoise + RGBNoise RNG streams stay unchanged regardless of MissingDepth

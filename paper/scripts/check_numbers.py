@@ -45,16 +45,30 @@ STRUCTURAL = {
     "1600": "episodes of the feature ablation (four cells of 400)",
     "2800": "episodes of the depth sweep (seven levels of 400)",
     "250": "demonstration cap for a training task",
+    "50": "learning-curve demonstration cap per task",
+    "125": "learning-curve demonstration cap per task",
+    "12": "unfrozen upper VLM layers",
+    "36": "total VLM layers in Qwen3-VL-4B",
+    "75": "percentage of targeted demonstrations in VLA-PLT",
+    "25": "percentage of random coverage demonstrations in VLA-PLT",
+    "188": "targeted demonstrations per standard task in VLA-PLT",
+    "62": "random coverage demonstrations per standard task in VLA-PLT",
+    "60": "mimic-P demonstrations per standard task",
+    "0.3": "valid-depth threshold for monocular depth completion",
+    "55": "per-subtask VLA step cap",
     "1": "identifiers and unit values",
     "2": "identifiers and unit values",
 }
 
 # Names and identifiers that contain digits but are not results.
 NAME_PATTERNS = [
+    r"\\vla\{0\}",
     r"VLA-0",
     r"mimic-0",
     r"SAM~?\s?3(\.1)?",
     r"Qwen3-VL(-4B)?",
+    r"ResNet-18",
+    r"Depth Anything~?V2",
     r"Cosmos-Predict2",
     r"RT-2",
     r"ManiSkill2",
@@ -125,7 +139,7 @@ def _strip_latex(text: str) -> str:
     text = re.sub(r"\\begin\{tabular\}\{[^}]*\}", " ", text)
     text = re.sub(r"\\multicolumn\{\d+\}\{[^}]*\}", " ", text)
     text = re.sub(r"\\cmidrule(\([^)]*\))?\{[^}]*\}", " ", text)
-    text = re.sub(r"\\(lay|tn)\{[^}]*\}", " ", text)
+    text = re.sub(r"\\(lay|tn|vla)\{[^}]*\}", " ", text)
     text = re.sub(r"\\newcommand\{[^}]*\}(\[\d\])?", " ", text)
     text = re.sub(r"#\d", " ", text)
     for pattern in NAME_PATTERNS:

@@ -188,7 +188,7 @@ class MissingDepth:
 
     MODES: ClassVar[tuple[str, ...]] = ("none", "target")
     STREAM: ClassVar[int] = MISSING_DEPTH_STREAM
-    SCENE_TARGETS: ClassVar[tuple[str, ...]] = ("PutEggplantInBasketScene-v0",)
+    SCENE_TARGETS: ClassVar[tuple[str, ...]] = ("PutEggplantInBasketScene-v0", "NovelCarrotInBasket-v0")
 
     def __init__(self, mode: str = "none", seed: int | None = None, p: float = 0.5) -> None:
         if mode not in self.MODES:

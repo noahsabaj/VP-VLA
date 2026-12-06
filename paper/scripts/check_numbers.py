@@ -135,7 +135,11 @@ def _strip_latex(text: str) -> str:
         " ",
         text,
     )
-    text = re.sub(r"\\(setlength|vspace|hspace|fontsize|documentclass|usepackage)(\[[^\]]*\])?(\{[^}]*\})+", " ", text)
+    text = re.sub(
+        r"\\(setlength|vspace|hspace|fontsize|documentclass|usepackage|definecolor)(\[[^\]]*\])?(\{[^}]*\})+",
+        " ",
+        text,
+    )
     text = re.sub(r"\\begin\{tabular\}\{[^}]*\}", " ", text)
     text = re.sub(r"\\multicolumn\{\d+\}\{[^}]*\}", " ", text)
     text = re.sub(r"\\cmidrule(\([^)]*\))?\{[^}]*\}", " ", text)

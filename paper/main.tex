@@ -15,9 +15,22 @@
 \usepackage{booktabs}
 \usepackage{array}
 \usepackage{xcolor}
+\usepackage{colortbl}
 \usepackage{microtype}
-\usepackage[hidelinks]{hyperref}
+\usepackage{hyperref}
+
+\definecolor{linkblue}{HTML}{1D4ED8}
+\definecolor{rowtint}{HTML}{F3F5F8}
+\definecolor{ourrow}{HTML}{ECFDF5}
+\definecolor{gainc}{HTML}{047857}
+\definecolor{lossc}{HTML}{B91C1C}
+\definecolor{mutedc}{HTML}{64748B}
+
 \hypersetup{
+  colorlinks=true,
+  linkcolor=linkblue,
+  citecolor=linkblue,
+  urlcolor=linkblue,
   pdftitle={Planning Teaches, Routing Protects: Co-Adaptive Integration of VLM-Guided Motion Planners and Vision-Language-Action Policies},
   pdfauthor={Noah Sabaj and Yi Zhu}
 }
@@ -27,6 +40,11 @@
 \newcommand{\lay}[1]{\texttt{iid#1}}
 \newcommand{\tn}[1]{\textsuperscript{#1}}
 \newcommand{\vla}[1]{\mbox{VLA-#1}}
+\newcommand{\pass}{\textcolor{gainc}{\textbf{pass}}}
+\newcommand{\fail}{\textcolor{lossc}{\textbf{fail}}}
+\newcommand{\ns}{\textcolor{mutedc}{n.s.}}
+\newcommand{\up}[1]{\textcolor{gainc}{#1}}
+\newcommand{\dn}[1]{\textcolor{lossc}{#1}}
 
 \setlength{\textfloatsep}{7pt plus 2pt minus 2pt}
 \setlength{\dbltextfloatsep}{7pt plus 2pt minus 2pt}

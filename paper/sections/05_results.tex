@@ -21,7 +21,7 @@ VLA-S (own rollouts, control) & 60.2 & 64.6 & 57.3 & 43.8 & 60.4 & 56.5 \\
 Small policy (VLA-P's data) & 50.7 & --- & --- & --- & --- & --- \\
 \midrule
 VLA-P (planner demonstrations) & 77.2 & 87.5 & 74.0 & 10.4 & 62.5 & 58.6 \\
-VLA-PL (+ four rewordings) & 81.0 & 87.5 & \textbf{87.5} & 66.7 & \textbf{86.5} & \textbf{82.0} \\
+\rowcolor{ourrow} VLA-PL (+ four rewordings) & 81.0 & 87.5 & \textbf{87.5} & 66.7 & \textbf{86.5} & \textbf{82.0} \\
 VLA-PLT (chosen layouts) & 78.5 & 82.3 & 81.2 & 62.5 & 83.3 & 77.3 \\
 VLA-PLTD (+ DAgger) & \textbf{81.8} & \textbf{88.5} & 84.4 & \textbf{68.8} & 81.2 & 80.7 \\
 \midrule
@@ -69,7 +69,7 @@ The three planned tests were not significant (Table~\ref{tab:hypotheses}). VLA-P
 \textbf{Controller} & Sp$\to$Tw & Ca$\to$Pl & Sp$\to$Pl & Ca$\to$Tw & \textbf{Trained} & \textbf{New} & \textbf{Follow} \\
 \midrule
 VLA-0 & 77.1 & 68.8 & 70.8 & 45.8 & 72.9 & 58.3 & 47.9 \\
-VLA-PL & 85.4 & 89.6 & 89.6 & 89.6 & 87.5 & 89.6 & 81.2 \\
+\rowcolor{ourrow} VLA-PL & 85.4 & 89.6 & 89.6 & 89.6 & 87.5 & 89.6 & 81.2 \\
 Planner\tn{a} & 95.8 & 87.5 & 97.9 & 87.5 & 91.7 & 92.7 & 91.7 \\
 mimic-0 & 54.2 & 45.8 & 54.2 & 45.8 & 50.0 & 50.0 & 37.5 \\
 \bottomrule
@@ -93,16 +93,16 @@ The first routing studies used VLA-0, before VLA-PL existed (Table~\ref{tab:rout
 \toprule
 \textbf{Layouts, condition} & \textbf{Eps.} & \textbf{Planner} & \textbf{VLA-0} & \textbf{ASM} & \textbf{Other} & \textbf{Oracle} \\
 \midrule
-\lay{15}, harsh depth & 400 & 45.0 & 50.5 & 63.5 & 61.0\tn{a} & 73.5 \\
-\lay{15}, missing target depth & 400 & 56.0 & 50.5 & 72.5 & 63.5\tn{b} & 74.2 \\
-\lay{12}, camera + depth noise\tn{r} & 400 & 48.5 & 36.0 & 58.8 & 57.2\tn{c} & 68.0 \\
-\lay{13}, harder + reworded, harsh & 720 & 44.3 & 40.6 & 52.2 & 54.4\tn{d} & 64.3 \\
-\lay{14}, harsh depth\tn{r} & 400 & 53.2 & 55.5 & 72.0 & 65.0\tn{e} & 80.8 \\
+\lay{15}, harsh depth & 400 & 45.0 & 50.5 & \textbf{63.5} & 61.0\tn{a} & 73.5 \\
+\lay{15}, missing target depth & 400 & 56.0 & 50.5 & \textbf{72.5} & 63.5\tn{b} & 74.2 \\
+\lay{12}, camera + depth noise\tn{r} & 400 & 48.5 & 36.0 & \textbf{58.8} & 57.2\tn{c} & 68.0 \\
+\lay{13}, harder + reworded, harsh & 720 & 44.3 & 40.6 & 52.2 & \textbf{54.4}\tn{d} & 64.3 \\
+\lay{14}, harsh depth\tn{r} & 400 & 53.2 & 55.5 & \textbf{72.0} & 65.0\tn{e} & 80.8 \\
 \bottomrule
 \end{tabular}
 
 \vspace{2pt}
-\raggedright\scriptsize{The depth sweep ($2{,}800$ episodes on \lay{15}) is in Fig.~\ref{fig:depth}a. Planner: VLM plan; \tn{r}rule. Other: the best simpler router in the study. \tn{a}Choice of the better controller on the nearest training episodes. \tn{b}Choice of the better controller per task. \tn{c}Planner if $\hat{P}_{\text{plan}}$ is at least the policy's success rate on the task. \tn{d}Planner if $\hat{P}_{\text{plan}} \ge 0.5$. \tn{e}VLM router given each controller's success rate per task.}
+\raggedright\scriptsize{Depth sweep ($2{,}800$ episodes on \lay{15}) in Fig.~\ref{fig:depth}a. Planner: VLM plan; \tn{r}rule. Bold: best non-oracle. Other: best simpler router. \tn{a}Better controller on nearest training episodes. \tn{b}Better controller per task. \tn{c}Planner if $\hat{P}_{\text{plan}} \ge$ policy task rate. \tn{d}Planner if $\hat{P}_{\text{plan}} \ge 0.5$. \tn{e}VLM router given per-task rates.}
 \end{table}
 
 \begin{figure*}[t]
@@ -146,7 +146,7 @@ VP-marks system & --- & \textbf{82.8} & --- & 77.3 & 72.1 & --- & 69.5 \\
 \midrule
 VLM-plan planner alone & 87.8 & 49.2 & 52.8 & \textbf{87.0} & \textbf{87.1} & 43.8 & 80.2 \\
 VLA-PL alone & 81.0 & 81.0 & 81.0 & 82.0 & 58.8 & 58.8 & 27.9 \\
-Unified system & \textbf{94.2} & 82.5\tn{a} & \textbf{85.8} & 86.5 & 85.8 & \textbf{64.2} & \textbf{81.0} \\
+\rowcolor{ourrow} Unified system & \textbf{94.2} & 82.5\tn{a} & \textbf{85.8} & 86.5 & 85.8 & \textbf{64.2} & \textbf{81.0} \\
 \quad share sent to planner & 74.2 & 18.8 & 37.2 & 75.0 & 85.4 & 30.8 & 99.2 \\
 \quad its oracle & 96.8 & 90.5 & 87.5 & 92.2 & 94.2 & 74.6 & 81.0 \\
 \bottomrule
@@ -178,16 +178,16 @@ For the unified system with clean depth, the ASM sends $48$ episodes to the plan
 \toprule
 \textbf{System (depth; episodes to policy)} & \textbf{Succ.} & \textbf{kJ} & \textbf{kJ/succ.} & \textbf{Saving} & \textbf{Time} \\
 \midrule
-\multicolumn{6}{@{}l}{\emph{Rule planner and VLA-0 (\lay{15}; idle power $24.1$--$24.9$\,W)}} \\
+\rowcolor{rowtint} \multicolumn{6}{@{}l}{\emph{Rule planner and VLA-0 (\lay{15}; idle power $24.1$--$24.9$\,W)}} \\
 VLA-0 alone & 57.8\% & 9.60 & 16.60 & --- & 37.1\,s \\
 Planner alone (clean) & 87.5\% & 0.22 & 0.25 & 97.8\% & 2.6\,s \\
 ASM (clean; 4) & 89.1\% & 0.97 & 1.09 & 89.9\% & 5.7\,s \\
 ASM (harsh; 44) & 60.9\% & 6.85 & 11.24 & 28.6\% & 27.6\,s \\
 \midrule
-\multicolumn{6}{@{}l}{\emph{VLM-plan planner and VLA-PL (\lay{16}; idle power $36.7$\,W)}} \\
+\rowcolor{rowtint} \multicolumn{6}{@{}l}{\emph{VLM-plan planner and VLA-PL (\lay{16}; idle power $36.7$\,W)}} \\
 VLA-PL alone\tn{a} & 84.4\% & 8.79 & 10.42 & --- & 34.4\,s \\
 Planner alone (clean) & 92.2\% & 0.58 & 0.63 & 93.4\% & 4.5\,s \\
-Unified (clean; 16) & 98.4\% & 2.81 & 2.86 & 68.0\% & 12.6\,s \\
+\rowcolor{ourrow} Unified (clean; 16) & \textbf{98.4\%} & 2.81 & 2.86 & \up{\textbf{68.0\%}} & 12.6\,s \\
 Unified (harsh; 55) & 87.5\% & 8.15 & 9.31 & 7.3\% & 32.3\,s \\
 \bottomrule
 \end{tabular}
@@ -225,16 +225,16 @@ These runs were made after the scope was frozen (Table~\ref{tab:exploratory}).
 \toprule
 \textbf{Ablation (suite, depth)} & \textbf{Eps.} & \textbf{New} & \textbf{Ref.} & \textbf{$\Delta$, pp [$95\%$ CI]} & \textbf{$p$} \\
 \midrule
-Depth filling ($T_1$ miss.) & 400 & 80.8 & 52.8\tn{a} & $+28.0$ [$23.5$, $32.5$] & $1.4{\times}10^{-20}$ \\
-\quad vs.\ unified system & 400 & 80.8 & 85.8\tn{b} & $-5.0$ [$-8.8$, $-1.2$] & $0.018$ \\
+Depth filling ($T_1$ miss.) & 400 & 80.8 & 52.8\tn{a} & \up{$+28.0$} [$23.5$, $32.5$] & $1.4{\times}10^{-20}$ \\
+\quad vs.\ unified system & 400 & 80.8 & 85.8\tn{b} & \dn{$-5.0$} [$-8.8$, $-1.2$] & $0.018$ \\
 Escalation ($T_1$ harsh) & 400 & 82.0 & 83.2\tn{c} & $-1.2$ [$-4.2$, $1.8$] & $0.51$ \\
 Escalation ($T_3$ harsh) & 240 & 62.5 & 64.2\tn{b} & $-1.7$ [$-8.3$, $5.0$] & $0.72$ \\
 More features ($T_1$ harsh) & 400 & 82.8 & 82.5\tn{b} & $+0.2$ [$0.0$, $0.8$] & $1.0$ \\
 \midrule
-Frame-0 ASM ($T_5$ harsh) & 384 & 32.8 & 52.1\tn{a} & $-19.3$ [$-24.7$, $-13.8$] & $8.7{\times}10^{-10}$ \\
-Per-subtask ($T_5$ harsh) & 384 & 59.4 & 52.1\tn{a} & $+7.3$ [$3.1$, $11.5$] & $0.0013$ \\
-Frame-0 ASM ($T_5$ miss.) & 384 & 60.9 & 50.3\tn{a} & $+10.7$ [$7.8$, $13.5$] & $1.0{\times}10^{-11}$ \\
-Per-subtask ($T_5$ miss.) & 384 & 62.2 & 50.3\tn{a} & $+12.0$ [$8.3$, $15.6$] & $3.5{\times}10^{-9}$ \\
+Frame-0 ASM ($T_5$ harsh) & 384 & 32.8 & 52.1\tn{a} & \dn{$-19.3$} [$-24.7$, $-13.8$] & $8.7{\times}10^{-10}$ \\
+Per-subtask ($T_5$ harsh) & 384 & 59.4 & 52.1\tn{a} & \up{$+7.3$} [$3.1$, $11.5$] & $0.0013$ \\
+Frame-0 ASM ($T_5$ miss.) & 384 & 60.9 & 50.3\tn{a} & \up{$+10.7$} [$7.8$, $13.5$] & $1.0{\times}10^{-11}$ \\
+Per-subtask ($T_5$ miss.) & 384 & 62.2 & 50.3\tn{a} & \up{$+12.0$} [$8.3$, $15.6$] & $3.5{\times}10^{-9}$ \\
 \bottomrule
 \end{tabular}
 

@@ -5,7 +5,7 @@ A tabletop manipulation system should stay reliable when its depth sensor degrad
 
 The first is modular. A vision-language model (VLM) reads the instruction and image, an open-vocabulary segmenter finds the named objects, and a motion planner moves the arm~\cite{liang2023code,huang2023voxposer}. In our SimplerEnv~\cite{li2024simpler} experiments such a planner solves $87.8\%$ of standard WidowX episodes ($0.58$\,kJ of GPU energy and $4.5$\,s per episode) and $80.2\%$ of unseen tasks. Because it plans on point clouds, harsh depth noise drops it to $49.2\%$, and missing target depth drops it to $52.8\%$ ($0.0\%$ on \lay{16} and $2.1\%$ on \lay{15} when target depth is absent, as on dark cloth, glass, or polished metal).
 
-The second is end-to-end. Vision-language-action (VLA) policies~\cite{brohan2023rt2,kim2024openvla,black2024pi0,wang2026vp} map RGB images and language directly to actions, so depth failures do not touch them. Yet the released VP-VLA checkpoint~\cite{wang2026vp} solves only $55.5\%$ of the standard episodes, $38.3\%$ when the instruction is reworded, and $19.8\%$ of the unseen tasks. Its backbone also runs at every control step, which costs $9.60$\,kJ and $37.1$\,s per episode.
+The second is end-to-end. Vision-language-action (VLA) policies~\cite{brohan2023rt2,kim2024openvla,black2024pi0,wang2026vp} map RGB images and language directly to actions, so depth failures do not touch them. Yet the released VP-VLA checkpoint~\cite{wang2026vp} (\vla{0}) solves only $55.5\%$ of the standard episodes, $38.3\%$ when the instruction is reworded, and $19.8\%$ of the unseen tasks. Its backbone also runs at every control step, which costs $9.60$\,kJ and $37.1$\,s per episode.
 
 \begin{table}[t]
 \centering
@@ -32,7 +32,7 @@ Unseen tasks, harsh depth ($T_5$, 384)\tn{c} & \textbf{52.1} & 19.8 & 27.9 & 32.
 \end{tabular}
 
 \vspace{2pt}
-\raggedright\scriptsize{Planner: VLM-plan front end, alone. The policies do not read depth, so each has one result per suite. Bold: best in the row. \tn{a}Closed loop; $82.5$ offline (Section~\ref{sec:setup}). \tn{b}Rule and VP-marks planners; the VLM-plan planner was not run on this suite. \tn{c}Exploratory (Section~\ref{sec:exploratory}); per-subtask routing reaches $59.4$. \tn{d}From an earlier study on other layouts (Table~\ref{tab:energy}).}
+\raggedright\scriptsize{Planner: VLM-plan alone; \vla{0}: released VP-VLA; VLA-PL: fine-tuned on planner demos + rewordings. Policies ignore depth (one result per suite). Bold: best in row. \tn{a}Closed loop; $82.5$ offline (Section~\ref{sec:setup}). \tn{b}Rule and VP-marks planners; VLM-plan not run here. \tn{c}Exploratory (Section~\ref{sec:exploratory}); per-subtask routing reaches $59.4$. \tn{d}Earlier study on other layouts (Table~\ref{tab:energy}).}
 \end{table}
 
 The two failure sets hardly overlap (Table~\ref{tab:envelope}), so we couple the controllers instead of choosing one, and we do so in both directions (Fig.~\ref{fig:overview}). Offline, the planner teaches the policy: its successful rollouts replace human demonstrations. Online, a selection module protects each controller from its own failure mode: it reads the first frame and gives the whole episode to the controller that is more likely to succeed. Neither coupling is enough alone: a router cannot do better than the union of its two controllers, and the fine-tuned policy alone still solves only $2.1\%$ of unseen multi-step tasks.

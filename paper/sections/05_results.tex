@@ -38,7 +38,7 @@ Planner, VLM plan & 87.8 & 88.5 & 93.8 & 70.8 & 94.8 & 87.0 \\
 \begin{figure*}[t]
 \centering
 \includegraphics[width=\textwidth]{figures/fig2_distillation_and_instructions.pdf}
-\caption{(a)~Success of the policies on the standard suite ($T_1$, $400$ episodes) and on held-out rewordings ($T_2$, $384$ episodes). (b)~Instruction controls. Left: single-task $T_1$ scenes with the scene's own instruction, a blank one, or another task's ($96$ episodes). Right: choice scenes, where the instruction decides the target ($96$ episodes per group).}
+\caption{(a)~Policy success on $T_1$ ($400$ episodes) and held-out rewordings $T_2$ ($384$ episodes); suffixes denote \textbf{0} released, \textbf{S} self-rollouts, \textbf{P} planner demos, \textbf{L} +language rewordings, \textbf{T} +targeted layouts, and \textbf{D} +DAgger. (b)~Instruction controls: single-task $T_1$ scenes ($96$ episodes) and choice scenes ($96$/group).}
 \label{fig:distill}
 \end{figure*}
 

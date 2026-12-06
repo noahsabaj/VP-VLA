@@ -533,8 +533,20 @@ def make_fig2(data: dict) -> None:
     ax_a.axhline(tab["small_policy"]["T1"], linestyle="--", color=C_SLATE, lw=0.95, zorder=2)
     _pill(ax_a, 3.0, 91.5, "+23.1 pp vs VLA-S", PILL_UP, fs=4.9, bold=True)
 
+    sublabels = ["released", "self", "planner", "+lang.", "+target.", "+DAgger"]
     ax_a.set_xticks(x)
     ax_a.set_xticklabels(names, fontsize=5.8, color=C_INK)
+    for xi, sub in zip(x, sublabels, strict=True):
+        ax_a.text(
+            xi,
+            -0.125,
+            sub,
+            transform=ax_a.get_xaxis_transform(),
+            ha="center",
+            va="top",
+            fontsize=4.9,
+            color=C_SLATE,
+        )
     ax_a.set_yticks([0, 20, 40, 60, 80, 100])
     ax_a.set_yticklabels([f"{t}" for t in [0, 20, 40, 60, 80, 100]], fontfamily=FONT_MONO, fontsize=5.8)
     ax_a.set_ylabel("Success (%)")

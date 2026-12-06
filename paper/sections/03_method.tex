@@ -16,7 +16,7 @@ What to pick and where to place it comes from one of three language front ends:
 \subsection{Distilling the Planner into the Policy}
 When the planner succeeds on a random training layout with clean depth, we keep the episode as a demonstration: the RGB frames, the 8-D proprioceptive state, the 7-D end-effector delta actions, and the simulator's object and target masks, from which the policy's visual prompts are drawn. No human teleoperation is involved.
 
-All policies start from the released VP-VLA~\cite{wang2026vp} (Qwen3-VL-4B with an action head), which we call \vla{0}, and are fine-tuned for $20$k steps on one GPU with the upper $12$ of $36$ VLM layers and the action head unfrozen:
+All policies start from released VP-VLA~\cite{wang2026vp} (Qwen3-VL-4B with an action head, \vla{0}) and fine-tune for $20$k steps on one GPU (upper $12$ of $36$ VLM layers and action head unfrozen); suffixes denote \textbf{P}lanner demos, \textbf{L}anguage rewordings, \textbf{S}elf-rollouts, \textbf{T}argeted layouts, and \textbf{D}Agger:
 \begin{itemize}
     \item \textbf{VLA-P:} $2{,}006$ planner demonstrations with each task's standard instruction (up to $250$ for each of the nine training tasks, collected with the rule front end on standard tasks and the VP-marks front end on harder scenes; the near-plate task gave only $6$).
     \item \textbf{VLA-PL:} the same demonstrations, each used five times: with its own instruction and with four rewordings, one from each family of Section~\ref{sec:setup} ($10{,}030$ trajectories, $0.59$M steps).

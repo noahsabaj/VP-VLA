@@ -17,7 +17,9 @@ from typing import Any
 import numpy as np
 
 from vpvla.controllers.base import Observation, StepAction
-from vpvla.controllers.geometry import mat_to_rotvec, pose_to_mat
+from vpvla.controllers.geometry import mat_to_rotvec, pose_to_mat, rotvec_to_mat
+
+axangle_to_matrix = rotvec_to_mat
 
 FPS = 5
 
@@ -42,17 +44,6 @@ def matrix_to_euler(m: np.ndarray) -> np.ndarray:
         [np.arctan2(m[2, 1], m[2, 2]), np.arctan2(-m[2, 0], np.hypot(m[0, 0], m[1, 0])), np.arctan2(m[1, 0], m[0, 0])],
         dtype=np.float64,
     )
-
-
-def axangle_to_matrix(v: np.ndarray) -> np.ndarray:
-    """Axis-angle rotation vector -> 3x3 rotation matrix (Rodrigues)."""
-    vec = np.asarray(v, dtype=np.float64).reshape(3)
-    angle = float(np.linalg.norm(vec))
-    if angle < 1e-12:
-        return np.eye(3, dtype=np.float64)
-    k = vec / angle
-    kx = np.array([[0.0, -k[2], k[1]], [k[2], 0.0, -k[0]], [-k[1], k[0], 0.0]], dtype=np.float64)
-    return np.eye(3, dtype=np.float64) + np.sin(angle) * kx + (1.0 - np.cos(angle)) * (kx @ kx)
 
 
 def label_from_action(action: StepAction | dict[str, Any]) -> np.ndarray:

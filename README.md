@@ -1,8 +1,8 @@
 # VP-VLA
 
-Unified robotics evaluation, motion planning, adaptive selection, analysis, and fine-tuning platform built alongside `starVLA/` and `deployment/` (from [VP-VLA, arXiv:2603.22003](https://arxiv.org/abs/2603.22003)).
+Unified robotics evaluation, motion planning, adaptive selection, analysis, and fine-tuning platform built alongside `starVLA/` (from [VP-VLA, arXiv:2603.22003](https://arxiv.org/abs/2603.22003)).
 
-> **Historical studies archive:** All 17 pre-refactor studies, their 18 `score_*.py` scripts, legacy bash runners, and lab notebook are preserved intact in git tags `archive/pre-refactor-2026-11` and `archive/mimic-video-train-2026-11`. Use `python -m vpvla import-legacy` to convert any old `$RUNS_DIR` folder into the unified v2 format.
+> **Historical archive tags:** Pre-refactor studies are preserved in `archive/pre-refactor-2026-11` and `archive/mimic-video-train-2026-11`; pruned upstream `starVLA`/`deployment` models and one-off paper bash runners are preserved in `pre-delete-half-2026-12-07`. Use `python -m vpvla import-legacy` to convert any old `$RUNS_DIR` folder into the unified v2 format.
 
 ---
 
@@ -14,14 +14,13 @@ vpvla/               First-class platform package (`python -m vpvla ...`)
   schema.py          Unified run storage: run.json manifest + episodes.jsonl records
   scenes/            Single TaskSpec registry (21 tasks across 4 suites), layouts, noise, instructions
   sim/               SimplerAdapter (sole ManiSkill2 boundary), evaluator loop, ModelMeter
-  services/          Shared WebSocket/msgpack RPC base + SAM 3.1, Qwen3-VL, mimic-video, visual prompts
+  services/          Shared WebSocket/msgpack RPC base + policy, SAM 3.1, Qwen3-VL, Depth, mimic-video, visual prompts
   controllers/       Shared MotionExecutor + composable controllers (Planner, VP-VLA, mimic-video,
                      TwoModelASM Selector, DAgger Takeover)
   runner/            Pure-Python EvalOrchestrator, free-port ServerManager, worker, Landlock GPU guard
   analysis/          Exact nonparametric stats, composable Run/Holm comparisons, legacy importer
   training/          DemoRecorder (with finger joints), LeRobot & mimic-video exporters, rewordings, 1-GPU finetune
 starVLA/             VP-VLA model & training framework (QwenOFT)
-deployment/          VP-VLA WebSocket policy server (`server_policy.py`)
 scripts/             Environment setup helpers (`build_env_sam31.sh`)
 docs/                Architecture overview (`docs/architecture.md`)
 tests/               Fast CPU unit tests (full ruff + pytest CI)

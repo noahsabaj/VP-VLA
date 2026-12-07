@@ -8,7 +8,7 @@ import socket
 import subprocess
 import tempfile
 import time
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
@@ -21,17 +21,15 @@ from .gpu_guard import wrap_command
 def allocate_ports(count: int, host: str = "127.0.0.1") -> list[int]:
     """Allocate `count` distinct free TCP ports on `host`."""
     sockets: list[socket.socket] = []
-    ports: list[int] = []
     try:
         for _ in range(count):
             s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
             s.bind((host, 0))
-            ports.append(int(s.getsockname()[1]))
             sockets.append(s)
+        return [int(s.getsockname()[1]) for s in sockets]
     finally:
         for s in sockets:
             s.close()
-    return ports
 
 
 def is_port_open(port: int, host: str = "127.0.0.1") -> bool:
@@ -41,14 +39,11 @@ def is_port_open(port: int, host: str = "127.0.0.1") -> bool:
 
 
 def is_unix_socket_open(sock_path: str | Path) -> bool:
-    if not hasattr(socket, "AF_UNIX"):
-        return False
-    p = str(sock_path)
-    if not os.path.exists(p):
+    if not hasattr(socket, "AF_UNIX") or not os.path.exists(str(sock_path)):
         return False
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
         s.settimeout(0.5)
-        return s.connect_ex(p) == 0
+        return s.connect_ex(str(sock_path)) == 0
 
 
 def wait_port(
@@ -62,8 +57,7 @@ def wait_port(
     deadline = time.monotonic() + timeout
     label = f"unix://{unix_socket}" if unix_socket is not None else f"{host}:{port}"
     while time.monotonic() < deadline:
-        ready = is_unix_socket_open(unix_socket) if unix_socket is not None else is_port_open(port, host)
-        if ready:
+        if is_unix_socket_open(unix_socket) if unix_socket is not None else is_port_open(port, host):
             return
         if proc is not None and proc.poll() is not None:
             raise RuntimeError(f"Server process exited early with code {proc.returncode} before opening {label}")
@@ -90,21 +84,7 @@ class ServerEndpoints:
     depth_socket: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
-        return {
-            "host": self.host,
-            "policy_port": self.policy_port,
-            "vp_sam_port": self.vp_sam_port,
-            "vp_vlm_port": self.vp_vlm_port,
-            "planner_sam_port": self.planner_sam_port,
-            "planner_vlm_port": self.planner_vlm_port,
-            "depth_port": self.depth_port,
-            "policy_socket": self.policy_socket,
-            "vp_sam_socket": self.vp_sam_socket,
-            "vp_vlm_socket": self.vp_vlm_socket,
-            "planner_sam_socket": self.planner_sam_socket,
-            "planner_vlm_socket": self.planner_vlm_socket,
-            "depth_socket": self.depth_socket,
-        }
+        return asdict(self)
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> ServerEndpoints:
@@ -127,8 +107,7 @@ def _can_share_sam(cfg: EvalConfig) -> bool:
     if not (cfg.needs_vp_servers() and cfg.needs_planner_sam()):
         return False
     p_args = list(cfg.planner.sam_extra_args)
-    v_args = list(cfg.policy.sam_extra_args)
-    return not p_args or p_args == v_args
+    return not p_args or p_args == list(cfg.policy.sam_extra_args)
 
 
 def build_server_plan(
@@ -161,200 +140,125 @@ def build_server_plan(
     it = iter(allocated)
     ep = ServerEndpoints()
     specs: list[ServerSpec] = []
-
-    max_batch = max(1, int(cfg.workers))
-    batch_args = ["--max-batch-size", str(max_batch), "--batch-wait-ms", f"{cfg.batch_wait_ms:g}"]
+    batch_args = ["--max-batch-size", str(max(1, int(cfg.workers))), "--batch-wait-ms", f"{cfg.batch_wait_ms:g}"]
     shm_args = ["--no-shm"] if cfg.use_shm is False else []
+    vlm_fast_flags = ["--attn", "sdpa", "--seed-per-query", "--compile", "--tf32"]
 
-    def sock_for(name: str) -> tuple[str | None, list[str]]:
-        if socket_dir is None:
-            return None, []
-        sock = str(socket_dir / f"{name}.sock")
-        return sock, ["--unix-socket", sock]
+    def add(
+        name: str,
+        py: str,
+        mod: str,
+        pre_port: list[str],
+        post_port: list[str],
+        *,
+        log_name: str | None = None,
+        batched: bool = True,
+    ) -> None:
+        port = next(it)
+        sock = str(socket_dir / f"{name}.sock") if socket_dir is not None else None
+        setattr(ep, f"{name}_port", port)
+        setattr(ep, f"{name}_socket", sock)
+        cmd = [
+            py,
+            "-m",
+            mod,
+            *pre_port,
+            "--port",
+            str(port),
+            *(["--unix-socket", sock] if sock else []),
+            *(batch_args if batched else []),
+            *shm_args,
+            *post_port,
+        ]
+        specs.append(ServerSpec(name, port, cmd, log_dir / (log_name or f"{name}.log"), unix_socket=sock))
 
     if need_policy:
-        ep.policy_port = next(it)
-        sock, sock_args = sock_for("policy")
-        ep.policy_socket = sock
         if cfg.policy.kind == "mimic":
-            mimic_extra: list[str] = []
+            extra: list[str] = []
             if cfg.policy.mimic_execute is not None:
-                mimic_extra.extend(["--execute", str(cfg.policy.mimic_execute)])
+                extra += ["--execute", str(cfg.policy.mimic_execute)]
             if cfg.policy.mimic_action_steps is not None:
-                mimic_extra.extend(["--action-steps", str(cfg.policy.mimic_action_steps)])
+                extra += ["--action-steps", str(cfg.policy.mimic_action_steps)]
             if cfg.policy.mimic_compile:
-                mimic_extra.append("--compile")
+                extra.append("--compile")
             if cfg.policy.fast:
-                mimic_extra.append("--tf32")
-            cmd = [
+                extra.append("--tf32")
+            add(
+                "policy",
                 machine.mimic_python,
-                "-m",
                 "vpvla.services.mimic_video",
-                "--checkpoints",
-                machine.mimic_checkpoints,
-                "--port",
-                str(ep.policy_port),
-                *sock_args,
-                *batch_args,
-                *shm_args,
-                *mimic_extra,
-                *cfg.policy.policy_extra_args,
-            ]
+                ["--checkpoints", machine.mimic_checkpoints],
+                [*extra, *cfg.policy.policy_extra_args],
+            )
         else:
             ckpt = cfg.policy.ckpt_path or machine.default_ckpt
-            fast_args = ["--attn", "sdpa", "--compile", "--tf32"] if cfg.policy.fast else []
-            cmd = [
+            fast = ["--attn", "sdpa", "--compile", "--tf32"] if cfg.policy.fast else []
+            add(
+                "policy",
                 machine.starvla_python,
-                "-m",
                 "vpvla.services.policy",
-                "--ckpt_path",
-                ckpt,
-                "--port",
-                str(ep.policy_port),
-                "--use_bf16",
-                *sock_args,
-                *batch_args,
-                *shm_args,
-                *fast_args,
-                *cfg.policy.policy_extra_args,
-            ]
-        specs.append(ServerSpec("policy", ep.policy_port, cmd, log_dir / "policy.log", unix_socket=sock))
+                ["--ckpt_path", ckpt],
+                ["--use_bf16", *fast, *cfg.policy.policy_extra_args],
+            )
+            # Keep --use_bf16 immediately after --port for exact CLI parity
+            cmd = specs[-1].cmd
+            cmd.remove("--use_bf16")
+            cmd.insert(cmd.index("--port") + 2, "--use_bf16")
 
     if need_vp:
-        ep.vp_sam_port = next(it)
-        ep.vp_vlm_port = next(it)
-        sam_sock, sam_sock_args = sock_for("vp_sam")
-        vlm_sock, vlm_sock_args = sock_for("vp_vlm")
-        ep.vp_sam_socket = sam_sock
-        ep.vp_vlm_socket = vlm_sock
         sam_fast = ["--tf32"] if (cfg.policy.fast or cfg.planner.fast) else []
-        vlm_fast = ["--attn", "sdpa", "--seed-per-query", "--compile", "--tf32"] if cfg.policy.fast else []
+        vlm_fast = vlm_fast_flags if cfg.policy.fast else []
         vlm_seed = ["--seed-offset", str(cfg.policy.vlm_seed_offset)] if cfg.policy.vlm_seed_offset else []
-        specs.append(
-            ServerSpec(
-                "vp_sam",
-                ep.vp_sam_port,
-                [
-                    machine.sam31_python,
-                    "-m",
-                    "vpvla.services.sam31",
-                    "--port",
-                    str(ep.vp_sam_port),
-                    *sam_sock_args,
-                    *batch_args,
-                    *shm_args,
-                    *sam_fast,
-                    *cfg.policy.sam_extra_args,
-                ],
-                log_dir / "vp_sam31.log",
-                unix_socket=sam_sock,
-            )
+        add(
+            "vp_sam",
+            machine.sam31_python,
+            "vpvla.services.sam31",
+            [],
+            [*sam_fast, *cfg.policy.sam_extra_args],
+            log_name="vp_sam31.log",
         )
-        specs.append(
-            ServerSpec(
-                "vp_vlm",
-                ep.vp_vlm_port,
-                [
-                    machine.vlm_python,
-                    "-m",
-                    "vpvla.services.vlm",
-                    "--port",
-                    str(ep.vp_vlm_port),
-                    *vlm_sock_args,
-                    *batch_args,
-                    *shm_args,
-                    *vlm_fast,
-                    *vlm_seed,
-                    *cfg.policy.vlm_extra_args,
-                ],
-                log_dir / "vp_vlm.log",
-                unix_socket=vlm_sock,
-            )
+        add(
+            "vp_vlm",
+            machine.vlm_python,
+            "vpvla.services.vlm",
+            [],
+            [*vlm_fast, *vlm_seed, *cfg.policy.vlm_extra_args],
         )
 
     if cfg.needs_planner_sam():
         if share_sam:
-            ep.planner_sam_port = ep.vp_sam_port
-            ep.planner_sam_socket = ep.vp_sam_socket
+            ep.planner_sam_port, ep.planner_sam_socket = ep.vp_sam_port, ep.vp_sam_socket
         else:
-            ep.planner_sam_port = next(it)
-            psam_sock, psam_sock_args = sock_for("planner_sam")
-            ep.planner_sam_socket = psam_sock
             psam_fast = ["--tf32"] if cfg.planner.fast else []
-            specs.append(
-                ServerSpec(
-                    "planner_sam",
-                    ep.planner_sam_port,
-                    [
-                        machine.sam31_python,
-                        "-m",
-                        "vpvla.services.sam31",
-                        "--port",
-                        str(ep.planner_sam_port),
-                        *psam_sock_args,
-                        *batch_args,
-                        *shm_args,
-                        *psam_fast,
-                        *cfg.planner.sam_extra_args,
-                    ],
-                    log_dir / "planner_sam31.log",
-                    unix_socket=psam_sock,
-                )
+            add(
+                "planner_sam",
+                machine.sam31_python,
+                "vpvla.services.sam31",
+                [],
+                [*psam_fast, *cfg.planner.sam_extra_args],
+                log_name="planner_sam31.log",
             )
 
     if cfg.needs_planner_vlm():
         if need_vp:
-            ep.planner_vlm_port = ep.vp_vlm_port
-            ep.planner_vlm_socket = ep.vp_vlm_socket
+            ep.planner_vlm_port, ep.planner_vlm_socket = ep.vp_vlm_port, ep.vp_vlm_socket
         else:
-            ep.planner_vlm_port = next(it)
-            pvlm_sock, pvlm_sock_args = sock_for("planner_vlm")
-            ep.planner_vlm_socket = pvlm_sock
-            pvlm_fast = ["--attn", "sdpa", "--seed-per-query", "--compile", "--tf32"] if cfg.planner.fast else []
-            specs.append(
-                ServerSpec(
-                    "planner_vlm",
-                    ep.planner_vlm_port,
-                    [
-                        machine.vlm_python,
-                        "-m",
-                        "vpvla.services.vlm",
-                        "--port",
-                        str(ep.planner_vlm_port),
-                        *pvlm_sock_args,
-                        *batch_args,
-                        *shm_args,
-                        *pvlm_fast,
-                    ],
-                    log_dir / "planner_vlm.log",
-                    unix_socket=pvlm_sock,
-                )
+            add(
+                "planner_vlm",
+                machine.vlm_python,
+                "vpvla.services.vlm",
+                [],
+                vlm_fast_flags if cfg.planner.fast else [],
             )
 
     if need_depth:
-        ep.depth_port = next(it)
-        depth_sock, depth_sock_args = sock_for("depth")
-        ep.depth_socket = depth_sock
-        depth_fast = ["--tf32"] if cfg.planner.fast else []
-        specs.append(
-            ServerSpec(
-                "depth",
-                ep.depth_port,
-                [
-                    machine.vlm_python,
-                    "-m",
-                    "vpvla.services.depth",
-                    "--model-id",
-                    cfg.planner.depth_model,
-                    "--port",
-                    str(ep.depth_port),
-                    *depth_sock_args,
-                    *shm_args,
-                    *depth_fast,
-                ],
-                log_dir / "depth.log",
-                unix_socket=depth_sock,
-            )
+        add(
+            "depth",
+            machine.vlm_python,
+            "vpvla.services.depth",
+            ["--model-id", cfg.planner.depth_model],
+            ["--tf32"] if cfg.planner.fast else [],
+            batched=False,
         )
 
     return ep, specs
@@ -364,20 +268,17 @@ class ServerManager:
     """Starts required GPU model servers (plus optional private MPS daemon) and tears them down cleanly."""
 
     def __init__(self, cfg: EvalConfig, machine: MachineConfig, run_dir: Path) -> None:
-        self.cfg = cfg
-        self.machine = machine
-        self.run_dir = run_dir
+        self.cfg, self.machine, self.run_dir = cfg, machine, run_dir
         self.log_dir = run_dir / "logs"
         use_unix = (
             (os.name == "posix" and hasattr(socket, "AF_UNIX"))
             if cfg.use_unix_sockets is None
             else bool(cfg.use_unix_sockets)
         )
-        # Keep socket paths short (<= 107 bytes Linux sun_path limit) in a per-run temp directory
         sock_root = tempfile.gettempdir()
         if len(sock_root) > 70 and os.path.isdir("/tmp"):
             sock_root = "/tmp"
-        self._socket_dir: Path | None = Path(tempfile.mkdtemp(prefix="vpvla_s_", dir=sock_root)) if use_unix else None
+        self._socket_dir = Path(tempfile.mkdtemp(prefix="vpvla_s_", dir=sock_root)) if use_unix else None
         self.endpoints, self.specs = build_server_plan(cfg, machine, self.log_dir, socket_dir=self._socket_dir)
         self._procs: list[tuple[ServerSpec, subprocess.Popen[Any], Any]] = []
         self._mps_pipe: str | None = None
@@ -403,11 +304,7 @@ class ServerManager:
         mps_log = self.log_dir / "mps"
         mps_log.mkdir(parents=True, exist_ok=True)
         self._mps_pipe = pipe_dir
-        self._mps_env = {
-            **base_env,
-            "CUDA_MPS_PIPE_DIRECTORY": pipe_dir,
-            "CUDA_MPS_LOG_DIRECTORY": str(mps_log),
-        }
+        self._mps_env = {**base_env, "CUDA_MPS_PIPE_DIRECTORY": pipe_dir, "CUDA_MPS_LOG_DIRECTORY": str(mps_log)}
         subprocess.run(
             self._guard(["nvidia-cuda-mps-control", "-d"]),
             env={**self._mps_env, "CUDA_VISIBLE_DEVICES": uuid},
@@ -425,7 +322,6 @@ class ServerManager:
             if self.cfg.resolved_mps()
             else {**base_env, "CUDA_VISIBLE_DEVICES": str(self.cfg.gpu)}
         )
-
         try:
             for spec in self.specs:
                 fh = spec.log_file.open("w", encoding="utf-8")

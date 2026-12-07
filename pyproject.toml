@@ -70,7 +70,6 @@ exclude = [
 ]
 
 [tool.setuptools.package-data]
-"cogact" = ["py.typed"]
 "vpvla" = ["controllers/widowx_spheres.json"]
 
 [tool.black]

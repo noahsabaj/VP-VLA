@@ -26,9 +26,7 @@ from typing import Any
 
 import numpy as np
 
-from vpvla.sim.timing import METER, ModelMeter
-
-from .rpc import RpcClient, RpcServer
+from .rpc import ServiceClient, add_rpc_args, enable_tf32, serve_rpc
 
 VIDEO_MODEL = "v2w_bridge_lora_rank256_lr1.778e-04_bsz64_iter_000070043_fused"
 EXPERIMENT = f"w2a_bridge_{VIDEO_MODEL}_lr1.000e-04_layer20_bsz256"
@@ -366,28 +364,11 @@ def checkpoint_files(
     return files
 
 
-class MimicRpcClient:
+class MimicRpcClient(ServiceClient):
     """Thin RPC client for the mimic-video server (TCP or Unix domain socket + SHM)."""
 
-    def __init__(
-        self,
-        host: str = "127.0.0.1",
-        port: int = 10093,
-        *,
-        unix_socket: str | Path | None = None,
-        use_shm: bool | None = None,
-        meter: ModelMeter = METER,
-        rpc: RpcClient | None = None,
-    ) -> None:
-        self._rpc = rpc or RpcClient(
-            host,
-            port,
-            unix_socket=unix_socket,
-            use_shm=use_shm,
-            meter_kind="vla",
-            meter=meter,
-        )
-        self.server_metadata = self._rpc.server_metadata
+    _DEFAULT_PORT = 10093
+    _METER_KIND = "vla"
 
     def reset_session(self, session: str, task: str) -> None:
         self._rpc.call({"op": "reset", "session": session, "task": task})
@@ -396,13 +377,7 @@ class MimicRpcClient:
         self._rpc.call({"op": "end", "session": session})
 
     def step_session(
-        self,
-        session: str,
-        image: np.ndarray,
-        task: str,
-        ee_p: np.ndarray,
-        ee_q: np.ndarray,
-        gripper: float,
+        self, session: str, image: np.ndarray, task: str, ee_p: np.ndarray, ee_q: np.ndarray, gripper: float
     ) -> dict[str, Any]:
         return self._rpc.call(
             {
@@ -416,16 +391,15 @@ class MimicRpcClient:
             }
         )
 
-    def close(self) -> None:
-        self._rpc.close()
-
 
 def main(argv: list[str] | None = None) -> None:
-    parser = argparse.ArgumentParser(description="mimic-video policy RPC server")
+    parser = add_rpc_args(
+        argparse.ArgumentParser(description="mimic-video policy RPC server"),
+        default_port=None,
+        batch_wait_ms=8.0,
+        idle_timeout=1800,
+    )
     parser.add_argument("--checkpoints", type=Path, required=True)
-    parser.add_argument("--port", type=int, required=True)
-    parser.add_argument("--host", default="127.0.0.1")
-    parser.add_argument("--unix-socket", type=str, default=None)
     parser.add_argument("--experiment", default=EXPERIMENT)
     parser.add_argument("--video-model", default=None)
     parser.add_argument("--action-model", default=None)
@@ -435,20 +409,11 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--stop-step", type=int, default=0)
     parser.add_argument("--execute", type=int, default=5)
     parser.add_argument("--action-steps", type=int, default=None, help="Override action decoder denoising steps")
-    parser.add_argument("--tf32", action="store_true", help="Enable TF32 matmul/cudnn")
     parser.add_argument("--compile", action="store_true", help="torch.compile action decoder DiT")
-    parser.add_argument("--max-batch-size", type=int, default=1)
-    parser.add_argument("--batch-wait-ms", type=float, default=8.0)
-    parser.add_argument("--no-shm", action="store_true")
-    parser.add_argument("--idle-timeout", type=int, default=1800)
     args = parser.parse_args(argv)
 
     logging.basicConfig(level=logging.INFO, force=True)
-    if args.tf32:
-        import torch
-
-        torch.backends.cuda.matmul.allow_tf32 = True
-        torch.backends.cudnn.allow_tf32 = True
+    enable_tf32(args.tf32)
 
     files = checkpoint_files(args.checkpoints, args.experiment, args.video_model, args.action_model, args.stats)
     os.environ.setdefault("COSMOS_PREDICT2_ARGS", f"--checkpoints {args.checkpoints}")
@@ -467,8 +432,7 @@ def main(argv: list[str] | None = None) -> None:
         args.execute,
         is_hil=False,
     )
-    cache_stats = install_prompt_cache(loaded)
-    logging.info("mimic-video T5 prompt cache installed=%s", cache_stats.get("installed"))
+    logging.info("mimic-video T5 prompt cache installed=%s", install_prompt_cache(loaded).get("installed"))
 
     if args.action_steps is not None:
         configure_action_steps(loaded, args.action_steps)
@@ -489,37 +453,23 @@ def main(argv: list[str] | None = None) -> None:
         args.action_steps,
         args.max_batch_size,
     )
-    # Cosmos-Predict2 2B + B=1 CUDA graphs already occupy ~42 GiB; only enable multi-B chunk
-    # batching on >=60 GiB GPUs (e.g. A100/H100 80 GB) to avoid OOM on 48 GB GPUs.
     can_batch_chunks = args.max_batch_size > 1
     if can_batch_chunks:
         try:
             import torch
 
-            if torch.cuda.is_available():
-                total_gib = torch.cuda.get_device_properties(0).total_memory / (1024**3)
-                if total_gib < 60.0:
-                    logging.info(
-                        "Disabling mimic-video multi-B chunk batching on %.1f GiB GPU (<60 GiB); "
-                        "using B=1 CUDA graphs + T5 prompt cache",
-                        total_gib,
-                    )
-                    can_batch_chunks = False
+            if torch.cuda.is_available() and torch.cuda.get_device_properties(0).total_memory / (1024**3) < 60.0:
+                logging.info("Disabling mimic-video multi-B chunk batching on <60 GiB GPU; using B=1 CUDA graphs")
+                can_batch_chunks = False
         except Exception:
             pass
     sessions = MimicSessions(lambda: copy.copy(loaded), enable_batching=can_batch_chunks)
-    RpcServer(
+    serve_rpc(
+        args,
         handler=sessions.handle,
         batch_handler=sessions.handle_batch,
-        max_batch_size=args.max_batch_size,
-        batch_wait_ms=args.batch_wait_ms,
-        host=args.host,
-        port=args.port,
-        unix_socket=args.unix_socket,
-        use_shm=False if args.no_shm else None,
         metadata={"service": "mimic_video", "model": args.experiment},
-        idle_timeout=args.idle_timeout,
-    ).serve_forever()
+    )
 
 
 if __name__ == "__main__":

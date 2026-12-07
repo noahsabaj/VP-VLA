@@ -1,13 +1,4 @@
-"""SAM 3.1 segmentation backend, dynamic-batching RPC server, and client.
-
-Runs the SAM 3.1 detector (`facebook/sam3.1`, `sam3.1_multiplex.pt`) under `torch.inference_mode()`
-+ bf16 autocast with:
-- A 16-frame LRU image-encoder cache so multi-prompt, multi-threshold, and Married-mode fallback
-  queries across concurrent workers encode each frame only once.
-- Micro-batch coalescing by frame digest so concurrent requests referencing the same frame share
-  a single image-encoder pass.
-- Optional Unix domain socket + POSIX shared-memory IPC.
-"""
+"""SAM 3.1 segmentation backend, dynamic-batching RPC server, and client."""
 
 from __future__ import annotations
 
@@ -15,14 +6,11 @@ import argparse
 import collections
 import hashlib
 import logging
-from pathlib import Path
 from typing import Any
 
 import numpy as np
 
-from vpvla.sim.timing import METER, ModelMeter
-
-from .rpc import RpcClient, RpcServer
+from .rpc import ServiceClient, add_rpc_args, enable_tf32, serve_rpc
 
 SAM31_HF_REPO = "facebook/sam3.1"
 SAM31_CKPT_NAME = "sam3.1_multiplex.pt"
@@ -30,14 +18,11 @@ SAM31_CKPT_NAME = "sam3.1_multiplex.pt"
 
 def state_to_result(state: dict[str, Any], mask_threshold: float) -> dict[str, Any]:
     """Convert a Sam3Processor inference state into the server reply format."""
-    probs = state["masks_logits"]  # (N, 1, H, W) in [0, 1]
-    masks = (probs > mask_threshold).squeeze(1)
-    boxes = state["boxes"]
-    scores = state["scores"]
+    masks = (state["masks_logits"] > mask_threshold).squeeze(1)
     return {
         "masks": masks.cpu().numpy().astype(np.uint8),
-        "boxes": boxes.float().cpu().numpy().astype(np.float32),
-        "scores": scores.float().cpu().numpy().astype(np.float32),
+        "boxes": state["boxes"].float().cpu().numpy().astype(np.float32),
+        "scores": state["scores"].float().cpu().numpy().astype(np.float32),
         "num_masks": int(masks.shape[0]),
     }
 
@@ -57,8 +42,11 @@ def _build_sam31_detector(use_fa3: bool = False):
     )
 
     bpe_path = str(files("sam3") / "assets" / "bpe_simple_vocab_16e6.txt.gz")
-    tri_neck = _create_multiplex_tri_backbone(compile_mode=None, use_fa3=use_fa3, use_rope_real=False)
-    backbone = SAM3VLBackboneTri(scalp=0, visual=tri_neck, text=_create_text_encoder(bpe_path))
+    backbone = SAM3VLBackboneTri(
+        scalp=0,
+        visual=_create_multiplex_tri_backbone(compile_mode=None, use_fa3=use_fa3, use_rope_real=False),
+        text=_create_text_encoder(bpe_path),
+    )
     return Sam3MultiplexDetector(
         num_feature_levels=1,
         backbone=backbone,
@@ -80,8 +68,7 @@ def _load_detector_weights(detector: Any, checkpoint_path: str) -> None:
     ckpt = torch.load(checkpoint_path, map_location="cpu", weights_only=True)
     if "model" in ckpt and isinstance(ckpt["model"], dict):
         ckpt = ckpt["model"]
-    prefixes = ("detector.", "sam3_model.")
-    det_ckpt = {k.split(".", 1)[1]: v for k, v in ckpt.items() if k.startswith(prefixes)}
+    det_ckpt = {k.split(".", 1)[1]: v for k, v in ckpt.items() if k.startswith(("detector.", "sam3_model."))}
     if not det_ckpt:
         raise RuntimeError(f"No detector weights found in {checkpoint_path}")
     missing, unexpected = detector.load_state_dict(det_ckpt, strict=False)
@@ -118,8 +105,6 @@ class SAM31Model:
             samples, need_interactive_out=False, need_propagation_out=False
         )
 
-        # Cache text-encoder outputs so recurring object/target prompts ("spoon", "towel", ...)
-        # skip redundant CLIP/BPE text-tower passes on every frame.
         if hasattr(detector.backbone, "forward_text"):
             orig_forward_text = detector.backbone.forward_text
             text_cache: collections.OrderedDict[tuple[str, ...], Any] = collections.OrderedDict()
@@ -161,20 +146,12 @@ class SAM31Model:
         return self._states[key]
 
     def segment(
-        self,
-        image: np.ndarray,
-        text_prompt: str,
-        threshold: float = 0.5,
-        mask_threshold: float = 0.5,
+        self, image: np.ndarray, text_prompt: str, threshold: float = 0.5, mask_threshold: float = 0.5
     ) -> dict[str, Any]:
         return self.segment_many(image, [text_prompt], threshold, mask_threshold)[0]
 
     def segment_many(
-        self,
-        image: np.ndarray,
-        text_prompts: list[str],
-        threshold: float = 0.5,
-        mask_threshold: float = 0.5,
+        self, image: np.ndarray, text_prompts: list[str], threshold: float = 0.5, mask_threshold: float = 0.5
     ) -> list[dict[str, Any]]:
         import torch
 
@@ -197,8 +174,7 @@ def make_sam_handler(model: Any):
         image = req.get("image")
         if image is None:
             raise ValueError("Missing 'image' in SAM request")
-        threshold = float(req.get("threshold", 0.5))
-        mask_threshold = float(req.get("mask_threshold", 0.5))
+        threshold, mask_threshold = float(req.get("threshold", 0.5)), float(req.get("mask_threshold", 0.5))
         prompts = req.get("text_prompts")
         if prompts is not None:
             return {
@@ -217,34 +193,31 @@ def make_sam_batch_handler(model: Any):
         if len(reqs) == 1:
             return [single(reqs[0])]
         results: list[dict[str, Any] | None] = [None] * len(reqs)
-        # Group by (image_digest, threshold, mask_threshold) so shared frames reuse state with 1 pass
         groups: dict[tuple[Any, float, float], list[tuple[int, np.ndarray, list[str], bool]]] = {}
         for idx, req in enumerate(reqs):
             image = req.get("image")
             if image is None:
                 raise ValueError("Missing 'image' in SAM request")
-            threshold = float(req.get("threshold", 0.5))
-            mask_threshold = float(req.get("mask_threshold", 0.5))
+            threshold, mask_threshold = float(req.get("threshold", 0.5)), float(req.get("mask_threshold", 0.5))
             prompts = req.get("text_prompts")
             is_many = prompts is not None
             plist = [str(p) for p in prompts] if is_many else [str(req.get("text_prompt", ""))]
-            key = (_image_digest(image), threshold, mask_threshold)
-            groups.setdefault(key, []).append((idx, image, plist, is_many))
+            groups.setdefault((_image_digest(image), threshold, mask_threshold), []).append((idx, image, plist, is_many))
 
         for (_, threshold, mask_threshold), entries in groups.items():
             image = entries[0][1]
-            merged_prompts: list[str] = []
+            merged: list[str] = []
             spans: list[tuple[int, int, int, bool]] = []
             for idx, _, plist, is_many in entries:
-                start = len(merged_prompts)
-                merged_prompts.extend(plist)
-                spans.append((idx, start, len(merged_prompts), is_many))
+                start = len(merged)
+                merged.extend(plist)
+                spans.append((idx, start, len(merged), is_many))
             if len(entries) == 1 and not entries[0][3]:
                 results[entries[0][0]] = model.segment(
-                    image, merged_prompts[0], threshold=threshold, mask_threshold=mask_threshold
+                    image, merged[0], threshold=threshold, mask_threshold=mask_threshold
                 )
             else:
-                all_res = model.segment_many(image, merged_prompts, threshold=threshold, mask_threshold=mask_threshold)
+                all_res = model.segment_many(image, merged, threshold=threshold, mask_threshold=mask_threshold)
                 for idx, start, end, is_many in spans:
                     results[idx] = {"results": all_res[start:end]} if is_many else all_res[start]
 
@@ -253,39 +226,18 @@ def make_sam_batch_handler(model: Any):
     return handle_batch
 
 
-class SAMClient:
+class SAMClient(ServiceClient):
     """Thin RPC client for SAM 3.1 segmentation (TCP or Unix domain socket + SHM)."""
 
-    def __init__(
-        self,
-        host: str = "127.0.0.1",
-        port: int = 10094,
-        *,
-        unix_socket: str | Path | None = None,
-        use_shm: bool | None = None,
-        meter: ModelMeter = METER,
-        rpc: RpcClient | None = None,
-    ) -> None:
-        self._rpc = rpc or RpcClient(
-            host,
-            port,
-            unix_socket=unix_socket,
-            use_shm=use_shm,
-            meter_kind="sam",
-            meter=meter,
-        )
-        self.server_metadata = self._rpc.server_metadata
+    _DEFAULT_PORT = 10094
+    _METER_KIND = "sam"
 
     @property
     def model_name(self) -> str | None:
         return self.server_metadata.get("model")
 
     def segment(
-        self,
-        image: np.ndarray,
-        text_prompt: str,
-        threshold: float = 0.5,
-        mask_threshold: float = 0.5,
+        self, image: np.ndarray, text_prompt: str, threshold: float = 0.5, mask_threshold: float = 0.5
     ) -> dict[str, Any]:
         return self._rpc.call(
             {
@@ -297,61 +249,37 @@ class SAMClient:
         )
 
     def segment_many(
-        self,
-        image: np.ndarray,
-        text_prompts: list[str],
-        threshold: float = 0.5,
-        mask_threshold: float = 0.5,
+        self, image: np.ndarray, text_prompts: list[str], threshold: float = 0.5, mask_threshold: float = 0.5
     ) -> list[dict[str, Any]]:
-        reply = self._rpc.call(
+        return self._rpc.call(
             {
                 "image": np.ascontiguousarray(image),
                 "text_prompts": list(text_prompts),
                 "threshold": threshold,
                 "mask_threshold": mask_threshold,
             }
-        )
-        return reply["results"]
-
-    def close(self) -> None:
-        self._rpc.close()
+        )["results"]
 
 
 def main(argv: list[str] | None = None) -> None:
-    parser = argparse.ArgumentParser(description="SAM 3.1 segmentation RPC server")
+    parser = add_rpc_args(
+        argparse.ArgumentParser(description="SAM 3.1 segmentation RPC server"),
+        default_port=10094,
+        batch_wait_ms=5.0,
+    )
     parser.add_argument("--checkpoint", type=str, default=None, help="Path to sam3.1_multiplex.pt (default: HF cache)")
-    parser.add_argument("--host", type=str, default="127.0.0.1")
-    parser.add_argument("--port", type=int, default=10094)
-    parser.add_argument("--unix-socket", type=str, default=None)
     parser.add_argument("--device", type=str, default="cuda")
-    parser.add_argument("--tf32", action="store_true", help="Enable TF32 matmul/cudnn")
     parser.add_argument("--cache-size", type=int, default=16, help="LRU image-encoder cache size")
-    parser.add_argument("--max-batch-size", type=int, default=1)
-    parser.add_argument("--batch-wait-ms", type=float, default=5.0)
-    parser.add_argument("--no-shm", action="store_true")
-    parser.add_argument("--idle-timeout", type=int, default=-1)
     args = parser.parse_args(argv)
-
     logging.basicConfig(level=logging.INFO, force=True)
-    if args.tf32:
-        import torch
-
-        torch.backends.cuda.matmul.allow_tf32 = True
-        torch.backends.cudnn.allow_tf32 = True
-
+    enable_tf32(args.tf32)
     model = SAM31Model(checkpoint_path=args.checkpoint, device=args.device, cache_size=args.cache_size)
-    RpcServer(
+    serve_rpc(
+        args,
         handler=make_sam_handler(model),
         batch_handler=make_sam_batch_handler(model),
-        max_batch_size=args.max_batch_size,
-        batch_wait_ms=args.batch_wait_ms,
-        host=args.host,
-        port=args.port,
-        unix_socket=args.unix_socket,
-        use_shm=False if args.no_shm else None,
         metadata={"service": "sam31", "model": "SAM31Model"},
-        idle_timeout=args.idle_timeout,
-    ).serve_forever()
+    )
 
 
 if __name__ == "__main__":

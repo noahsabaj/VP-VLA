@@ -15,14 +15,11 @@ import hashlib
 import json
 import logging
 import re
-from pathlib import Path
 from typing import Any
 
 import numpy as np
 
-from vpvla.sim.timing import METER, ModelMeter
-
-from .rpc import RpcClient, RpcServer
+from .rpc import ServiceClient, add_rpc_args, enable_tf32, serve_rpc
 
 DEFAULT_VLM_PATH = "./playground/Pretrained_models/Qwen3-VL-4B-Instruct"
 
@@ -397,28 +394,11 @@ def make_vlm_batch_handler(model: Any):
     return handle_batch
 
 
-class VLMClient:
+class VLMClient(ServiceClient):
     """Thin RPC client for Qwen3-VL subtask detection, task decomposition, and greedy generation."""
 
-    def __init__(
-        self,
-        host: str = "127.0.0.1",
-        port: int = 10095,
-        *,
-        unix_socket: str | Path | None = None,
-        use_shm: bool | None = None,
-        meter: ModelMeter = METER,
-        rpc: RpcClient | None = None,
-    ) -> None:
-        self._rpc = rpc or RpcClient(
-            host,
-            port,
-            unix_socket=unix_socket,
-            use_shm=use_shm,
-            meter_kind="vlm",
-            meter=meter,
-        )
-        self.server_metadata = self._rpc.server_metadata
+    _DEFAULT_PORT = 10095
+    _METER_KIND = "vlm"
 
     def detect_subtask(
         self,
@@ -463,35 +443,19 @@ class VLMClient:
             }
         )
 
-    def close(self) -> None:
-        self._rpc.close()
-
 
 def main(argv: list[str] | None = None) -> None:
-    parser = argparse.ArgumentParser(description="Qwen3-VL RPC server")
+    parser = add_rpc_args(argparse.ArgumentParser(description="Qwen3-VL RPC server"), default_port=10095)
     parser.add_argument("--model-path", type=str, default=DEFAULT_VLM_PATH)
-    parser.add_argument("--host", type=str, default="127.0.0.1")
-    parser.add_argument("--port", type=int, default=10095)
-    parser.add_argument("--unix-socket", type=str, default=None)
     parser.add_argument("--device", type=str, default="cuda")
     parser.add_argument("--attn", type=str, default="sdpa", choices=["flash_attention_2", "sdpa"])
     parser.add_argument("--seed-per-query", action="store_true", default=False)
     parser.add_argument("--seed-offset", type=int, default=0)
     parser.add_argument("--compile", action="store_true", default=False)
-    parser.add_argument("--tf32", action="store_true", default=False)
-    parser.add_argument("--max-batch-size", type=int, default=1)
-    parser.add_argument("--batch-wait-ms", type=float, default=6.0)
-    parser.add_argument("--no-shm", action="store_true")
-    parser.add_argument("--idle-timeout", type=int, default=-1)
     args = parser.parse_args(argv)
 
     logging.basicConfig(level=logging.INFO, force=True)
-    if args.tf32:
-        import torch
-
-        torch.backends.cuda.matmul.allow_tf32 = True
-        torch.backends.cudnn.allow_tf32 = True
-
+    enable_tf32(args.tf32)
     model = VLMModel(
         model_path=args.model_path,
         device=args.device,
@@ -500,18 +464,12 @@ def main(argv: list[str] | None = None) -> None:
         compile_layers=args.compile,
         seed_offset=args.seed_offset,
     )
-    RpcServer(
+    serve_rpc(
+        args,
         handler=make_vlm_handler(model),
         batch_handler=make_vlm_batch_handler(model),
-        max_batch_size=args.max_batch_size,
-        batch_wait_ms=args.batch_wait_ms,
-        host=args.host,
-        port=args.port,
-        unix_socket=args.unix_socket,
-        use_shm=False if args.no_shm else None,
         metadata={"service": "vlm", "model": "Qwen3-VL"},
-        idle_timeout=args.idle_timeout,
-    ).serve_forever()
+    )
 
 
 if __name__ == "__main__":

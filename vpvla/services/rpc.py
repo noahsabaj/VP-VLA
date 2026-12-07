@@ -1,16 +1,13 @@
 """Shared WebSocket + msgpack-numpy RPC transport with dynamic micro-batching and optional SHM/Unix IPC.
 
-Every model service — QwenOFT policy, SAM 3.1, VLM, and mimic-video — shares one transport:
-- Wire-compatible with upstream `deployment/model_server/server_policy.py` over TCP WebSockets.
-- Optional dynamic micro-batching (`batch_handler`, `max_batch_size`, `batch_wait_ms`) with zero
-  artificial wait when only one client is active (e.g. `workers=1` solo energy measurements).
-- Optional localhost Unix domain socket + POSIX shared-memory (`multiprocessing.shared_memory`)
-  fast path for large NumPy arrays (>= 32 KB), negotiated automatically via server greeting metadata
-  with leak-free `atexit`/close cleanup.
+Every model service — QwenOFT policy, SAM 3.1, VLM, Depth Anything V2, and mimic-video — shares one
+transport with dynamic micro-batching (zero artificial wait when one client is connected) and optional
+localhost Unix domain sockets + POSIX shared memory for large NumPy arrays (>= 32 KB).
 """
 
 from __future__ import annotations
 
+import argparse
 import asyncio
 import atexit
 import collections
@@ -21,6 +18,7 @@ import time
 import traceback
 import uuid
 from collections.abc import Callable
+from contextlib import suppress
 from multiprocessing import shared_memory
 from pathlib import Path
 from typing import Any
@@ -34,6 +32,7 @@ SHM_THRESHOLD_BYTES = 32_768
 SHM_NAME_MAX = 30
 _SHM_RANDOM_CHARS = 12
 _LOCAL_HOSTS = frozenset({"127.0.0.1", "localhost", "::1", ""})
+_WS_OPTS: dict[str, Any] = {"compression": None, "max_size": None, "ping_interval": None}
 
 
 def is_local_host(host: str) -> bool:
@@ -45,7 +44,6 @@ class ShmSendPool:
 
     def __init__(self, threshold_bytes: int = SHM_THRESHOLD_BYTES, prefix: str = "vpvla") -> None:
         self.threshold_bytes = int(threshold_bytes)
-        # A slot's name is TAG_PID_RANDOM. The tag is cut so that the whole name fits in SHM_NAME_MAX.
         pid = f"{os.getpid():x}"
         tag = prefix[: SHM_NAME_MAX - len(pid) - _SHM_RANDOM_CHARS - 2]
         self._prefix = f"{tag}_{pid}"
@@ -64,12 +62,7 @@ class ShmSendPool:
         contig = np.ascontiguousarray(arr)
         nbytes = int(contig.nbytes)
         if self._closed or nbytes < self.threshold_bytes:
-            return {
-                b"__ndarray__": True,
-                b"data": contig.tobytes(),
-                b"dtype": contig.dtype.str,
-                b"shape": contig.shape,
-            }
+            return {b"__ndarray__": True, b"data": contig.tobytes(), b"dtype": contig.dtype.str, b"shape": contig.shape}
         with self._lock:
             idx = self._slot_idx
             self._slot_idx += 1
@@ -90,28 +83,21 @@ class ShmSendPool:
         shm = self._slots[idx]
         if shm.size < nbytes:
             self._destroy_shm(shm)
-            # Round up to next 64 KiB boundary to avoid frequent resizes
-            alloc = ((nbytes + 65535) // 65536) * 65536
-            shm = self._create_shm(alloc)
+            shm = self._create_shm(((nbytes + 65535) // 65536) * 65536)
             self._slots[idx] = shm
         return shm
 
     def _create_shm(self, size: int) -> shared_memory.SharedMemory:
-        name = f"{self._prefix}_{uuid.uuid4().hex[:_SHM_RANDOM_CHARS]}"
-        return shared_memory.SharedMemory(name=name, create=True, size=size)
+        return shared_memory.SharedMemory(
+            name=f"{self._prefix}_{uuid.uuid4().hex[:_SHM_RANDOM_CHARS]}", create=True, size=size
+        )
 
     @staticmethod
     def _destroy_shm(shm: shared_memory.SharedMemory) -> None:
-        try:
+        with suppress(Exception):
             shm.close()
-        except Exception:
-            pass
-        try:
+        with suppress(Exception):
             shm.unlink()
-        except FileNotFoundError:
-            pass
-        except Exception:
-            pass
 
     def close(self) -> None:
         with self._lock:
@@ -142,24 +128,19 @@ class ShmRecvCache:
             self._handles[name] = shm
             while len(self._handles) > self._max_handles:
                 _, old = self._handles.popitem(last=False)
-                try:
+                with suppress(Exception):
                     old.close()
-                except Exception:
-                    pass
         else:
             self._handles.move_to_end(name)
         dtype = np.dtype(obj[b"dtype"])
         shape = tuple(int(s) for s in obj[b"shape"])
         count = int(np.prod(shape)) if shape else 1
-        # Copy into process-owned memory so sender can safely reuse its SHM slot on the next RPC call
         return np.frombuffer(shm.buf, dtype=dtype, count=count).reshape(shape).copy()
 
     def close(self) -> None:
         for shm in self._handles.values():
-            try:
+            with suppress(Exception):
                 shm.close()
-            except Exception:
-                pass
         self._handles.clear()
 
     def __del__(self) -> None:
@@ -167,7 +148,7 @@ class ShmRecvCache:
 
 
 def pack_array(obj: Any, *, shm_pool: ShmSendPool | None = None) -> Any:
-    """Serialize NumPy arrays/scalars for msgpack (compatible with deployment/msgpack_numpy.py)."""
+    """Serialize NumPy arrays/scalars for msgpack (wire-compatible with msgpack-numpy)."""
     if isinstance(obj, (np.ndarray, np.generic)) and obj.dtype.kind in ("V", "O", "c"):
         raise ValueError(f"Unsupported dtype: {obj.dtype}")
     if isinstance(obj, np.ndarray):
@@ -244,10 +225,11 @@ class RpcServer:
         self._host = host
         self._port = int(port)
         self._unix_socket = Path(unix_socket) if unix_socket is not None else None
-        if use_shm is None:
-            self._use_shm = os.name == "posix" and (self._unix_socket is not None or is_local_host(self._host))
-        else:
-            self._use_shm = bool(use_shm)
+        self._use_shm = (
+            (os.name == "posix" and (self._unix_socket is not None or is_local_host(self._host)))
+            if use_shm is None
+            else bool(use_shm)
+        )
         self._metadata = dict(metadata or {})
         self._metadata.setdefault("shm", self._use_shm)
         self._metadata.setdefault("max_batch_size", self._max_batch_size if self._batch_handler is not None else 1)
@@ -284,16 +266,15 @@ class RpcServer:
             results = self._batch_handler(reqs)
             if len(results) != len(reqs):
                 raise RuntimeError(f"batch_handler returned {len(results)} results for {len(reqs)} requests")
-            out: list[tuple[bool, Any]] = []
-            for r in results:
-                if isinstance(r, BaseException):
-                    out.append((False, (r, "".join(traceback.format_exception(type(r), r, r.__traceback__)))))
-                else:
-                    out.append((True, r))
-            return out
+            return [
+                (False, (r, "".join(traceback.format_exception(type(r), r, r.__traceback__))))
+                if isinstance(r, BaseException)
+                else (True, r)
+                for r in results
+            ]
         except Exception as batch_exc:
             logging.warning("Batch RPC call failed (%s); falling back to per-item dispatch", batch_exc)
-            out = []
+            out: list[tuple[bool, Any]] = []
             for req in reqs:
                 try:
                     out.append((True, self._dispatch_single(req)))
@@ -304,19 +285,14 @@ class RpcServer:
     async def _batch_loop(self) -> None:
         assert self._batch_queue is not None
         q = self._batch_queue
-        while True:
-            first = await q.get()
-            if first is None:
-                return
+        while (first := await q.get()) is not None:
             items = [first]
-            # Drain any immediately ready items without waiting
             while len(items) < self._max_batch_size:
                 try:
                     nxt = q.get_nowait()
                 except asyncio.QueueEmpty:
                     break
                 if nxt is None:
-                    # Put sentinel back after processing collected items
                     q.put_nowait(None)
                     break
                 items.append(nxt)
@@ -325,10 +301,7 @@ class RpcServer:
             target = min(self._max_batch_size, max(1, self._active_connections))
             if self._batch_wait_s > 0.0 and len(items) < target:
                 deadline = time.monotonic() + self._batch_wait_s
-                while len(items) < target:
-                    remaining = deadline - time.monotonic()
-                    if remaining <= 0.0:
-                        break
+                while len(items) < target and (remaining := deadline - time.monotonic()) > 0.0:
                     try:
                         nxt = await asyncio.wait_for(q.get(), timeout=remaining)
                     except asyncio.TimeoutError:
@@ -339,19 +312,17 @@ class RpcServer:
                     items.append(nxt)
                     target = min(self._max_batch_size, max(1, self._active_connections))
 
-            reqs = [req for req, _ in items]
-            outcomes = await asyncio.to_thread(self._dispatch_batch, reqs)
+            outcomes = await asyncio.to_thread(self._dispatch_batch, [req for req, _ in items])
             for (_, fut), (ok, payload) in zip(items, outcomes, strict=True):
-                if fut.cancelled():
-                    continue
-                if ok:
-                    fut.set_result(payload)
-                else:
-                    exc, tb = payload
-                    fut.set_result({"error": f"{type(exc).__name__}: {exc}", "traceback": tb})
+                if not fut.cancelled():
+                    fut.set_result(
+                        payload
+                        if ok
+                        else {"error": f"{type(payload[0]).__name__}: {payload[0]}", "traceback": payload[1]}
+                    )
 
     async def run(self) -> None:
-        import websockets.asyncio.server
+        import websockets.asyncio.server as ws_server
 
         batch_task: asyncio.Task[None] | None = None
         if self.batching_enabled:
@@ -360,25 +331,11 @@ class RpcServer:
 
         if self._unix_socket is not None:
             self._unix_socket.parent.mkdir(parents=True, exist_ok=True)
-            if self._unix_socket.exists():
-                self._unix_socket.unlink()
-            cm = websockets.asyncio.server.unix_serve(
-                self._serve_connection,
-                path=str(self._unix_socket),
-                compression=None,
-                max_size=None,
-                ping_interval=None,
-            )
+            self._unix_socket.unlink(missing_ok=True)
+            cm = ws_server.unix_serve(self._serve_connection, path=str(self._unix_socket), **_WS_OPTS)
             endpoint_label = f"unix://{self._unix_socket}"
         else:
-            cm = websockets.asyncio.server.serve(
-                self._serve_connection,
-                self._host,
-                self._port,
-                compression=None,
-                max_size=None,
-                ping_interval=None,
-            )
+            cm = ws_server.serve(self._serve_connection, self._host, self._port, **_WS_OPTS)
             endpoint_label = f"{self._host}:{self._port}"
 
         try:
@@ -398,11 +355,9 @@ class RpcServer:
             if batch_task is not None and self._batch_queue is not None:
                 await self._batch_queue.put(None)
                 await batch_task
-            if self._unix_socket is not None and self._unix_socket.exists():
-                try:
-                    self._unix_socket.unlink()
-                except OSError:
-                    pass
+            if self._unix_socket is not None:
+                with suppress(OSError):
+                    self._unix_socket.unlink(missing_ok=True)
 
     async def _idle_watchdog(self, server: Any) -> None:
         while True:
@@ -474,61 +429,41 @@ class RpcClient:
         _ws: Any = None,
         _metadata: dict[str, Any] | None = None,
     ) -> None:
-        self.host = host
-        self.port = int(port)
+        self.host, self.port = host, int(port)
         self.unix_socket = Path(unix_socket) if unix_socket is not None else None
         self.uri = f"unix://{self.unix_socket}" if self.unix_socket is not None else f"ws://{host}:{port}"
-        self.meter_kind = meter_kind
-        self.meter = meter
+        self.meter_kind, self.meter = meter_kind, meter
         if _ws is not None:
-            self._ws = _ws
-            self.server_metadata = dict(_metadata or {})
+            self._ws, self.server_metadata = _ws, dict(_metadata or {})
         else:
             self._ws, self.server_metadata = self._connect(connect_timeout, retry_interval)
 
         local = self.unix_socket is not None or is_local_host(self.host)
         want_shm = (os.name == "posix" and local) if use_shm is None else bool(use_shm)
-        server_shm = bool(self.server_metadata.get("shm", False))
-        self.shm_enabled = bool(want_shm and server_shm)
+        self.shm_enabled = bool(want_shm and self.server_metadata.get("shm", False))
         self._shm_send = ShmSendPool(prefix="vpvla_cli") if self.shm_enabled else None
         self._shm_recv = ShmRecvCache() if self.shm_enabled else None
 
     def _connect(self, timeout: float, retry_interval: float) -> tuple[Any, dict[str, Any]]:
-        import websockets.sync.client
+        import websockets.sync.client as ws_client
 
         for k in ("HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"):
             os.environ.pop(k, None)
 
+        opts = {**_WS_OPTS, "open_timeout": 150, "ping_timeout": None}
         deadline = time.monotonic() + timeout
-        last_err: Exception | None = None
         while True:
             try:
-                if self.unix_socket is not None:
-                    conn = websockets.sync.client.unix_connect(
-                        str(self.unix_socket),
-                        uri="ws://localhost/",
-                        compression=None,
-                        max_size=None,
-                        open_timeout=150,
-                        ping_interval=None,
-                        ping_timeout=None,
-                    )
-                else:
-                    conn = websockets.sync.client.connect(
-                        self.uri,
-                        compression=None,
-                        max_size=None,
-                        open_timeout=150,
-                        ping_interval=None,
-                        ping_timeout=None,
-                    )
-                raw_meta = conn.recv()
-                meta = unpackb(raw_meta)
+                conn = (
+                    ws_client.unix_connect(str(self.unix_socket), uri="ws://localhost/", **opts)
+                    if self.unix_socket is not None
+                    else ws_client.connect(self.uri, **opts)
+                )
+                meta = unpackb(conn.recv())
                 return conn, meta if isinstance(meta, dict) else {}
             except (ConnectionRefusedError, FileNotFoundError, OSError) as exc:
-                last_err = exc
                 if time.monotonic() >= deadline:
-                    raise TimeoutError(f"Could not connect to RPC server at {self.uri}: {last_err}") from last_err
+                    raise TimeoutError(f"Could not connect to RPC server at {self.uri}: {exc}") from exc
                 time.sleep(retry_interval)
 
     def call(self, payload: dict[str, Any]) -> dict[str, Any]:
@@ -537,15 +472,12 @@ class RpcClient:
         t0 = time.perf_counter()
         self._ws.send(encoded)
         raw = self._ws.recv()
-        elapsed = time.perf_counter() - t0
         if self.meter_kind is not None:
-            self.meter.record_call(self.meter_kind, elapsed)
+            self.meter.record_call(self.meter_kind, time.perf_counter() - t0)
         if isinstance(raw, str):
             raise RuntimeError(f"RPC server {self.uri} returned text error:\n{raw}")
         reply = unpackb(raw, shm_cache=self._shm_recv)
-        if isinstance(reply, dict) and reply.get("error") and not reply.get("ok", True):
-            raise RuntimeError(f"RPC server {self.uri} error: {reply['error']}")
-        if isinstance(reply, dict) and "error" in reply and "ok" not in reply:
+        if isinstance(reply, dict) and reply.get("error") and (not reply.get("ok", True) or "ok" not in reply):
             raise RuntimeError(f"RPC server {self.uri} error: {reply['error']}")
         return reply
 
@@ -559,3 +491,90 @@ class RpcClient:
             self._shm_send.close()
         if self._shm_recv is not None:
             self._shm_recv.close()
+
+
+class ServiceClient:
+    """Base thin RPC client shared by SAM 3.1, VLM, Depth, and mimic-video services."""
+
+    _DEFAULT_PORT: int = 10094
+    _METER_KIND: str | None = None
+
+    def __init__(
+        self,
+        host: str = "127.0.0.1",
+        port: int | None = None,
+        *,
+        unix_socket: str | Path | None = None,
+        use_shm: bool | None = None,
+        meter: ModelMeter = METER,
+        rpc: RpcClient | None = None,
+    ) -> None:
+        self._rpc = rpc or RpcClient(
+            host,
+            self._DEFAULT_PORT if port is None else port,
+            unix_socket=unix_socket,
+            use_shm=use_shm,
+            meter_kind=self._METER_KIND,
+            meter=meter,
+        )
+        self.server_metadata = self._rpc.server_metadata
+
+    def close(self) -> None:
+        self._rpc.close()
+
+
+def add_rpc_args(
+    parser: argparse.ArgumentParser,
+    *,
+    default_port: int | None = None,
+    batch: bool = True,
+    batch_wait_ms: float = 6.0,
+    idle_timeout: int = -1,
+    idle_alias: bool = False,
+) -> argparse.ArgumentParser:
+    """Register standard RPC transport CLI flags on a model server parser."""
+    parser.add_argument("--host", type=str, default="127.0.0.1")
+    if default_port is None:
+        parser.add_argument("--port", type=int, required=True)
+    else:
+        parser.add_argument("--port", type=int, default=default_port)
+    parser.add_argument("--unix-socket", type=str, default=None)
+    parser.add_argument("--tf32", action="store_true")
+    parser.add_argument("--no-shm", action="store_true")
+    if batch:
+        parser.add_argument("--max-batch-size", type=int, default=1)
+        parser.add_argument("--batch-wait-ms", type=float, default=batch_wait_ms)
+    if idle_alias:
+        parser.add_argument("--idle_timeout", "--idle-timeout", dest="idle_timeout", type=int, default=idle_timeout)
+    else:
+        parser.add_argument("--idle-timeout", type=int, default=idle_timeout)
+    return parser
+
+
+def enable_tf32(enabled: bool) -> None:
+    if enabled:
+        import torch
+
+        torch.backends.cuda.matmul.allow_tf32 = True
+        torch.backends.cudnn.allow_tf32 = True
+
+
+def serve_rpc(
+    args: argparse.Namespace,
+    *,
+    handler: Callable[[dict[str, Any]], dict[str, Any]],
+    metadata: dict[str, Any],
+    batch_handler: Callable[[list[dict[str, Any]]], list[dict[str, Any]]] | None = None,
+) -> None:
+    RpcServer(
+        handler=handler,
+        batch_handler=batch_handler,
+        max_batch_size=getattr(args, "max_batch_size", 1),
+        batch_wait_ms=getattr(args, "batch_wait_ms", 5.0),
+        host=args.host,
+        port=args.port,
+        unix_socket=args.unix_socket,
+        use_shm=False if args.no_shm else None,
+        metadata=metadata,
+        idle_timeout=args.idle_timeout,
+    ).serve_forever()

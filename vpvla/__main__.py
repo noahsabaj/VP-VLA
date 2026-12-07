@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import argparse
+import importlib
 import json
+from dataclasses import fields
 from pathlib import Path
+from typing import Any
 
 from vpvla.analysis import Run, compare_runs, import_legacy_run, offline_asm_eval
 from vpvla.config import (
@@ -26,24 +29,27 @@ from vpvla.training import (
     summarize_demos,
 )
 
+_SERVICE_MODULES = {"sam31": "sam31", "vlm": "vlm", "mimic": "mimic_video", "policy": "policy", "depth": "depth"}
+
+
+def _add_args(parser: argparse.ArgumentParser, specs: list[tuple[Any, ...]]) -> None:
+    for item in specs:
+        flags, kw = item[0], item[1]
+        parser.add_argument(*(flags if isinstance(flags, tuple) else (flags,)), **kw)
+
 
 def _cmd_eval(args: argparse.Namespace) -> None:
     machine = MachineConfig.resolve(args.machine_config)
     if args.config:
         cfg = EvalConfig.load(args.config)
-        if args.name:
-            cfg.name = args.name
-        if args.gpu is not None:
-            cfg.gpu = args.gpu
-        if args.workers is not None:
-            cfg.workers = args.workers
+        for attr in ("name", "gpu", "workers"):
+            if (val := getattr(args, attr)) is not None:
+                setattr(cfg, attr, val)
         if args.resume:
             cfg.resume = True
     else:
         if not args.name:
             raise SystemExit("Pass either --config FILE or --name RUN_NAME")
-        takeover = tuple(args.takeover_steps) if args.takeover_steps else None
-        ep_range = tuple(args.episode_range) if args.episode_range else None
         cfg = EvalConfig(
             name=args.name,
             controller=args.controller,
@@ -51,12 +57,7 @@ def _cmd_eval(args: argparse.Namespace) -> None:
             tasks=args.tasks,
             layouts=LayoutConfig.parse(args.layouts, episodes=args.episodes),
             instruction_set=args.instruction_set,
-            noise=NoiseConfig(
-                depth=args.depth_noise,
-                rgb=args.rgb_noise,
-                missing_depth=args.missing_depth,
-                seed=args.noise_seed,
-            ),
+            noise=NoiseConfig(args.depth_noise, args.rgb_noise, args.missing_depth, args.noise_seed),
             planner=PlannerConfig(
                 task_source=args.task_source,
                 target_source=args.target_source,
@@ -71,7 +72,7 @@ def _cmd_eval(args: argparse.Namespace) -> None:
                 vlm_seed_offset=args.vlm_seed_offset,
             ),
             selector_path=args.selector,
-            takeover_steps=takeover,  # type: ignore[arg-type]
+            takeover_steps=tuple(args.takeover_steps) if args.takeover_steps else None,  # type: ignore[arg-type]
             gpu=0 if args.gpu is None else args.gpu,
             workers=4 if args.workers is None else args.workers,
             mps=args.mps,
@@ -80,7 +81,7 @@ def _cmd_eval(args: argparse.Namespace) -> None:
             record_demos=args.record_demos,
             measure_energy=args.measure_energy,
             resume=args.resume,
-            episode_range=ep_range,  # type: ignore[arg-type]
+            episode_range=tuple(args.episode_range) if args.episode_range else None,  # type: ignore[arg-type]
         )
     run_eval(cfg, machine, dry_run=args.dry_run)
 
@@ -88,8 +89,7 @@ def _cmd_eval(args: argparse.Namespace) -> None:
 def _cmd_energy_idle(args: argparse.Namespace) -> None:
     from vpvla.sim.energy import GPUEnergy, measure_idle_power
 
-    res = measure_idle_power(GPUEnergy(args.gpu), seconds=args.seconds, settle=args.settle)
-    text = json.dumps(res, indent=2) + "\n"
+    text = json.dumps(measure_idle_power(GPUEnergy(args.gpu), seconds=args.seconds, settle=args.settle), indent=2) + "\n"
     if args.out:
         out_path = Path(args.out)
         out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -98,30 +98,18 @@ def _cmd_energy_idle(args: argparse.Namespace) -> None:
 
 
 def _cmd_serve(args: argparse.Namespace) -> None:
-    if args.service == "sam31":
-        from vpvla.services.sam31 import main as run_srv
-    elif args.service == "vlm":
-        from vpvla.services.vlm import main as run_srv
-    elif args.service == "mimic":
-        from vpvla.services.mimic_video import main as run_srv
-    elif args.service == "policy":
-        from vpvla.services.policy import main as run_srv
-    elif args.service == "depth":
-        from vpvla.services.depth import main as run_srv
-    else:
+    if args.service not in _SERVICE_MODULES:
         raise SystemExit(f"Unknown service {args.service!r}")
-    run_srv(args.service_args)
+    importlib.import_module(f"vpvla.services.{_SERVICE_MODULES[args.service]}").main(args.service_args)
 
 
 def _cmd_summarize(args: argparse.Namespace) -> None:
     for path in args.runs:
-        print("\n".join(Run.load(path).summary_lines()))
-        print()
+        print("\n".join(Run.load(path).summary_lines()) + "\n")
 
 
 def _cmd_compare(args: argparse.Namespace) -> None:
-    new_run, base_run = Run.load(args.new_run), Run.load(args.base_run)
-    cmp = compare_runs(new_run, base_run, unit_mode=args.unit)
+    cmp = compare_runs(Run.load(args.new_run), Run.load(args.base_run), unit_mode=args.unit)
     print(cmp.format_line(significant=cmp.p_value < args.alpha))
 
 
@@ -139,14 +127,14 @@ def _cmd_selector(args: argparse.Namespace) -> None:
                 raise SystemExit(f"--pair must be PLANNER_DIR:POLICY_DIR[:POLICY_DIR...], got {spec!r}")
             pairs.append(TrainingPair(parts[0], tuple(parts[1:])))
         candidates = [c.split(",") for c in args.candidates] if args.candidates else None
-        task_cols = [] if args.no_task_columns else None
-        asm = train_two_model_from_runs(pairs, planner_candidates=candidates, task_columns=task_cols)
+        asm = train_two_model_from_runs(
+            pairs, planner_candidates=candidates, task_columns=[] if args.no_task_columns else None
+        )
         print("\n".join(asm.describe()))
         asm.save(args.out)
         print(f"Saved TwoModelASM to {args.out}")
     elif args.selector_cmd == "eval":
-        asm = TwoModelASM.load(args.model)
-        res = offline_asm_eval(Run.load(args.planner_run), Run.load(args.policy_run), asm)
+        res = offline_asm_eval(Run.load(args.planner_run), Run.load(args.policy_run), TwoModelASM.load(args.model))
         print(
             f"Offline ASM ({res['n_episodes']} eps): planner={100 * res['planner_rate']:.1f}%, "
             f"policy={100 * res['policy_rate']:.1f}%, ASM={100 * res['asm_rate']:.1f}% "
@@ -183,187 +171,180 @@ def _cmd_demos(args: argparse.Namespace) -> None:
 
 
 def _cmd_finetune(args: argparse.Namespace) -> None:
-    machine = MachineConfig.resolve(args.machine_config)
-    cfg = FinetuneConfig(
-        run_id=args.run_id,
-        data_mix=args.data_mix,
-        data_root=args.data_root,
-        vp_dir=args.vp_dir,
-        ckpt=args.ckpt or "",
-        config_yaml=args.config_yaml or "",
-        run_root=args.run_root or "",
-        base_vlm=args.base_vlm,
-        gpu=args.gpu,
-        batch_size=args.batch_size,
-        frozen_layers=args.frozen_layers,
-        max_steps=args.max_steps,
-        warmup_steps=args.warmup_steps,
-        save_interval=args.save_interval,
-        workers=args.workers,
-        port=args.port,
-        lr_action=args.lr_action,
-        lr_vlm=args.lr_vlm,
-        allow_busy_gpu=args.allow_busy_gpu,
-    )
-    launch_finetune(cfg, machine, dry_run=args.dry_run)
+    kw = {
+        f.name: (getattr(args, f.name) or "") if f.name in ("ckpt", "config_yaml", "run_root") else getattr(args, f.name)
+        for f in fields(FinetuneConfig)
+    }
+    launch_finetune(FinetuneConfig(**kw), MachineConfig.resolve(args.machine_config), dry_run=args.dry_run)
 
 
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="vpvla", description="VP-VLA unified evaluation, analysis, and training CLI")
     sub = p.add_subparsers(dest="command", required=True)
 
-    # eval
     pe = sub.add_parser("eval", help="Run an evaluation from YAML/TOML/JSON config or CLI flags")
-    pe.add_argument("--config", type=Path, default=None, help="Path to EvalConfig (.yaml/.toml/.json)")
-    pe.add_argument("--machine-config", type=Path, default=None, help="Optional host paths config file")
-    pe.add_argument("--name", type=str, default=None, help="Run directory name (or absolute path)")
-    pe.add_argument(
-        "--controller",
-        default="planner",
-        choices=["vla", "planner", "selector", "takeover", "null"],
+    _add_args(
+        pe,
+        [
+            ("--config", {"type": Path, "default": None}),
+            ("--machine-config", {"type": Path, "default": None}),
+            ("--name", {"type": str, "default": None}),
+            ("--controller", {"default": "planner", "choices": ["vla", "planner", "selector", "takeover", "null"]}),
+            ("--suite", {"default": "simpler", "choices": ["simpler", "harder", "novel", "choice"]}),
+            ("--tasks", {"nargs": "+", "default": None}),
+            ("--layouts", {"default": "paper"}),
+            ("--episodes", {"type": int, "default": None}),
+            ("--episode-range", {"type": int, "nargs": 2, "default": None, "metavar": ("START", "END")}),
+            ("--instruction-set", {"default": "default"}),
+            ("--depth-noise", {"default": "none"}),
+            ("--rgb-noise", {"default": "none"}),
+            ("--missing-depth", {"default": "none", "choices": ["none", "target"]}),
+            ("--noise-seed", {"type": int, "default": 0}),
+            ("--task-source", {"default": "rule", "choices": ["rule", "vlm", "vp"]}),
+            ("--target-source", {"default": "camera", "choices": ["camera", "sim"]}),
+            ("--planner-seed", {"type": int, "default": 0}),
+            ("--vlm-plan-min-score", {"type": float, "default": 0.0}),
+            ("--policy", {"default": "vpvla", "choices": ["vpvla", "mimic"]}),
+            ("--ckpt", {"default": None}),
+            ("--action-instruction", {"default": "task", "choices": ["task", "subtask"]}),
+            ("--no-fast", {"action": "store_true"}),
+            ("--vlm-seed-offset", {"type": int, "default": 0}),
+            ("--selector", {"default": None}),
+            ("--takeover-steps", {"type": int, "nargs": 2, "default": None, "metavar": ("LO", "HI")}),
+            ("--gpu", {"type": int, "default": None}),
+            ("--workers", {"type": int, "default": None}),
+            ("--mps", {"action": argparse.BooleanOptionalAction, "default": None}),
+            ("--episode-steps", {"type": int, "default": None}),
+            ("--no-videos", {"action": "store_true"}),
+            ("--record-demos", {"action": "store_true"}),
+            ("--measure-energy", {"action": "store_true"}),
+            ("--resume", {"action": "store_true"}),
+            ("--dry-run", {"action": "store_true"}),
+        ],
     )
-    pe.add_argument("--suite", default="simpler", choices=["simpler", "harder", "novel", "choice"])
-    pe.add_argument("--tasks", nargs="+", default=None)
-    pe.add_argument("--layouts", default="paper", help="paper | heldout | seedN | iidN")
-    pe.add_argument("--episodes", type=int, default=None, help="Episodes per task override")
-    pe.add_argument("--episode-range", type=int, nargs=2, default=None, metavar=("START", "END"))
-    pe.add_argument("--instruction-set", default="default")
-    pe.add_argument("--depth-noise", default="none")
-    pe.add_argument("--rgb-noise", default="none")
-    pe.add_argument("--missing-depth", default="none", choices=["none", "target"])
-    pe.add_argument("--noise-seed", type=int, default=0)
-    pe.add_argument("--task-source", default="rule", choices=["rule", "vlm", "vp"])
-    pe.add_argument("--target-source", default="camera", choices=["camera", "sim"])
-    pe.add_argument("--planner-seed", type=int, default=0)
-    pe.add_argument("--vlm-plan-min-score", type=float, default=0.0)
-    pe.add_argument("--policy", default="vpvla", choices=["vpvla", "mimic"])
-    pe.add_argument("--ckpt", default=None)
-    pe.add_argument("--action-instruction", default="task", choices=["task", "subtask"])
-    pe.add_argument("--no-fast", action="store_true")
-    pe.add_argument("--vlm-seed-offset", type=int, default=0)
-    pe.add_argument("--selector", default=None)
-    pe.add_argument("--takeover-steps", type=int, nargs=2, default=None, metavar=("LO", "HI"))
-    pe.add_argument("--gpu", type=int, default=None)
-    pe.add_argument("--workers", type=int, default=None)
-    pe.add_argument("--mps", action=argparse.BooleanOptionalAction, default=None)
-    pe.add_argument("--episode-steps", type=int, default=None)
-    pe.add_argument("--no-videos", action="store_true")
-    pe.add_argument("--record-demos", action="store_true")
-    pe.add_argument("--measure-energy", action="store_true")
-    pe.add_argument("--resume", action="store_true")
-    pe.add_argument("--dry-run", action="store_true")
     pe.set_defaults(func=_cmd_eval)
 
-    # serve
     ps = sub.add_parser("serve", help="Run a single model RPC server (sam31 | vlm | mimic | policy | depth)")
-    ps.add_argument("service", choices=["sam31", "vlm", "mimic", "policy", "depth"])
-    ps.add_argument("service_args", nargs=argparse.REMAINDER)
+    _add_args(ps, [("service", {"choices": list(_SERVICE_MODULES)}), ("service_args", {"nargs": argparse.REMAINDER})])
     ps.set_defaults(func=_cmd_serve)
 
-    # summarize
     psum = sub.add_parser("summarize", help="Summarize one or more v2 run directories")
     psum.add_argument("runs", nargs="+")
     psum.set_defaults(func=_cmd_summarize)
 
-    # compare
     pcmp = sub.add_parser("compare", help="Exact paired comparison between two runs (new - base)")
-    pcmp.add_argument("new_run")
-    pcmp.add_argument("base_run")
-    pcmp.add_argument("--unit", default="episode", choices=["episode", "index"])
-    pcmp.add_argument("--alpha", type=float, default=0.05)
+    _add_args(
+        pcmp,
+        [
+            ("new_run", {}),
+            ("base_run", {}),
+            ("--unit", {"default": "episode", "choices": ["episode", "index"]}),
+            ("--alpha", {"type": float, "default": 0.05}),
+        ],
+    )
     pcmp.set_defaults(func=_cmd_compare)
 
-    # import-legacy
     pimp = sub.add_parser("import-legacy", help="Convert a legacy $RUNS_DIR folder to v2 schema")
-    pimp.add_argument("legacy_dir")
-    pimp.add_argument("out_dir")
-    pimp.add_argument("--name", default=None)
+    _add_args(pimp, [("legacy_dir", {}), ("out_dir", {}), ("--name", {"default": None})])
     pimp.set_defaults(func=_cmd_import_legacy)
 
-    # selector
     psel = sub.add_parser("selector", help="Train or offline-evaluate a TwoModelASM selector")
     sel_sub = psel.add_subparsers(dest="selector_cmd", required=True)
     pst = sel_sub.add_parser("train", help="Train TwoModelASM from paired runs")
-    pst.add_argument("--pair", action="append", required=True, help="PLANNER_DIR:POLICY_DIR[:POLICY_DIR...]")
-    pst.add_argument("--out", required=True)
-    pst.add_argument("--candidates", nargs="+", default=None)
-    pst.add_argument(
-        "--no-task-columns",
-        action="store_true",
-        help="Train a task-agnostic TwoModelASM (required for evaluating on unseen novel tasks)",
+    _add_args(
+        pst,
+        [
+            ("--pair", {"action": "append", "required": True}),
+            ("--out", {"required": True}),
+            ("--candidates", {"nargs": "+", "default": None}),
+            ("--no-task-columns", {"action": "store_true"}),
+        ],
     )
     pst.set_defaults(func=_cmd_selector)
     pse = sel_sub.add_parser("eval", help="Offline-score a TwoModelASM on paired runs")
-    pse.add_argument("--model", required=True)
-    pse.add_argument("--planner-run", required=True)
-    pse.add_argument("--policy-run", required=True)
+    _add_args(
+        pse,
+        [("--model", {"required": True}), ("--planner-run", {"required": True}), ("--policy-run", {"required": True})],
+    )
     pse.set_defaults(func=_cmd_selector)
 
-    # demos
     pd = sub.add_parser("demos", help="Inspect or export recorded demonstrations")
     d_sub = pd.add_subparsers(dest="demos_cmd", required=True)
     pdi = d_sub.add_parser("inspect", help="Count recorded demos by task")
     pdi.add_argument("roots", nargs="+")
     pdi.set_defaults(func=_cmd_demos)
     pdl = d_sub.add_parser("export-lerobot", help="Export demos to LeRobot v2.0 + visual prompts")
-    pdl.add_argument("roots", nargs="+")
-    pdl.add_argument("--out", required=True)
-    pdl.add_argument("--stats", default="data")
-    pdl.add_argument("--visual-prompts", default=None)
-    pdl.add_argument("--reword", action="store_true")
-    pdl.add_argument("--all", action="store_true")
-    pdl.add_argument("--per-task-limit", type=int, default=None)
+    _add_args(
+        pdl,
+        [
+            ("roots", {"nargs": "+"}),
+            ("--out", {"required": True}),
+            ("--stats", {"default": "data"}),
+            ("--visual-prompts", {"default": None}),
+            ("--reword", {"action": "store_true"}),
+            ("--all", {"action": "store_true"}),
+            ("--per-task-limit", {"type": int, "default": None}),
+        ],
+    )
     pdl.set_defaults(func=_cmd_demos)
     pdm = d_sub.add_parser("export-mimic", help="Export demos to mimic-video .safetensors + T5 embeddings")
-    pdm.add_argument("roots", nargs="+")
-    pdm.add_argument("--out", required=True)
-    pdm.add_argument("--embeddings", required=True)
-    pdm.add_argument("--checkpoints", default=None)
-    pdm.add_argument("--t5-device", default="cpu")
-    pdm.add_argument("--limit", type=int, default=None)
-    pdm.add_argument(
-        "--visual-prompts",
-        action="store_true",
-        help="Burn VP-VLA crosshair + target box visual prompts onto exported workspace_rgb frames (mimic-VP)",
+    _add_args(
+        pdm,
+        [
+            ("roots", {"nargs": "+"}),
+            ("--out", {"required": True}),
+            ("--embeddings", {"required": True}),
+            ("--checkpoints", {"default": None}),
+            ("--t5-device", {"default": "cpu"}),
+            ("--limit", {"type": int, "default": None}),
+            ("--visual-prompts", {"action": "store_true"}),
+        ],
     )
     pdm.set_defaults(func=_cmd_demos)
 
-    # finetune
     pft = sub.add_parser("finetune", help="Launch 1-GPU VP-VLA fine-tuning via accelerate/DeepSpeed")
-    pft.add_argument("run_id")
-    pft.add_argument("data_mix")
-    pft.add_argument("--data-root", required=True)
-    pft.add_argument("--vp-dir", required=True)
-    pft.add_argument("--machine-config", type=Path, default=None)
-    pft.add_argument("--ckpt", default=None)
-    pft.add_argument("--config-yaml", default=None)
-    pft.add_argument("--run-root", default=None)
-    pft.add_argument("--base-vlm", default=None)
-    pft.add_argument("--gpu", type=int, default=0)
-    pft.add_argument("--batch-size", type=int, default=16)
-    pft.add_argument("--frozen-layers", type=int, default=24)
-    pft.add_argument("--max-steps", type=int, default=20000)
-    pft.add_argument("--warmup-steps", type=int, default=1000)
-    pft.add_argument("--save-interval", type=int, default=None)
-    pft.add_argument("--workers", type=int, default=4)
-    pft.add_argument("--port", type=int, default=29517)
-    pft.add_argument("--lr-action", type=float, default=None)
-    pft.add_argument("--lr-vlm", type=float, default=None)
-    pft.add_argument("--allow-busy-gpu", action="store_true")
-    pft.add_argument("--dry-run", action="store_true")
+    _add_args(
+        pft,
+        [
+            ("run_id", {}),
+            ("data_mix", {}),
+            ("--data-root", {"required": True}),
+            ("--vp-dir", {"required": True}),
+            ("--machine-config", {"type": Path, "default": None}),
+            ("--ckpt", {"default": None}),
+            ("--config-yaml", {"default": None}),
+            ("--run-root", {"default": None}),
+            ("--base-vlm", {"default": None}),
+            ("--gpu", {"type": int, "default": 0}),
+            ("--batch-size", {"type": int, "default": 16}),
+            ("--frozen-layers", {"type": int, "default": 24}),
+            ("--max-steps", {"type": int, "default": 20000}),
+            ("--warmup-steps", {"type": int, "default": 1000}),
+            ("--save-interval", {"type": int, "default": None}),
+            ("--workers", {"type": int, "default": 4}),
+            ("--port", {"type": int, "default": 29517}),
+            ("--lr-action", {"type": float, "default": None}),
+            ("--lr-vlm", {"type": float, "default": None}),
+            ("--allow-busy-gpu", {"action": "store_true"}),
+            ("--dry-run", {"action": "store_true"}),
+        ],
+    )
     pft.set_defaults(func=_cmd_finetune)
 
-    # gpu-guard
     pgg = sub.add_parser("gpu-guard", help="Check or run a command under Landlock off-limits GPU guard")
     pgg.add_argument("guard_args", nargs=argparse.REMAINDER)
     pgg.set_defaults(func=lambda a: _run_gpu_guard(a.guard_args))
 
-    # energy-idle
     pei = sub.add_parser("energy-idle", help="Measure idle GPU power via NVML (for energy baseline subtraction)")
-    pei.add_argument("--gpu", type=int, default=0)
-    pei.add_argument("--seconds", type=float, default=60.0)
-    pei.add_argument("--settle", type=float, default=10.0)
-    pei.add_argument("--out", default=None)
+    _add_args(
+        pei,
+        [
+            ("--gpu", {"type": int, "default": 0}),
+            ("--seconds", {"type": float, "default": 60.0}),
+            ("--settle", {"type": float, "default": 10.0}),
+            ("--out", {"default": None}),
+        ],
+    )
     pei.set_defaults(func=_cmd_energy_idle)
 
     return p
@@ -376,8 +357,7 @@ def _run_gpu_guard(argv: list[str]) -> None:
 
 
 def main(argv: list[str] | None = None) -> None:
-    parser = build_parser()
-    args = parser.parse_args(argv)
+    args = build_parser().parse_args(argv)
     args.func(args)
 
 

@@ -1,8 +1,4 @@
-"""Single source of truth for all 21 evaluation tasks, suites, metadata, and layout generators.
-
-Unifies what used to be split across common.sh, selector.py, harder_scenes.py, novel_scenes.py,
-choice_scenes.py, and planner_evaluator.py. Pure NumPy — no simulator dependency.
-"""
+"""Single source of truth for all 21 evaluation tasks, suites, metadata, and layout generators (pure NumPy)."""
 
 from __future__ import annotations
 
@@ -83,7 +79,6 @@ class TaskSpec:
     scene_type: Literal["table", "sink"]
     default_steps: int
     default_instruction: str
-    # Custom scene fields (empty for built-in SimplerEnv tasks)
     custom: bool = False
     scene_group: str = ""
     objects: tuple[str, ...] = ()
@@ -92,25 +87,28 @@ class TaskSpec:
     logged: tuple[tuple[int, int, bool], ...] = ()
     z_offset: float = 0.02
     fixed_episodes: int | None = 24
-    # Optional metadata for analysis grouping
     kind: str = ""
     pairing: str = ""
 
     @property
+    def _cfg(self) -> tuple[str, str, str, tuple[float, float]]:
+        return SINK_ROBOT_CFG if self.scene_type == "sink" else TABLE_ROBOT_CFG
+
+    @property
     def robot(self) -> str:
-        return SINK_ROBOT_CFG[0] if self.scene_type == "sink" else TABLE_ROBOT_CFG[0]
+        return self._cfg[0]
 
     @property
     def sim_scene(self) -> str:
-        return SINK_ROBOT_CFG[1] if self.scene_type == "sink" else TABLE_ROBOT_CFG[1]
+        return self._cfg[1]
 
     @property
     def overlay(self) -> str:
-        return SINK_ROBOT_CFG[2] if self.scene_type == "sink" else TABLE_ROBOT_CFG[2]
+        return self._cfg[2]
 
     @property
     def robot_init_xy(self) -> tuple[float, float]:
-        return SINK_ROBOT_CFG[3] if self.scene_type == "sink" else TABLE_ROBOT_CFG[3]
+        return self._cfg[3]
 
     @property
     def has_fixed_layouts(self) -> bool:
@@ -121,305 +119,281 @@ class TaskSpec:
 
 
 def _build_tasks() -> dict[str, TaskSpec]:
+    k_objs, k_names = (SPOON, TOWEL, CARROT, PLATE), ("spoon", "towel", "carrot", "plate")
+    c_objs, c_names = (CARROT, PLATE, SPOON, TOWEL), ("carrot", "plate", "spoon", "towel")
+    tp_objs, tp_names = (CARROT, PLATE, PLATE), ("carrot", "plate", "other_plate")
     specs = [
-        # ---- Suite: simpler (SimplerEnv built-in 4 WidowX tasks) ----
+        # simpler
+        TaskSpec("PutSpoonOnTableClothInScene-v0", "Spoon", "simpler", "table", STEPS, "put the spoon on the towel"),
+        TaskSpec("PutCarrotOnPlateInScene-v0", "Carrot", "simpler", "table", STEPS, "put carrot on plate"),
         TaskSpec(
-            name="PutSpoonOnTableClothInScene-v0",
-            short_name="Spoon",
-            suite="simpler",
-            scene_type="table",
-            default_steps=STEPS,
-            default_instruction="put the spoon on the towel",
-            fixed_episodes=24,
+            "StackGreenCubeOnYellowCubeBakedTexInScene-v0",
+            "Stack",
+            "simpler",
+            "table",
+            STEPS,
+            "stack the green block on the yellow block",
         ),
+        TaskSpec("PutEggplantInBasketScene-v0", "Eggplant", "simpler", "sink", STEPS, "put eggplant into yellow basket"),
+        # harder
         TaskSpec(
-            name="PutCarrotOnPlateInScene-v0",
-            short_name="Carrot",
-            suite="simpler",
-            scene_type="table",
-            default_steps=STEPS,
-            default_instruction="put carrot on plate",
-            fixed_episodes=24,
-        ),
-        TaskSpec(
-            name="StackGreenCubeOnYellowCubeBakedTexInScene-v0",
-            short_name="Stack",
-            suite="simpler",
-            scene_type="table",
-            default_steps=STEPS,
-            default_instruction="stack the green block on the yellow block",
-            fixed_episodes=24,
-        ),
-        TaskSpec(
-            name="PutEggplantInBasketScene-v0",
-            short_name="Eggplant",
-            suite="simpler",
-            scene_type="sink",
-            default_steps=STEPS,
-            default_instruction="put eggplant into yellow basket",
-            fixed_episodes=24,
-        ),
-        # ---- Suite: harder (5 cluttered / multi-step / disambiguation scenes) ----
-        TaskSpec(
-            name="ClutteredSpoonOnTowel-v0",
-            short_name="Cluttered spoon",
-            suite="harder",
-            scene_type="table",
-            default_steps=STEPS,
-            default_instruction="put the spoon on the towel",
-            custom=True,
-            scene_group="kitchen",
-            objects=(SPOON, TOWEL, CARROT, PLATE),
-            object_names=("spoon", "towel", "carrot", "plate"),
-            goals=((0, 1, False),),
+            "ClutteredSpoonOnTowel-v0",
+            "Cluttered spoon",
+            "harder",
+            "table",
+            STEPS,
+            "put the spoon on the towel",
+            True,
+            "kitchen",
+            k_objs,
+            k_names,
+            ((0, 1, False),),
             fixed_episodes=96,
         ),
         TaskSpec(
-            name="ClutteredCarrotOnPlate-v0",
-            short_name="Cluttered carrot",
-            suite="harder",
-            scene_type="table",
-            default_steps=STEPS,
-            default_instruction="put carrot on plate",
-            custom=True,
-            scene_group="kitchen",
-            objects=(CARROT, PLATE, SPOON, TOWEL),
-            object_names=("carrot", "plate", "spoon", "towel"),
-            goals=((0, 1, True),),
+            "ClutteredCarrotOnPlate-v0",
+            "Cluttered carrot",
+            "harder",
+            "table",
+            STEPS,
+            "put carrot on plate",
+            True,
+            "kitchen",
+            c_objs,
+            c_names,
+            ((0, 1, True),),
             fixed_episodes=96,
         ),
         TaskSpec(
-            name="TwoStepSpoonAndCarrot-v0",
-            short_name="Two-step",
-            suite="harder",
-            scene_type="table",
-            default_steps=2 * STEPS,
-            default_instruction="put the spoon on the towel and the carrot on the plate",
-            custom=True,
-            scene_group="kitchen",
-            objects=(SPOON, TOWEL, CARROT, PLATE),
-            object_names=("spoon", "towel", "carrot", "plate"),
-            goals=((0, 1, False), (2, 3, True)),
+            "TwoStepSpoonAndCarrot-v0",
+            "Two-step",
+            "harder",
+            "table",
+            2 * STEPS,
+            "put the spoon on the towel and the carrot on the plate",
+            True,
+            "kitchen",
+            k_objs,
+            k_names,
+            ((0, 1, False), (2, 3, True)),
             fixed_episodes=96,
         ),
         TaskSpec(
-            name="CarrotOnNearPlate-v0",
-            short_name="Near plate",
-            suite="harder",
-            scene_type="table",
-            default_steps=STEPS,
-            default_instruction="put the carrot on the plate that is closer to the camera",
-            custom=True,
-            scene_group="two_plates",
-            objects=(CARROT, PLATE, PLATE),
-            object_names=("carrot", "plate", "other_plate"),
-            goals=((0, 1, True),),
-            logged=((0, 2, True),),
+            "CarrotOnNearPlate-v0",
+            "Near plate",
+            "harder",
+            "table",
+            STEPS,
+            "put the carrot on the plate that is closer to the camera",
+            True,
+            "two_plates",
+            tp_objs,
+            tp_names,
+            ((0, 1, True),),
+            ((0, 2, True),),
             fixed_episodes=32,
         ),
         TaskSpec(
-            name="CarrotOnFarPlate-v0",
-            short_name="Far plate",
-            suite="harder",
-            scene_type="table",
-            default_steps=STEPS,
-            default_instruction="put the carrot on the plate that is farther from the camera",
-            custom=True,
-            scene_group="two_plates",
-            objects=(CARROT, PLATE, PLATE),
-            object_names=("carrot", "plate", "other_plate"),
-            goals=((0, 1, True),),
-            logged=((0, 2, True),),
+            "CarrotOnFarPlate-v0",
+            "Far plate",
+            "harder",
+            "table",
+            STEPS,
+            "put the carrot on the plate that is farther from the camera",
+            True,
+            "two_plates",
+            tp_objs,
+            tp_names,
+            ((0, 1, True),),
+            ((0, 2, True),),
             fixed_episodes=32,
         ),
-        # ---- Suite: novel (8 out-of-distribution test scenes, random layouts only) ----
+        # novel
         TaskSpec(
-            name="NovelSpongeOnPlate-v0",
-            short_name="Sponge",
-            suite="novel",
-            scene_type="table",
-            default_steps=STEPS,
-            default_instruction="put the sponge on the plate",
-            custom=True,
-            scene_group="novel_table",
-            objects=(SPONGE, PLATE, CARROT, TOWEL),
-            object_names=("sponge", "plate", "carrot", "towel"),
-            goals=((0, 1, True),),
+            "NovelSpongeOnPlate-v0",
+            "Sponge",
+            "novel",
+            "table",
+            STEPS,
+            "put the sponge on the plate",
+            True,
+            "novel_table",
+            (SPONGE, PLATE, CARROT, TOWEL),
+            ("sponge", "plate", "carrot", "towel"),
+            ((0, 1, True),),
             fixed_episodes=None,
             kind="new object",
         ),
         TaskSpec(
-            name="NovelCanOnTowel-v0",
-            short_name="Soda can",
-            suite="novel",
-            scene_type="table",
-            default_steps=STEPS,
-            default_instruction="put the soda can on the towel",
-            custom=True,
-            scene_group="novel_table",
-            objects=(CAN, TOWEL, SPOON, PLATE),
-            object_names=("can", "towel", "spoon", "plate"),
-            goals=((0, 1, False),),
+            "NovelCanOnTowel-v0",
+            "Soda can",
+            "novel",
+            "table",
+            STEPS,
+            "put the soda can on the towel",
+            True,
+            "novel_table",
+            (CAN, TOWEL, SPOON, PLATE),
+            ("can", "towel", "spoon", "plate"),
+            ((0, 1, False),),
             fixed_episodes=None,
             kind="new object",
         ),
         TaskSpec(
-            name="NovelEggplantOnPlate-v0",
-            short_name="Eggplant on plate",
-            suite="novel",
-            scene_type="table",
-            default_steps=STEPS,
-            default_instruction="put the eggplant on the plate",
-            custom=True,
-            scene_group="novel_table",
-            objects=(EGGPLANT, PLATE, CARROT, TOWEL),
-            object_names=("eggplant", "plate", "carrot", "towel"),
-            goals=((0, 1, True),),
+            "NovelEggplantOnPlate-v0",
+            "Eggplant on plate",
+            "novel",
+            "table",
+            STEPS,
+            "put the eggplant on the plate",
+            True,
+            "novel_table",
+            (EGGPLANT, PLATE, CARROT, TOWEL),
+            ("eggplant", "plate", "carrot", "towel"),
+            ((0, 1, True),),
             fixed_episodes=None,
             kind="new pair",
         ),
         TaskSpec(
-            name="NovelCarrotInBasket-v0",
-            short_name="Carrot in basket",
-            suite="novel",
-            scene_type="sink",
-            default_steps=STEPS,
-            default_instruction="put the carrot into the yellow basket",
-            custom=True,
-            scene_group="novel_sink",
-            objects=(CARROT, BASKET),
-            object_names=("carrot", "basket"),
-            goals=((0, 1, False),),
+            "NovelCarrotInBasket-v0",
+            "Carrot in basket",
+            "novel",
+            "sink",
+            STEPS,
+            "put the carrot into the yellow basket",
+            True,
+            "novel_sink",
+            (CARROT, BASKET),
+            ("carrot", "basket"),
+            ((0, 1, False),),
             z_offset=0.06,
             fixed_episodes=None,
             kind="new pair",
         ),
         TaskSpec(
-            name="NovelNotOrangeOnTowel-v0",
-            short_name="Not orange",
-            suite="novel",
-            scene_type="table",
-            default_steps=STEPS,
-            default_instruction="put the vegetable that is not orange on the towel",
-            custom=True,
-            scene_group="novel_table",
-            objects=(EGGPLANT, TOWEL, CARROT, PLATE),
-            object_names=("eggplant", "towel", "carrot", "plate"),
-            goals=((0, 1, False),),
-            logged=((2, 1, False),),
+            "NovelNotOrangeOnTowel-v0",
+            "Not orange",
+            "novel",
+            "table",
+            STEPS,
+            "put the vegetable that is not orange on the towel",
+            True,
+            "novel_table",
+            (EGGPLANT, TOWEL, CARROT, PLATE),
+            ("eggplant", "towel", "carrot", "plate"),
+            ((0, 1, False),),
+            ((2, 1, False),),
             fixed_episodes=None,
             kind="reasoning",
         ),
         TaskSpec(
-            name="NovelCarrotByTowelOnPlate-v0",
-            short_name="Carrot by towel",
-            suite="novel",
-            scene_type="table",
-            default_steps=STEPS,
-            default_instruction="put the carrot that is closer to the towel on the plate",
-            custom=True,
-            scene_group="novel_table",
-            objects=(CARROT, PLATE, CARROT, TOWEL),
-            object_names=("carrot", "plate", "other_carrot", "towel"),
-            goals=((0, 1, True),),
-            logged=((2, 1, True),),
+            "NovelCarrotByTowelOnPlate-v0",
+            "Carrot by towel",
+            "novel",
+            "table",
+            STEPS,
+            "put the carrot that is closer to the towel on the plate",
+            True,
+            "novel_table",
+            (CARROT, PLATE, CARROT, TOWEL),
+            ("carrot", "plate", "other_carrot", "towel"),
+            ((0, 1, True),),
+            ((2, 1, True),),
             fixed_episodes=None,
             kind="reasoning",
         ),
         TaskSpec(
-            name="NovelStackOnPlate-v0",
-            short_name="Stack on plate",
-            suite="novel",
-            scene_type="table",
-            default_steps=2 * STEPS,
-            default_instruction="put the yellow cube on the plate, then stack the green cube on it",
-            custom=True,
-            scene_group="novel_table",
-            objects=(YELLOW, PLATE, GREEN, CARROT),
-            object_names=("yellow_cube", "plate", "green_cube", "carrot"),
-            goals=((0, 1, False), (2, 0, False)),
+            "NovelStackOnPlate-v0",
+            "Stack on plate",
+            "novel",
+            "table",
+            2 * STEPS,
+            "put the yellow cube on the plate, then stack the green cube on it",
+            True,
+            "novel_table",
+            (YELLOW, PLATE, GREEN, CARROT),
+            ("yellow_cube", "plate", "green_cube", "carrot"),
+            ((0, 1, False), (2, 0, False)),
             fixed_episodes=None,
             kind="long",
         ),
         TaskSpec(
-            name="NovelThreeStep-v0",
-            short_name="Three steps",
-            suite="novel",
-            scene_type="table",
-            default_steps=3 * STEPS,
-            default_instruction=(
-                "put the spoon on the towel, the carrot on the plate, and the green cube on the yellow cube"
-            ),
-            custom=True,
-            scene_group="novel_table",
-            objects=(SPOON, TOWEL, CARROT, PLATE, GREEN, YELLOW),
-            object_names=("spoon", "towel", "carrot", "plate", "green_cube", "yellow_cube"),
-            goals=((0, 1, False), (2, 3, True), (4, 5, False)),
+            "NovelThreeStep-v0",
+            "Three steps",
+            "novel",
+            "table",
+            3 * STEPS,
+            "put the spoon on the towel, the carrot on the plate, and the green cube on the yellow cube",
+            True,
+            "novel_table",
+            (*k_objs, GREEN, YELLOW),
+            (*k_names, "green_cube", "yellow_cube"),
+            ((0, 1, False), (2, 3, True), (4, 5, False)),
             fixed_episodes=None,
             kind="long",
         ),
-        # ---- Suite: choice (4 instruction-following scenes, random layouts only) ----
+        # choice
         TaskSpec(
-            name="ChoiceSpoonOnTowel-v0",
-            short_name="Spoon on towel",
-            suite="choice",
-            scene_type="table",
-            default_steps=STEPS,
-            default_instruction="put the spoon on the towel",
-            custom=True,
-            scene_group="choice_kitchen",
-            objects=(SPOON, TOWEL, CARROT, PLATE),
-            object_names=("spoon", "towel", "carrot", "plate"),
-            goals=((0, 1, False),),
-            logged=((0, 3, False),),
+            "ChoiceSpoonOnTowel-v0",
+            "Spoon on towel",
+            "choice",
+            "table",
+            STEPS,
+            "put the spoon on the towel",
+            True,
+            "choice_kitchen",
+            k_objs,
+            k_names,
+            ((0, 1, False),),
+            ((0, 3, False),),
             fixed_episodes=None,
             pairing="trained",
         ),
         TaskSpec(
-            name="ChoiceCarrotOnPlate-v0",
-            short_name="Carrot on plate",
-            suite="choice",
-            scene_type="table",
-            default_steps=STEPS,
-            default_instruction="put carrot on plate",
-            custom=True,
-            scene_group="choice_kitchen",
-            objects=(CARROT, PLATE, SPOON, TOWEL),
-            object_names=("carrot", "plate", "spoon", "towel"),
-            goals=((0, 1, True),),
-            logged=((0, 3, True),),
+            "ChoiceCarrotOnPlate-v0",
+            "Carrot on plate",
+            "choice",
+            "table",
+            STEPS,
+            "put carrot on plate",
+            True,
+            "choice_kitchen",
+            c_objs,
+            c_names,
+            ((0, 1, True),),
+            ((0, 3, True),),
             fixed_episodes=None,
             pairing="trained",
         ),
         TaskSpec(
-            name="ChoiceSpoonOnPlate-v0",
-            short_name="Spoon on plate",
-            suite="choice",
-            scene_type="table",
-            default_steps=STEPS,
-            default_instruction="put the spoon on the plate",
-            custom=True,
-            scene_group="choice_kitchen",
-            objects=(SPOON, PLATE, TOWEL, CARROT),
-            object_names=("spoon", "plate", "towel", "carrot"),
-            goals=((0, 1, False),),
-            logged=((0, 2, False),),
+            "ChoiceSpoonOnPlate-v0",
+            "Spoon on plate",
+            "choice",
+            "table",
+            STEPS,
+            "put the spoon on the plate",
+            True,
+            "choice_kitchen",
+            (SPOON, PLATE, TOWEL, CARROT),
+            ("spoon", "plate", "towel", "carrot"),
+            ((0, 1, False),),
+            ((0, 2, False),),
             fixed_episodes=None,
             pairing="new",
         ),
         TaskSpec(
-            name="ChoiceCarrotOnTowel-v0",
-            short_name="Carrot on towel",
-            suite="choice",
-            scene_type="table",
-            default_steps=STEPS,
-            default_instruction="put the carrot on the towel",
-            custom=True,
-            scene_group="choice_kitchen",
-            objects=(CARROT, TOWEL, SPOON, PLATE),
-            object_names=("carrot", "towel", "spoon", "plate"),
-            goals=((0, 1, True),),
-            logged=((0, 3, True),),
+            "ChoiceCarrotOnTowel-v0",
+            "Carrot on towel",
+            "choice",
+            "table",
+            STEPS,
+            "put the carrot on the towel",
+            True,
+            "choice_kitchen",
+            (CARROT, TOWEL, SPOON, PLATE),
+            ("carrot", "towel", "spoon", "plate"),
+            ((0, 1, True),),
+            ((0, 3, True),),
             fixed_episodes=None,
             pairing="new",
         ),
@@ -469,7 +443,8 @@ def quat_mul(a: np.ndarray, b: np.ndarray) -> np.ndarray:
             w1 * x2 + x1 * w2 + y1 * z2 - z1 * y2,
             w1 * y2 - x1 * z2 + y1 * w2 + z1 * x2,
             w1 * z2 + x1 * y2 - y1 * x2 + z1 * w2,
-        ]
+        ],
+        dtype=np.float64,
     )
 
 
@@ -503,14 +478,14 @@ def kitchen_layouts() -> list[np.ndarray]:
 
 
 def two_plate_layouts() -> list[np.ndarray]:
-    out = []
-    for h in HALF_EDGES:
-        c = corners(h)
-        for near in NEAR:
-            for far in FAR:
-                for carrot in (k for k in range(4) if k not in (near, far)):
-                    out.append(c[[carrot, near, far]])
-    return out
+    return [
+        corners(h)[[carrot, near, far]]
+        for h in HALF_EDGES
+        for near in NEAR
+        for far in FAR
+        for carrot in range(4)
+        if carrot not in (near, far)
+    ]
 
 
 def fixed_layouts(task_name: str) -> tuple[list[np.ndarray], list[np.ndarray]]:
@@ -521,19 +496,18 @@ def fixed_layouts(task_name: str) -> tuple[list[np.ndarray], list[np.ndarray]]:
     if spec.scene_group == "kitchen":
         base = (SPOON, TOWEL, CARROT, PLATE)
         order = [base.index(o) for o in spec.objects]
-        xys = [xy[order] for xy in kitchen_layouts()]
-        quats = [np.stack([yaw_quat(yaws[i]) for i in order]) for yaws in KITCHEN_YAWS]
-    else:
-        swap = [0, 1, 2] if task_name == "CarrotOnNearPlate-v0" else [0, 2, 1]
-        xys = [xy[swap] for xy in two_plate_layouts()]
-        quats = [np.stack([yaw_quat(y), yaw_quat(0.0), yaw_quat(0.0)]) for y in CARROT_YAWS]
-    return xys, quats
+        return [xy[order] for xy in kitchen_layouts()], [
+            np.stack([yaw_quat(yaws[i]) for i in order]) for yaws in KITCHEN_YAWS
+        ]
+    swap = [0, 1, 2] if task_name == "CarrotOnNearPlate-v0" else [0, 2, 1]
+    return [xy[swap] for xy in two_plate_layouts()], [
+        np.stack([yaw_quat(y), yaw_quat(0.0), yaw_quat(0.0)]) for y in CARROT_YAWS
+    ]
 
 
 def fixed_layout_group(task_name: str, episode: int) -> int:
     """XY config index for a harder-scene fixed layout (groups turn variants together)."""
-    spec = get_task(task_name)
-    return episode // len(KITCHEN_YAWS if spec.scene_group == "kitchen" else CARROT_YAWS)
+    return episode // len(KITCHEN_YAWS if get_task(task_name).scene_group == "kitchen" else CARROT_YAWS)
 
 
 def _random_kitchen_or_plates(spec: TaskSpec, seed: int, episode: int) -> tuple[np.ndarray, np.ndarray]:
@@ -559,10 +533,11 @@ def _random_kitchen_or_plates(spec: TaskSpec, seed: int, episode: int) -> tuple[
         break
     else:
         raise RuntimeError(f"{spec.name}: no layout found for seed {seed}, episode {episode}")
-    if is_kitchen:
-        order = [models.index(o) for o in spec.objects]
-    else:
-        order = [0, 1, 2] if spec.name == "CarrotOnNearPlate-v0" else [0, 2, 1]
+    order = (
+        [models.index(o) for o in spec.objects]
+        if is_kitchen
+        else ([0, 1, 2] if spec.name == "CarrotOnNearPlate-v0" else [0, 2, 1])
+    )
     return xy[order], np.stack([yaw_quat(float(y)) for y in yaws[order]])
 
 
@@ -577,8 +552,7 @@ def _random_novel(spec: TaskSpec, seed: int, episode: int) -> tuple[np.ndarray, 
             xy = np.concatenate([corners(WIDE)[rng.permutation(4)], cubes[rng.permutation(2)]])
             xy = xy + rng.uniform(-WIDE_JITTER, WIDE_JITTER, size=xy.shape)
         else:
-            xy = corners(rng.uniform(*RANDOM_HALF_EDGES))[rng.permutation(4)]
-            xy = xy + rng.uniform(-JITTER, JITTER, size=xy.shape)
+            xy = corners(rng.uniform(*RANDOM_HALF_EDGES))[rng.permutation(4)] + rng.uniform(-JITTER, JITTER, size=(4, 2))
         yaws = np.array([rng.uniform(-np.pi, np.pi) if m in TURNED_MODELS else 0.0 for m in spec.objects])
         if not apart(spec.objects, xy, yaws, sizes=SIZES):
             continue
@@ -597,9 +571,9 @@ def random_layout(task_name: str, seed: int, episode: int) -> tuple[np.ndarray, 
     spec = get_task(task_name)
     if not spec.custom:
         raise ValueError(f"Built-in task {task_name!r} uses draw_bridge_layouts() on its env configs")
-    if spec.suite == "novel":
-        return _random_novel(spec, seed, episode)
-    return _random_kitchen_or_plates(spec, seed, episode)
+    return (
+        _random_novel(spec, seed, episode) if spec.suite == "novel" else _random_kitchen_or_plates(spec, seed, episode)
+    )
 
 
 def draw_bridge_layouts(
@@ -623,10 +597,9 @@ def draw_bridge_layouts(
         if fixed_target or np.linalg.norm(pair[0] - pair[1]) >= min_gap:
             new_xy.append(pair)
     base = np.array(quat_configs[0])
-    new_quat = []
-    for _ in range(n_quat):
-        turn = yaw_quat(float(rng.uniform(-np.pi, np.pi)))
-        new_quat.append(np.array([quat_mul(turn, base[0]), base[1]]))
+    new_quat = [
+        np.array([quat_mul(yaw_quat(float(rng.uniform(-np.pi, np.pi))), base[0]), base[1]]) for _ in range(n_quat)
+    ]
     return new_xy, new_quat
 
 

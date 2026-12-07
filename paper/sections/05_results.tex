@@ -2,7 +2,7 @@
 \label{sec:results}
 
 \subsection{The Planner Teaches the Policy (\texorpdfstring{$H_1$--$H_3$}{H1-H3})}
-Table~\ref{tab:distillation} and Fig.~\ref{fig:distill}a give the success of every policy and planner on the standard and the reworded suite.
+Table~\ref{tab:distillation} and Fig.~\ref{fig:distill}a compare all policies and planners on the standard ($T_1$) and reworded ($T_2$) suites.
 
 \begin{table}[t]
 \centering
@@ -32,29 +32,29 @@ Planner, VLM plan & 87.8 & 88.5 & 93.8 & 70.8 & 94.8 & 87.0 \\
 \end{tabular}
 
 \vspace{2pt}
-\raggedright\scriptsize{Clean depth. Columns two to five are the four rewording families of $T_2$. Bold: best policy in the column.}
+\raggedright\scriptsize{Clean depth. Columns two to five show the four rewording families of $T_2$. Bold: best policy in each column.}
 \end{table}
 
 \begin{figure*}[t]
 \centering
 \includegraphics[width=\textwidth]{figures/fig2_distillation_and_instructions.pdf}
-\caption{(a)~Policy success on $T_1$ ($400$ episodes) and held-out rewordings $T_2$ ($384$ episodes); suffixes denote \textbf{0} released, \textbf{S} self-rollouts, \textbf{P} planner demos, \textbf{L} +language rewordings, \textbf{T} +targeted layouts, and \textbf{D} +DAgger. (b)~Instruction controls: single-task $T_1$ scenes ($96$ episodes) and choice scenes ($96$/group).}
+\caption{(a)~Policy success on $T_1$ ($400$ episodes) and held-out rewordings $T_2$ ($384$ episodes); suffixes denote \textbf{0} released, \textbf{S} self-rollouts, \textbf{P} planner demos, \textbf{L} +language rewordings, \textbf{T} +targeted layouts, and \textbf{D} +DAgger. (b)~Instruction controls on single-task $T_1$ scenes ($96$ episodes) and four-object choice scenes ($96$/group).}
 \label{fig:distill}
 \end{figure*}
 
-\textbf{Planner demonstrations help ($H_1$).} VLA-P solves $77.2\%$ of $T_1$ vs.\ $55.5\%$ for \vla{0}; of the $155$ episodes that the rule planner solves and \vla{0} misses, VLA-PL solves $116$. A smaller policy on the same data (four per-task ResNet-18 + MLP networks on visual-prompted images, no language input) reaches $50.7\%$ ($-26.5\pp$ vs.\ VLA-P, $p = 7.2{\times}10^{-16}$), so the pretrained VLA is required.
+\textbf{Planner demos lift policy success ($H_1$).} VLA-P raises $T_1$ success from $55.5\%$ (\vla{0}) to $77.2\%$; of the $155$ episodes that the rule planner solves and \vla{0} misses, VLA-PL recovers $116$. The pretrained VLA is still needed: a compact baseline (four per-task ResNet-18 + MLP networks on visual-prompted images, no text) trained on VLA-P's data reaches only $50.7\%$ ($-26.5\pp$ vs.\ VLA-P, $p = 7.2{\times}10^{-16}$).
 
-\textbf{The gain comes from the planner's motions, not more data ($H_2$).} Across $T_1$ and $T_2$, VLA-PL beats VLA-S by $23.1\pp$ despite equal trajectory counts, equal rewordings, and half the steps. VLA-S itself does not significantly beat \vla{0} on $T_1$ ($60.2\%$; McNemar $p = 0.087$).
+\textbf{Planner motions---not data volume---drive the gain ($H_2$).} Across $T_1$ and $T_2$, \vla{PL} beats the self-rollout control \vla{S} by $23.1\pp$ despite equal trajectory counts, equal rewordings, and half the steps. \vla{S} does not significantly beat \vla{0} on $T_1$ ($60.2\%$; McNemar $p = 0.087$).
 
-\textbf{Rewordings ($H_3$).} Trained with one wording per task, VLA-P drops to $58.6\%$ on $T_2$ and to $10.4\%$ when the word order changes. VLA-PL reaches $82.0\%$ and beats each of four options that need no training on new language: \vla{0} ($38.3\%$), \vla{0} given the VLM's subtask text ($43.8\%$), the rule planner ($42.4\%$), and the VP-marks planner ($71.1\%$). The VLM-plan planner, which we built later, is higher still ($87.0\%$).
+\textbf{Reworded training preserves accuracy on new phrasing ($H_3$).} Trained with one wording per task, VLA-P drops to $58.6\%$ on $T_2$ and $10.4\%$ when word order shifts. Adding four leak-checked rewordings lifts VLA-PL to $82.0\%$, beating all four baselines untrained on new language: \vla{0} ($38.3\%$), \vla{0} given the VLM's subtask text ($43.8\%$), the rule planner ($42.4\%$), and the VP-marks planner ($71.1\%$). The VLM-plan planner, built later, scores higher still ($87.0\%$).
 
 \subsection{Does the Policy Follow Its Instruction?}
 \label{sec:instruction}
-\textbf{Standard scenes cannot tell.} Each standard scene holds one object--target pair. On $96$ episodes of $T_1$, a blank instruction or another task's instruction breaks \vla{0} ($55.2\%$ falls to $1.0\%$ and $20.8\%$; McNemar $p \le 5.4{\times}10^{-7}$) but hardly changes VLA-PL ($79.2\%$ against $76.0\%$ and $78.1\%$, $p \ge 0.58$; Fig.~\ref{fig:distill}b). After fine-tuning on these scenes, the policy does each scene's task without reading the text. The $T_2$ result above therefore shows that rewording no longer harms the policy, not that the policy understands the new wording.
+\textbf{Single-task scenes cannot test instruction grounding.} Each $T_1$ scene holds one object--target pair. On $96$ episodes of $T_1$, blank or mismatched instructions break \vla{0} ($55.2\%$ falls to $1.0\%$ and $20.8\%$; McNemar $p \le 5.4{\times}10^{-7}$) yet barely change VLA-PL ($79.2\%$ vs.\ $76.0\%$ and $78.1\%$, $p \ge 0.58$; Fig.~\ref{fig:distill}b). After single-task fine-tuning, the policy executes each scene's affordance without reading text. Thus $T_2$ proves that paraphrasing no longer hurts the policy, not that it understands new wording.
 
-\textbf{Choice scenes.} When one layout offers two targets for each object, the instruction decides the task. Here VLA-PL solves $89.6\%$ of never-trained pairings and $87.5\%$ of trained ones (Table~\ref{tab:choice}, Fig.~\ref{fig:distill}b). Its \emph{following score}---the share of object--layout pairs where it solves both tasks---is $81.2\%$ ($78$ of $96$; ignoring the instruction scores zero). \vla{0} reaches $58.3\%$ on new pairings and $47.9\%$ following score, the planner $92.7\%$ and $91.7\%$. None of these three ever placed an object on its trained target when asked for the other (mimic-0 did so in $1$ of $96$ new-pairing episodes, $1.0\%$, with $37.5\%$ following score).
+\textbf{Choice scenes test real instruction following.} When one layout offers two targets per object, the text decides the goal. Here VLA-PL solves $89.6\%$ of unseen pairings and $87.5\%$ of trained ones (Table~\ref{tab:choice}, Fig.~\ref{fig:distill}b). Its \emph{following score}---the share of object--layout pairs where it solves both conflicting tasks---is $81.2\%$ ($78$ of $96$; ignoring text scores zero). \vla{0} reaches $58.3\%$ on new pairings ($47.9\%$ following score), and the planner $92.7\%$ ($91.7\%$). None of the three ever put an object on its trained target when asked for the other (\mbox{mimic-0} did so once in $96$ new-pairing episodes, $1.0\%$, with $37.5\%$ following score).
 
-The three planned tests were not significant (Table~\ref{tab:hypotheses}). VLA-PL's drop from trained to new pairings is $-2.1\pp$, with an interval that excludes a drop above $6.2\pp$ ($I_1$). That drop is not significantly smaller than \vla{0}'s ($I_2$; \vla{0}'s own drop is $14.6\pp$, $p = 0.043$), and the planner is not significantly better than VLA-PL on new pairings ($I_3$). VLA-PL thus follows its visual prompts to pairings that it never trained on, but we cannot claim that distillation improved this ability over \vla{0}.
+All three planned tests were non-significant (Table~\ref{tab:hypotheses}). VLA-PL's gap from trained to new pairings is $-2.1\pp$, with a $95\%$ CI ruling out any drop over $6.2\pp$ ($I_1$). That gap is not significantly smaller than \vla{0}'s ($I_2$; \vla{0} drops $14.6\pp$, $p = 0.043$), nor does the planner significantly beat VLA-PL on new pairings ($I_3$). VLA-PL thus follows visual prompts to unseen pairings, though we cannot claim distillation improved this skill over \vla{0}.
 
 \begin{table}[t]
 \centering
@@ -81,7 +81,7 @@ mimic-0 & 54.2 & 45.8 & 54.2 & 45.8 & 50.0 & 50.0 & 37.5 \\
 
 \subsection{Routing Between the Planner and the Released Policy}
 \label{sec:routing}
-The first routing studies used VLA-0, before VLA-PL existed (Table~\ref{tab:routing}, Fig.~\ref{fig:depth}).
+Early routing studies paired the planner with \vla{0}, before VLA-PL existed (Table~\ref{tab:routing}, Fig.~\ref{fig:depth}).
 
 \begin{table}[t]
 \centering
@@ -102,29 +102,29 @@ The first routing studies used VLA-0, before VLA-PL existed (Table~\ref{tab:rout
 \end{tabular}
 
 \vspace{2pt}
-\raggedright\scriptsize{Depth sweep ($2{,}800$ episodes on \lay{15}) in Fig.~\ref{fig:depth}a. Planner: VLM plan; \tn{r}rule. Bold: best non-oracle. Other: best simpler router. \tn{a}Better controller on nearest training episodes. \tn{b}Better controller per task. \tn{c}Planner if $\hat{P}_{\text{plan}} \ge$ policy task rate. \tn{d}Planner if $\hat{P}_{\text{plan}} \ge 0.5$. \tn{e}VLM router given per-task rates.}
+\raggedright\scriptsize{Depth sweep ($2{,}800$ episodes on \lay{15}) in Fig.~\ref{fig:depth}a. Planner: VLM-plan; \tn{r}rule. Bold: best non-oracle. Other: best simpler router. \tn{a}Better controller on nearest training layouts. \tn{b}Best controller per task. \tn{c}Planner if $\hat{P}_{\text{plan}} \ge$ policy task rate. \tn{d}Planner if $\hat{P}_{\text{plan}} \ge 0.5$. \tn{e}VLM router given per-task rates.}
 \end{table}
 
 \begin{figure*}[t]
 \centering
 \includegraphics[width=\textwidth]{figures/fig3_depth_and_missing.pdf}
-\caption{Routing between the VLM-plan planner and VLA-0 on \lay{15}. (a)~Depth-noise sweep, $400$ episodes per level; level $1$ is harsh depth. (b)~Missing target depth, split by whether the target returned depth.}
+\caption{Routing between the VLM-plan planner and \vla{0} on \lay{15}. (a)~Depth-noise sweep ($400$ episodes per level; level $1$ is harsh depth). (b)~Missing target depth, split by whether target depth was present or dropped.}
 \label{fig:depth}
 \end{figure*}
 
-\textbf{Harsh depth.} The ASM reaches $63.5\%$, vs.\ $45.0\%$ for the VLM-plan planner ($+18.5\pp$, $p = 1.1{\times}10^{-11}$) and $50.5\%$ for \vla{0} ($+13.0\pp$, $p = 4.2{\times}10^{-9}$). It beats mid-episode handoff (planner moves above the object, policy takes over: $48.2\%$, $p = 6.5{\times}10^{-6}$) and per-task choice ($59.5\%$, $p = 0.022$); nearest-neighbor routing is close ($61.0\%$, $p = 0.12$).
+\textbf{Harsh depth.} The ASM reaches $63.5\%$, beating the VLM-plan planner ($45.0\%$; $+18.5\pp$, $p = 1.1{\times}10^{-11}$) and \vla{0} ($50.5\%$; $+13.0\pp$, $p = 4.2{\times}10^{-9}$). It also beats mid-episode handoff---where the planner moves above the object before handing off ($48.2\%$, $p = 6.5{\times}10^{-6}$)---and per-task routing ($59.5\%$, $p = 0.022$); nearest-neighbor routing is close ($61.0\%$, $p = 0.12$).
 
-\textbf{Depth sweep.} One ASM, fitted on clean and harsh depth, was tested at seven noise levels (Fig.~\ref{fig:depth}a). The number of episodes that it sends to the policy grows from $84$ of $400$ with clean depth to $239$ at twice the harsh level. Over the sweep it gains $3.2\pp$ on the better controller of each level ($p = 0.0045$): $+1.2\pp$ with clean depth, $+10.0\pp$ at the harsh level ($60.5\%$, below the harsh-only ASM's $63.5\%$), and $-4.0\pp$ at twice that level, where the first-look features themselves degrade.
+\textbf{Depth sweep.} One ASM fit on clean and harsh depth was tested at seven noise levels (Fig.~\ref{fig:depth}a). Episodes routed to the policy climb smoothly from $84$ of $400$ on clean depth to $239$ at twice harsh noise. Across the sweep, the ASM beats the better controller at each level by $3.2\pp$ ($p = 0.0045$): $+1.2\pp$ on clean depth, $+10.0\pp$ at harsh depth ($60.5\%$, below the harsh-only ASM's $63.5\%$), and $-4.0\pp$ at twice harsh noise, where first-look features degrade.
 
-\textbf{Missing target depth.} When target depth is absent ($142$ of $400$ episodes), the planner solves $2.1\%$ and an ASM without depth-validity features $4.2\%$. With them, the ASM routes all $142$ episodes to \vla{0} and reaches $72.5\%$ overall, vs.\ $56.0\%$ for the planner ($p = 4.4{\times}10^{-16}$), $50.5\%$ for \vla{0} ($p = 2.1{\times}10^{-15}$), and $74.2\%$ for the oracle (Fig.~\ref{fig:depth}b).
+\textbf{Missing target depth.} On the $142$ of $400$ episodes without target depth, the planner solves $2.1\%$ and an ASM without depth-validity features solves $4.2\%$. With depth validity included, the ASM sends all $142$ episodes to \vla{0} and reaches $72.5\%$ overall---well above the planner ($56.0\%$, $p = 4.4{\times}10^{-16}$) and \vla{0} ($50.5\%$, $p = 2.1{\times}10^{-15}$), and near the $74.2\%$ oracle (Fig.~\ref{fig:depth}b).
 
-\textbf{A VLM as the router.} Asked to choose from a description of the two controllers, Qwen3-VL sends all $400$ episodes to the policy ($55.5\%$). Given each controller's success rate on the task, it reproduces the per-task choice ($65.0\%$). The ASM reaches $72.0\%$ ($p \le 1.2{\times}10^{-4}$ against both). The VLM's stated confidence predicts each controller's success barely above chance (AUC $0.53$ for the planner and $0.51$ for the policy, against $0.80$ and $0.79$ for the ASM's models; DeLong's test~\cite{delong1988comparing}, $p \le 4.3{\times}10^{-10}$).
+\textbf{VLM router comparison.} Given descriptions of both controllers, Qwen3-VL sends all $400$ episodes to \vla{0} ($55.5\%$). Given per-task success rates as well, it just repeats static per-task routing ($65.0\%$). The ASM reaches $72.0\%$ ($p \le 1.2{\times}10^{-4}$ over both). The VLM's stated confidence predicts outcomes barely above chance (AUC $0.53$ planner, $0.51$ policy, vs.\ $0.80$ and $0.79$ for the ASM; DeLong's test~\cite{delong1988comparing}, $p \le 4.3{\times}10^{-10}$).
 
-\textbf{Where the ASM is not clearly best.} With camera noise added, and on harder scenes with reworded instructions, the ASM still beats both controllers alone, but two rules that use only its planner model do about as well (Table~\ref{tab:routing}, notes c and d; $p = 0.07$ and $p = 0.25$). The planner model carries most of the signal.
+\textbf{When the planner model alone suffices.} With camera noise added, and on harder reworded scenes, the ASM still beats both controllers, yet rules using only $\hat{P}_{\text{plan}}$ match it closely (Table~\ref{tab:routing}, notes c and d; $p = 0.07$ and $p = 0.25$). Predicting planner failure carries most of the signal.
 
 \subsection{Complete Systems (\texorpdfstring{$H_4$, $H_5$, $U_1$--$U_3$}{H4, H5, U1-U3})}
 \label{sec:systems}
-Table~\ref{tab:systems} compares the three systems.
+Table~\ref{tab:systems} compares all three systems.
 
 \begin{table}[t]
 \centering
@@ -153,20 +153,20 @@ VLA-PL alone & 81.0 & 81.0 & 81.0 & 82.0 & 58.8 & 58.8 & 27.9 \\
 \end{tabular}
 
 \vspace{2pt}
-\raggedright\scriptsize{Offline routing. Miss.: missing target depth. Bold: best in the column, oracles apart. \tn{a}$83.2$ in closed loop, with the same share sent to the planner.}
+\raggedright\scriptsize{Offline routing. Miss.: missing target depth. Bold: best non-oracle in column. \tn{a}$83.2$ closed loop, with the same planner share.}
 \end{table}
 
-\textbf{VP-marks system against the baseline system.} Replacing the rule front end by VP marks and VLA-0 by VLA-PL adds $14.1\pp$ over harsh $T_1$, $T_2$, and $T_3$ together ($H_4$) and $27.6\pp$ on the unseen $T_5$ ($H_5$). Nearly all of the $T_5$ gain comes from the front end: the VP-marks planner alone solves $68.8\%$ against $41.1\%$ for the rule planner. On $T_2$ this system ($77.3\%$) falls below VLA-PL alone ($82.0\%$). Once the policy is strong on seen scenes, first-frame features hardly predict its failures within a task (within-task AUC of $\hat{P}_{\text{vla}}$: $0.477$ on harsh $T_1$), and the ASM gives episodes to a weaker planner ($71.1\%$).
+\textbf{VP-marks vs.\ baseline system.} Replacing the rule front end and \vla{0} with VP marks and VLA-PL adds $14.1\pp$ over harsh $T_1$, $T_2$, and $T_3$ combined ($H_4$) and $27.6\pp$ on unseen $T_5$ ($H_5$). Nearly all of the $T_5$ gain comes from the front end: the VP-marks planner alone solves $68.8\%$ vs.\ $41.1\%$ for the rule planner. On $T_2$, however, this system ($77.3\%$) trails \vla{PL} alone ($82.0\%$): once the policy is strong on seen scenes, frame-0 cues poorly predict its remaining within-task failures (within-task AUC of $\hat{P}_{\text{vla}}$: $0.477$ on harsh $T_1$), sending episodes to a weaker planner ($71.1\%$).
 
-\textbf{Unified system.} With the VLM-plan front end and the depth-aware ASM, the system reaches $94.2\%$ on clean $T_1$, above the planner ($87.8\%$) and the policy ($81.0\%$) alone and near the oracle ($96.8\%$). Under degraded depth it protects the planner: it is $33.1\pp$ above the planner alone on harsh and missing-depth $T_1$ together ($U_1$), and at $82.5\%$ and $85.8\%$ it is also slightly above VLA-PL. On unseen tasks it protects the policy: it solves $81.0\%$ against $27.9\%$ for VLA-PL ($U_2$), which equals the oracle. It does this by sending $99.2\%$ of the episodes to the planner, so it is only $0.8\pp$ above the planner alone. Over the degraded and the unseen suites together it is $19.3\pp$ above VLA-PL ($U_3$).
+\textbf{Unified system.} Pairing VLM-plan, \vla{PL}, and the depth-aware ASM lifts clean $T_1$ to $94.2\%$---above both the planner ($87.8\%$) and policy ($81.0\%$) alone and near the $96.8\%$ oracle. Under degraded depth, routing protects the planner: the unified system beats it by $33.1\pp$ across harsh and missing-depth $T_1$ combined ($U_1$), and at $82.5\%$ and $85.8\%$ edges past \vla{PL} too. On unseen tasks ($T_5$), routing protects the policy: it solves $81.0\%$ vs.\ $27.9\%$ for \vla{PL} ($U_2$), matching the oracle by sending $99.2\%$ of episodes to the planner ($+0.8\pp$ over planner alone). Across degraded and unseen suites combined, it beats \vla{PL} by $19.3\pp$ ($U_3$).
 
-The unified system is not the best in every column. On $T_2$ and on clean $T_3$ the planner alone is slightly higher, and the oracle shows what the ASM leaves unused: $8.0\pp$ on harsh $T_1$ and $10.4\pp$ on harsh $T_3$.
+\textbf{Remaining headroom.} The unified system does not win every column: VLM-plan alone edges it on $T_2$ and clean $T_3$, and the oracle leaves $8.0\pp$ unused on harsh $T_1$ and $10.4\pp$ on harsh $T_3$.
 
-\subsection{GPU Energy and Time (\texorpdfstring{$U_4$}{U4})}
+\subsection{GPU Energy and Runtime (\texorpdfstring{$U_4$}{U4})}
 \label{sec:energy}
-Table~\ref{tab:energy} and Fig.~\ref{fig:energy} give the controller GPU energy over $64$ episodes per condition ($16$ episode indices of the four standard tasks). In the first study, with the rule planner and VLA-0, the ASM uses $0.97$\,kJ per episode with clean depth against $9.60$\,kJ for the policy alone, a saving of $89.9\%$, because it sends $60$ of the $64$ episodes to the planner. With harsh depth it sends $44$ episodes to the policy and still saves $28.6\%$ ($-2.75$\,kJ, $p = 2.4{\times}10^{-4}$).
+Table~\ref{tab:energy} and Fig.~\ref{fig:energy} report controller GPU energy and runtime across $64$ episodes per condition ($16$ episode indices across the four standard tasks). In the first study (rule planner with \vla{0}), the ASM routes $60$ of $64$ clean-depth episodes to the planner, cutting energy from $9.60$\,kJ (\vla{0} alone) to $0.97$\,kJ per episode---an $89.9\%$ saving. Under harsh depth it sends $44$ episodes to \vla{0} yet still saves $28.6\%$ ($-2.75$\,kJ, $p = 2.4{\times}10^{-4}$).
 
-For the unified system with clean depth, the ASM sends $48$ episodes to the planner and uses $2.81$\,kJ and $12.6$\,s per episode, vs.\ $8.79$\,kJ and $34.4$\,s for VLA-PL alone: a $68.0\%$ saving at $98.4\%$ vs.\ $84.4\%$ success. Under harsh depth it sends $55$ episodes to VLA-PL (saving $7.3\%$). Both parts of $U_4$ pass. The planner alone stays cheapest on clean depth ($0.58$\,kJ, $92.2\%$ success); the unified system spends roughly five times as much for its higher success.
+In the unified system with clean depth, the ASM routes $48$ of $64$ episodes to the planner and uses $2.81$\,kJ and $12.6$\,s per episode, vs.\ $8.79$\,kJ and $34.4$\,s for VLA-PL alone---a $68.0\%$ saving at higher success ($98.4\%$ vs.\ $84.4\%$). Under harsh depth it routes $55$ episodes to VLA-PL, saving $7.3\%$. Both parts of $U_4$ pass. The planner alone stays cheapest on clean depth ($0.58$\,kJ, $92.2\%$ success); the unified system spends roughly five times as much for its accuracy gain.
 
 \begin{table}[t]
 \centering
@@ -193,27 +193,27 @@ Unified (harsh; 55) & 87.5\% & 8.15 & 9.31 & 7.3\% & 32.3\,s \\
 \end{tabular}
 
 \vspace{2pt}
-\raggedright\scriptsize{$64$ episodes per row. Saving: against the policy alone in the same block. The policies do not read depth, so one run serves both depth conditions. \tn{a}Measured a second time with the GPU to itself, after the first run overlapped another user's job.}
+\raggedright\scriptsize{$64$ episodes per row. Saving: vs.\ standalone policy in the same block. Policies ignore depth, so one run serves both conditions. \tn{a}Re-measured on an idle GPU after an initial run overlapped external load.}
 \end{table}
 
 \begin{figure}[t]
 \centering
 \includegraphics[width=\columnwidth]{figures/fig4_energy_pareto.pdf}
-\caption{Success against controller GPU energy per episode ($64$ episodes per point; horizontal bars: $95\%$ energy intervals; unified-system points on \lay{16}, earlier study on \lay{15}, Table~\ref{tab:energy}). Filled markers: clean depth; hollow markers: harsh depth. Arrows: the saving of each routed system against its policy alone, with clean depth.}
+\caption{Success vs.\ controller GPU energy per episode ($64$ episodes/point; horizontal bars: $95\%$ CIs; unified system on \lay{16}, earlier study on \lay{15}; Table~\ref{tab:energy}). Filled markers: clean depth; hollow: harsh depth. Arrows show each routed system's clean-depth saving vs.\ its standalone policy.}
 \label{fig:energy}
 \end{figure}
 
 \subsection{A Second Policy Family: mimic-video}
 \label{sec:mimic}
-To test whether the two couplings depend on VP-VLA, we added mimic-video~\cite{mimicvideo2025} (a Cosmos-Predict2 video model with an action decoder, without visual prompts) to the same evaluator. On the $96$ fixed SimplerEnv episodes our harness reproduces the outcome of its native loop in every episode ($49.0\%$ success). On $T_1$ the released model, mimic-0, solves $47.8\%$, and on the choice scenes $50.0\%$ of the trained and of the new pairings alike (Table~\ref{tab:choice}).
+To test whether either link depends on VP-VLA, we added mimic-video~\cite{mimicvideo2025}---a Cosmos-Predict2 video model with an action decoder and no visual prompts---to the same harness. On the $96$ fixed SimplerEnv episodes, our harness matches its native loop on every episode ($49.0\%$ success). On $T_1$, released mimic-0 solves $47.8\%$, and on choice scenes it solves $50.0\%$ of trained and new pairings alike (Table~\ref{tab:choice}).
 
-\textbf{Distillation failed.} The converted demonstrations hold the end-effector pose that mimic-video's own evaluation loop reads, to within $2.98{\times}10^{-8}$\,m. But a policy fine-tuned in all parameters of its action decoder (video backbone frozen) for $5$k iterations solved $17$ of $188$ episodes before we stopped its evaluation, and a LoRA retrain that kept the pretrained normalization statistics failed its gate: its best checkpoint solved $7$ of $16$ episodes against $12$ for mimic-0. Hypotheses $M_1$ to $M_3$ therefore have no test.
+\textbf{Distillation failed.} Although our converted demos match the end-effector poses read by mimic-video's native loop within $2.98{\times}10^{-8}$\,m, fine-tuning all action-decoder weights (video backbone frozen) for $5$k iterations solved only $17$ of $188$ episodes before early stop. A LoRA retrain keeping pretrained normalization statistics also failed its gate ($7$ of $16$ vs.\ $12$ for mimic-0). Thus $M_1$--$M_3$ have no test.
 
-\textbf{Routing carried over (exploratory).} We repeated the planned routing test with mimic-0 in place of mimic-P. In closed loop on harsh $T_1$, with the rule planner, the ASM reaches $66.8\%$: $19.0\pp$ above mimic-0 alone ($95\%$ CI $+13.5$ to $+24.5$, $p = 4.4{\times}10^{-10}$) and $15.8\pp$ above the planner alone ($51.0\%$; $+11.5$ to $+20.0$, $p = 4.0{\times}10^{-10}$). Offline with the VLM-plan planner it reaches $89.5\%$, $65.0\%$, and $67.8\%$ on clean, harsh, and missing-depth $T_1$, above both controllers in each case.
+\textbf{Routing transferred (exploratory).} Replacing mimic-P with mimic-0 in the planned routing test still gave large gains. In closed loop on harsh $T_1$ with the rule planner, the ASM reaches $66.8\%$: $19.0\pp$ above mimic-0 alone ($95\%$ CI $+13.5$ to $+24.5$, $p = 4.4{\times}10^{-10}$) and $15.8\pp$ above the planner ($51.0\%$; $+11.5$ to $+20.0$, $p = 4.0{\times}10^{-10}$). Offline with VLM-plan, it reaches $89.5\%$, $65.0\%$, and $67.8\%$ on clean, harsh, and missing-depth $T_1$, beating both controllers in every case.
 
 \subsection{Exploratory Ablations}
 \label{sec:exploratory}
-These runs were made after the scope was frozen (Table~\ref{tab:exploratory}).
+Table~\ref{tab:exploratory} reports post-freeze runs conducted after pre-registration closed.
 
 \begin{table}[t]
 \centering
@@ -239,15 +239,15 @@ Per-subtask ($T_5$ miss.) & 384 & 62.2 & 50.3\tn{a} & \up{$+12.0$} [$8.3$, $15.6
 \end{tabular}
 
 \vspace{2pt}
-\raggedright\scriptsize{Exact paired tests with no correction for their number. Reference: \tn{a}VLM-plan planner alone; \tn{b}unified system, offline; \tn{c}unified system, closed loop.}
+\raggedright\scriptsize{Exact paired tests with no multiplicity correction. Reference: \tn{a}VLM-plan planner alone; \tn{b}unified system, offline; \tn{c}unified system, closed loop.}
 \end{table}
 
-\textbf{Depth completion.} Filling missing depth (where valid depth falls below $0.3$) with scale-aligned Depth Anything~V2 Small~\cite{yang2024depthanythingv2} lifts the planner from $52.8\%$ to $80.8\%$ on missing-depth $T_1$. That is level with VLA-PL alone ($81.0\%$, $p = 1.0$) and below the unified system ($85.8\%$).
+\textbf{Depth completion.} Filling missing depth (where valid depth falls below $0.3$) with scale-aligned Depth Anything~V2 Small~\cite{yang2024depthanythingv2} lifts the planner from $52.8\%$ to $80.8\%$ on missing-depth $T_1$---matching VLA-PL alone ($81.0\%$, $p = 1.0$) but trailing the unified system ($85.8\%$).
 
-\textbf{Stronger noise.} At twice the harsh level the planner solves $18.2\%$ of $T_1$, and the unified ASM sends every episode to VLA-PL ($81.0\%$; oracle $84.8\%$).
+\textbf{Stronger noise.} At twice harsh noise, planner success falls to $18.2\%$ on $T_1$, and the unified ASM sends every episode to VLA-PL ($81.0\%$; oracle $84.8\%$).
 
-\textbf{Escalation.} Using the richer-feature ASM below, when the ASM prefers the policy by at most $0.25$ and a first plan exists, the planner may go first and the policy takes over if a planner step fails. This does not improve on first-frame routing, on harsh $T_1$ or on harsh $T_3$.
+\textbf{Escalation.} Using the richer-feature ASM tested next, letting the planner try first whenever a plan exists and trails the policy by at most $0.25$---handing off on step failure---does not beat frame-0 routing on harsh $T_1$ or harsh $T_3$.
 
-\textbf{More features.} An ASM with further depth features (roughness, spread, grip margin, points in the pregrasp corridor) changes the routing choice on two episodes and the outcome of one episode in $1{,}600$.
+\textbf{More features.} Adding extra depth features (roughness, spread, grip margin, pregrasp-corridor points) changes routing on just two episodes and alters one outcome in $1{,}600$.
 
-\textbf{Unseen tasks with degraded depth.} This is the one regime where first-frame routing fails. On harsh $T_5$ the unified ASM sends $88.5\%$ of episodes to VLA-PL and drops to $32.8\%$ ($19.3\pp$ below the planner alone): fitted on seen tasks where VLA-PL usually succeeds and lacking an unseen-task signal, it tips to a failing policy whenever harsh depth lowers $\hat{P}_{\text{plan}}$. Per-subtask routing with escalation and atomic VLM-plan prompts (capped at $55$ policy steps per subtask) reaches $59.4\%$, above the planner alone and far above VLA-PL ($27.9\%$). Under missing target depth, both routers beat the planner alone.
+\textbf{Unseen tasks with degraded depth.} This joint shift is where frame-0 routing breaks. On harsh $T_5$, the unified ASM sends $88.5\%$ of episodes to \vla{PL} and drops to $32.8\%$ ($19.3\pp$ below the planner): fit on seen tasks where \vla{PL} succeeds and lacking an unseen-task cue, it tips to the failing policy whenever harsh depth lowers $\hat{P}_{\text{plan}}$. Per-subtask routing with escalation and atomic VLM-plan prompts (capped at $55$ policy steps per subtask) reaches $59.4\%$, beating both the planner and VLA-PL ($27.9\%$). Under missing target depth, both routers beat the planner alone.

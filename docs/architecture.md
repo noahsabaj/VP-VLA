@@ -23,7 +23,7 @@ This document summarizes the architectural boundaries introduced in the v2 clean
    - `vpvla.scenes.envs` registers the 17 custom tasks dynamically from `CUSTOM_TASKS`.
 
 5. **Unified RPC transport (`vpvla.services.rpc`)**
-   - SAM 3.1 (`sam31.py`), Qwen3-VL (`vlm.py`), and `mimic-video` (`mimic_video.py`) share `RpcServer` and `RpcClient` (WebSocket + msgpack-numpy, wire-compatible with `deployment/model_server/server_policy.py`), including idle watchdogs, proxy stripping, retry-connect, and automatic `ModelMeter` round-trip timing.
+   - QwenOFT policy (`policy.py`), SAM 3.1 (`sam31.py`), Qwen3-VL (`vlm.py`), Depth Anything V2 (`depth.py`), and `mimic-video` (`mimic_video.py`) share `RpcServer`, `RpcClient`, and `ServiceClient` (WebSocket + msgpack-numpy with dynamic micro-batching and optional Unix/SHM IPC), including idle watchdogs, proxy stripping, retry-connect, and automatic `ModelMeter` round-trip timing.
    - Visual-prompt rendering (`visual_prompts.py`) is pure and decoupled from networking.
 
 6. **Pure-Python orchestration (`vpvla.runner`)**

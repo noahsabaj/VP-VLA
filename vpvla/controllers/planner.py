@@ -1,11 +1,4 @@
-"""Clean pick-and-place motion-planning controller composed from MotionExecutor + ObjectLocalizer + TaskPlanner.
-
-Replaces the 857-line monolithic PlannerClient:
-- Motion planning, waypoint resampling, settling, and gripper holds live in `MotionExecutor`.
-- SAM 3.1 localization and first-frame ASM features live in `ObjectLocalizer`.
-- High-level task decomposition (rule / vlm / vp / saved answers) lives in `TaskPlanner`.
-- Routing (`SelectorController`) and DAgger handoff (`TakeoverController`) wrap this controller externally.
-"""
+"""Pick-and-place motion-planning controller composed from MotionExecutor + ObjectLocalizer + TaskPlanner."""
 
 from __future__ import annotations
 
@@ -43,38 +36,27 @@ class PickAndPlaceController:
         retry_lower_z_m: float = 0.005,
         pause_between_steps: bool = False,
     ) -> None:
-        self.motion = motion
-        self.localizer = localizer
+        self.motion, self.localizer = motion, localizer
         self.task_planner: TaskPlanner = task_planner if task_planner is not None else RuleTaskPlanner()
         self.depth_noise = depth_noise if depth_noise is not None else DepthNoise("none")
         self.missing_depth = missing_depth if missing_depth is not None else MissingDepth("none")
-        self.pregrasp_height = pregrasp_height
-        self.place_height = place_height
-        self.min_grip = min_grip
+        self.pregrasp_height, self.place_height, self.min_grip = pregrasp_height, place_height, min_grip
         self.grasp_retries = grasp_retries
-        self.retry_perturb_m = float(retry_perturb_m)
-        self.retry_lower_z_m = float(retry_lower_z_m)
+        self.retry_perturb_m, self.retry_lower_z_m = float(retry_perturb_m), float(retry_lower_z_m)
         self.pause_between_steps = bool(pause_between_steps)
-
-        self.episode_key = ""
-        self.instruction = ""
+        self.episode_key = self.instruction = ""
         self._clear()
 
     def _clear(self) -> None:
         self.phase = "start"
         self.motion.reset_state()
         self.steps: list[MoveStep] = []
-        self.step_index = 0
+        self.step_index = self.retry_attempt = self.step_count = 0
         self.grasp: LocatedObject | None = None
-        self.hold_offset = 0.0
-        self.place_top = 0.0
+        self.hold_offset = self.place_top = 0.0
         self.retries_left = self.grasp_retries
-        self.retry_attempt = 0
-        self.first_look_done = False
-        self.target_depth_missing = False
-        self.step_count = 0
+        self.first_look_done = self.target_depth_missing = self.transit_contact = False
         self.ee_trace: list[np.ndarray] = []
-        self.transit_contact = False
         self.stats: dict[str, Any] = {
             "mode": "planner",
             "planner": getattr(self.motion.planner, "name", "mplib"),
@@ -88,26 +70,24 @@ class PickAndPlaceController:
             "failure": None,
         }
 
+    def _fail(self, reason: str) -> None:
+        self.stats["failure"] = reason
+        self.phase = "done"
+
     def reset(self, episode_key: str, instruction: str) -> None:
-        self.episode_key = episode_key
-        self.instruction = instruction
+        self.episode_key, self.instruction = episode_key, instruction
         self._clear()
         self.depth_noise.new_episode(episode_key)
         self.target_depth_missing = self.missing_depth.new_episode(episode_key)
         self.stats["target_depth_missing"] = self.target_depth_missing
 
     def _no_depth_ids(self, obs: Observation) -> tuple[int, ...]:
-        if not self.target_depth_missing or obs.sim_truth is None:
-            return ()
-        return obs.sim_truth.target_actor_ids
+        return obs.sim_truth.target_actor_ids if (self.target_depth_missing and obs.sim_truth is not None) else ()
 
     @property
     def runtime_failure(self) -> str | None:
         """Return failure reason when the planner terminated early due to grasp/plan failure."""
-        if self.phase != "done":
-            return None
-        fail = self.stats.get("failure")
-        return str(fail) if fail else None
+        return str(fail) if (self.phase == "done" and (fail := self.stats.get("failure"))) else None
 
     def is_holding(self, obs: Observation) -> bool:
         """Proprioceptive hardware-real check: gripper commanded closed and fingers resting on an object."""
@@ -115,36 +95,31 @@ class PickAndPlaceController:
 
     def inspect_step(self, obs: Observation, step_index: int) -> dict[str, Any]:
         """Inspect and pre-plan MoveStep `step_index` on live frame `obs`, returning step-local ASM stats."""
-        self.step_index = int(step_index)
-        self.retries_left = self.grasp_retries
-        self.retry_attempt = 0
+        self.step_index, self.retries_left, self.retry_attempt = int(step_index), self.grasp_retries, 0
         self.stats["failure"] = None
         step_features: dict[str, Any] = {}
         plans_before = len(self.stats["plans"])
         self._approach(obs, is_first_look=False, features_override=step_features, locate_place=True)
-        step_plans = self.stats["plans"][plans_before:]
         return {
             "task_source": self.task_planner.source,
             "vlm_plan_feasible": bool(self.stats.get("vlm_plan_feasible", True)),
-            "plans": step_plans,
+            "plans": self.stats["plans"][plans_before:],
             "features": step_features,
             "failure": self.stats.get("failure"),
         }
 
     def first_look(self, obs: Observation) -> dict[str, Any]:
-        """Run frame-0 task planning, object localization, feature extraction, and pregrasp planning.
-
-        Called automatically on step 1 in standalone mode, or invoked explicitly by `SelectorController`
-        so the ASM can inspect `self.stats` before deciding whether the planner or policy runs.
-        """
+        """Run frame-0 task planning, object localization, feature extraction, and pregrasp planning."""
         if self.first_look_done:
             return self.stats
         t0, c0 = time.perf_counter(), time.process_time()
         self.motion.start_episode(self.episode_key, obs)
         self._approach(obs, is_first_look=True)
-        self.stats["first_look_seconds"] = time.perf_counter() - t0
-        self.stats["first_look_cpu_seconds"] = time.process_time() - c0
-        self.stats["first_look_model"] = METER.snapshot()
+        self.stats.update(
+            first_look_seconds=time.perf_counter() - t0,
+            first_look_cpu_seconds=time.process_time() - c0,
+            first_look_model=METER.snapshot(),
+        )
         return self.stats
 
     def begin_takeover(self, obs: Observation, last_policy_gripper: float) -> dict[str, Any]:
@@ -160,11 +135,8 @@ class PickAndPlaceController:
             self._approach(obs, is_first_look=False)
             return info
 
-        # Holding the object: locate it, compute hold_offset, and lift straight up
-        self.first_look_done = True
-        self.motion.gripper = GRIPPER_CLOSED
-        plan = self.task_planner.plan(self.episode_key, obs.instruction, obs.rgb)
-        self.steps = plan.steps
+        self.first_look_done, self.motion.gripper = True, GRIPPER_CLOSED
+        self.steps = self.task_planner.plan(self.episode_key, obs.instruction, obs.rgb).steps
         self.step_index = 0
         view = self.motion.obstacle_view(obs, self.depth_noise, no_depth_ids=self._no_depth_ids(obs))
         held = self.localizer.locate(
@@ -176,8 +148,7 @@ class PickAndPlaceController:
             step_index=0,
         )
         if held is None:
-            self.stats["failure"] = "held object not found"
-            self.phase = "done"
+            self._fail("held object not found")
             return info
         self.grasp = held
         self.hold_offset = float(obs.robot.ee_pose[2] - held.bottom)
@@ -199,7 +170,6 @@ class PickAndPlaceController:
                 if obs.sim_truth.check_transit_contact(self.phase == "transit_place"):
                     self.transit_contact = True
 
-        # Active gripper hold?
         if self.motion.hold_remaining > 0:
             action = self.motion.pop_gripper_hold(obs)
             if self.motion.hold_remaining == 0:
@@ -207,16 +177,15 @@ class PickAndPlaceController:
             assert action is not None
             return action
 
-        # Active waypoint queue or settling on transit?
-        allow_settle = self.phase.startswith("transit")
         if self.motion.queue:
             action = self.motion.pop_waypoint_or_settle(obs, allow_settle=False)
             assert action is not None
             return action
-        if allow_settle and (settle_action := self.motion.pop_waypoint_or_settle(obs, allow_settle=True)) is not None:
+        if self.phase.startswith("transit") and (
+            settle_action := self.motion.pop_waypoint_or_settle(obs, allow_settle=True)
+        ):
             return settle_action
 
-        # Phase finished -> transition
         self._advance_phase(obs)
         if self.phase == "done":
             return self.motion.command(obs, None, terminate=True)
@@ -233,8 +202,6 @@ class PickAndPlaceController:
             "transit_contact": self.transit_contact,
         }
 
-    # ---- State transitions --------------------------------------------------
-
     def _approach(
         self,
         obs: Observation,
@@ -249,15 +216,12 @@ class PickAndPlaceController:
             self.stats.update(plan.metadata)
             self.stats["vlm_plan_feasible"] = plan.feasible
             if plan.source != "rule":
-                self.stats["steps_done"] = 0
-                self.stats["vlm_plan_sam"] = []
+                self.stats["steps_done"], self.stats["vlm_plan_sam"] = 0, []
             if not plan.feasible or not plan.steps:
                 prefix = "VLM plan: not pick-and-place" if plan.source == "vlm" else "VLM marks: no target"
-                self.stats["failure"] = prefix + (f" ({plan.error})" if plan.error and plan.source == "vlm" else "")
-                self.phase = "done"
+                self._fail(prefix + (f" ({plan.error})" if plan.error and plan.source == "vlm" else ""))
                 return
-            self.steps = plan.steps
-            self.step_index = 0
+            self.steps, self.step_index = plan.steps, 0
 
         move = self.steps[self.step_index]
         view = self.motion.obstacle_view(obs, self.depth_noise, no_depth_ids=self._no_depth_ids(obs))
@@ -293,13 +257,11 @@ class PickAndPlaceController:
             if place is not None:
                 self._record_loc_stats("place", place)
             if is_first_look and sam_log and any(entry["rejected"] for entry in sam_log):
-                self.stats["failure"] = "VLM plan: SAM score below the minimum"
-                self.phase = "done"
+                self._fail("VLM plan: SAM score below the minimum")
                 return
 
         if grasp is None:
-            self.stats["failure"] = "grasp object not found"
-            self.phase = "done"
+            self._fail("grasp object not found")
             return
 
         self.grasp = grasp
@@ -318,10 +280,7 @@ class PickAndPlaceController:
             cloud = view.obstacle_cloud(voxel=0.01, workspace=WORKSPACE)
             feat_out["pregrasp_corridor_points"] = corridor_points(cloud, obs.robot.ee_pose[:3], goal[:3])
 
-        if not self._plan_move(obs, goal, view, label="pregrasp"):
-            self.phase = "done"
-            return
-        self.phase = "transit_pregrasp"
+        self.phase = "transit_pregrasp" if self._plan_move(obs, goal, view, label="pregrasp") else "done"
 
     def _retry_offset_xy(self, grasp: LocatedObject, attempt: int) -> np.ndarray:
         """Perturb retry grasp along the object's major axis so retries don't repeat identical misses."""
@@ -330,16 +289,13 @@ class PickAndPlaceController:
         if pts is None or len(pts) < 10:
             return np.array([sign * self.retry_perturb_m, 0.0], dtype=np.float64)
         centered = pts - pts.mean(axis=0)
-        _, evecs = np.linalg.eigh(centered.T @ centered)
-        major = evecs[:, -1]
+        major = np.linalg.eigh(centered.T @ centered)[1][:, -1]
         proj = centered @ major
         half_span = 0.5 * float(np.percentile(proj, 90) - np.percentile(proj, 10))
-        step = min(self.retry_perturb_m, max(0.004, 0.45 * half_span))
-        return (sign * step) * np.asarray(major, dtype=np.float64)
+        return (sign * min(self.retry_perturb_m, max(0.004, 0.45 * half_span))) * np.asarray(major, dtype=np.float64)
 
     def _advance_phase(self, obs: Observation) -> None:
-        phase = self.phase
-        target = obs.robot.target_pose
+        phase, target = self.phase, obs.robot.target_pose
 
         if phase == "transit_pregrasp":
             assert self.grasp is not None and self.motion.active_goal is not None
@@ -350,15 +306,12 @@ class PickAndPlaceController:
             self.hold_offset = grasp_z - self.grasp.bottom
             self.motion.start_straight(target, np.r_[target[:2], grasp_z, target[3:]])
             self.phase = "descend"
-
         elif phase == "descend":
             self.motion.start_gripper(GRIPPER_CLOSED)
             self.phase = "close"
-
         elif phase == "close":
             self.motion.start_straight(target, np.r_[target[:2], target[2] + 0.08, target[3:]])
             self.phase = "lift"
-
         elif phase == "lift":
             grip = float(obs.robot.finger_mean)
             self.stats.setdefault("grip_after_lift", []).append(grip)
@@ -370,8 +323,7 @@ class PickAndPlaceController:
                     self.motion.start_gripper(GRIPPER_OPEN)
                     self.phase = "reopen"
                     return
-                self.stats["failure"] = "grasp missed"
-                self.phase = "done"
+                self._fail("grasp missed")
                 return
 
             move = self.steps[self.step_index]
@@ -388,8 +340,7 @@ class PickAndPlaceController:
                 vlm_sam_log=self.stats.get("vlm_plan_sam"),
             )
             if place is None:
-                self.stats["failure"] = "place target not found"
-                self.phase = "done"
+                self._fail("place target not found")
                 return
             self._record_loc_stats("place", place)
             self.place_top = place.top
@@ -397,14 +348,9 @@ class PickAndPlaceController:
             goal = np.concatenate(
                 [[place.center[0], place.center[1], max(place.top + self.place_height, target[2])], home]
             )
-            if not self._plan_move(obs, goal, view, label="place"):
-                self.phase = "done"
-                return
-            self.phase = "transit_place"
-
+            self.phase = "transit_place" if self._plan_move(obs, goal, view, label="place") else "done"
         elif phase == "reopen":
             self._approach(obs, is_first_look=False)
-
         elif phase == "transit_place":
             release_z = self.place_top + self.hold_offset + 0.01
             if release_z < float(target[2]) - 0.005:
@@ -413,11 +359,9 @@ class PickAndPlaceController:
             else:
                 self.motion.start_gripper(GRIPPER_OPEN)
                 self.phase = "open"
-
         elif phase == "lower":
             self.motion.start_gripper(GRIPPER_OPEN)
             self.phase = "open"
-
         elif phase == "open":
             if self.task_planner.source != "rule":
                 self.stats["steps_done"] = self.stats.get("steps_done", 0) + 1
@@ -425,11 +369,9 @@ class PickAndPlaceController:
                 self.phase = "done"
                 return
             self.step_index += 1
-            self.retries_left = self.grasp_retries
-            self.retry_attempt = 0
+            self.retries_left, self.retry_attempt = self.grasp_retries, 0
             self.motion.start_straight(target, np.r_[target[:2], target[2] + 0.06, target[3:]])
             self.phase = "retreat"
-
         elif phase == "retreat":
             if self.pause_between_steps:
                 self.phase = "await_next_step"
@@ -446,9 +388,6 @@ class PickAndPlaceController:
         return True
 
     def _record_loc_stats(self, which: str, loc: LocatedObject) -> None:
-        if loc.sam_score is not None:
-            self.stats[f"{which}_sam3_score"] = loc.sam_score
-        if loc.error_xy is not None:
-            self.stats[f"{which}_error_xy"] = loc.error_xy
-        if loc.error_3d is not None:
-            self.stats[f"{which}_error_3d"] = loc.error_3d
+        for suffix, val in (("sam3_score", loc.sam_score), ("error_xy", loc.error_xy), ("error_3d", loc.error_3d)):
+            if val is not None:
+                self.stats[f"{which}_{suffix}"] = val

@@ -1,35 +1,44 @@
-\section{Method: The Married Planner--VLA System}
+\section{Method}
 \label{sec:method}
 
-Let an episode start with first RGB-D frame $(I_0, D_0)$ (resolution $480{\times}640$, camera intrinsics $K$, and base-to-camera transform $T_{bc}$) and natural-language instruction $\ell$. We integrate three modular components: a VLM-grounded classical motion planner $\pi_{\text{plan}}$, a distilled visuomotor policy $\pi_{\text{vla}}$, and a calibrated frame-0 Adaptive Selection Module ($\text{ASM}$).
+An episode starts with a $480{\times}640$ RGB-D frame $(I_0, D_0)$, known camera intrinsics and base-to-camera transform, and instruction $\ell$. The system couples a planner $\pi_{\text{plan}}$, a policy $\pi_{\text{vla}}$, and the ASM.
 
-\subsection{VLM-Guided Classical Motion Planner (\texorpdfstring{$\pi_{\text{plan}}$}{pi\_plan})}
-The classical controller runs SAM~3.1~\cite{sam3model} and collision-free RRT-based motion planning in MPlib~\cite{mplib} over the 6-DOF WidowX kinematic model. Given an object mask $M_{\text{obj}}$ and target mask $M_{\text{tgt}}$, back-projected base-frame points (after removing robot link collision spheres placed via forward kinematics) define object centroid, $95\text{th}$-percentile top surface $z_{\text{top}}$, grasp orientation $\theta_{\text{grasp}}$ via PCA/minimum-area rectangle alignment, and collision-free pregrasp/place trajectories with 1 closed-loop grasp retry upon finger-width verification.
+\subsection{VLM-Guided Motion Planner}
+The planner segments the object and the place target with SAM~3.1~\cite{sam3model} and back-projects the masked depth into the robot's base frame, after removing points on the robot's own links. From the object's points it takes the coordinate-wise median, the height of the top surface ($95$th percentile), and a grasp yaw from the principal axis (for elongated objects) or minimum-area bounding rectangle. MPlib~\cite{mplib} then plans collision-free pregrasp and place transits (with straight-line descent and lift) for the 6-DOF WidowX arm. If the measured finger width shows an empty grasp, the planner retries once.
 
-To resolve ambiguous scenes, clutter, and non-canonical phrasing, we evaluate two language front-ends alongside the legacy fixed regex rule (``put $X$ on $Y$''):
+What to pick and where to place it comes from one of three language front ends:
 \begin{itemize}
-    \item \textbf{VP-Marks Planner (\texttt{vp}):} Reuses VP-VLA's VLM marks directly, extracting object and target nouns (plus any multi-step decomposition).
-    \item \textbf{Structured VLM Plan (\texttt{vlmplan}):} Queries Qwen3-VL-4B-Instruct~\cite{qwen3vl} once on $I_0$ for a JSON feasibility flag and up to four sequential steps $\{(o_k, p^{\text{obj}}_k, t_k, p^{\text{tgt}}_k)\}$ with $[0,1000]$ pixel hints that disambiguate identical objects (e.g., near vs.\ far plate) by selecting the SAM mask containing $p_k$.
+    \item \textbf{Rule:} a fixed pattern (``put $X$ on $Y$'').
+    \item \textbf{VP marks:} object and target names (and any step split) produced by VP-VLA's VLM for visual prompts.
+    \item \textbf{VLM plan:} one call to Qwen3-VL-4B~\cite{qwen3vl} on $I_0$ that returns a feasibility flag and up to four steps. Each step names an object and a target and gives a pixel hint for each, which selects among SAM masks when a scene holds look-alikes (for example a near and a far plate).
 \end{itemize}
 
-\subsection{Zero-Human-Label Distillation into the VLA (\texorpdfstring{$\pi_{\text{vla}}$}{pi\_vla})}
-Whenever $\pi_{\text{plan}}$ succeeds in randomized training layouts without depth noise, we record its RGB frames, proprioceptive 8D state (end-effector pose + open/close gripper command and measured finger positions), 7-DOF delta actions inverted identically from the controller target update, and ground-truth object/target pixel masks. From these trajectories we build five model variants starting from released VP-VLA~\cite{wang2026vp} (Qwen3-VL-4B\,+\,action head, fine-tuned $20\text{k}$ steps on one GPU with upper VLM layers and action head unfrozen):
+\subsection{Distilling the Planner into the Policy}
+When the planner succeeds on a random training layout with clean depth, we keep the episode as a demonstration: the RGB frames, the 8-D proprioceptive state, the 7-D end-effector delta actions, and the simulator's object and target masks, from which the policy's visual prompts are drawn. No human teleoperation is involved.
+
+All policies start from released VP-VLA~\cite{wang2026vp} (Qwen3-VL-4B with an action head, \vla{0}) and fine-tune for $20$k steps on one GPU (upper $12$ of $36$ VLM layers and action head unfrozen); suffixes denote \textbf{P}lanner demos, \textbf{L}anguage rewordings, \textbf{S}elf-rollouts, \textbf{T}argeted layouts, and \textbf{D}Agger:
 \begin{itemize}
-    \item \textbf{\texttt{VLA-P}:} $2{,}006$ successful planner episodes paired with canonical task text (up to $250$ per task across the $9$ seen training tasks; $6$ available on \texttt{NearPlate}).
-    \item \textbf{\texttt{VLA-PL}:} Each episode replicated $5\times$ with identical RGB/actions alongside its own instruction and four leak-checked rewording variants (one per family; Section~\ref{sec:setup}), forming $10{,}030$ training trajectories ($585{,}550$ steps).
-    \item \textbf{\texttt{VLA-S} (Control):} Matched $2{,}006{\times}5$ reworded rollouts executed by \texttt{VLA-0} itself ($1{,}252{,}200$ steps), isolating trajectory quality from extra simulation volume.
-    \item \textbf{\texttt{VLA-PLT} \& \texttt{VLA-PLTD}:} Active sample selection via ASM utility $P(\text{plan})(1 - P(\text{VLA-0}))$ on standard tasks (\texttt{VLA-PLT}), optionally augmented with $1{,}000$ DAgger~\cite{ross2011reduction} takeovers where the planner rescues a rollout after $10$--$40$ VLA steps (\texttt{VLA-PLTD}).
+    \item \textbf{VLA-P:} $2{,}006$ planner demonstrations with each task's standard instruction (up to $250$ for each of the nine training tasks, collected with the rule front end on standard tasks and the VP-marks front end on harder scenes; the near-plate task gave only $6$).
+    \item \textbf{VLA-PL:} the same demonstrations, each used five times: with its own instruction and with four rewordings, one from each family of Section~\ref{sec:setup} ($10{,}030$ trajectories, $0.59$M steps).
+    \item \textbf{VLA-S} (control): the same count of reworded rollouts executed by \vla{0} ($1.25$M steps), matching data volume and wording but not trajectory source.
+    \item \textbf{VLA-PLT:} as VLA-PL, but for each standard task $75\%$ ($188$ of $250$) are chosen by ASM utility $\hat{P}_{\text{plan}}(1-\hat{P}_{\text{vla}})$---layouts the planner should solve and \vla{0} should not---plus $25\%$ ($62$) random coverage.
+    \item \textbf{VLA-PLTD:} VLA-PLT plus $1{,}000$ DAgger~\cite{ross2011reduction} corrections, in which the planner takes over a rollout after $10$ to $40$ policy steps.
 \end{itemize}
 
-To test cross-architecture generality beyond VP-VLA's visual prompts, the exact same recorded planner demonstrations (with measured finger opening) export directly to \texttt{mimic-video}~\cite{mimicvideo2025} \texttt{.safetensors} with cached T5 embeddings, for fine-tuning of its latent video-action decoder (\texttt{mimic-P}) with zero VLM prompting. That fine-tuning did not give a usable policy (Section~\ref{sec:mimic}), so the released \texttt{mimic-0} is the second policy in our routing test.
+A $240$-episode standard-task subset ($60$ per task, no rewordings) also converts to mimic-video~\cite{mimicvideo2025} (a video-action model with no VLM or visual prompts) to fine-tune its action decoder (mimic-P). Because fine-tuning failed (Section~\ref{sec:mimic}), our routing test uses the released mimic-0.
 
-\subsection{Two-Model Adaptive Selection Module (ASM)}
-Before commanding any motion at $t{=}0$, $\pi_{\text{plan}}$ executes one lightweight \emph{first look} on $(I_0, D_0)$: running the language front-end, segmenting object/target masks, extracting geometric/depth features $\mathbf{x}_0$, and attempting the initial pregrasp plan.
+\subsection{Adaptive Selection Module (ASM)}
+Before motion, the planner takes a \emph{first look} at $(I_0, D_0)$: one VLM request, two or three segmentation requests, and one first-pregrasp planning query. This starts the planner's own episode and yields the features below; selection itself costs two dot products.
 
-\paragraph{Feasibility Gate} If the VLM front-end flags an infeasible plan (or names no valid target) when pairing with $\pi_{\text{plan}}$ in \texttt{vlm}/\texttt{vp} mode, the ASM immediately routes the episode to $\pi_{\text{vla}}$.
+\paragraph{Gate} If the front end reports that it has no executable pick-and-place plan, the episode goes to the policy.
 
-\paragraph{Calibrated Logistic Selection} Otherwise, two regularized logistic-regression models with standardized continuous features and task intercepts predict standalone success probabilities:
+\paragraph{Two success models} Otherwise two logistic models estimate the probability that each controller would succeed alone:
 \begin{equation}
-\hat{P}_m(\text{success} \mid \mathbf{x}_m, \tau) = \sigma\!\left(\mathbf{w}_m^\top \tilde{\mathbf{x}}_m + b_{m,\tau}\right), \quad m \in \{\text{plan}, \text{vla}\}.
+\hat{P}_m = \sigma\!\left(\mathbf{w}_m^\top \tilde{\mathbf{x}}_m + b_{m,\tau}\right), \quad m \in \{\text{plan}, \text{vla}\},
+\label{eq:asm}
 \end{equation}
-For $\hat{P}_{\text{plan}}$, 10-fold layout-grouped cross-validated log-loss selects from candidate subsets containing \texttt{plan\_ok} (first pregrasp plan found), \texttt{plan\_path\_ratio} (EE path length over straight-line distance), SAM~3.1 confidence scores, and depth-validity fractions \texttt{valid\_depth\_frac} on the object and place masks (crucial when targets suffer depth dropouts). For $\hat{P}_{\text{vla}}$, features encode kinematic difficulty: grasp yaw rotation \texttt{grasp\_turn\_rad} and planar reach distance \texttt{grasp\_reach\_m}. When evaluating completely unseen tasks ($\tau \notin \mathcal{T}_{\text{train}}$, such as $T_5$), task-specific intercepts are omitted via task-agnostic training (\texttt{--no-task-columns}). The episode routes wholly to $\pi_{\text{plan}}$ iff $\hat{P}_{\text{plan}} \ge \hat{P}_{\text{vla}}$, avoiding mid-episode mode-switching transients while adding negligible latency ($\sim\!5$\,ms after the first look).
+where $\tilde{\mathbf{x}}_m$ are standardized features and $b_{m,\tau}$ is an intercept for task $\tau$. The episode goes to the planner if $\hat{P}_{\text{plan}} \ge \hat{P}_{\text{vla}}$ and to the policy otherwise. The choice holds for the whole episode, so there is no switch in mid-motion.
+
+\paragraph{Features} The planner model reads whether a first plan was found and the ratio of the planned end-effector path to the straight-line distance. Its depth-aware version adds the fractions of valid depth pixels in the object and target masks. The policy model reads two measures of how far the grasp is from the start pose: the gripper rotation and the horizontal distance. Among candidate feature sets for the planner model (with and without the depth fractions and SAM scores) we keep the one with the lowest 10-fold cross-validated log-loss, with folds grouped by layout.
+
+\paragraph{Training data} Both models are fitted, with an L2 penalty, on standalone runs of the two controllers on the same training layouts, under the kinds of depth degradation that the system will meet. Gated episodes are left out. For tasks that are absent from the training runs ($T_5$) we fit a second pair of models without task intercepts.

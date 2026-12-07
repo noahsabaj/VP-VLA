@@ -1,9 +1,9 @@
 {
   "metadata": {
     "generated_date": "2026-11-22",
-    "updated_date": "2026-12-04",
+    "updated_date": "2026-12-06",
     "source_server": "yilab.cs.wayne.edu:/data2/noah/selector_dev, /data2/noah/paper_runs and /data2/noah/paper_runs_final",
-    "note": "Every number is transcribed directly from scored server outputs. pending_gap1, pending_gap2 and final_tests hold the output of experiments/paper/score_paper.py on the runs as they were on 2026-12-04. Gap #1 is complete. Gap #2: mimic-P did not pass its smoke gate, so its three runs stay null. final_tests are exploratory: they were run after the scope freeze of 2026-11-22."
+    "note": "Every number is transcribed directly from scored server outputs. pending_gap1, pending_gap2 and final_tests hold the output of experiments/paper/score_paper.py rescored on 2026-12-06 (scores_final_20261206.json): index-clustered 10,000-draw single-run energy CIs, 484-unit U3 sensitivity check, mimic-0 choice following_score/wrong_target_pct, and the 48 NovelCarrotInBasket-v0 episodes of exploratory ablation_vlmplan_t5_miss and ablation_per_subtask_t5_miss re-run after adding NovelCarrotInBasket-v0 to MissingDepth.SCENE_TARGETS. Gap #1 is complete. Gap #2: mimic-P did not pass its smoke gate, so its three runs stay null. final_tests are exploratory: they were run after the scope freeze of 2026-11-22."
   },
   "vlm_plan_study": {
     "dataset": "iid15",
@@ -28,6 +28,10 @@
       "vs_vla0": {"diff_pp": 13.0, "ci": [9.2, 16.8], "up": 58, "down": 11, "p": 4.2e-9, "win": true},
       "vs_role_split": {"diff_pp": 15.2, "ci": [9.2, 21.2], "up": 50, "down": 18, "p": 6.5e-6, "win": true},
       "vs_per_task": {"diff_pp": 4.0, "ci": [1.0, 7.2], "up": 24, "down": 11, "p": 0.022, "win": true}
+    },
+    "secondary": {
+      "vs_retrieval_router": {"diff_pp": 2.5, "ci": [-0.2, 5.2], "up": 16, "down": 9, "p": 0.12},
+      "closed_loop_check": {"episodes": 400, "same_pick": 400, "same_outcome": 400, "live_success": 63.5, "offline_success": 63.5}
     }
   },
   "depth_sweep": {
@@ -78,7 +82,8 @@
     "asm": 58.8,
     "oracle": 68.0,
     "vs_planner": {"diff_pp": 10.2, "p": 2.3e-9},
-    "vs_rule_a": {"diff_pp": 2.2, "p": 0.022}
+    "vs_rule_a": {"diff_pp": 2.2, "p": 0.022},
+    "vs_rule_c": {"diff_pp": 1.5, "ci": [0.2, 3.0], "p": 0.07}
   },
   "vlm_router": {
     "dataset": "iid14_harsh_depth",
@@ -91,7 +96,11 @@
     "per_task_choice": 65.0,
     "oracle": 80.8,
     "vs_described": {"diff_pp": 16.5, "p": 9.4e-11},
-    "vs_rates": {"diff_pp": 7.0, "p": 0.00012}
+    "vs_rates": {"diff_pp": 7.0, "p": 0.00012},
+    "success_model_auc": {
+      "planner": {"asm": 0.797, "vlm_described": 0.526, "delong_p": 4.7e-13},
+      "vla0": {"asm": 0.786, "vlm_described": 0.513, "delong_p": 4.3e-10}
+    }
   },
   "harder_system": {
     "dataset": "iid13_harsh_depth",
@@ -105,12 +114,20 @@
       "vs_vlmplan": {"diff_pp": 7.9, "p": 0.016},
       "vs_vla0": {"diff_pp": 11.7, "p": 1.3e-6},
       "vs_per_task": {"diff_pp": 4.0, "p": 0.0095}
+    },
+    "secondary": {
+      "rule_a": 54.4,
+      "retrieval_router": 54.0,
+      "vs_rule_a": {"diff_pp": -2.2, "ci": [-5.6, 1.0], "p": 0.25},
+      "vs_retrieval_router": {"diff_pp": -1.8, "ci": [-4.9, 1.2], "p": 0.31}
     }
   },
   "energy_study": {
     "dataset": "iid15_ep0_15",
     "episodes": 64,
     "planned_test_harsh_asm_vs_vla": {"diff_kj": -2.75, "ci": [-3.97, -1.63], "lower": 13, "higher": 3, "p": 0.00024},
+    "idle_watts": {"vla0": 24.1, "asm": 24.7, "planner_harsh": 24.8, "planner_clean": 24.9},
+    "asm_episodes_to_vla": {"harsh": 44, "clean": 4},
     "harsh": {
       "vla0": {"success": 57.8, "ctrl_kj": 9.60, "ci": [9.24, 9.97], "saving_vs_vla_pct": 0.0, "kj_per_success": 16.60, "seconds": 37.1},
       "asm": {"success": 60.9, "ctrl_kj": 6.85, "ci": [5.59, 8.02], "saving_vs_vla_pct": 28.6, "kj_per_success": 11.24, "seconds": 27.6},
@@ -125,7 +142,7 @@
     }
   },
   "marriage_study": {
-    "training_demos": {"VLA-P": 2006, "VLA-PL": 10030, "VLA-S": 10030, "VLA-PLTD": 15030, "planner_steps": 585550, "vla_s_steps": 1252200, "collection_rate_pct": 87.3},
+    "training_demos": {"VLA-P": 2006, "VLA-P_406": 406, "VLA-P_1006": 1006, "VLA-PL": 10030, "VLA-S": 10030, "VLA-PLTD": 15030, "planner_steps": 585550, "vla_s_steps": 1252200, "collection_rate_pct": 87.3},
     "table": {
       "VLA-0": {"T1": 55.5, "synonyms": 54.2, "attributes": 46.9, "order": 5.2, "reasoning": 46.9, "T2": 38.3, "T3": 38.8, "T5": 19.8},
       "VLA-P": {"T1": 77.2, "synonyms": 87.5, "attributes": 74.0, "order": 10.4, "reasoning": 62.5, "T2": 58.6},
@@ -133,8 +150,8 @@
       "VLA-PLT": {"T1": 78.5, "synonyms": 82.3, "attributes": 81.2, "order": 62.5, "reasoning": 83.3, "T2": 77.3},
       "VLA-PLTD": {"T1": 81.8, "synonyms": 88.5, "attributes": 84.4, "order": 68.8, "reasoning": 81.2, "T2": 80.7},
       "VLA-S": {"T1": 60.2, "synonyms": 64.6, "attributes": 57.3, "order": 43.8, "reasoning": 60.4, "T2": 56.5},
-      "VLA-P_450": {"T1": 77.5},
-      "VLA-P_1125": {"T1": 79.2},
+      "VLA-P_406": {"T1": 77.5},
+      "VLA-P_1006": {"T1": 79.2},
       "small_policy": {"T1": 50.7},
       "VLA-0_subtask": {"synonyms": 51.0, "attributes": 47.9, "order": 43.8, "reasoning": 32.3, "T2": 43.8},
       "planner_rule_clean": {"T1": 88.0, "synonyms": 70.8, "attributes": 91.7, "order": 0.0, "reasoning": 7.3, "T2": 42.4, "T3": 62.1, "T5": 41.1},
@@ -173,6 +190,14 @@
       "vlapl_own": 79.2,
       "vlapl_blank": 76.0,
       "vlapl_wrong": 78.1
+    },
+    "secondary_tests": {
+      "vlap_minus_small_policy_T1": {"diff_pp": 26.5, "ci": [21.2, 31.8], "up": 68, "down": 6, "p": 7.2e-16},
+      "vlapltd_minus_vlaplt_T1_T2": {"diff_pp": 3.3, "ci": [0.1, 6.5], "up": 53, "down": 36, "p": 0.05},
+      "mcnemar_vlas_vs_vla0_T1": {"better": 65, "worse": 46, "p": 0.087},
+      "mcnemar_vlapl_vs_vla0_T5": {"better": 60, "worse": 29, "p": 0.0013},
+      "mcnemar_instruction_controls_vs_own": {"vla0_blank": 4.4e-16, "vla0_wrong": 5.4e-7, "vlapl_blank": 0.58, "vlapl_wrong": 1.0},
+      "T1_episodes_only_rule_planner_solves": {"n": 155, "VLA-P": 107, "VLA-PL": 116, "VLA-PLT": 106, "VLA-PLTD": 113, "VLA-S": 57}
     }
   },
   "instruction_study": {
@@ -210,7 +235,9 @@
       "speedup_x": 2.65,
       "cached_b4_vram_gb": 26.2,
       "cached_b8_vram_gb": 38.6
-    }
+    },
+    "ft_episodes": 240,
+    "demo_conversion_check": {"tasks": 2, "steps_per_task": 60, "max_position_difference_m": 2.98e-8, "max_gripper_opening_difference": 8.47e-8}
   },
   "pending_gap1": {
     "status": "complete",
@@ -233,14 +260,18 @@
       "U3_married_vs_vlapl_degraded_plus_T5": {"diff_pp": 19.3, "ci_pp": [17.4, 21.3], "up": 255, "down": 26, "p_value": 1.9971288529721308e-48, "significant": true},
       "U4_married_vs_vlapl_energy": {"clean": {"new_kj": 2.81, "base_kj": 8.79, "diff_kj": -5.98, "ci_kj": [-6.1, -5.89], "episodes": 64, "units": 16, "lower": 16, "higher": 0, "p_value": 3.0517578125e-05}, "harsh": {"new_kj": 8.15, "base_kj": 8.79, "diff_kj": -0.64, "ci_kj": [-1.18, -0.1], "episodes": 64, "units": 16, "lower": 9, "higher": 7, "p_value": 0.038818359375}, "p_value": 0.038818359375, "significant": true}
     },
+    "secondary": {
+      "U3_clustered_484_units": {"diff_pp": 19.3, "ci_pp": [16.2, 23.0], "episodes": 1184, "units": 484, "up": 236, "down": 21, "p_value": 7.464324390987255e-45},
+      "T1_miss_breakdown": {"target_without_depth": {"n": 149, "vlmplan_pct": 0.0}, "target_with_depth": {"n": 251, "vlmplan_pct": 84.1}}
+    },
     "closed_loop_t1_harsh_pct": 83.2,
     "closed_loop_t1_harsh_planner_share_pct": 18.8,
     "energy": {
       "idle_watts": 36.7,
       "g1_energy_vlmplan_t1_clean": {"episodes": 64, "success_pct": 92.2, "total_gpu_kj": 0.68, "controller_gpu_kj": 0.58, "controller_gpu_kj_ci": [0.56, 0.59], "mean_seconds": 4.5, "solo_verified": true},
-      "g1_energy_vlapl_t1_clean": {"episodes": 64, "success_pct": 84.4, "total_gpu_kj": 9.05, "controller_gpu_kj": 8.79, "controller_gpu_kj_ci": [8.7, 8.91], "mean_seconds": 34.4, "solo_verified": true},
+      "g1_energy_vlapl_t1_clean": {"episodes": 64, "success_pct": 84.4, "total_gpu_kj": 9.05, "controller_gpu_kj": 8.79, "controller_gpu_kj_ci": [8.7, 8.92], "mean_seconds": 34.4, "solo_verified": true},
       "g1_energy_married_t1_clean": {"episodes": 64, "success_pct": 98.4, "total_gpu_kj": 2.96, "controller_gpu_kj": 2.81, "controller_gpu_kj_ci": [2.79, 2.83], "mean_seconds": 12.6, "planner_share_pct": 75.0, "solo_verified": true},
-      "g1_energy_married_t1_harsh": {"episodes": 64, "success_pct": 87.5, "total_gpu_kj": 8.39, "controller_gpu_kj": 8.15, "controller_gpu_kj_ci": [7.62, 8.75], "mean_seconds": 32.3, "planner_share_pct": 14.1, "solo_verified": true}
+      "g1_energy_married_t1_harsh": {"episodes": 64, "success_pct": 87.5, "total_gpu_kj": 8.39, "controller_gpu_kj": 8.15, "controller_gpu_kj_ci": [7.6, 8.76], "mean_seconds": 32.3, "planner_share_pct": 14.1, "solo_verified": true}
     }
   },
   "pending_gap2": {
@@ -256,6 +287,9 @@
         "success_pct": 50.0,
         "trained_pct": 50.0,
         "unseen_pct": 50.0,
+        "following_score": 37.5,
+        "wrong_target_pct": 1.0,
+        "wrong_target_count": 1,
         "per_task": {"spoon_towel": 54.2, "carrot_plate": 45.8, "spoon_plate": 54.2, "carrot_towel": 45.8}
       },
       "g2_mimicp_t1": null,
@@ -269,14 +303,14 @@
   "final_tests": {
     "status": "complete",
     "source": "yilab.cs.wayne.edu:/data2/noah/paper_runs_final",
-    "note": "Exploratory: run on 2026-11-27 and 2026-11-28 (the planner alone on T5 with harsh and with missing depth: 2026-12-05), after the scope freeze of 2026-11-22, and not pre-registered. The tests are exact paired sign-flip tests (units: episode index, or episode on T5) with no correction for their number.",
+    "note": "Exploratory: run on 2026-11-27 and 2026-11-28 (the planner alone on T5 with harsh and with missing depth: 2026-12-05; the 48 NovelCarrotInBasket-v0 episodes of ablation_vlmplan_t5_miss and ablation_per_subtask_t5_miss re-run on 2026-12-06 after adding NovelCarrotInBasket-v0 to MissingDepth.SCENE_TARGETS), after the scope freeze of 2026-11-22, and not pre-registered. The tests are exact paired sign-flip tests (units: episode index, or episode on T5) with no correction for their number.",
     "runs": {
       "ablation_t1_miss_monodepth": {"episodes": 400, "success_pct": 80.8, "ci_pct": [77.0, 84.2], "mean_seconds": 6.3},
       "ablation_vlmplan_t1_harsh_x2": {"episodes": 400, "success_pct": 18.2, "ci_pct": [14.5, 22.2], "mean_seconds": 5.9},
       "ablation_escalate_t1_harsh": {"episodes": 400, "success_pct": 82.0, "ci_pct": [78.2, 85.5], "mean_seconds": 50.2, "planner_share_pct": 56.5, "escalated_episodes": 44},
       "ablation_escalate_t3_harsh": {"episodes": 240, "success_pct": 62.5, "ci_pct": [56.7, 68.3], "mean_seconds": 50.8, "planner_share_pct": 79.2, "escalated_episodes": 69},
       "ablation_per_subtask_t5_harsh": {"episodes": 384, "success_pct": 59.4, "ci_pct": [55.2, 63.3], "mean_seconds": 45.7, "planner_share_pct": 81.2, "escalated_episodes": 78},
-      "ablation_per_subtask_t5_miss": {"episodes": 384, "success_pct": 59.1, "ci_pct": [54.9, 63.3], "mean_seconds": 51.8, "planner_share_pct": 55.2, "escalated_episodes": 11},
+      "ablation_per_subtask_t5_miss": {"episodes": 384, "success_pct": 62.2, "ci_pct": [58.6, 65.9], "mean_seconds": 44.5, "planner_share_pct": 61.7, "escalated_episodes": 11},
       "g2_mimic0_iid11": {"episodes": 400, "success_pct": 51.2, "ci_pct": [47.0, 55.5], "mean_seconds": 93.3},
       "g2_closed_loop_mimic0_asm_t1_harsh": {"episodes": 400, "success_pct": 66.8, "ci_pct": [62.3, 71.2], "mean_seconds": 22.9, "planner_share_pct": 56.0, "escalated_episodes": 0},
       "ablation_vlmplan_t5_harsh": {"episodes": 384, "success_pct": 52.1, "ci_pct": [47.4, 56.5], "mean_seconds": 8.6},
@@ -291,7 +325,7 @@
       "mimic0_T1_harsh": {"n": 400, "vlmplan_pct": 49.2, "mimic0_pct": 47.8, "asm_pct": 65.0, "oracle_pct": 73.0, "planner_share_pct": 55.2},
       "mimic0_T1_miss": {"n": 400, "vlmplan_pct": 52.8, "mimic0_pct": 47.8, "asm_pct": 67.8, "oracle_pct": 71.5, "planner_share_pct": 56.5},
       "T5_harsh": {"n": 384, "vlmplan_pct": 52.1, "vlapl_pct": 27.9, "unified_asm_pct": 32.8, "oracle_pct": 61.7, "unified_planner_share_pct": 11.5},
-      "T5_miss": {"n": 384, "vlmplan_pct": 50.3, "vlapl_pct": 27.9, "unified_asm_pct": 57.0, "oracle_pct": 61.2, "unified_planner_share_pct": 54.4}
+      "T5_miss": {"n": 384, "vlmplan_pct": 50.3, "vlapl_pct": 27.9, "unified_asm_pct": 60.9, "oracle_pct": 61.2, "unified_planner_share_pct": 61.7}
     },
     "tests": {
       "rich_asm_vs_unified_asm_T1_clean": {"new_pct": 94.2, "base_pct": 94.2, "diff_pp": 0.0, "ci_pp": [0.0, 0.0], "episodes": 400, "units": 100, "up": 0, "down": 0, "p_value": 1.0},
@@ -314,15 +348,15 @@
       "escalate_vs_unified_asm_T3_harsh": {"new_pct": 62.5, "base_pct": 64.2, "diff_pp": -1.7, "ci_pp": [-8.3, 5.0], "episodes": 240, "units": 48, "up": 13, "down": 17, "p_value": 0.7235367558896542},
       "escalate_vs_vlapl_T3_harsh": {"new_pct": 62.5, "base_pct": 58.8, "diff_pp": 3.8, "ci_pp": [-4.6, 12.5], "episodes": 240, "units": 48, "up": 19, "down": 17, "p_value": 0.44822877054684795},
       "per_subtask_harsh_vs_vlapl_T5": {"new_pct": 59.4, "base_pct": 27.9, "diff_pp": 31.5, "ci_pp": [26.8, 36.5], "episodes": 384, "units": 384, "up": 131, "down": 10, "p_value": 4.789729026756024e-28},
-      "per_subtask_miss_vs_vlapl_T5": {"new_pct": 59.1, "base_pct": 27.9, "diff_pp": 31.2, "ci_pp": [26.8, 35.7], "episodes": 384, "units": 384, "up": 122, "down": 2, "p_value": 7.28900537057884e-34},
+      "per_subtask_miss_vs_vlapl_T5": {"new_pct": 62.2, "base_pct": 27.9, "diff_pp": 34.4, "ci_pp": [29.9, 38.8], "episodes": 384, "units": 384, "up": 134, "down": 2, "p_value": 2.1390782942600103e-37},
       "per_subtask_harsh_vs_vlmplan_T5": {"new_pct": 59.4, "base_pct": 52.1, "diff_pp": 7.3, "ci_pp": [3.1, 11.5], "episodes": 384, "units": 384, "up": 50, "down": 22, "p_value": 0.001293584962676288},
       "unified_asm_vs_vlmplan_T5_harsh": {"new_pct": 32.8, "base_pct": 52.1, "diff_pp": -19.3, "ci_pp": [-24.7, -13.8], "episodes": 384, "units": 384, "up": 37, "down": 111, "p_value": 8.746613299159049e-10},
       "unified_asm_vs_vlapl_T5_harsh": {"new_pct": 32.8, "base_pct": 27.9, "diff_pp": 4.9, "ci_pp": [3.1, 7.0], "episodes": 384, "units": 384, "up": 19, "down": 0, "p_value": 3.814697265625e-06},
       "per_subtask_harsh_vs_unified_asm_T5": {"new_pct": 59.4, "base_pct": 32.8, "diff_pp": 26.6, "ci_pp": [21.9, 31.5], "episodes": 384, "units": 384, "up": 118, "down": 16, "p_value": 2.153838254824553e-20},
-      "per_subtask_miss_vs_vlmplan_T5": {"new_pct": 59.1, "base_pct": 50.3, "diff_pp": 8.9, "ci_pp": [4.9, 12.8], "episodes": 384, "units": 384, "up": 55, "down": 21, "p_value": 0.00012062911599790316},
-      "unified_asm_vs_vlmplan_T5_miss": {"new_pct": 57.0, "base_pct": 50.3, "diff_pp": 6.8, "ci_pp": [3.4, 10.2], "episodes": 384, "units": 384, "up": 42, "down": 16, "p_value": 0.0008617822405421263},
-      "unified_asm_vs_vlapl_T5_miss": {"new_pct": 57.0, "base_pct": 27.9, "diff_pp": 29.2, "ci_pp": [25.0, 33.3], "episodes": 384, "units": 384, "up": 112, "down": 0, "p_value": 3.851859888774472e-34},
-      "per_subtask_miss_vs_unified_asm_T5": {"new_pct": 59.1, "base_pct": 57.0, "diff_pp": 2.1, "ci_pp": [-0.5, 4.7], "episodes": 384, "units": 384, "up": 18, "down": 10, "p_value": 0.1849333420395851}
+      "per_subtask_miss_vs_vlmplan_T5": {"new_pct": 62.2, "base_pct": 50.3, "diff_pp": 12.0, "ci_pp": [8.3, 15.6], "episodes": 384, "units": 384, "up": 55, "down": 9, "p_value": 3.542223380175076e-09},
+      "unified_asm_vs_vlmplan_T5_miss": {"new_pct": 60.9, "base_pct": 50.3, "diff_pp": 10.7, "ci_pp": [7.8, 13.5], "episodes": 384, "units": 384, "up": 42, "down": 1, "p_value": 1.000444171950221e-11},
+      "unified_asm_vs_vlapl_T5_miss": {"new_pct": 60.9, "base_pct": 27.9, "diff_pp": 33.1, "ci_pp": [28.6, 37.5], "episodes": 384, "units": 384, "up": 127, "down": 0, "p_value": 1.1754943508222875e-38},
+      "per_subtask_miss_vs_unified_asm_T5": {"new_pct": 62.2, "base_pct": 60.9, "diff_pp": 1.3, "ci_pp": [-1.3, 3.6], "episodes": 384, "units": 384, "up": 15, "down": 10, "p_value": 0.42435622215270996}
     }
   }
 }

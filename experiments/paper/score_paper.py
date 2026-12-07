@@ -26,6 +26,7 @@ def _vpvla_analysis():
     from vpvla.analysis import (
         Run,
         bootstrap_interval,
+        cluster_bootstrap_interval,
         compare_arms,
         compare_runs,
         holm_report,
@@ -33,7 +34,16 @@ def _vpvla_analysis():
     )
     from vpvla.controllers.selector import TwoModelASM
 
-    return Run, bootstrap_interval, compare_arms, compare_runs, holm_report, offline_asm_eval, TwoModelASM
+    return (
+        Run,
+        bootstrap_interval,
+        cluster_bootstrap_interval,
+        compare_arms,
+        compare_runs,
+        holm_report,
+        offline_asm_eval,
+        TwoModelASM,
+    )
 
 
 def _try_load(runs_dir: Path, name: str) -> Any | None:
@@ -73,14 +83,14 @@ def _planner_share_pct(run: Any) -> float | None:
 
 
 def _score_energy_run(run: Any, null_run: Any | None, idle_watts: float | None) -> dict[str, Any]:
-    _, bootstrap_interval, *_ = _vpvla_analysis()
+    _, _, cluster_bootstrap_interval, *_ = _vpvla_analysis()
     energies = [r.gpu_energy_joules for r in run.records if r.gpu_energy_joules is not None]
     if not energies:
         return {"episodes": len(run.records), "missing_energy": True}
     arr = np.array(energies, dtype=np.float64)
     ctrl_arr = np.array(list(_controller_joules(run, _sim_joules_per_step(null_run)).values()), dtype=np.float64)
-    strata = np.array([r.task for r in run.records if r.gpu_energy_joules is not None])
-    lo, hi = bootstrap_interval(ctrl_arr / 1000.0, strata, draws=2000, seed=0)
+    units = np.array([str(r.episode_id) for r in run.records if r.gpu_energy_joules is not None])
+    lo, hi = cluster_bootstrap_interval(ctrl_arr / 1000.0, units, draws=10000, seed=0)
     out = {
         "episodes": len(ctrl_arr),
         "success_pct": round(100.0 * run.success_rate(), 1),
@@ -101,7 +111,7 @@ def _score_energy_run(run: Any, null_run: Any | None, idle_watts: float | None) 
 
 def _energy_test(new_run: Any, base_run: Any, sim_per_step: dict[str, float], label: str) -> dict[str, Any]:
     """Paired difference of the controller's GPU energy (new - base) by episode index, exact on whole joules."""
-    _, _, compare_arms, *_ = _vpvla_analysis()
+    _, _, _, compare_arms, *_ = _vpvla_analysis()
     new_j = {k: float(round(v)) for k, v in _controller_joules(new_run, sim_per_step).items()}
     base_j = {k: float(round(v)) for k, v in _controller_joules(base_run, sim_per_step).items()}
     c = compare_arms(new_j, base_j, label=label, unit_mode="index")
@@ -120,8 +130,8 @@ def _energy_test(new_run: Any, base_run: Any, sim_per_step: dict[str, float], la
 
 def score_gap1(runs_dir: Path, models_dir: Path) -> dict[str, Any]:
     """Score Gap #1 (Unified Qwen3-VL vlmplan + VLA-PL + depth-aware ASM + NVML energy)."""
-    _, _, compare_arms, _, _, offline_asm_eval, TwoModelASM = _vpvla_analysis()
-    out: dict[str, Any] = {"status": "incomplete", "cells": {}, "tests": {}, "energy": {}}
+    _, _, cluster_bootstrap_interval, compare_arms, _, _, offline_asm_eval, TwoModelASM = _vpvla_analysis()
+    out: dict[str, Any] = {"status": "incomplete", "cells": {}, "tests": {}, "secondary": {}, "energy": {}}
     seen_asm_path = models_dir / "asm_unified_seen.json"
     t5_asm_path = models_dir / "asm_unified_t5.json"
     if not seen_asm_path.is_file() or not t5_asm_path.is_file():
@@ -198,6 +208,23 @@ def score_gap1(runs_dir: Path, models_dir: Path) -> dict[str, Any]:
             **{(f"t5:{k[0]}", k[1]): v for k, v in scored_evals["T5_clean"]["outcomes"]["policy"].items()},
         }
         planned.append(compare_arms(asm_u3, vla_u3, label="U3_married_vs_vlapl_degraded_plus_T5", unit_mode="episode"))
+        # Sensitivity check: cluster T1 harsh + T1 miss by episode index (100 units) + T5 by episode (384 units)
+        from vpvla.analysis.stats import sign_flip, unit_sums
+
+        u3_keys = sorted(set(asm_u3) & set(vla_u3))
+        u3_d = np.array([asm_u3[k] - vla_u3[k] for k in u3_keys], dtype=np.float64)
+        u3_units = np.array([f"t1:{k[1]}" if not k[0].startswith("t5:") else f"t5:{k[0]}:{k[1]}" for k in u3_keys])
+        u3_lo, u3_hi = cluster_bootstrap_interval(u3_d, u3_units, draws=10000, seed=0)
+        u3_per = unit_sums(u3_d, u3_units)
+        out["secondary"]["U3_clustered_484_units"] = {
+            "diff_pp": round(100.0 * float(u3_d.mean()), 1),
+            "ci_pp": [round(100.0 * u3_lo, 1), round(100.0 * u3_hi, 1)],
+            "episodes": len(u3_keys),
+            "units": len(u3_per),
+            "up": int((u3_per > 0).sum()),
+            "down": int((u3_per < 0).sum()),
+            "p_value": sign_flip(u3_per, scale=1),
+        }
 
     t2_cells = [scored_evals.get(f"T2_{s_name}") for s_name in T2_SETS]
     if all(c is not None for c in t2_cells):
@@ -272,9 +299,44 @@ def score_gap1(runs_dir: Path, models_dir: Path) -> dict[str, Any]:
     return out
 
 
+def _choice_metrics(run: Any) -> dict[str, Any]:
+    """Trained/new pairing rates, following score, and wrong-target rate on choice_scenes."""
+    by_task: dict[str, dict[int, Any]] = {}
+    for r in run.records:
+        by_task.setdefault(r.task, {})[r.episode_id] = r
+    trained_tasks = ("ChoiceSpoonOnTowel-v0", "ChoiceCarrotOnPlate-v0")
+    new_tasks = ("ChoiceSpoonOnPlate-v0", "ChoiceCarrotOnTowel-v0")
+    if not all(t in by_task for t in (*trained_tasks, *new_tasks)):
+        return {}
+    tr_recs = [r for t in trained_tasks for r in by_task[t].values()]
+    nw_recs = [r for t in new_tasks for r in by_task[t].values()]
+    spoon_ids = sorted(set(by_task["ChoiceSpoonOnTowel-v0"]) & set(by_task["ChoiceSpoonOnPlate-v0"]))
+    carrot_ids = sorted(set(by_task["ChoiceCarrotOnPlate-v0"]) & set(by_task["ChoiceCarrotOnTowel-v0"]))
+    follow_ok = sum(
+        int(by_task["ChoiceSpoonOnTowel-v0"][e].success and by_task["ChoiceSpoonOnPlate-v0"][e].success)
+        for e in spoon_ids
+    ) + sum(
+        int(by_task["ChoiceCarrotOnPlate-v0"][e].success and by_task["ChoiceCarrotOnTowel-v0"][e].success)
+        for e in carrot_ids
+    )
+    follow_n = len(spoon_ids) + len(carrot_ids)
+    wrong_new = sum(
+        int(bool((r.episode_stats or {}).get("spoon_on_towel"))) for r in by_task["ChoiceSpoonOnPlate-v0"].values()
+    ) + sum(
+        int(bool((r.episode_stats or {}).get("carrot_on_plate"))) for r in by_task["ChoiceCarrotOnTowel-v0"].values()
+    )
+    return {
+        "trained_pct": round(100.0 * float(np.mean([r.success for r in tr_recs])), 1),
+        "unseen_pct": round(100.0 * float(np.mean([r.success for r in nw_recs])), 1),
+        "following_score": round(100.0 * follow_ok / follow_n, 1) if follow_n else None,
+        "wrong_target_pct": round(100.0 * wrong_new / len(nw_recs), 1) if nw_recs else None,
+        "wrong_target_count": wrong_new,
+    }
+
+
 def score_gap2(runs_dir: Path) -> dict[str, Any]:
     """Score Gap #2 (mimic-video baseline vs fine-tuned mimic-P + choice_scenes + ASM)."""
-    _, _, _, compare_runs, holm_report, *_ = _vpvla_analysis()
+    _, _, _, _, compare_runs, holm_report, *_ = _vpvla_analysis()
     out: dict[str, Any] = {"status": "incomplete", "runs": {}, "tests": {}, "missing": []}
     names = ("g2_mimic0_t1", "g2_mimic0_choice", "g2_mimicp_t1", "g2_mimicp_choice", "g2_closed_loop_mimic_asm_t1_harsh")
     loaded: dict[str, Any] = {}
@@ -284,11 +346,14 @@ def score_gap2(runs_dir: Path) -> dict[str, Any]:
             out["missing"].append(n)
         else:
             loaded[n] = r
-            out["runs"][n] = {
+            entry: dict[str, Any] = {
                 "episodes": len(r.records),
                 "success_pct": round(100.0 * r.success_rate(), 1),
                 "per_task": {t: round(100.0 * rate, 1) for t, (_, _, rate) in r.per_task_rates().items()},
             }
+            if n.endswith("_choice"):
+                entry.update(_choice_metrics(r))
+            out["runs"][n] = entry
 
     planned = []
     if "g2_mimicp_t1" in loaded and "g2_mimic0_t1" in loaded:
@@ -389,7 +454,7 @@ def score_final_tests(final_dir: Path, base_dir: Path, models_dir: Path) -> dict
     `models_dir` the ASMs (unified, rich and mimic-0). The tests are exact paired sign-flip tests with no correction
     for their number.
     """
-    _, _, compare_arms, _, _, offline_asm_eval, TwoModelASM = _vpvla_analysis()
+    _, _, _, compare_arms, _, _, offline_asm_eval, TwoModelASM = _vpvla_analysis()
     out: dict[str, Any] = {"status": "incomplete", "runs": {}, "offline": {}, "tests": {}, "missing": []}
 
     def load(root: Path, name: str) -> Any | None:

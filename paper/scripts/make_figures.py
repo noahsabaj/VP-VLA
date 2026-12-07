@@ -1,4 +1,4 @@
-"""Generate all 5 publication-quality vector PDF figures for the paper from verified_results.json."""
+"""Generate the paper's four vector PDF figures from verified_results.json."""
 
 from __future__ import annotations
 
@@ -10,56 +10,246 @@ os.environ.setdefault("MPLBACKEND", "Agg")
 
 import matplotlib.pyplot as plt
 import numpy as np
-from matplotlib.patches import FancyBboxPatch
+from matplotlib.lines import Line2D
+from matplotlib.patches import FancyBboxPatch, Patch, PathPatch
+from matplotlib.path import Path as MplPath
 
 PAPER_DIR = Path(__file__).resolve().parents[1]
 DATA_PATH = PAPER_DIR / "data" / "verified_results.json"
 FIG_DIR = PAPER_DIR / "figures"
 
-# Colorblind-safe Okabe-Ito-inspired palette
-C_BLUE = "#0072B2"
-C_ORANGE = "#D55E00"
-C_GREEN = "#009E73"
-C_PURPLE = "#7A5195"
-C_GOLD = "#E69F00"
-C_GRAY = "#5C646C"
-C_DARK = "#1F2933"
+# Editorial, colorblind-safe palette (muted slate baselines, vibrant hero accents)
+C_ORANGE = "#F97316"  # planner
+C_BLUE = "#2563EB"  # fine-tuned policy (VLA-PL)
+C_GREEN = "#059669"  # unified system / depth-aware ASM (hero)
+C_PURPLE = "#7C3AED"  # unified energy highlight
+C_SLATE = "#64748B"  # secondary labels / baseline accent
+C_LIGHT = "#CBD5E1"  # receding baseline bars
+C_INK = "#111827"  # primary text / oracle
+C_MUTED = "#475569"  # axis labels / ticks
+C_GRID = "#E5E7EB"  # hairline solid grid
+C_CARD_BG = "#F8FAFC"  # subtle panel tint
+C_CARD_EDGE = "#E2E8F0"
+
+# Pill badge palettes (FlashRobo-inspired)
+PILL_UP = ("#047857", "#ECFDF5", "#A7F3D0")  # emerald: higher is better / gain
+PILL_DOWN = ("#1D4ED8", "#EFF6FF", "#BFDBFE")  # sky: lower is better / info
+PILL_WARN = ("#B91C1C", "#FEF2F2", "#FECACA")  # rose: loss / degradation
+PILL_PURP = ("#6D28D9", "#F5F3FF", "#DDD6FE")  # violet: unified energy saving
+PILL_AMBER = ("#C2410C", "#FFF7ED", "#FED7AA")  # amber: offline planner section
+
+FONT_SANS = ["Arial", "DejaVu Sans"]
+FONT_MONO = ["Menlo", "DejaVu Sans Mono"]
+
+TEXT_WIDTH_IN = 7.16  # IEEE two-column text width
+COLUMN_WIDTH_IN = 3.50
 
 
 def _style() -> None:
     plt.rcParams.update(
         {
-            "font.family": "serif",
-            "font.serif": ["Times New Roman", "DejaVu Serif", "Computer Modern Roman"],
-            "font.size": 8.0,
-            "axes.titlesize": 8.5,
-            "axes.labelsize": 8.0,
-            "xtick.labelsize": 7.5,
-            "ytick.labelsize": 7.5,
-            "legend.fontsize": 6.6,
+            "font.family": "sans-serif",
+            "font.sans-serif": FONT_SANS,
+            "mathtext.fontset": "dejavusans",
+            "pdf.fonttype": 42,  # TrueType CID: IEEE PDF eXpress rejects Type 3 fonts
+            "ps.fonttype": 42,
+            "font.size": 7.5,
+            "axes.titlesize": 7.8,
+            "axes.labelsize": 6.8,
+            "axes.labelcolor": C_MUTED,
+            "xtick.labelsize": 6.3,
+            "ytick.labelsize": 6.3,
+            "xtick.color": C_MUTED,
+            "ytick.color": C_MUTED,
+            "legend.fontsize": 6.2,
+            "text.color": C_INK,
             "axes.spines.top": False,
             "axes.spines.right": False,
+            "axes.spines.left": False,
+            "axes.edgecolor": "#CBD5E1",
+            "axes.linewidth": 0.7,
             "axes.grid": True,
-            "grid.alpha": 0.25,
-            "grid.linestyle": "--",
+            "axes.axisbelow": True,
+            "grid.color": C_GRID,
+            "grid.alpha": 0.9,
+            "grid.linestyle": "-",
+            "grid.linewidth": 0.55,
             "savefig.bbox": "tight",
-            "savefig.pad_inches": 0.03,
+            "savefig.pad_inches": 0.02,
         }
     )
 
 
-def _draw_box(ax, x: float, y: float, w: float, h: float, text: str, fc: str, ec: str = C_DARK, fs: float = 6.6) -> None:
+def _clean_axes(ax, *, grid_axis: str = "y", show_left: bool = False) -> None:
+    ax.spines["top"].set_visible(False)
+    ax.spines["right"].set_visible(False)
+    ax.spines["left"].set_visible(show_left)
+    ax.spines["bottom"].set_color("#CBD5E1")
+    ax.spines["bottom"].set_linewidth(0.75)
+    if show_left:
+        ax.spines["left"].set_color("#CBD5E1")
+        ax.spines["left"].set_linewidth(0.75)
+    ax.tick_params(axis="both", length=0, pad=3)
+    ax.grid(False)
+    if grid_axis == "both":
+        ax.grid(True, axis="both", color=C_GRID, lw=0.55, alpha=0.85)
+    elif grid_axis in ("x", "y"):
+        ax.grid(True, axis=grid_axis, color=C_GRID, lw=0.55, alpha=0.85)
+
+
+def _pill(
+    ax,
+    x: float,
+    y: float,
+    text: str,
+    palette: tuple[str, str, str],
+    *,
+    fs: float = 5.4,
+    mono: bool = True,
+    ha: str = "center",
+    va: str = "center",
+    transform=None,
+    zorder: int = 6,
+    bold: bool = False,
+) -> None:
+    fg, bg, ec = palette
+    kwargs = {"transform": transform} if transform is not None else {}
+    ax.text(
+        x,
+        y,
+        text,
+        ha=ha,
+        va=va,
+        fontsize=fs,
+        fontfamily=FONT_MONO if mono else FONT_SANS,
+        fontweight="bold" if bold else "normal",
+        color=fg,
+        bbox={"boxstyle": "round,pad=0.22,rounding_size=0.45", "facecolor": bg, "edgecolor": ec, "linewidth": 0.65},
+        zorder=zorder,
+        **kwargs,
+    )
+
+
+def _panel_header(ax, title: str, badge: str | None = None, palette: tuple[str, str, str] = PILL_UP) -> None:
+    ax.text(
+        0.0,
+        1.045,
+        title,
+        transform=ax.transAxes,
+        ha="left",
+        va="bottom",
+        fontsize=7.6,
+        fontweight="bold",
+        color=C_INK,
+    )
+    if badge:
+        _pill(ax, 1.0, 1.055, badge, palette, fs=5.1, ha="right", va="bottom", transform=ax.transAxes)
+
+
+def _rounded_top_bars(
+    ax,
+    xs: np.ndarray,
+    vals: list[float],
+    width: float,
+    color: str,
+    *,
+    r_frac: float = 0.20,
+    zorder: int = 3,
+) -> list[tuple[float, float]]:
+    """Draw vertical bars with subtly rounded top corners and flat bottoms."""
+    ymin, ymax = ax.get_ylim()
+    xmin, xmax = ax.get_xlim()
+    pos = ax.get_position()
+    fig_w, fig_h = ax.figure.get_size_inches()
+    px_per_x = (pos.width * fig_w) / max(xmax - xmin, 1e-6)
+    px_per_y = (pos.height * fig_h) / max(ymax - ymin, 1e-6)
+    rx = min(width * r_frac, width * 0.45)
+    ry_max = rx * (px_per_x / max(px_per_y, 1e-6))
+
+    centers: list[tuple[float, float]] = []
+    for xc, h in zip(xs, vals, strict=True):
+        x0, x1 = xc - width / 2, xc + width / 2
+        ry = min(ry_max, max(h * 0.35, 0.0))
+        if h <= 0 or ry <= 1e-6:
+            verts = [(x0, 0.0), (x0, h), (x1, h), (x1, 0.0), (x0, 0.0)]
+            codes = [MplPath.MOVETO, MplPath.LINETO, MplPath.LINETO, MplPath.LINETO, MplPath.CLOSEPOLY]
+        else:
+            verts = [
+                (x0, 0.0),
+                (x0, h - ry),
+                (x0, h),
+                (x0 + rx, h),
+                (x1 - rx, h),
+                (x1, h),
+                (x1, h - ry),
+                (x1, 0.0),
+                (x0, 0.0),
+            ]
+            codes = [
+                MplPath.MOVETO,
+                MplPath.LINETO,
+                MplPath.CURVE3,
+                MplPath.CURVE3,
+                MplPath.LINETO,
+                MplPath.CURVE3,
+                MplPath.CURVE3,
+                MplPath.LINETO,
+                MplPath.CLOSEPOLY,
+            ]
+        ax.add_patch(PathPatch(MplPath(verts, codes), facecolor=color, edgecolor="none", zorder=zorder))
+        centers.append((float(xc), float(h)))
+    return centers
+
+
+def _draw_card(
+    ax,
+    x: float,
+    y: float,
+    w: float,
+    h: float,
+    title: str,
+    subtitle: str,
+    *,
+    fc: str,
+    ec: str,
+    accent: str,
+    fs_title: float = 5.6,
+    fs_sub: float = 5.1,
+    sub_mono: bool = False,
+) -> None:
     box = FancyBboxPatch(
         (x, y),
         w,
         h,
-        boxstyle="round,pad=0.02,rounding_size=0.03",
+        boxstyle="round,pad=0.008,rounding_size=0.022",
         facecolor=fc,
         edgecolor=ec,
-        linewidth=1.0,
+        linewidth=0.9,
+        zorder=3,
     )
     ax.add_patch(box)
-    ax.text(x + w / 2, y + h / 2, text, ha="center", va="center", fontsize=fs, color=C_DARK)
+    ax.text(
+        x + w / 2,
+        y + h * 0.64,
+        title,
+        ha="center",
+        va="center",
+        fontsize=fs_title,
+        fontweight="bold",
+        color=accent,
+        zorder=4,
+    )
+    ax.text(
+        x + w / 2,
+        y + h * 0.28,
+        subtitle,
+        ha="center",
+        va="center",
+        fontsize=fs_sub,
+        fontfamily=FONT_MONO if sub_mono else FONT_SANS,
+        color=C_MUTED,
+        zorder=4,
+    )
 
 
 def _arrow(ax, x0: float, y0: float, x1: float, y1: float, label: str = "", dx: float = 0.0, dy: float = 0.0) -> None:
@@ -67,524 +257,754 @@ def _arrow(ax, x0: float, y0: float, x1: float, y1: float, label: str = "", dx: 
         "",
         xy=(x1, y1),
         xytext=(x0, y0),
-        arrowprops={"arrowstyle": "->,head_width=0.18,head_length=0.22", "color": C_DARK, "lw": 1.0},
+        arrowprops={"arrowstyle": "->,head_width=0.17,head_length=0.22", "color": C_SLATE, "lw": 0.95},
+        zorder=4,
     )
     if label:
-        ax.text(0.5 * (x0 + x1) + dx, 0.5 * (y0 + y1) + dy, label, ha="center", va="center", fontsize=6.0, color=C_DARK)
+        ax.text(
+            0.5 * (x0 + x1) + dx,
+            0.5 * (y0 + y1) + dy,
+            label,
+            ha="center",
+            va="center",
+            fontsize=5.2,
+            fontfamily=FONT_MONO,
+            color=C_MUTED,
+            zorder=5,
+        )
 
 
 def make_fig1(data: dict) -> None:
-    fig, (ax_l, ax_r) = plt.subplots(1, 2, figsize=(7.2, 2.52), gridspec_kw={"width_ratios": [1.0, 1.22]})
-    fig.subplots_adjust(wspace=0.20)
+    fig, (ax_l, ax_r) = plt.subplots(1, 2, figsize=(TEXT_WIDTH_IN, 1.94), gridspec_kw={"width_ratios": [1.02, 1.20]})
+    fig.subplots_adjust(wspace=0.19)
 
-    ax_l.set_xlim(0, 1)
-    ax_l.set_ylim(0, 1)
+    # Panel (a): Two-zone architecture card diagram
+    ax_l.set_xlim(-0.02, 1.02)
+    ax_l.set_ylim(-0.02, 1.02)
     ax_l.axis("off")
     ax_l.grid(False)
-    ax_l.set_title("(a) Bidirectional Planner-VLA Marriage & ASM", fontweight="bold", pad=4)
+    _panel_header(ax_l, "(a) Co-adaptive couplings")
 
-    _draw_box(
-        ax_l,
-        0.02,
-        0.72,
-        0.41,
-        0.21,
-        "1. Offline Teacher\nVLM + SAM 3.1 + MPlib\n(2,006 demos x 5 text)",
-        "#FFF1E5",
-        C_ORANGE,
-        fs=6.0,
-    )
-    _draw_box(
-        ax_l,
-        0.57,
-        0.72,
-        0.41,
-        0.21,
-        "2. Policy Distillation\nVLA-PL\nFrozen at test time",
-        "#E6F2FA",
-        C_BLUE,
-        fs=6.0,
-    )
-    _arrow(ax_l, 0.455, 0.825, 0.545, 0.825, "train", dy=0.065)
+    en = data["pending_gap1"]["energy"]
+    plan_e, vla_e = en["g1_energy_vlmplan_t1_clean"], en["g1_energy_vlapl_t1_clean"]
 
-    _draw_box(
+    # Two light background cards separating Offline vs Online couplings
+    ax_l.add_patch(
+        FancyBboxPatch(
+            (-0.01, 0.67),
+            1.02,
+            0.33,
+            boxstyle="round,pad=0.008,rounding_size=0.028",
+            facecolor="#FFFBF5",
+            edgecolor="#FED7AA",
+            linewidth=0.7,
+            zorder=1,
+        )
+    )
+    ax_l.add_patch(
+        FancyBboxPatch(
+            (-0.01, -0.01),
+            1.02,
+            0.62,
+            boxstyle="round,pad=0.008,rounding_size=0.028",
+            facecolor=C_CARD_BG,
+            edgecolor=C_CARD_EDGE,
+            linewidth=0.7,
+            zorder=1,
+        )
+    )
+
+    _pill(ax_l, 0.015, 0.945, "OFFLINE: PLANNER TEACHES POLICY", PILL_AMBER, fs=4.7, ha="left", va="center", bold=True)
+    _draw_card(
         ax_l,
-        0.02,
-        0.37,
+        0.015,
+        0.70,
+        0.505,
+        0.185,
+        "Planner (rule/VP, SAM 3.1, MPlib)",
+        "2,006 rollouts \u00d7 5 wordings",
+        fc="white",
+        ec="#FDBA74",
+        accent="#C2410C",
+        fs_title=5.0,
+        fs_sub=4.7,
+        sub_mono=True,
+    )
+    _draw_card(
+        ax_l,
+        0.675,
+        0.70,
+        0.31,
+        0.185,
+        "Policy VLA-PL",
+        "fine-tuned VP-VLA",
+        fc="white",
+        ec="#93C5FD",
+        accent="#1D4ED8",
+        fs_title=5.3,
+        fs_sub=4.8,
+    )
+    _arrow(ax_l, 0.532, 0.792, 0.662, 0.792, "train", dy=0.052)
+
+    _pill(ax_l, 0.015, 0.555, "ONLINE: FRAME-0 ASM ROUTES EPISODE", PILL_UP, fs=4.7, ha="left", va="center", bold=True)
+    _draw_card(
+        ax_l,
+        0.015,
+        0.305,
+        0.465,
+        0.185,
+        "First look at frame 0",
+        "plan found, path, valid depth",
+        fc="white",
+        ec="#CBD5E1",
+        accent=C_INK,
+        fs_title=5.3,
+        fs_sub=4.7,
+    )
+    _draw_card(
+        ax_l,
+        0.655,
+        0.305,
         0.33,
-        0.21,
-        "Live Frame 0 + Text\nVLM + SAM + MPlib\ngeom. & depth feats",
-        "#F3F4F6",
-        C_GRAY,
-        fs=5.9,
+        0.185,
+        "ASM: gate + score",
+        "P(plan) \u2265 P(policy)?",
+        fc="#FAF5FF",
+        ec="#C4B5FD",
+        accent="#6D28D9",
+        fs_title=5.2,
+        fs_sub=4.6,
+        sub_mono=True,
     )
-    _draw_box(
-        ax_l,
-        0.45,
-        0.37,
-        0.36,
-        0.21,
-        "TwoModelASM\nGate + P(plan) vs P(VLA)\n(<1 ms, calibrated)",
-        "#EFE8F6",
-        C_PURPLE,
-        fs=5.9,
-    )
-    _arrow(ax_l, 0.375, 0.475, 0.425, 0.475)
+    _arrow(ax_l, 0.492, 0.397, 0.642, 0.397, "features", dy=0.052)
 
-    _draw_box(
+    _draw_card(
         ax_l,
-        0.33,
-        0.04,
-        0.30,
-        0.20,
-        "Planner Route\n0.58 kJ, 4.5 s\nClean / unseen T5",
-        "#FFF1E5",
-        C_ORANGE,
-        fs=5.9,
+        0.015,
+        0.025,
+        0.455,
+        0.185,
+        "Planner runs episode",
+        f"{plan_e['controller_gpu_kj']:.2f} kJ \u00b7 {plan_e['mean_seconds']:.1f} s",
+        fc="#FFF7ED",
+        ec="#FDBA74",
+        accent="#C2410C",
+        fs_title=5.5,
+        fs_sub=5.0,
+        sub_mono=True,
     )
-    _draw_box(
+    _draw_card(
         ax_l,
-        0.69,
-        0.04,
-        0.29,
-        0.20,
-        "VLA-PL Route\nRGB-only policy\nNoise / miss. depth",
-        "#E6F2FA",
-        C_BLUE,
-        fs=5.9,
+        0.555,
+        0.025,
+        0.43,
+        0.185,
+        "VLA-PL runs episode",
+        f"{vla_e['controller_gpu_kj']:.2f} kJ \u00b7 {vla_e['mean_seconds']:.1f} s",
+        fc="#EFF6FF",
+        ec="#93C5FD",
+        accent="#1D4ED8",
+        fs_title=5.5,
+        fs_sub=5.0,
+        sub_mono=True,
     )
-    _arrow(ax_l, 0.54, 0.35, 0.49, 0.26, "P>=VLA", dx=-0.10, dy=0.01)
-    _arrow(ax_l, 0.69, 0.35, 0.81, 0.26, "else", dx=0.06, dy=0.02)
+    _arrow(ax_l, 0.70, 0.292, 0.36, 0.222, "yes", dx=-0.10, dy=0.012)
+    _arrow(ax_l, 0.84, 0.292, 0.84, 0.222, "no", dx=0.045)
 
-    ax_l.plot([0.16, 0.16, 0.31], [0.70, 0.14, 0.14], linestyle=":", color=C_ORANGE, lw=0.9)
-    ax_l.plot([0.85, 0.85], [0.70, 0.26], linestyle=":", color=C_BLUE, lw=0.9)
-
-    g1 = data["pending_gap1"]["cells"]
-    regimes = [
-        "T1 Clean\n(400)",
-        "T1 Harsh\n(400)",
-        "T1 Miss.\n(400)",
-        "T2 Rew.\n(384)",
-        "T3 Harsh\n(240)",
-        "T5 New\n(384)",
-    ]
+    # Panel (b): Unified system across regimes
+    cells = data["pending_gap1"]["cells"]
+    regimes = ["$T_1$\nclean", "$T_1$\nharsh", "$T_1$\nmiss.", "$T_2$\nreword.", "$T_3$\nharsh", "$T_5$\nunseen"]
     keys = ["T1_clean", "T1_harsh", "T1_miss", "T2", "T3_harsh", "T5_clean"]
-    vlm_vals = [g1[k]["vlmplan_pct"] for k in keys]
-    vla_vals = [g1[k]["vlapl_pct"] for k in keys]
-    mar_vals = [g1[k]["married_asm_pct"] for k in keys]
-    orc_vals = [g1[k]["oracle_pct"] for k in keys]
-
+    series = [
+        ("vlmplan_pct", "VLM-plan planner", C_ORANGE),
+        ("vlapl_pct", "VLA-PL", C_BLUE),
+        ("married_asm_pct", "Unified system", C_GREEN),
+    ]
     x = np.arange(len(regimes))
-    w = 0.25
-    ax_r.bar(x - w, vlm_vals, w, label="Qwen3-VL vlmplan", color=C_ORANGE)
-    ax_r.bar(x, vla_vals, w, label="Distilled VLA-PL", color=C_BLUE)
-    b_mar = ax_r.bar(x + w, mar_vals, w, label="Unified Married (Ours)", color=C_GREEN)
-    ax_r.scatter(x + w, orc_vals, marker="*", s=34, color=C_DARK, zorder=5, label="Oracle Bound")
+    w = 0.265
+    ax_r.set_xlim(-0.52, len(regimes) - 0.48)
+    ax_r.set_ylim(0, 118)
+    _clean_axes(ax_r, grid_axis="y")
+    _panel_header(ax_r, "(b) Controllers vs. unified system", "\u2191 higher is better", PILL_UP)
 
-    for bar, orc in zip(b_mar, orc_vals, strict=True):
-        h = bar.get_height()
-        if orc - h < 6.5:
+    for i, (field, _label, color) in enumerate(series):
+        vals = [cells[k][field] for k in keys]
+        centers = _rounded_top_bars(ax_r, x + (i - 1) * w, vals, w, color)
+        for xc, v in centers:
             ax_r.text(
-                bar.get_x() + bar.get_width() / 2,
-                h - 3.0,
-                f"{h:.1f}",
+                xc,
+                v - 2.6,
+                f"{v:.1f}",
                 ha="center",
                 va="top",
-                fontsize=5.6,
+                rotation=90,
+                fontsize=5.2,
+                fontfamily=FONT_MONO,
                 fontweight="bold",
                 color="white",
-            )
-        else:
-            ax_r.text(
-                bar.get_x() + bar.get_width() / 2,
-                h + 1.2,
-                f"{h:.1f}",
-                ha="center",
-                va="bottom",
-                fontsize=5.6,
-                fontweight="bold",
-                color=C_DARK,
+                zorder=4,
             )
 
+    for xi, k in zip(x, keys, strict=True):
+        o = cells[k]["oracle_pct"]
+        ax_r.plot([xi + 0.52 * w, xi + 1.48 * w], [o, o], color=C_INK, lw=1.15, solid_capstyle="round", zorder=5)
+    ax_r.plot(x + w, [cells[k]["oracle_pct"] + 3.2 for k in keys], "*", ms=4.6, color=C_INK, zorder=5)
+
     ax_r.set_xticks(x)
-    ax_r.set_xticklabels(regimes, fontsize=6.7)
-    ax_r.set_ylim(0, 118)
+    ax_r.set_xticklabels(regimes, fontsize=6.0, color=C_INK)
     ax_r.set_yticks([0, 20, 40, 60, 80, 100])
-    ax_r.set_ylabel("Success Rate (%)")
-    ax_r.set_title("(b) Unified Married System Covers All Regimes", fontweight="bold", pad=4)
-    ax_r.legend(loc="upper center", frameon=True, framealpha=0.95, ncol=2, fontsize=5.9)
+    ax_r.set_yticklabels([f"{t}" for t in [0, 20, 40, 60, 80, 100]], fontfamily=FONT_MONO, fontsize=5.8)
+    ax_r.set_ylabel("Success (%)")
+
+    legend_handles = [
+        Patch(facecolor=C_ORANGE, label="Planner"),
+        Patch(facecolor=C_BLUE, label="VLA-PL"),
+        Patch(facecolor=C_GREEN, label="Unified (ours)"),
+        Line2D([0], [0], color=C_INK, marker="*", ms=4.8, lw=0, label="Oracle"),
+    ]
+    ax_r.legend(
+        handles=legend_handles,
+        loc="upper center",
+        bbox_to_anchor=(0.5, 1.01),
+        ncol=4,
+        frameon=False,
+        fontsize=5.9,
+        columnspacing=1.0,
+        handlelength=1.0,
+        handletextpad=0.35,
+    )
 
     fig.savefig(FIG_DIR / "fig1_overview.pdf")
     plt.close(fig)
 
 
 def make_fig2(data: dict) -> None:
-    fig, (ax_a, ax_b) = plt.subplots(1, 2, figsize=(7.2, 2.48), gridspec_kw={"width_ratios": [1.15, 1.0]})
-    fig.subplots_adjust(wspace=0.25)
+    fig, (ax_a, ax_b) = plt.subplots(1, 2, figsize=(TEXT_WIDTH_IN, 1.88), gridspec_kw={"width_ratios": [1.03, 1.0]})
+    fig.subplots_adjust(wspace=0.17)
 
+    # Panel (a): Planner-to-policy distillation
     tab = data["marriage_study"]["table"]
-    models = ["VLA-0", "VLA-S\n(Control)", "VLA-P", "VLA-PL", "VLA-PLTD"]
-    t1_vals = [tab["VLA-0"]["T1"], tab["VLA-S"]["T1"], tab["VLA-P"]["T1"], tab["VLA-PL"]["T1"], tab["VLA-PLTD"]["T1"]]
-    t2_vals = [tab["VLA-0"]["T2"], tab["VLA-S"]["T2"], tab["VLA-P"]["T2"], tab["VLA-PL"]["T2"], tab["VLA-PLTD"]["T2"]]
-    x = np.arange(len(models))
-    w = 0.34
-    bars1 = ax_a.bar(x - w / 2, t1_vals, w, label="T1 Standard (400 eps)", color=C_BLUE)
-    bars2 = ax_a.bar(x + w / 2, t2_vals, w, label="T2 Reworded (384 eps)", color=C_GREEN)
-    ax_a.axhline(
-        tab["small_policy"]["T1"],
-        linestyle="--",
-        color=C_GRAY,
-        lw=1.0,
-        label=f"Small Policy on T1 ({tab['small_policy']['T1']:.1f}%)",
-    )
-    ax_a.axhline(
-        tab["planner_vp_clean"]["T2"],
-        linestyle=":",
-        color=C_ORANGE,
-        lw=1.1,
-        label=f"VP-Marks Planner T2 ({tab['planner_vp_clean']['T2']:.1f}%)",
-    )
+    names = ["VLA-0", "VLA-S", "VLA-P", "VLA-PL", "VLA-PLT", "VLA-PLTD"]
+    x = np.arange(len(names))
+    w = 0.36
+    ax_a.set_xlim(-0.55, len(names) - 0.45)
+    ax_a.set_ylim(0, 126)
+    _clean_axes(ax_a, grid_axis="y")
+    _panel_header(ax_a, "(a) Planner-to-policy distillation", "\u2191 higher is better", PILL_UP)
 
-    for bars in (bars1, bars2):
-        for bar in bars:
-            h = bar.get_height()
-            ax_a.text(bar.get_x() + bar.get_width() / 2, h + 1.0, f"{h:.1f}", ha="center", va="bottom", fontsize=5.9)
+    # Subtle vertical card highlighting our primary distilled policy (VLA-PL)
+    ax_a.axvspan(2.55, 3.45, ymin=0.0, ymax=0.84, facecolor="#EFF6FF", alpha=0.65, zorder=1)
 
+    t1_vals = [tab[m]["T1"] for m in names]
+    t2_vals = [tab[m]["T2"] for m in names]
+    c1 = _rounded_top_bars(ax_a, x - w / 2, t1_vals, w, C_BLUE, zorder=3)
+    c2 = _rounded_top_bars(ax_a, x + w / 2, t2_vals, w, C_GREEN, zorder=3)
+
+    for xc, h in c1:
+        ax_a.text(
+            xc,
+            h - 2.6,
+            f"{h:.1f}",
+            ha="center",
+            va="top",
+            rotation=90,
+            fontsize=5.2,
+            fontfamily=FONT_MONO,
+            fontweight="bold",
+            color="white",
+            zorder=4,
+        )
+    for xc, h in c2:
+        ax_a.text(
+            xc,
+            h - 2.6,
+            f"{h:.1f}",
+            ha="center",
+            va="top",
+            rotation=90,
+            fontsize=5.2,
+            fontfamily=FONT_MONO,
+            fontweight="bold",
+            color="white",
+            zorder=4,
+        )
+
+    ax_a.axhline(tab["planner_vp_clean"]["T2"], linestyle=":", color=C_ORANGE, lw=1.1, zorder=2)
+    ax_a.axhline(tab["small_policy"]["T1"], linestyle="--", color=C_SLATE, lw=0.95, zorder=2)
+    _pill(ax_a, 3.0, 91.5, "+23.1 pp vs VLA-S", PILL_UP, fs=4.9, bold=True)
+
+    sublabels = ["released", "self", "planner", "+lang.", "+target.", "+DAgger"]
     ax_a.set_xticks(x)
-    ax_a.set_xticklabels(models)
-    ax_a.set_ylim(0, 102)
-    ax_a.set_ylabel("Success Rate (%)")
-    ax_a.set_title("(a) Planner Distillation & Rewording (H1-H3)", fontweight="bold", pad=4)
-    ax_a.legend(loc="lower right", frameon=True, framealpha=0.92)
+    ax_a.set_xticklabels(names, fontsize=5.8, color=C_INK)
+    for xi, sub in zip(x, sublabels, strict=True):
+        ax_a.text(
+            xi,
+            -0.125,
+            sub,
+            transform=ax_a.get_xaxis_transform(),
+            ha="center",
+            va="top",
+            fontsize=4.9,
+            color=C_SLATE,
+        )
+    ax_a.set_yticks([0, 20, 40, 60, 80, 100])
+    ax_a.set_yticklabels([f"{t}" for t in [0, 20, 40, 60, 80, 100]], fontfamily=FONT_MONO, fontsize=5.8)
+    ax_a.set_ylabel("Success (%)")
 
-    rates = data["instruction_study"]["rates"]
-    groups = ["Trained\nPairings", "Never-Trained\nPairings", "Both-Target\nFollow Score"]
-    xg = np.arange(len(groups))
-    wc = 0.25
-    c_v0 = [rates["VLA-0"]["trained"], rates["VLA-0"]["new"], rates["VLA-0"]["following_score"]]
-    c_vpl = [rates["VLA-PL"]["trained"], rates["VLA-PL"]["new"], rates["VLA-PL"]["following_score"]]
-    c_pln = [rates["planner_vp"]["trained"], rates["planner_vp"]["new"], rates["planner_vp"]["following_score"]]
-
-    b_v0 = ax_b.bar(xg - wc, c_v0, wc, label="VLA-0 (released)", color="#9CA3AF")
-    b_vpl = ax_b.bar(xg, c_vpl, wc, label="VLA-PL (ours)", color=C_BLUE)
-    b_pln = ax_b.bar(xg + wc, c_pln, wc, label="Planner (rule / VLM)", color=C_ORANGE)
-
-    for bars in (b_v0, b_vpl, b_pln):
-        for bar in bars:
-            h = bar.get_height()
-            ax_b.text(bar.get_x() + bar.get_width() / 2, h + 1.1, f"{h:.1f}", ha="center", va="bottom", fontsize=5.8)
-
-    ax_b.annotate(
-        "0.0% wrong-target\ndrop = -2.1 pp\n(p = 0.82)",
-        xy=(1.0, 89.6),
-        xytext=(0.42, 22),
-        arrowprops={"arrowstyle": "->", "color": C_DARK, "lw": 0.8},
-        fontsize=6.1,
-        bbox={"boxstyle": "round,pad=0.2", "fc": "#EEF6FB", "ec": C_BLUE, "lw": 0.7},
+    h_a = [
+        Patch(facecolor=C_BLUE, label="$T_1$ standard"),
+        Patch(facecolor=C_GREEN, label="$T_2$ reworded"),
+        Line2D([0], [0], color=C_ORANGE, ls=":", lw=1.1, label=f"VP-marks $T_2$ ({tab['planner_vp_clean']['T2']:.1f})"),
+        Line2D([0], [0], color=C_SLATE, ls="--", lw=0.95, label=f"Small policy $T_1$ ({tab['small_policy']['T1']:.1f})"),
+    ]
+    ax_a.legend(
+        handles=h_a,
+        loc="upper center",
+        bbox_to_anchor=(0.5, 1.01),
+        ncol=2,
+        frameon=False,
+        fontsize=5.6,
+        columnspacing=0.9,
+        handlelength=1.1,
+        handletextpad=0.35,
+        labelspacing=0.25,
     )
 
-    ax_b.set_xticks(xg)
-    ax_b.set_xticklabels(groups)
-    ax_b.set_ylim(0, 108)
-    ax_b.set_ylabel("Success / Following (%)")
-    ax_b.set_title("(b) Novel Object-Target Pairings (choice_scenes)", fontweight="bold", pad=4)
-    ax_b.legend(loc="lower right", frameon=True, framealpha=0.92)
+    # Panel (b): Instruction controls
+    ic = data["marriage_study"]["instruction_controls_t1_96"]
+    rates = data["instruction_study"]["rates"]
+    conds = ["Own\ninstr.", "Blank\ninstr.", "Wrong\ninstr.", "Trained\npairings", "New\npairings", "Following\nscore"]
+    choice = ["trained", "new", "following_score"]
+    v0 = [ic["vla0_own"], ic["vla0_blank"], ic["vla0_wrong"], *[rates["VLA-0"][f] for f in choice]]
+    vpl = [ic["vlapl_own"], ic["vlapl_blank"], ic["vlapl_wrong"], *[rates["VLA-PL"][f] for f in choice]]
+    xc = np.arange(len(conds))
+    ax_b.set_xlim(-0.55, len(conds) - 0.45)
+    ax_b.set_ylim(0, 126)
+    _clean_axes(ax_b, grid_axis="y")
+    _panel_header(ax_b, "(b) Instruction controls", "\u2191 higher is better", PILL_UP)
 
-    fig.savefig(FIG_DIR / "fig2_marriage_and_choice.pdf")
+    # Shaded panel region distinguishing single-task T1 vs choice scenes
+    ax_b.axvspan(2.5, 5.55, ymin=0.0, ymax=0.89, facecolor=C_CARD_BG, zorder=0)
+    ax_b.axvline(2.5, color="#CBD5E1", lw=0.8, ls="--", zorder=2)
+
+    b0 = _rounded_top_bars(ax_b, xc - w / 2, v0, w, C_LIGHT, zorder=3)
+    b1 = _rounded_top_bars(ax_b, xc + w / 2, vpl, w, C_BLUE, zorder=3)
+    for xbar, h in b0:
+        if h >= 20.0:
+            ax_b.text(
+                xbar,
+                h - 2.6,
+                f"{h:.1f}",
+                ha="center",
+                va="top",
+                rotation=90,
+                fontsize=5.1,
+                fontfamily=FONT_MONO,
+                fontweight="bold",
+                color=C_INK,
+                zorder=4,
+            )
+        else:
+            ax_b.text(
+                xbar, h + 1.6, f"{h:.1f}", ha="center", va="bottom", fontsize=5.0, fontfamily=FONT_MONO, color=C_INK
+            )
+    for xbar, h in b1:
+        ax_b.text(
+            xbar,
+            h - 2.6,
+            f"{h:.1f}",
+            ha="center",
+            va="top",
+            rotation=90,
+            fontsize=5.1,
+            fontfamily=FONT_MONO,
+            fontweight="bold",
+            color="white",
+            zorder=4,
+        )
+
+    ax_b.text(1.0, 102.5, "$T_1$ scenes (one task/scene)", fontsize=5.5, ha="center", color=C_SLATE, fontweight="bold")
+    ax_b.text(4.0, 102.5, "Choice scenes (2 targets)", fontsize=5.5, ha="center", color=C_BLUE, fontweight="bold")
+
+    ax_b.set_xticks(xc)
+    ax_b.set_xticklabels(conds, fontsize=5.8, color=C_INK)
+    ax_b.set_yticks([0, 20, 40, 60, 80, 100])
+    ax_b.set_yticklabels([f"{t}" for t in [0, 20, 40, 60, 80, 100]], fontfamily=FONT_MONO, fontsize=5.8)
+    ax_b.set_ylabel("Success or score (%)")
+
+    h_b = [Patch(facecolor=C_LIGHT, label="VLA-0 (released)"), Patch(facecolor=C_BLUE, label="VLA-PL (ours)")]
+    ax_b.legend(
+        handles=h_b,
+        loc="upper center",
+        bbox_to_anchor=(0.5, 1.01),
+        ncol=2,
+        frameon=False,
+        fontsize=5.8,
+        columnspacing=1.2,
+        handlelength=1.0,
+        handletextpad=0.35,
+    )
+
+    fig.savefig(FIG_DIR / "fig2_distillation_and_instructions.pdf")
     plt.close(fig)
 
 
 def make_fig3(data: dict) -> None:
-    fig, (ax_a, ax_b) = plt.subplots(1, 2, figsize=(7.2, 2.40), gridspec_kw={"width_ratios": [1.1, 1.0]})
-    fig.subplots_adjust(wspace=0.25)
+    fig, (ax_a, ax_b) = plt.subplots(1, 2, figsize=(TEXT_WIDTH_IN, 1.88), gridspec_kw={"width_ratios": [1.0, 1.12]})
+    fig.subplots_adjust(wspace=0.19)
 
+    # Panel (a): Depth-noise sweep
     levels = data["depth_sweep"]["levels"]
     scales = [lv["scale"] for lv in levels]
-    ax_a.plot(scales, [lv["oracle"] for lv in levels], "k--", marker="^", ms=4, lw=1.1, label="Oracle (upper bound)")
+    asm_y = [lv["asm"] for lv in levels]
+    plan_y = [lv["vlmplan"] for lv in levels]
+    vla_y = [lv["vla0"] for lv in levels]
+    best_single = [max(p, v) for p, v in zip(plan_y, vla_y, strict=True)]
+
+    ax_a.set_xlim(-0.08, 2.08)
+    ax_a.set_ylim(8, 100)
+    _clean_axes(ax_a, grid_axis="y")
+    _panel_header(ax_a, "(a) Depth-noise sweep", "\u2191 higher is better", PILL_UP)
+
+    # Subtle green fill where ASM beats the better single controller
+    ax_a.fill_between(
+        scales,
+        best_single,
+        asm_y,
+        where=[a >= b for a, b in zip(asm_y, best_single, strict=True)],
+        interpolate=True,
+        facecolor="#D1FAE5",
+        alpha=0.55,
+        zorder=2,
+    )
+
     ax_a.plot(
-        scales, [lv["asm"] for lv in levels], color=C_GREEN, marker="o", ms=4.5, lw=1.6, label="Two-Model ASM (ours)"
+        scales,
+        [lv["oracle"] for lv in levels],
+        color=C_INK,
+        ls="--",
+        marker="^",
+        ms=3.8,
+        mec="white",
+        mew=0.6,
+        lw=1.0,
+        label="Oracle",
+        zorder=4,
     )
-    ax_a.plot(scales, [lv["vlmplan"] for lv in levels], color=C_ORANGE, marker="s", ms=4, lw=1.3, label="VLM -> Planner")
-    ax_a.plot(scales, [lv["vla0"] for lv in levels], color=C_BLUE, marker="d", ms=4, lw=1.3, label="VLA-0 alone")
+    ax_a.plot(
+        scales,
+        asm_y,
+        color=C_GREEN,
+        marker="o",
+        ms=4.6,
+        mec="white",
+        mew=0.75,
+        lw=1.8,
+        label="ASM (ours)",
+        zorder=5,
+    )
+    ax_a.plot(
+        scales,
+        plan_y,
+        color=C_ORANGE,
+        marker="s",
+        ms=3.9,
+        mec="white",
+        mew=0.6,
+        lw=1.35,
+        label="Planner alone",
+        zorder=4,
+    )
+    ax_a.plot(
+        scales,
+        vla_y,
+        color=C_BLUE,
+        marker="D",
+        ms=3.7,
+        mec="white",
+        mew=0.6,
+        lw=1.3,
+        label="VLA-0 alone",
+        zorder=4,
+    )
 
+    by_scale = {lv["scale"]: lv for lv in levels}
+    harsh, double = by_scale[1.0], by_scale[2.0]
     ax_a.annotate(
-        "+10.0 pp vs better single\n(60.5% vs 50.5%)",
-        xy=(1.0, 60.5),
-        xytext=(1.03, 74),
+        "",
+        xy=(1.0, harsh["asm"] + 1.5),
+        xytext=(1.22, 82.0),
         arrowprops={"arrowstyle": "->", "color": C_GREEN, "lw": 0.9},
-        fontsize=6.2,
-        color=C_DARK,
+        zorder=5,
     )
+    _pill(ax_a, 1.48, 86.0, f"{harsh['gain_pp']:+.1f} pp vs best", PILL_UP, fs=5.0, bold=True)
+
     ax_a.annotate(
-        "Limit: -4.0 pp\nat 2x noise",
-        xy=(2.0, 46.5),
-        xytext=(1.40, 31),
-        arrowprops={"arrowstyle": "->", "color": C_DARK, "lw": 0.8},
-        fontsize=6.1,
-        color=C_DARK,
+        "",
+        xy=(2.0, double["asm"] - 1.5),
+        xytext=(1.78, 35.0),
+        arrowprops={"arrowstyle": "->", "color": "#B91C1C", "lw": 0.85},
+        zorder=5,
+    )
+    _pill(
+        ax_a,
+        1.64,
+        30.5,
+        f"{double['gain_pp']:+.1f} pp".replace("-", "\N{MINUS SIGN}"),
+        PILL_WARN,
+        fs=5.0,
+        bold=True,
     )
 
-    ax_a.set_xlabel("Depth-Noise Multiplier (vs. Harsh Calibration = 1.0)")
-    ax_a.set_ylabel("Success Rate (%)")
-    ax_a.set_ylim(10, 98)
-    ax_a.set_title("(a) 7-Level Depth-Noise Sweep (2,800 eps)", fontweight="bold", pad=4)
-    ax_a.legend(loc="lower left", frameon=True, framealpha=0.92)
+    ax_a.set_xlabel("Depth-noise level (1 = harsh)")
+    ax_a.set_ylabel("Success (%)")
+    ax_a.set_xticks([0.0, 0.5, 1.0, 1.5, 2.0])
+    ax_a.set_xticklabels(["0.0", "0.5", "1.0", "1.5", "2.0"], fontfamily=FONT_MONO, fontsize=5.8)
+    ax_a.set_yticks([20, 40, 60, 80, 100])
+    ax_a.set_yticklabels(["20", "40", "60", "80", "100"], fontfamily=FONT_MONO, fontsize=5.8)
+    ax_a.legend(loc="lower left", frameon=False, fontsize=5.7, handlelength=1.4, labelspacing=0.25)
 
+    # Panel (b): Missing target depth
     bd = data["missing_depth"]["breakdown"]
     ov = data["missing_depth"]["overall"]
-    cats = ["Target WITH\nDepth (n=258)", "Target WITHOUT\nDepth (n=142)", "All Episodes\n(n=400)"]
+    with_d, without_d = bd["target_with_depth"], bd["target_without_depth"]
+    cats = [
+        f"Target has depth\n({with_d['n']} eps.)",
+        f"Target has no depth\n({without_d['n']} eps.)",
+        "All\n(400 eps.)",
+    ]
     xc = np.arange(len(cats))
-    wm = 0.20
+    wm = 0.195
+    ax_b.set_xlim(-0.52, len(cats) - 0.48)
+    ax_b.set_ylim(0, 134)
+    _clean_axes(ax_b, grid_axis="y")
+    _panel_header(ax_b, "(b) Missing target depth", "\u2191 higher is better", PILL_UP)
 
-    s_plan = [bd["target_with_depth"]["vlmplan"], bd["target_without_depth"]["vlmplan"], ov["vlmplan"]["all"]]
-    s_vla = [bd["target_with_depth"]["vla0"], bd["target_without_depth"]["vla0"], ov["vla0"]["all"]]
-    s_clean_asm = [
-        bd["target_with_depth"]["clean_asm"],
-        bd["target_without_depth"]["clean_asm"],
-        ov["clean_asm_no_depth_feat"]["all"],
+    rows = [
+        ("Planner alone", C_ORANGE, [with_d["vlmplan"], without_d["vlmplan"], ov["vlmplan"]["all"]]),
+        ("VLA-0 alone", C_BLUE, [with_d["vla0"], without_d["vla0"], ov["vla0"]["all"]]),
+        (
+            "ASM (no depth feat.)",
+            C_LIGHT,
+            [with_d["clean_asm"], without_d["clean_asm"], ov["clean_asm_no_depth_feat"]["all"]],
+        ),
+        (
+            "Depth-aware ASM",
+            C_GREEN,
+            [with_d["depth_aware_asm"], without_d["depth_aware_asm"], ov["depth_aware_asm"]["all"]],
+        ),
     ]
-    s_depth_asm = [
-        bd["target_with_depth"]["depth_aware_asm"],
-        bd["target_without_depth"]["depth_aware_asm"],
-        ov["depth_aware_asm"]["all"],
-    ]
-    s_oracle = [bd["target_with_depth"]["oracle"], bd["target_without_depth"]["oracle"], ov["oracle"]["all"]]
+    for i, (_label, color, vals) in enumerate(rows):
+        centers = _rounded_top_bars(ax_b, xc + (i - 1.5) * wm, vals, wm, color)
+        for xbar, v in centers:
+            if v >= 20.0:
+                ax_b.text(
+                    xbar,
+                    v - 2.6,
+                    f"{v:.1f}",
+                    ha="center",
+                    va="top",
+                    rotation=90,
+                    fontsize=5.2,
+                    fontfamily=FONT_MONO,
+                    fontweight="bold",
+                    color="white" if color != C_LIGHT else C_INK,
+                    zorder=4,
+                )
+            else:
+                ax_b.text(
+                    xbar,
+                    v + 1.6,
+                    f"{v:.1f}",
+                    ha="center",
+                    va="bottom",
+                    fontsize=5.1,
+                    fontfamily=FONT_MONO,
+                    color=C_INK,
+                    zorder=4,
+                )
 
-    bp = ax_b.bar(xc - 1.5 * wm, s_plan, wm, label="VLM -> Planner", color=C_ORANGE)
-    ax_b.bar(xc - 0.5 * wm, s_vla, wm, label="VLA-0 alone", color=C_BLUE)
-    ax_b.bar(xc + 0.5 * wm, s_clean_asm, wm, label="ASM (no depth feat.)", color="#A0AEC0")
-    bd_bar = ax_b.bar(xc + 1.5 * wm, s_depth_asm, wm, label="Depth-Aware ASM (ours)", color=C_GREEN)
-    ax_b.scatter(xc + 1.5 * wm, s_oracle, marker="*", s=34, color=C_DARK, zorder=5, label="Oracle")
-
-    for b in (bp, bd_bar):
-        for bar in b:
-            h = bar.get_height()
-            ax_b.text(bar.get_x() + bar.get_width() / 2, h + 1.2, f"{h:.1f}", ha="center", va="bottom", fontsize=5.8)
+    oracle = [with_d["oracle"], without_d["oracle"], ov["oracle"]["all"]]
+    for xi, o in zip(xc, oracle, strict=True):
+        ax_b.plot([xi + wm, xi + 2 * wm], [o, o], color=C_INK, lw=1.15, solid_capstyle="round", zorder=5)
+    ax_b.plot(xc + 1.5 * wm, [o + 3.2 for o in oracle], "*", ms=4.6, color=C_INK, zorder=5)
 
     ax_b.set_xticks(xc)
-    ax_b.set_xticklabels(cats)
-    ax_b.set_ylim(0, 104)
-    ax_b.set_ylabel("Success Rate (%)")
-    ax_b.set_title("(b) Missing Target Depth Recovery (+16.5 pp)", fontweight="bold", pad=4)
-    ax_b.legend(loc="upper right", frameon=True, framealpha=0.92, fontsize=6.1)
+    ax_b.set_xticklabels(cats, fontsize=6.0, color=C_INK)
+    ax_b.set_yticks([0, 20, 40, 60, 80, 100])
+    ax_b.set_yticklabels(["0", "20", "40", "60", "80", "100"], fontfamily=FONT_MONO, fontsize=5.8)
+    ax_b.set_ylabel("Success (%)")
+
+    h_b = [
+        Patch(facecolor=C_ORANGE, label="Planner alone"),
+        Patch(facecolor=C_BLUE, label="VLA-0 alone"),
+        Patch(facecolor=C_LIGHT, label="ASM (no depth feat.)"),
+        Patch(facecolor=C_GREEN, label="Depth-aware ASM"),
+        Line2D([0], [0], color=C_INK, marker="*", ms=4.8, lw=0, label="Oracle"),
+    ]
+    ax_b.legend(
+        handles=h_b,
+        loc="upper center",
+        bbox_to_anchor=(0.5, 1.01),
+        ncol=3,
+        frameon=False,
+        fontsize=5.4,
+        columnspacing=0.8,
+        handlelength=0.95,
+        handletextpad=0.3,
+        labelspacing=0.25,
+    )
 
     fig.savefig(FIG_DIR / "fig3_depth_and_missing.pdf")
     plt.close(fig)
 
 
 def make_fig4(data: dict) -> None:
-    fig, axes = plt.subplots(1, 2, figsize=(6.8, 2.48), sharey=True)
-    fig.subplots_adjust(wspace=0.12)
+    fig, ax = plt.subplots(figsize=(COLUMN_WIDTH_IN, 2.00))
     en = data["energy_study"]
-    g1_en = data["pending_gap1"]["energy"]
+    g1 = data["pending_gap1"]["energy"]
 
-    configs = [
-        ("clean", "(a) Clean Depth (VLA-0 ASM & Unified)"),
-        ("harsh", "(b) Harsh Depth (VLA-0 ASM & Unified)"),
+    ax.set_xlim(-0.5, 10.6)
+    ax.set_ylim(10, 111)
+    _clean_axes(ax, grid_axis="both")
+    _panel_header(ax, "Success vs. GPU energy", "\u2196 better", PILL_UP)
+
+    def point(x: float, y: float, ci: list[float], marker: str, color: str, label: str, *, hollow: bool = False) -> None:
+        ax.errorbar(
+            x,
+            y,
+            xerr=[[x - ci[0]], [ci[1] - x]],
+            fmt=marker,
+            color=color,
+            mfc="white" if hollow else color,
+            mec=color if hollow else "white",
+            ms=8.0 if marker == "*" else 5.2,
+            mew=1.15 if hollow else 0.75,
+            ecolor=color,
+            elinewidth=1.0,
+            capsize=2.0,
+            zorder=4,
+            label=label,
+        )
+
+    first = [
+        ("clean", "planner", "s", C_ORANGE, "Rule planner"),
+        ("harsh", "planner", "s", C_ORANGE, "Rule planner, harsh"),
+        ("clean", "asm", "o", C_GREEN, "ASM with VLA-0"),
+        ("harsh", "asm", "o", C_GREEN, "ASM with VLA-0, harsh"),
+        ("clean", "vla0", "D", C_BLUE, "VLA-0 alone"),
     ]
-    styles = [
-        ("planner", "Planner Alone (rule)", C_ORANGE, "s"),
-        ("asm", "ASM + VLA-0 (iid15)", C_GREEN, "o"),
-        ("oracle", "VLA-0 Oracle", C_DARK, "^"),
-        ("vla0", "VLA-0 Alone", C_BLUE, "D"),
+    legend_items: list[Line2D] = []
+    for cond, key, marker, color, label in first:
+        p = en[cond][key]
+        hollow = cond == "harsh"
+        point(p["ctrl_kj"], p["success"], p["ci"], marker, color, label, hollow=hollow)
+        legend_items.append(
+            Line2D(
+                [0],
+                [0],
+                marker=marker,
+                color="none",
+                mfc="white" if hollow else color,
+                mec=color,
+                mew=1.0 if hollow else 0.6,
+                ms=4.5,
+                label=label,
+            )
+        )
+
+    unified = [
+        ("g1_energy_vlmplan_t1_clean", "P", C_ORANGE, False, "VLM-plan planner"),
+        ("g1_energy_married_t1_clean", "*", C_PURPLE, False, "Unified system"),
+        ("g1_energy_married_t1_harsh", "*", C_PURPLE, True, "Unified, harsh"),
+        ("g1_energy_vlapl_t1_clean", "X", C_BLUE, False, "VLA-PL alone"),
     ]
-
-    for ax, (key, title) in zip(axes, configs, strict=True):
-        blk = en[key]
-        for mod, label, col, mk in styles:
-            pt = blk[mod]
-            xerr = [[pt["ctrl_kj"] - pt["ci"][0]], [pt["ci"][1] - pt["ctrl_kj"]]]
-            ax.errorbar(
-                pt["ctrl_kj"],
-                pt["success"],
-                xerr=xerr,
-                fmt=mk,
-                color=col,
-                ms=5.2,
-                capsize=2.2,
-                lw=1.1,
-                label=label if key == "clean" else "",
+    for key, marker, color, hollow, label in unified:
+        p = g1[key]
+        point(p["controller_gpu_kj"], p["success_pct"], p["controller_gpu_kj_ci"], marker, color, label, hollow=hollow)
+        legend_items.append(
+            Line2D(
+                [0],
+                [0],
+                marker=marker,
+                color="none",
+                mfc="white" if hollow else color,
+                mec=color,
+                mew=1.0 if hollow else 0.6,
+                ms=6.5 if marker == "*" else 4.8,
+                label=label,
             )
-            if key == "clean":
-                if mod == "planner":
-                    ax.text(pt["ctrl_kj"] + 0.15, pt["success"] - 10.5, "87.5%\n(0.22)", fontsize=5.4, color=col)
-                elif mod == "asm":
-                    ax.text(pt["ctrl_kj"] + 0.35, pt["success"] + 1.2, "89.1% (0.97)", fontsize=5.5, color=col)
-                elif mod == "vla0":
-                    ax.text(
-                        pt["ctrl_kj"] - 0.1, pt["success"] + 3.5, "57.8%\n(9.60)", fontsize=5.5, color=col, ha="center"
-                    )
-            else:
-                if mod == "planner":
-                    ax.text(pt["ctrl_kj"] + 0.30, pt["success"] - 2.5, "39.1% (0.20)", fontsize=5.5, color=col)
-                elif mod == "asm":
-                    ax.text(
-                        pt["ctrl_kj"] - 0.25, pt["success"] - 10.5, "60.9% (6.85)", fontsize=5.5, color=col, ha="center"
-                    )
-                elif mod == "oracle":
-                    ax.text(pt["ctrl_kj"] + 0.25, pt["success"] + 3.0, "75.0%", fontsize=5.4, color=col)
-                elif mod == "vla0":
-                    ax.text(
-                        pt["ctrl_kj"] - 0.1, pt["success"] + 3.5, "57.8%\n(9.60)", fontsize=5.5, color=col, ha="center"
-                    )
+        )
 
-        # Overlay solo-verified Unified Married System (vlmplan + VLA-PL, iid16[0:16])
-        um_key = "g1_energy_married_t1_clean" if key == "clean" else "g1_energy_married_t1_harsh"
-        um = g1_en.get(um_key)
-        if um is not None:
-            ux = um["controller_gpu_kj"]
-            uy = um["success_pct"]
-            uxerr = [[ux - um["controller_gpu_kj_ci"][0]], [um["controller_gpu_kj_ci"][1] - ux]]
-            ax.errorbar(
-                ux,
-                uy,
-                xerr=uxerr,
-                fmt="*",
-                color=C_PURPLE,
-                ms=8.2,
-                capsize=2.4,
-                lw=1.3,
-                zorder=6,
-                label="Unified Married (Ours)" if key == "clean" else "",
-            )
-            ax.text(
-                ux + (0.40 if key == "clean" else -0.45),
-                uy + (-2.0 if key == "clean" else 3.2),
-                f"Unified {uy:.1f}% ({ux:.2f} kJ)",
-                fontsize=5.8,
-                fontweight="bold",
-                color=C_PURPLE,
-                ha="left" if key == "clean" else "right",
-            )
+    vla_pl, uni = g1["g1_energy_vlapl_t1_clean"], g1["g1_energy_married_t1_clean"]
+    saving = 100.0 * (1.0 - uni["controller_gpu_kj"] / vla_pl["controller_gpu_kj"])
+    vla0, asm = en["clean"]["vla0"], en["clean"]["asm"]
 
-        # VLA-PL alone (iid16[0:16], measured alone on the GPU). It has no depth input, so the two panels show one run.
-        vl = g1_en.get("g1_energy_vlapl_t1_clean")
-        if vl is not None:
-            vx, vy = vl["controller_gpu_kj"], vl["success_pct"]
-            ax.errorbar(
-                vx,
-                vy,
-                xerr=[[vx - vl["controller_gpu_kj_ci"][0]], [vl["controller_gpu_kj_ci"][1] - vx]],
-                fmt="X",
-                color=C_GOLD,
-                ms=5.6,
-                capsize=2.2,
-                lw=1.1,
-                zorder=5,
-                label=f"VLA-PL Alone ({vx:.2f} kJ)" if key == "clean" else "",
-            )
+    arrows = [
+        (
+            vla_pl["controller_gpu_kj"],
+            vla_pl["success_pct"],
+            uni["controller_gpu_kj"],
+            uni["success_pct"],
+            saving,
+            C_PURPLE,
+            PILL_PURP,
+            (5.75, 104.2),
+            "arc3,rad=0.14",
+        ),
+        (
+            vla0["ctrl_kj"],
+            vla0["success"],
+            asm["ctrl_kj"],
+            asm["success"],
+            asm["saving_vs_vla_pct"],
+            C_GREEN,
+            PILL_UP,
+            (4.85, 67.2),
+            "arc3,rad=0.0",
+        ),
+    ]
+    for x0, y0, x1, y1, pct, color, pill_pal, (tx, ty), conn in arrows:
+        ax.annotate(
+            "",
+            xy=(x1, y1),
+            xytext=(x0, y0),
+            arrowprops={
+                "arrowstyle": "->",
+                "color": color,
+                "lw": 0.85,
+                "ls": (0, (3.5, 2.5)),
+                "shrinkA": 5.5,
+                "shrinkB": 6.5,
+                "connectionstyle": conn,
+            },
+            zorder=3,
+        )
+        _pill(ax, tx, ty, f"\N{MINUS SIGN}{pct:.1f}% energy", pill_pal, fs=5.1, bold=True)
 
-        if key == "clean":
-            vp = g1_en.get("g1_energy_vlmplan_t1_clean")
-            if vp is not None:
-                ax.scatter(
-                    vp["controller_gpu_kj"],
-                    vp["success_pct"],
-                    marker="P",
-                    s=30,
-                    color="#B45309",
-                    zorder=5,
-                    label="vlmplan Alone (0.58 kJ)",
-                )
-            ax.annotate(
-                "-89.9% GPU energy\n(VLA-0 ASM vs. VLA-0)",
-                xy=(0.97, 89.1),
-                xytext=(4.2, 72),
-                arrowprops={"arrowstyle": "->", "color": C_GREEN, "lw": 0.85},
-                fontsize=5.8,
-                bbox={"boxstyle": "round,pad=0.22", "fc": "#ECFDF5", "ec": C_GREEN, "lw": 0.75},
-            )
-        else:
-            ax.annotate(
-                "-28.6% GPU energy\n(p = 0.00024)",
-                xy=(6.85, 60.9),
-                xytext=(1.1, 61),
-                arrowprops={"arrowstyle": "->", "color": C_GREEN, "lw": 0.85},
-                fontsize=5.8,
-                bbox={"boxstyle": "round,pad=0.22", "fc": "#ECFDF5", "ec": C_GREEN, "lw": 0.75},
-            )
-
-        ax.set_xlim(-0.6, 11.4)
-        ax.set_ylim(28, 108)
-        ax.set_xlabel("Controller GPU Energy per Episode (kJ)")
-        ax.set_title(title, fontweight="bold", pad=4)
-
-    axes[0].set_ylabel("Task Success Rate (%)")
-    axes[0].legend(loc="lower left", ncol=2, frameon=True, framealpha=0.92, fontsize=5.3)
+    ax.set_xticks([0, 2, 4, 6, 8, 10])
+    ax.set_xticklabels(["0", "2", "4", "6", "8", "10"], fontfamily=FONT_MONO, fontsize=5.8)
+    ax.set_yticks([40, 60, 80, 100])
+    ax.set_yticklabels(["40", "60", "80", "100"], fontfamily=FONT_MONO, fontsize=5.8)
+    ax.set_xlabel("Controller GPU energy per episode (kJ)")
+    ax.set_ylabel("Success (%)")
+    ax.legend(
+        handles=legend_items,
+        loc="lower center",
+        ncol=2,
+        frameon=True,
+        facecolor="white",
+        edgecolor=C_CARD_EDGE,
+        framealpha=0.95,
+        fontsize=5.5,
+        columnspacing=0.9,
+        handlelength=1.0,
+        handletextpad=0.35,
+        borderpad=0.35,
+        borderaxespad=0.25,
+    )
 
     fig.savefig(FIG_DIR / "fig4_energy_pareto.pdf")
-    plt.close(fig)
-
-
-def make_fig5(data: dict) -> None:
-    fig, (ax_a, ax_b) = plt.subplots(1, 2, figsize=(7.2, 2.38))
-    fig.subplots_adjust(wspace=0.26)
-
-    tab = data["marriage_study"]["table"]
-    labels = [
-        "VLA-P\n(450)",
-        "VLA-P\n(1,125)",
-        "VLA-P\n(2,006)",
-        "VLA-PL\n(2,006x5)",
-        "VLA-PLT\n(H6 neg.)",
-        "Small\nPolicy",
-    ]
-    vals = [
-        tab["VLA-P_450"]["T1"],
-        tab["VLA-P_1125"]["T1"],
-        tab["VLA-P"]["T1"],
-        tab["VLA-PL"]["T1"],
-        tab["VLA-PLT"]["T1"],
-        tab["small_policy"]["T1"],
-    ]
-    colors = ["#5DADE2", "#3498DB", C_BLUE, C_GREEN, C_GOLD, C_GRAY]
-    x = np.arange(len(labels))
-    bars = ax_a.bar(x, vals, width=0.58, color=colors)
-    for bar, v in zip(bars, vals, strict=True):
-        ax_a.text(bar.get_x() + bar.get_width() / 2, v + 1.0, f"{v:.1f}", ha="center", va="bottom", fontsize=6.2)
-
-    ax_a.annotate(
-        "Plateau past 1.1k\n& H6 -3.6 pp (p=0.026)",
-        xy=(4, 78.5),
-        xytext=(1.7, 91),
-        arrowprops={"arrowstyle": "->", "color": C_DARK, "lw": 0.8},
-        fontsize=6.2,
-    )
-    ax_a.set_xticks(x)
-    ax_a.set_xticklabels(labels)
-    ax_a.set_ylim(40, 102)
-    ax_a.set_ylabel("T1 Success Rate (%)")
-    ax_a.set_title("(a) Scaling Plateau, H6 Selection & Capacity", fontweight="bold", pad=4)
-
-    ic = data["marriage_study"]["instruction_controls_t1_96"]
-    conds = ["Own Text\n(T1)", "Blank Text\n(T1)", "Wrong Text\n(T1)", "New Pair\n(choice)"]
-    xc = np.arange(len(conds))
-    w = 0.32
-    v0 = [ic["vla0_own"], ic["vla0_blank"], ic["vla0_wrong"], data["instruction_study"]["rates"]["VLA-0"]["new"]]
-    vpl = [ic["vlapl_own"], ic["vlapl_blank"], ic["vlapl_wrong"], data["instruction_study"]["rates"]["VLA-PL"]["new"]]
-
-    b1 = ax_b.bar(xc - w / 2, v0, w, label="VLA-0", color="#9CA3AF")
-    b2 = ax_b.bar(xc + w / 2, vpl, w, label="VLA-PL", color=C_BLUE)
-    for bars in (b1, b2):
-        for bar in bars:
-            h = bar.get_height()
-            ax_b.text(bar.get_x() + bar.get_width() / 2, h + 1.2, f"{h:.1f}", ha="center", va="bottom", fontsize=6.0)
-
-    ax_b.annotate(
-        "Single-task scenes mask\ntext dependence (76-78%);\nchoice_scenes proves grounding",
-        xy=(1.5, 77),
-        xytext=(0.3, 91),
-        arrowprops={"arrowstyle": "->", "color": C_DARK, "lw": 0.8},
-        fontsize=6.0,
-    )
-    ax_b.set_xticks(xc)
-    ax_b.set_xticklabels(conds)
-    ax_b.set_ylim(0, 110)
-    ax_b.set_ylabel("Success Rate (%)")
-    ax_b.set_title("(b) Single-Task Shortcut vs. Choice Grounding", fontweight="bold", pad=4)
-    ax_b.legend(loc="lower right", frameon=True, framealpha=0.92)
-
-    fig.savefig(FIG_DIR / "fig5_boundaries.pdf")
     plt.close(fig)
 
 
@@ -596,8 +1016,7 @@ def main() -> None:
     make_fig2(data)
     make_fig3(data)
     make_fig4(data)
-    make_fig5(data)
-    print(f"Generated 5 vector PDF figures in {FIG_DIR}")
+    print(f"Generated 4 vector PDF figures in {FIG_DIR}")
 
 
 if __name__ == "__main__":

@@ -235,7 +235,8 @@ class LiveLearnerEngine:
 
         lat_ms = (time.perf_counter() - t0) * 1000.0
         self._infer_latencies_ms.append(lat_ms)
-        self._weight_ages_ms.append(age_ms)
+        if not self._pause_training.is_set() and self._policy_version > 0:
+            self._weight_ages_ms.append(age_ms)
         return {
             "action_chunk": chunk.astype(np.float32),
             "chunk_std": float(chunk_std),

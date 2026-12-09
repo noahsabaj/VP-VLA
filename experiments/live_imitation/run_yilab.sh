@@ -91,7 +91,7 @@ log "ACQUIRED lock; starting Human-Free Live Imitation suite on GPU 0"
 # 1. Throughput and latency micro-benchmark
 run_step benchmark \
     "$STARVLA_PYTHON" -m vpvla.services.live_learner \
-        --device cuda --backbone resnet34 --batch-size 256 --use-bf16 --tf32 --benchmark
+        --device cuda --backbone resnet18 --image-size 160 --batch-size 256 --use-bf16 --compile --tf32 --benchmark
 
 # 2. Live Imitation on PutCarrot (30 min wall clock, random weights, progress_watchdog)
 run_step live_carrot \
@@ -101,7 +101,10 @@ run_step live_carrot \
         --out-root "$OUT_DIR" \
         --update-mode live \
         --trigger-mode progress_watchdog \
-        --backbone resnet34 \
+        --backbone resnet18 \
+        --image-size 160 \
+        --execute-steps 2 \
+        --compile \
         --minutes 30 \
         --eval-every-minutes 5 \
         --eval-episodes 24 \
@@ -116,7 +119,10 @@ run_step live_spoon \
         --out-root "$OUT_DIR" \
         --update-mode live \
         --trigger-mode progress_watchdog \
-        --backbone resnet34 \
+        --backbone resnet18 \
+        --image-size 160 \
+        --execute-steps 2 \
+        --compile \
         --minutes 30 \
         --eval-every-minutes 5 \
         --eval-episodes 24 \
@@ -132,7 +138,10 @@ run_step batch_online_carrot \
         --update-mode batch \
         --batch-collect-episodes 10 \
         --batch-train-steps 250 \
-        --backbone resnet34 \
+        --backbone resnet18 \
+        --image-size 160 \
+        --execute-steps 2 \
+        --compile \
         --minutes 30 \
         --eval-every-minutes 5 \
         --eval-episodes 24 \
@@ -148,7 +157,10 @@ run_step offline_matched_carrot \
         --update-mode offline \
         --offline-episodes 40 \
         --offline-train-steps 3000 \
-        --backbone resnet34 \
+        --backbone resnet18 \
+        --image-size 160 \
+        --execute-steps 2 \
+        --compile \
         --eval-episodes 24 \
         --gpu 0 \
         --resume

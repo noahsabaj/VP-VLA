@@ -586,6 +586,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--trigger-mode", default="progress_watchdog", choices=["progress_watchdog", "curriculum_random"])
     p.add_argument("--handback-mode", default="finish", choices=["finish", "after_lift"])
     p.add_argument("--backbone", default="resnet34", choices=["tiny", "resnet18", "resnet34"])
+    p.add_argument("--image-size", type=int, default=128)
+    p.add_argument("--execute-steps", type=int, default=2)
     p.add_argument("--use-visual-prompts", action="store_true")
     p.add_argument("--task-source", default="rule", choices=["rule", "vlm"])
     p.add_argument("--target-source", default="camera", choices=["camera", "sim"])
@@ -631,6 +633,8 @@ def main(argv: list[str] | None = None) -> None:
         trigger_mode=args.trigger_mode,
         handback_mode=args.handback_mode,
         backbone=args.backbone,
+        image_size=args.image_size,
+        execute_steps=args.execute_steps,
         use_visual_prompts=args.use_visual_prompts,
         task_source=args.task_source,
         target_source=args.target_source,

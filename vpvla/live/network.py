@@ -126,8 +126,28 @@ class _PreActBlock(nn.Module):
         return h + shortcut
 
 
+class _SpatialSoftmax(nn.Module):
+    """2D SpatialSoftmax extracting expected normalized (x, y) keypoints per feature channel."""
+
+    def __init__(self, channels: int) -> None:
+        super().__init__()
+        self.log_temp = nn.Parameter(torch.zeros(1, channels, 1))
+
+    def forward(self, feat: torch.Tensor) -> torch.Tensor:
+        b, c, h, w = feat.shape
+        temp = self.log_temp.exp().clamp(0.1, 10.0)
+        logits = feat.reshape(b, c, h * w).to(torch.float32) / temp
+        probs = F.softmax(logits, dim=-1)
+        ys = torch.linspace(-1.0, 1.0, h, device=feat.device, dtype=torch.float32)
+        xs = torch.linspace(-1.0, 1.0, w, device=feat.device, dtype=torch.float32)
+        grid_y, grid_x = torch.meshgrid(ys, xs, indexing="ij")
+        ex = (probs * grid_x.reshape(1, 1, h * w)).sum(dim=-1)
+        ey = (probs * grid_y.reshape(1, 1, h * w)).sum(dim=-1)
+        return torch.cat([ex, ey], dim=-1).to(feat.dtype)
+
+
 class GroupNormResNet(nn.Module):
-    """Pre-activation ResNet encoder with GroupNorm and GPU-side per-camera color jitter."""
+    """Pre-activation ResNet encoder with GroupNorm, SpatialSoftmax, and GPU-side color jitter."""
 
     def __init__(
         self,
@@ -148,9 +168,11 @@ class GroupNormResNet(nn.Module):
         self.stage1 = self._make_stage(c, c, stage_sizes[0], stride=1)
         self.stage2 = self._make_stage(c, c * 2, stage_sizes[1], stride=2)
         self.stage3 = self._make_stage(c * 2, c * 4, stage_sizes[2], stride=2)
-        self.stage4 = self._make_stage(c * 4, c * 8, stage_sizes[3], stride=2)
+        # Keep stage4 at stride=1 so 128x128 -> 8x8 and 192x192 -> 12x12 spatial grids for SpatialSoftmax
+        self.stage4 = self._make_stage(c * 4, c * 8, stage_sizes[3], stride=1)
         self.out_norm = _gn(c * 8)
-        self.proj = nn.Linear(c * 8, embed_dim)
+        self.spatial_softmax = _SpatialSoftmax(c * 8)
+        self.proj = nn.Linear(c * 8 * 3, embed_dim)
 
     @staticmethod
     def _make_stage(in_ch: int, out_ch: int, blocks: int, stride: int) -> nn.Sequential:
@@ -184,8 +206,10 @@ class GroupNormResNet(nn.Module):
         x = (x - 0.5) * 2.0
         h = self.pool(self.stem(x))
         h = self.stage4(self.stage3(self.stage2(self.stage1(h))))
-        h = F.relu(self.out_norm(h), inplace=True).mean(dim=(2, 3))
-        return self.proj(h)
+        h = F.relu(self.out_norm(h), inplace=True)
+        keypoints = self.spatial_softmax(h)
+        pooled = h.mean(dim=(2, 3))
+        return self.proj(torch.cat([keypoints, pooled], dim=-1))
 
 
 class _FourierEmbedding(nn.Module):

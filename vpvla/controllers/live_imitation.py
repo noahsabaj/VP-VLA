@@ -566,8 +566,9 @@ class LiveImitationController:
             assert self.planner is not None
             action = self.planner.step(obs)
 
-        # Synchronize Ark episodic memory on queued chunk steps and planner intervention steps
-        if self.use_episode_memory and not memory_observed:
+        # Synchronize Ark episodic memory on queued chunk steps and (when handback is enabled) planner steps
+        need_memory_sync = (not intervened) or (self.monitor.cfg.handback_mode != "finish")
+        if self.use_episode_memory and not memory_observed and need_memory_sync:
             override = self.routing_override_fn(step_idx) if self.routing_override_fn is not None else None
             obs_reply = self.policy.observe_step(
                 frame_chw,

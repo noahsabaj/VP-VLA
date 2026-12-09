@@ -447,204 +447,198 @@ def run_worker(job: dict[str, Any]) -> None:
             sam_client.close()
 
 
-def _spawn_service(
-    cmd: list[str],
-    *,
-    env: dict[str, str],
-    log_path: Path,
-    off_limits: str,
-) -> subprocess.Popen[bytes]:
-    log_path.parent.mkdir(parents=True, exist_ok=True)
-    fh = log_path.open("wb")
-    wrapped = wrap_command(cmd, off_limits, env=env)
-    return subprocess.Popen(wrapped, stdout=fh, stderr=subprocess.STDOUT, env=env)
-
-
 def run_orchestrator(cfg: ArkLiveRunConfig) -> None:
     """Launch learner + SAM 3.1 (+ optional VLM) services and dispatch the SimplerEnv worker."""
-    machine = MachineConfig.from_env()
+    machine = MachineConfig.resolve()
     run_dir = Path(cfg.out_root) / cfg.name
     run_dir.mkdir(parents=True, exist_ok=True)
-    (run_dir / "config.json").write_text(json.dumps(cfg.to_dict(), indent=2), encoding="utf-8")
+    log_dir = run_dir / "logs"
+    log_dir.mkdir(parents=True, exist_ok=True)
 
     # Auto-scale rescue_step for multi-step tasks if left at single-step default
     max_task_steps = max(get_task(t).default_steps for t in cfg.tasks)
     if max_task_steps > 120 and cfg.rescue_step == 55:
         cfg.rescue_step = int(max_task_steps * 0.6)
+    (run_dir / "config.json").write_text(json.dumps(cfg.to_dict(), indent=2) + "\n", encoding="utf-8")
 
-    off_limits = os.environ.get(OFF_LIMITS_ENV, "")
-    base_env = os.environ.copy()
-    base_env["PYTHONPATH"] = f"{REPO_ROOT}:{base_env.get('PYTHONPATH', '')}".rstrip(":")
-    base_env["CUDA_VISIBLE_DEVICES"] = str(cfg.gpu)
+    env = dict(os.environ)
+    existing_pp = env.get("PYTHONPATH", "")
+    env["PYTHONPATH"] = f"{REPO_ROOT}{os.pathsep}{existing_pp}" if existing_pp else str(REPO_ROOT)
+    env["CUDA_VISIBLE_DEVICES"] = str(cfg.gpu)
+    if machine.off_limits_gpus:
+        env[OFF_LIMITS_ENV] = ",".join(str(i) for i in machine.off_limits_gpus)
+
+    def _guard(cmd: list[str]) -> list[str]:
+        return wrap_command(cmd, machine.simpler_python, machine.off_limits_gpus)
 
     need_sam = cfg.target_source == "camera" or cfg.probe == "cue_flash"
     need_vlm = cfg.task_source == "vlm"
-    n_ports = 1 + int(need_sam) + int(need_vlm)
-    ports = allocate_ports(n_ports)
+    ports = allocate_ports(1 + int(need_sam) + int(need_vlm))
     p_iter = iter(ports)
     learner_port = next(p_iter)
-    sam_port = next(p_iter) if need_sam else None
-    vlm_port = next(p_iter) if need_vlm else None
 
-    sock_dir = Path(tempfile.mkdtemp(prefix="vpvla_ark_", dir="/tmp"))
+    sock_root = "/tmp" if os.path.isdir("/tmp") else tempfile.gettempdir()
+    sock_dir = Path(tempfile.mkdtemp(prefix="vpvla_ark_", dir=sock_root))
     learner_sock = str(sock_dir / "learner.sock")
-    sam_sock = str(sock_dir / "sam.sock") if need_sam else None
-    vlm_sock = str(sock_dir / "vlm.sock") if need_vlm else None
+    endpoints: dict[str, Any] = {"host": "127.0.0.1", "learner_port": learner_port, "learner_socket": learner_sock}
 
-    procs: list[subprocess.Popen[bytes]] = []
-    try:
-        num_tasks = 1 if cfg.shared_task_id else len(cfg.tasks)
-        learner_cmd = [
-            machine.starvla_python,
-            "-m",
-            "vpvla.services.live_learner",
-            "--host",
-            "127.0.0.1",
-            "--port",
-            str(learner_port),
-            "--unix-socket",
-            learner_sock,
-            "--device",
-            "cuda",
-            "--policy-type",
-            cfg.policy_type,
-            "--backbone",
-            cfg.backbone,
-            "--image-size",
-            str(cfg.image_size),
-            "--chunk-horizon",
-            str(cfg.chunk_horizon),
-            "--execute-steps",
-            str(cfg.execute_steps),
-            "--num-tasks",
-            str(num_tasks),
-            "--seq-len",
-            str(cfg.seq_len),
-            "--ark-d-model",
-            str(cfg.ark_d_model),
-            "--ark-layers",
-            str(cfg.ark_layers),
-            "--ark-heads",
-            str(cfg.ark_heads),
-            "--ark-kv-groups",
-            str(cfg.ark_kv_groups),
-            "--ark-lora-rank",
-            str(cfg.ark_lora_rank),
-            "--ark-routing-mode",
-            cfg.ark_routing_mode,
-            "--ark-target-linear-frac",
-            str(cfg.ark_target_linear_frac),
-            "--ark-approx-weight",
-            str(cfg.ark_approx_weight),
-            "--ark-budget-lr",
-            str(cfg.ark_budget_lr),
-            "--batch-size",
-            str(cfg.batch_size),
-            "--lr",
-            str(cfg.lr),
-            "--steps-per-block",
-            str(cfg.steps_per_block),
-            "--update-mode",
-            cfg.update_mode,
-            "--checkpoint-dir",
-            str(run_dir / "checkpoints"),
-            "--seed",
-            str(cfg.seed),
-        ]
-        if cfg.use_bf16:
-            learner_cmd.append("--use-bf16")
-        if cfg.compile_model:
-            learner_cmd.append("--compile")
-        if cfg.no_current_vis_skip:
-            learner_cmd.append("--no-current-vis-skip")
-        if cfg.grad_checkpoint_vision:
-            learner_cmd.append("--grad-checkpoint-vision")
-        if cfg.new_data_ratio is not None:
-            learner_cmd.extend(["--new-data-ratio", str(cfg.new_data_ratio)])
-        latest_ckpt = run_dir / "checkpoints" / "latest.pt"
-        if cfg.resume and latest_ckpt.is_file():
-            learner_cmd.extend(["--resume-from", str(latest_ckpt)])
-        procs.append(
-            _spawn_service(learner_cmd, env=base_env, log_path=run_dir / "logs" / "learner.log", off_limits=off_limits)
+    num_tasks = 1 if cfg.shared_task_id else len(cfg.tasks)
+    learner_cmd = [
+        machine.starvla_python,
+        "-m",
+        "vpvla.services.live_learner",
+        "--port",
+        str(learner_port),
+        "--unix-socket",
+        learner_sock,
+        "--device",
+        "cuda",
+        "--policy-type",
+        cfg.policy_type,
+        "--backbone",
+        cfg.backbone,
+        "--image-size",
+        str(cfg.image_size),
+        "--chunk-horizon",
+        str(cfg.chunk_horizon),
+        "--execute-steps",
+        str(cfg.execute_steps),
+        "--num-tasks",
+        str(num_tasks),
+        "--seq-len",
+        str(cfg.seq_len),
+        "--ark-d-model",
+        str(cfg.ark_d_model),
+        "--ark-layers",
+        str(cfg.ark_layers),
+        "--ark-heads",
+        str(cfg.ark_heads),
+        "--ark-kv-groups",
+        str(cfg.ark_kv_groups),
+        "--ark-lora-rank",
+        str(cfg.ark_lora_rank),
+        "--ark-routing-mode",
+        cfg.ark_routing_mode,
+        "--ark-target-linear-frac",
+        str(cfg.ark_target_linear_frac),
+        "--ark-approx-weight",
+        str(cfg.ark_approx_weight),
+        "--ark-budget-lr",
+        str(cfg.ark_budget_lr),
+        "--batch-size",
+        str(cfg.batch_size),
+        "--lr",
+        str(cfg.lr),
+        "--steps-per-block",
+        str(cfg.steps_per_block),
+        "--update-mode",
+        cfg.update_mode,
+        "--checkpoint-dir",
+        str(run_dir / "checkpoints"),
+        "--seed",
+        str(cfg.seed),
+        "--tf32",
+    ]
+    if cfg.use_bf16:
+        learner_cmd.append("--use-bf16")
+    if cfg.compile_model:
+        learner_cmd.append("--compile")
+    if cfg.no_current_vis_skip:
+        learner_cmd.append("--no-current-vis-skip")
+    if cfg.grad_checkpoint_vision:
+        learner_cmd.append("--grad-checkpoint-vision")
+    if cfg.new_data_ratio is not None:
+        learner_cmd.extend(["--new-data-ratio", str(cfg.new_data_ratio)])
+    latest_ckpt = run_dir / "checkpoints" / "latest.pt"
+    if cfg.resume and latest_ckpt.is_file():
+        learner_cmd.extend(["--resume-from", str(latest_ckpt)])
+
+    specs: list[tuple[str, int, str, list[str]]] = [("live_learner", learner_port, learner_sock, learner_cmd)]
+    if need_sam:
+        sam_port = next(p_iter)
+        sam_sock = str(sock_dir / "sam31.sock")
+        endpoints.update(sam_port=sam_port, sam_socket=sam_sock)
+        specs.append(
+            (
+                "sam31",
+                sam_port,
+                sam_sock,
+                [
+                    machine.sam31_python,
+                    "-m",
+                    "vpvla.services.sam31",
+                    "--port",
+                    str(sam_port),
+                    "--unix-socket",
+                    sam_sock,
+                    "--tf32",
+                ],
+            )
+        )
+    if need_vlm:
+        vlm_port = next(p_iter)
+        vlm_sock = str(sock_dir / "vlm.sock")
+        endpoints.update(vlm_port=vlm_port, vlm_socket=vlm_sock)
+        specs.append(
+            (
+                "vlm",
+                vlm_port,
+                vlm_sock,
+                [
+                    machine.vlm_python,
+                    "-m",
+                    "vpvla.services.vlm",
+                    "--port",
+                    str(vlm_port),
+                    "--unix-socket",
+                    vlm_sock,
+                    "--attn",
+                    "sdpa",
+                    "--tf32",
+                ],
+            )
         )
 
-        if need_sam and sam_port is not None:
-            sam_cmd = [
-                machine.sam31_python,
-                "-m",
-                "vpvla.services.sam31",
-                "--host",
-                "127.0.0.1",
-                "--port",
-                str(sam_port),
-                "--unix-socket",
-                str(sam_sock),
-                "--device",
-                "cuda",
-            ]
-            procs.append(
-                _spawn_service(sam_cmd, env=base_env, log_path=run_dir / "logs" / "sam.log", off_limits=off_limits)
-            )
-
-        if need_vlm and vlm_port is not None:
-            vlm_cmd = [
-                machine.vlm_python,
-                "-m",
-                "vpvla.services.vlm",
-                "--host",
-                "127.0.0.1",
-                "--port",
-                str(vlm_port),
-                "--unix-socket",
-                str(vlm_sock),
-                "--device",
-                "cuda",
-            ]
-            procs.append(
-                _spawn_service(vlm_cmd, env=base_env, log_path=run_dir / "logs" / "vlm.log", off_limits=off_limits)
-            )
-
-        wait_port("127.0.0.1", learner_port, timeout_s=180.0, unix_socket=learner_sock, process=procs[0])
-        if need_sam and sam_port is not None:
-            wait_port("127.0.0.1", sam_port, timeout_s=180.0, unix_socket=sam_sock, process=procs[1])
-        if need_vlm and vlm_port is not None:
-            wait_port("127.0.0.1", vlm_port, timeout_s=240.0, unix_socket=vlm_sock, process=procs[-1])
+    procs: list[tuple[str, subprocess.Popen[Any], Any]] = []
+    try:
+        for name, _port, _sock, cmd in specs:
+            fh = (log_dir / f"{name}.log").open("w", encoding="utf-8")
+            proc = subprocess.Popen(_guard(cmd), cwd=str(REPO_ROOT), env=env, stdout=fh, stderr=subprocess.STDOUT)
+            procs.append((name, proc, fh))
+        for (_name, port, sock, _cmd), (_, proc, _) in zip(specs, procs, strict=True):
+            wait_port(port, proc=proc, unix_socket=sock)
 
         job = {
             "config": cfg.to_dict(),
             "machine": asdict(machine),
             "run_dir": str(run_dir),
-            "endpoints": {
-                "host": "127.0.0.1",
-                "learner_port": learner_port,
-                "learner_socket": learner_sock,
-                "sam_port": sam_port,
-                "sam_socket": sam_sock,
-                "vlm_port": vlm_port,
-                "vlm_socket": vlm_sock,
-            },
+            "endpoints": endpoints,
         }
-        job_path = run_dir / "worker_job.json"
-        job_path.write_text(json.dumps(job, indent=2), encoding="utf-8")
+        job_path = log_dir / "worker_job.json"
+        job_path.write_text(json.dumps(job, indent=2) + "\n", encoding="utf-8")
 
-        worker_cmd = [
-            machine.simpler_python,
-            "-m",
-            "experiments.ark_memory.run_ark_live",
-            "--worker-job",
-            str(job_path),
-        ]
-        wrapped_worker = wrap_command(worker_cmd, off_limits, env=base_env)
-        subprocess.run(wrapped_worker, env=base_env, check=True)
+        worker_cmd = _guard(
+            [
+                machine.simpler_python,
+                "-m",
+                "experiments.ark_memory.run_ark_live",
+                "--worker-job",
+                str(job_path),
+            ]
+        )
+        res = subprocess.run(worker_cmd, cwd=str(REPO_ROOT), env=env)
+        if res.returncode != 0:
+            raise RuntimeError(f"Ark live worker exited with code {res.returncode}; see {log_dir}")
     finally:
-        for p in procs:
-            if p.poll() is None:
-                p.terminate()
-        for p in procs:
-            try:
-                p.wait(timeout=10.0)
-            except subprocess.TimeoutExpired:
-                p.kill()
+        for _, proc, fh in reversed(procs):
+            if proc.poll() is None:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=10.0)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait(timeout=5.0)
+            fh.close()
         shutil.rmtree(sock_dir, ignore_errors=True)
 
 

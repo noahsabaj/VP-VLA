@@ -1,0 +1,370 @@
+"""Ark-Routed Temporal Diffusion Policy for long-horizon Human-Free Live Imitation.
+
+Couples our GroupNorm+SpatialSoftmax visual encoder (`GroupNormResNet`) and IDQL action-chunk
+diffusion head (`FourierNoiseMLP`, `VPSchedule`) with an `ArkStack` episodic memory backbone
+so the policy retains keyframe landmarks in a compact packed KV cache while compressing routine
+transit steps into a fixed-size log-space recurrent state.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Any
+
+import numpy as np
+import torch
+import torch.nn as nn
+import torch.nn.functional as F
+from torch.utils.checkpoint import checkpoint as grad_checkpoint
+
+from .ark import ArkConfig, ArkStack, ArkStackCache, RoutingOverride
+from .network import (
+    ActionNormalizer,
+    GroupNormResNet,
+    LiveDiffusionConfig,
+    VPSchedule,
+    _FourierEmbedding,
+    _ResidualMLPBlock,
+)
+
+
+@dataclass(frozen=True)
+class ArkTemporalDiffusionConfig:
+    """Configuration for `ArkTemporalDiffusionPolicy`."""
+
+    vision: LiveDiffusionConfig = field(default_factory=LiveDiffusionConfig)
+    ark: ArkConfig = field(default_factory=ArkConfig)
+    seq_len: int = 32
+    include_prev_action: bool = True
+    use_current_vis_skip: bool = True
+    grad_checkpoint_vision: bool = False
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "vision": self.vision.to_dict(),
+            "ark": self.ark.to_dict(),
+            "seq_len": self.seq_len,
+            "include_prev_action": self.include_prev_action,
+            "use_current_vis_skip": self.use_current_vis_skip,
+            "grad_checkpoint_vision": self.grad_checkpoint_vision,
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> ArkTemporalDiffusionConfig:
+        return cls(
+            vision=LiveDiffusionConfig.from_dict(data["vision"]),
+            ark=ArkConfig.from_dict(data["ark"]),
+            seq_len=int(data.get("seq_len", 32)),
+            include_prev_action=bool(data.get("include_prev_action", True)),
+            use_current_vis_skip=bool(data.get("use_current_vis_skip", True)),
+            grad_checkpoint_vision=bool(data.get("grad_checkpoint_vision", False)),
+        )
+
+
+class ArkTemporalDiffusionPolicy(nn.Module):
+    """Episodic-memory visuomotor diffusion policy backed by `ArkStack`."""
+
+    def __init__(
+        self,
+        cfg: ArkTemporalDiffusionConfig | None = None,
+        normalizer: ActionNormalizer | None = None,
+    ) -> None:
+        super().__init__()
+        self.cfg = cfg or ArkTemporalDiffusionConfig()
+        vcfg = self.cfg.vision
+        acfg = self.cfg.ark
+
+        self.normalizer = normalizer or ActionNormalizer()
+        self.schedule = VPSchedule(vcfg.noise_levels, vcfg.beta_min, vcfg.beta_max)
+        # Disable per-frame jitter inside ResNet so we can apply temporally consistent per-episode jitter
+        self.encoder = GroupNormResNet(
+            in_channels=vcfg.in_channels,
+            backbone=vcfg.backbone,
+            base_channels=vcfg.base_channels,
+            embed_dim=vcfg.embed_dim,
+            color_jitter=False,
+        )
+        self.task_embed = nn.Embedding(vcfg.num_tasks, vcfg.task_embed_dim) if vcfg.num_tasks > 1 else None
+
+        step_in_dim = (
+            vcfg.embed_dim
+            + vcfg.state_dim
+            + (vcfg.action_dim if self.cfg.include_prev_action else 0)
+            + (vcfg.task_embed_dim if self.task_embed is not None else 0)
+        )
+        self.step_proj = nn.Sequential(
+            nn.LayerNorm(step_in_dim),
+            nn.Linear(step_in_dim, acfg.d_model),
+            nn.SiLU(),
+            nn.Linear(acfg.d_model, acfg.d_model),
+        )
+        self.ark = ArkStack(acfg)
+
+        self.fourier = _FourierEmbedding(vcfg.fourier_dim)
+        flat_action_dim = vcfg.chunk_horizon * vcfg.action_dim
+        denoiser_in_dim = (
+            acfg.d_model
+            + (vcfg.embed_dim if self.cfg.use_current_vis_skip else 0)
+            + vcfg.state_dim
+            + (vcfg.task_embed_dim if self.task_embed is not None else 0)
+            + vcfg.fourier_dim
+            + flat_action_dim
+        )
+        self.in_proj = nn.Linear(denoiser_in_dim, vcfg.denoiser_width)
+        self.blocks = nn.ModuleList([_ResidualMLPBlock(vcfg.denoiser_width) for _ in range(vcfg.denoiser_blocks)])
+        self.out_norm = nn.LayerNorm(vcfg.denoiser_width)
+        self.out_proj = nn.Linear(vcfg.denoiser_width, flat_action_dim)
+
+    @staticmethod
+    def _apply_sequence_color_jitter(x: torch.Tensor) -> torch.Tensor:
+        """Apply temporally consistent brightness/contrast jitter per episode across (B, T, C, H, W)."""
+        b, _, c, _, _ = x.shape
+        views = max(1, c // 3)
+        chunks = []
+        for v in range(views):
+            xv = x[:, :, 3 * v : 3 * (v + 1)]
+            gain = 1.0 + (torch.rand((b, 1, 1, 1, 1), device=x.device, dtype=x.dtype) * 0.24 - 0.12)
+            bias = torch.rand((b, 1, 1, 1, 1), device=x.device, dtype=x.dtype) * 0.12 - 0.06
+            scale = 0.5 if v > 0 else 1.0
+            chunks.append((xv * (1.0 + scale * (gain - 1.0)) + scale * bias).clamp(0.0, 1.0))
+        if c % 3:
+            chunks.append(x[:, :, 3 * views :])
+        return torch.cat(chunks, dim=2)
+
+    def _encode_frames(self, obs_rgb: torch.Tensor) -> torch.Tensor:
+        """Encode `(B, T, C, H, W)` uint8/float frames with temporally consistent jitter."""
+        b, t_len, c, h, w = obs_rgb.shape
+        x = obs_rgb.to(torch.float32) / 255.0 if obs_rgb.dtype == torch.uint8 else obs_rgb.to(torch.float32)
+        if self.training and self.cfg.vision.color_jitter:
+            x = self._apply_sequence_color_jitter(x)
+        flat = x.reshape(b * t_len, c, h, w)
+        if self.training and self.cfg.grad_checkpoint_vision:
+            feat = grad_checkpoint(self.encoder, flat, use_reentrant=False)
+        else:
+            feat = self.encoder(flat)
+        return feat.reshape(b, t_len, -1)
+
+    def _build_step_tokens(
+        self,
+        vis_feat: torch.Tensor,  # (..., embed_dim)
+        norm_state: torch.Tensor,  # (..., state_dim)
+        prev_action: torch.Tensor | None,  # (..., action_dim)
+        task_emb: torch.Tensor | None,  # (..., task_embed_dim)
+    ) -> torch.Tensor:
+        parts = [vis_feat, norm_state]
+        if self.cfg.include_prev_action:
+            if prev_action is None:
+                prev_action = torch.zeros(
+                    (*vis_feat.shape[:-1], self.cfg.vision.action_dim),
+                    device=vis_feat.device,
+                    dtype=torch.float32,
+                )
+            parts.append(self.normalizer.normalize_action(prev_action).to(vis_feat.dtype))
+        if task_emb is not None:
+            parts.append(task_emb.to(vis_feat.dtype))
+        return self.step_proj(torch.cat(parts, dim=-1))
+
+    def _predict_noise(
+        self,
+        mem_feat: torch.Tensor,
+        vis_feat: torch.Tensor,
+        norm_state: torch.Tensor,
+        noised_chunk: torch.Tensor,
+        t_scalar: torch.Tensor,
+        task_emb: torch.Tensor | None = None,
+    ) -> torch.Tensor:
+        b = noised_chunk.shape[0]
+        parts = [mem_feat]
+        if self.cfg.use_current_vis_skip:
+            parts.append(vis_feat)
+        parts.append(norm_state)
+        if task_emb is not None:
+            parts.append(task_emb)
+        parts.append(self.fourier(t_scalar))
+        parts.append(noised_chunk.reshape(b, -1))
+        h = self.in_proj(torch.cat(parts, dim=-1))
+        for blk in self.blocks:
+            h = blk(h)
+        out = self.out_proj(F.silu(self.out_norm(h)))
+        return out.reshape(b, self.cfg.vision.chunk_horizon, self.cfg.vision.action_dim)
+
+    def compute_loss(
+        self,
+        obs_rgb: torch.Tensor,  # (B, T, C, H, W)
+        obs_state: torch.Tensor,  # (B, T, 8)
+        actions: torch.Tensor,  # (B, T, H_chunk, 7)
+        chunk_mask: torch.Tensor,  # (B, T, H_chunk)
+        valid_mask: torch.Tensor,  # (B, T) bool
+        prev_actions: torch.Tensor | None = None,  # (B, T, 7)
+        task_ids: torch.Tensor | None = None,  # (B,)
+    ) -> tuple[torch.Tensor, dict[str, Any]]:
+        """Jointly compute dense-window masked DDPM loss and detached Ark router loss.
+
+        Returns `(total_loss, metrics)` where `total_loss = diffusion_loss + router_loss`.
+        Because router gradients and backbone gradients are strictly disjoint (Ark Section 3.2),
+        a single `total_loss.backward()` updates both cleanly without cross-contamination.
+        """
+        b, t_len = obs_rgb.shape[:2]
+        device = obs_rgb.device
+        vcfg = self.cfg.vision
+
+        vis_feat = self._encode_frames(obs_rgb)  # (B, T, E)
+        norm_state = self.normalizer.normalize_state(obs_state)  # (B, T, 8)
+        task_emb_seq: torch.Tensor | None = None
+        if self.task_embed is not None:
+            tid = torch.zeros(b, dtype=torch.long, device=device) if task_ids is None else task_ids
+            task_emb_seq = self.task_embed(tid.clamp(0, vcfg.num_tasks - 1)).unsqueeze(1).expand(b, t_len, -1)
+
+        step_tokens = self._build_step_tokens(vis_feat, norm_state, prev_actions, task_emb_seq)
+        mem_feat, ark_aux = self.ark.forward_sequence(
+            step_tokens,
+            valid_mask,
+            compute_router_loss=True,
+            update_budget_dual=self.training,
+        )
+
+        # Gather active supervised steps (h_t = 1 & y = 1 inside valid_mask)
+        sup_mask = valid_mask & (chunk_mask.sum(dim=-1) > 0.0)  # (B, T)
+        if bool(sup_mask.any().item()):
+            mem_sup = mem_feat[sup_mask]
+            vis_sup = vis_feat[sup_mask]
+            state_sup = norm_state[sup_mask]
+            act_sup = self.normalizer.normalize_action(actions[sup_mask])
+            cmask_sup = chunk_mask[sup_mask]
+            task_sup = task_emb_seq[sup_mask] if task_emb_seq is not None else None
+
+            n_sup = act_sup.shape[0]
+            level_idx = torch.randint(0, vcfg.noise_levels, (n_sup,), device=device)
+            sqrt_ab = self.schedule.sqrt_alpha_bar[level_idx].view(n_sup, 1, 1)
+            sqrt_1m = self.schedule.sqrt_one_minus_alpha_bar[level_idx].view(n_sup, 1, 1)
+            noise = torch.randn_like(act_sup)
+            noised = sqrt_ab * act_sup + sqrt_1m * noise
+
+            pred_noise = self._predict_noise(
+                mem_sup,
+                vis_sup,
+                state_sup,
+                noised,
+                self.schedule.t_grid[level_idx],
+                task_sup,
+            )
+            sq_err = (noise - pred_noise) ** 2
+            m = cmask_sup.to(sq_err.dtype).unsqueeze(-1)
+            denom = (m.sum() * vcfg.action_dim).clamp_min(1.0)
+            diffusion_loss = (sq_err * m).sum() / denom
+        else:
+            diffusion_loss = (mem_feat.sum() * 0.0).to(torch.float32)
+
+        router_loss = ark_aux["router_loss"]
+        total_loss = diffusion_loss + router_loss
+        metrics: dict[str, Any] = {
+            "total_loss": float(total_loss.detach().item()),
+            "diffusion_loss": float(diffusion_loss.detach().item()),
+            "router_loss": float(router_loss.detach().item()),
+            "approx_loss": float(ark_aux["approx_loss"].item()),
+            "budget_loss": float(ark_aux["budget_loss"].item()),
+            "realized_linear_frac": float(ark_aux["realized_linear_frac"].item()),
+            "budget_lambda": float(ark_aux["budget_lambda"].item()),
+            "per_layer_kv_frac": [float(v) for v in ark_aux["per_layer_kv_frac"].cpu().tolist()],
+        }
+        return total_loss, metrics
+
+    def init_cache(self, batch_size: int = 1, device: torch.device | str | None = None) -> ArkStackCache:
+        return self.ark.init_cache(batch_size=batch_size, device=device)
+
+    @torch.inference_mode()
+    def observe_step(
+        self,
+        obs_rgb: torch.Tensor,
+        obs_state: torch.Tensor,
+        cache: ArkStackCache,
+        *,
+        prev_action: torch.Tensor | None = None,
+        task_id: int = 0,
+        routing_override: RoutingOverride = None,
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, dict[str, Any]]:
+        """Encode one frame and advance `cache` by 1 Ark decode step without running DDIM."""
+        device = next(self.parameters()).device
+        if obs_rgb.ndim == 3:
+            obs_rgb = obs_rgb.unsqueeze(0)
+        if obs_state.ndim == 1:
+            obs_state = obs_state.unsqueeze(0)
+        obs_rgb = obs_rgb.to(device=device)
+        obs_state = obs_state.to(device=device, dtype=torch.float32)
+        if prev_action is not None:
+            if prev_action.ndim == 1:
+                prev_action = prev_action.unsqueeze(0)
+            prev_action = prev_action.to(device=device, dtype=torch.float32)
+
+        x = obs_rgb.to(torch.float32) / 255.0 if obs_rgb.dtype == torch.uint8 else obs_rgb.to(torch.float32)
+        vis_feat = self.encoder(x)  # (B, E)
+        norm_state = self.normalizer.normalize_state(obs_state)  # (B, 8)
+        task_emb: torch.Tensor | None = None
+        if self.task_embed is not None:
+            tid = torch.full((obs_rgb.shape[0],), int(task_id), dtype=torch.long, device=device)
+            task_emb = self.task_embed(tid.clamp(0, self.cfg.vision.num_tasks - 1))
+
+        step_tok = self._build_step_tokens(vis_feat, norm_state, prev_action, task_emb)
+        mem_feat, step_info = self.ark.step_decode(step_tok, cache, routing_override=routing_override)
+        return mem_feat, vis_feat, norm_state, step_info
+
+    @torch.inference_mode()
+    def sample_chunks_step(
+        self,
+        obs_rgb: torch.Tensor,
+        obs_state: torch.Tensor,
+        cache: ArkStackCache,
+        *,
+        prev_action: torch.Tensor | None = None,
+        task_id: int = 0,
+        num_candidates: int = 8,
+        eta: float = 1.0,
+        max_step_pos: float = 0.035,
+        routing_override: RoutingOverride = None,
+    ) -> tuple[np.ndarray, float, np.ndarray, dict[str, Any]]:
+        """Advance Ark episode memory by 1 step and sample K DDIM action chunks.
+
+        Returns `(selected_chunk (H, 7), chunk_std_m, all_candidates (K, H, 7), step_info)`.
+        """
+        device = next(self.parameters()).device
+        vcfg = self.cfg.vision
+        mem_feat, vis_feat, norm_state, step_info = self.observe_step(
+            obs_rgb,
+            obs_state,
+            cache,
+            prev_action=prev_action,
+            task_id=task_id,
+            routing_override=routing_override,
+        )
+
+        mem_k = mem_feat.expand(num_candidates, -1)
+        vis_k = vis_feat.expand(num_candidates, -1)
+        state_k = norm_state.expand(num_candidates, -1)
+        task_emb_k: torch.Tensor | None = None
+        if self.task_embed is not None:
+            tid = torch.full((num_candidates,), int(task_id), dtype=torch.long, device=device)
+            task_emb_k = self.task_embed(tid.clamp(0, vcfg.num_tasks - 1))
+
+        x = torch.randn((num_candidates, vcfg.chunk_horizon, vcfg.action_dim), device=device, dtype=torch.float32)
+        for i in range(vcfg.noise_levels - 1, -1, -1):
+            t_val = self.schedule.t_grid[i].expand(num_candidates)
+            eps = self._predict_noise(mem_k, vis_k, state_k, x, t_val, task_emb_k)
+            ab = self.schedule.alpha_bar[i]
+            ab_prev = self.schedule.alpha_bar_prev[i]
+            x0_pred = ((x - torch.sqrt(1.0 - ab) * eps) / torch.sqrt(ab)).clamp(-1.5, 1.5)
+            if i == 0:
+                x = x0_pred
+            else:
+                sigma = eta * torch.sqrt(((1.0 - ab_prev) / (1.0 - ab)) * (1.0 - ab / ab_prev)).clamp_min(0.0)
+                dir_xt = torch.sqrt((1.0 - ab_prev - sigma**2).clamp_min(0.0)) * eps
+                x = torch.sqrt(ab_prev) * x0_pred + dir_xt + sigma * torch.randn_like(x)
+
+        candidates = self.normalizer.unnormalize_action(x).detach().cpu().numpy().astype(np.float64)
+        chunk_std = float(np.std(candidates[:, :, :3], axis=0).mean()) if num_candidates > 1 else 0.0
+        step_norms = np.linalg.norm(candidates[:, :, :3], axis=-1).max(axis=-1)
+        safe_idx = np.where(step_norms <= max_step_pos)[0]
+        pool = safe_idx if len(safe_idx) > 0 else np.arange(num_candidates)
+        med = np.median(candidates[pool, :, :3], axis=0)
+        dists = np.linalg.norm(candidates[pool, :, :3] - med[None, :, :], axis=-1).mean(axis=-1)
+        best = int(pool[int(np.argmin(dists))])
+        return candidates[best], chunk_std, candidates, step_info

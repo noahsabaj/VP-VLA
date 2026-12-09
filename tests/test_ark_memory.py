@@ -1,0 +1,478 @@
+"""Unit, mathematical-parity, gradient-isolation, and stateful RPC tests for Ark episodic memory."""
+
+from __future__ import annotations
+
+import asyncio
+import shutil
+import tempfile
+import threading
+import time
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import pytest
+import torch
+
+from experiments.ark_memory.memory_probes import (
+    BlackoutTransform,
+    CueFlashTransform,
+    TwoPlatesRuleTaskPlanner,
+    make_routing_override_fn,
+)
+from vpvla.controllers.base import CameraObservation, Observation, RobotState
+from vpvla.controllers.live_imitation import LivePolicyClient
+from vpvla.controllers.perception import LocatedObject
+from vpvla.controllers.planner import PickAndPlaceController
+from vpvla.controllers.task_planners import MoveStep, MultiStepRuleTaskPlanner
+from vpvla.live.ark import ArkConfig, ArkStack
+from vpvla.live.ark_policy import ArkTemporalDiffusionConfig, ArkTemporalDiffusionPolicy
+from vpvla.live.buffer import EpisodePayload, LiveReplayBuffer
+from vpvla.live.network import LiveDiffusionConfig
+from vpvla.services.live_learner import LiveLearnerConfig, LiveLearnerEngine, make_live_learner_handler
+from vpvla.services.rpc import RpcServer
+
+
+def _tiny_ark_cfg(**overrides) -> ArkConfig:
+    defaults = dict(
+        d_model=64,
+        num_layers=2,
+        num_heads=4,
+        num_kv_groups=2,
+        lora_rank=8,
+        target_linear_frac=0.85,
+        num_sampled_queries=4,
+    )
+    defaults.update(overrides)
+    return ArkConfig(**defaults)
+
+
+def _tiny_policy_cfg(**ark_overrides) -> ArkTemporalDiffusionConfig:
+    return ArkTemporalDiffusionConfig(
+        vision=LiveDiffusionConfig(
+            image_size=32,
+            in_channels=3,
+            backbone="tiny",
+            base_channels=8,
+            embed_dim=32,
+            denoiser_width=64,
+            denoiser_blocks=2,
+            fourier_dim=16,
+            chunk_horizon=5,
+            execute_steps=2,
+            noise_levels=4,
+            color_jitter=False,
+        ),
+        ark=_tiny_ark_cfg(**ark_overrides),
+        seq_len=8,
+    )
+
+
+@pytest.mark.parametrize(
+    "pattern",
+    ["learned", "all_kv", "all_linear", "alternating", "first_only", "last_only", "random_per_layer"],
+)
+def test_ark_sequence_matches_step_decode_exact(pattern: str) -> None:
+    """Exact numerical parity (< 1e-5 fp32) between parallel `forward_sequence` and `step_decode`."""
+    torch.manual_seed(42)
+    cfg = _tiny_ark_cfg(routing_mode="learned")
+    stack = ArkStack(cfg).eval()
+    # Give non-zero LoRA weights so the linear-branch QK-LoRA path is actively exercised
+    with torch.no_grad():
+        for blk in stack.blocks:
+            blk.mixer.lora_q_b.weight.normal_(0.0, 0.1)
+            blk.mixer.lora_k_b.weight.normal_(0.0, 0.1)
+            blk.mixer.w_f.weight.normal_(0.0, 0.2)
+
+    b, t_len, d = 2, 13, cfg.d_model
+    x = torch.randn((b, t_len, d), dtype=torch.float32)
+
+    override_seq: object
+    if pattern == "learned":
+        override_seq = None
+    elif pattern == "all_kv":
+        override_seq = "all_kv"
+    elif pattern == "all_linear":
+        override_seq = "all_linear"
+    elif pattern == "alternating":
+        m = torch.zeros((b, cfg.num_layers, t_len, cfg.num_kv_groups), dtype=torch.bool)
+        m[:, :, ::2, :] = True
+        override_seq = m
+    elif pattern == "first_only":
+        m = torch.zeros((b, cfg.num_layers, t_len, cfg.num_kv_groups), dtype=torch.bool)
+        m[:, :, 0, :] = True
+        override_seq = m
+    elif pattern == "last_only":
+        m = torch.zeros((b, cfg.num_layers, t_len, cfg.num_kv_groups), dtype=torch.bool)
+        m[:, :, -1, :] = True
+        override_seq = m
+    else:
+        override_seq = torch.rand((b, cfg.num_layers, t_len, cfg.num_kv_groups)) > 0.65
+
+    with torch.no_grad():
+        seq_out, _ = stack.forward_sequence(x, routing_override=override_seq, compute_router_loss=False)
+
+        cache = stack.init_cache(batch_size=b, device="cpu")
+        step_outs = []
+        for t in range(t_len):
+            step_ov = override_seq[:, :, t, :] if isinstance(override_seq, torch.Tensor) else override_seq
+            out_t, _ = stack.step_decode(x[:, t], cache, routing_override=step_ov)
+            step_outs.append(out_t)
+        dec_out = torch.stack(step_outs, dim=1)
+
+    max_diff = float(torch.max(torch.abs(seq_out - dec_out)).item())
+    assert max_diff < 1e-5, f"Parity failed for pattern={pattern}: max_diff={max_diff:.3e}"
+
+
+def test_ark_padding_and_causality() -> None:
+    """Future tokens and right-padded garbage tokens must never influence earlier valid outputs."""
+    torch.manual_seed(7)
+    cfg = _tiny_ark_cfg()
+    stack = ArkStack(cfg).eval()
+    x1 = torch.randn((2, 10, cfg.d_model))
+    x2 = x1.clone()
+    x2[:, 6:, :] = torch.randn((2, 4, cfg.d_model)) * 50.0
+    valid = torch.ones((2, 10), dtype=torch.bool)
+    valid[0, 6:] = False
+    valid[1, 6:] = False
+
+    with torch.no_grad():
+        out1, _ = stack.forward_sequence(x1, valid_mask=valid, compute_router_loss=False)
+        out2, _ = stack.forward_sequence(x2, valid_mask=valid, compute_router_loss=False)
+
+    assert float(torch.max(torch.abs(out1[:, :6] - out2[:, :6])).item()) == 0.0
+    assert float(torch.max(torch.abs(out1[:, 6:])).item()) == 0.0
+
+
+def test_ark_gradient_isolation() -> None:
+    """Ark Section 3.2: diffusion loss must give 0 grad to router; router loss must give 0 grad to backbone."""
+    torch.manual_seed(11)
+    policy = ArkTemporalDiffusionPolicy(_tiny_policy_cfg()).train()
+    router_param_ids = {id(p) for p in policy.ark.router_parameters()}
+    assert len(router_param_ids) == 2 * policy.cfg.ark.num_layers * 1  # weight + bias per layer
+
+    b, t_len = 2, 8
+    obs_rgb = torch.randint(0, 255, (b, t_len, 3, 32, 32), dtype=torch.uint8)
+    obs_state = torch.randn((b, t_len, 8)) * 0.1
+    prev_act = torch.randn((b, t_len, 7)) * 0.01
+    valid_mask = torch.ones((b, t_len), dtype=torch.bool)
+
+    # 1. Verify router_loss alone touches ONLY router params
+    policy.zero_grad(set_to_none=True)
+    vis = policy._encode_frames(obs_rgb)
+    tokens = policy._build_step_tokens(vis, policy.normalizer.normalize_state(obs_state), prev_act, None)
+    _, aux = policy.ark.forward_sequence(tokens, valid_mask, compute_router_loss=True, update_budget_dual=False)
+    aux["router_loss"].backward()
+
+    router_grad_norm = sum(
+        float(p.grad.abs().sum().item()) for p in policy.ark.router_parameters() if p.grad is not None
+    )
+    backbone_grad_norm = sum(
+        float(p.grad.abs().sum().item())
+        for p in policy.parameters()
+        if id(p) not in router_param_ids and p.grad is not None
+    )
+    assert router_grad_norm > 0.0
+    assert backbone_grad_norm == 0.0
+
+    # 2. Verify diffusion-only loss (without router_loss) gives 0 grad to router params
+    policy.zero_grad(set_to_none=True)
+    vis = policy._encode_frames(obs_rgb)
+    tokens = policy._build_step_tokens(vis, policy.normalizer.normalize_state(obs_state), prev_act, None)
+    mem, _ = policy.ark.forward_sequence(tokens, valid_mask, compute_router_loss=False)
+    diff_dummy = (mem**2).mean()
+    diff_dummy.backward()
+    for p in policy.ark.router_parameters():
+        assert p.grad is None or float(p.grad.abs().sum().item()) == 0.0
+
+
+def test_ark_budget_dual_convergence_and_checkpoint() -> None:
+    """Router dual budget weight should drive realized linear fraction near c_lin^* and persist in state_dict."""
+    torch.manual_seed(3)
+    cfg = _tiny_ark_cfg(target_linear_frac=0.85, approx_loss_weight=0.2, budget_lr=1.5, budget_lambda_init=2.0)
+    stack = ArkStack(cfg).train()
+    opt = torch.optim.Adam(stack.router_parameters(), lr=5e-2)
+    x = torch.randn((4, 16, cfg.d_model))
+
+    realized = 0.0
+    for _ in range(120):
+        opt.zero_grad(set_to_none=True)
+        _, aux = stack.forward_sequence(x, compute_router_loss=True, update_budget_dual=True)
+        aux["router_loss"].backward()
+        opt.step()
+        realized = float(aux["realized_linear_frac"].item())
+
+    assert 0.78 <= realized <= 0.98, f"Expected linear fraction near 0.85, got {realized:.3f}"
+    assert 0.0 <= float(stack.budget_lambda.item()) <= cfg.budget_lambda_max
+
+    sd = stack.state_dict()
+    reloaded = ArkStack(cfg)
+    reloaded.load_state_dict(sd)
+    assert float(reloaded.budget_lambda.item()) == pytest.approx(float(stack.budget_lambda.item()))
+    assert float(reloaded.budget_ema.item()) == pytest.approx(float(stack.budget_ema.item()))
+
+
+def test_ark_causal_rerouting_and_memory_footprint() -> None:
+    """Verify decode-time causal overrides change carried KV scalars and outputs cleanly."""
+    torch.manual_seed(9)
+    cfg = _tiny_ark_cfg(routing_mode="learned")
+    stack = ArkStack(cfg).eval()
+    xs = torch.randn((20, 1, cfg.d_model))
+
+    outputs: dict[str, torch.Tensor] = {}
+    carried: dict[str, dict[str, int]] = {}
+    for mode in ("all_kv", "all_linear", "drop_keyframes", "keep_only_keyframes"):
+        ov_fn = make_routing_override_fn(mode, keyframe_steps=(0, 5))
+        cache = stack.init_cache(batch_size=1, device="cpu")
+        with torch.no_grad():
+            for t in range(20):
+                ov = ov_fn(t) if ov_fn is not None else None
+                out_t, _ = stack.step_decode(xs[t], cache, routing_override=ov)
+        outputs[mode] = out_t
+        carried[mode] = cache.carried_scalars()
+
+    assert carried["all_linear"]["kv"] == 0
+    assert carried["keep_only_keyframes"]["retained_entries"] == 5 * cfg.num_layers * cfg.num_kv_groups
+    assert carried["all_kv"]["retained_entries"] == 20 * cfg.num_layers * cfg.num_kv_groups
+    assert carried["keep_only_keyframes"]["kv"] < carried["all_kv"]["kv"]
+    assert float(torch.max(torch.abs(outputs["all_kv"] - outputs["all_linear"])).item()) > 1e-4
+
+
+def test_sequence_buffer_episode_isolation_and_ring_wrap() -> None:
+    """Sequence sampling must never cross episode boundaries even after ring wrap-around."""
+    buf = LiveReplayBuffer(capacity_steps=25, image_channels=3, image_size=8, chunk_horizon=4, seed=0)
+
+    # Write 4 episodes totaling 40 steps into capacity=25 so episodes 0 & 1 are overwritten / truncated
+    for ep_idx in range(1, 5):
+        t = 10
+        frames = np.zeros((t, 3, 8, 8), dtype=np.uint8)
+        frames[:, 0, :, :] = ep_idx  # channel 0 encodes ground-truth episode ID
+        frames[:, 1, :, :] = np.arange(t, dtype=np.uint8)[:, None, None]  # channel 1 encodes step_in_ep
+        states = np.full((t, 8), float(ep_idx), dtype=np.float32)
+        actions = np.arange(t * 7, dtype=np.float32).reshape(t, 7) * 1e-3 + ep_idx * 0.01
+        intervened = np.array([False, False, False, True, True, True, True, True, True, True], dtype=np.bool_)
+        buf.add_episode(
+            EpisodePayload(
+                frames=frames,
+                states=states,
+                actions=actions,
+                intervened=intervened,
+                success=True,
+                task_id=ep_idx % 2,
+            )
+        )
+
+    batch = buf.sample_sequence_batch(batch_size=24, seq_len=12, device="cpu")
+    assert batch is not None
+    obs_rgb = batch["obs_rgb"].numpy()
+    valid = batch["valid_mask"].numpy()
+    cmask = batch["chunk_mask"].numpy()
+    prev_a = batch["prev_actions"].numpy()
+    acts = batch["actions"].numpy()
+
+    for i in range(24):
+        v_idx = np.flatnonzero(valid[i])
+        assert len(v_idx) >= 1
+        # Left-aligned valid prefix
+        assert np.array_equal(v_idx, np.arange(len(v_idx)))
+        ep_ids = obs_rgb[i, v_idx, 0, 0, 0]
+        steps = obs_rgb[i, v_idx, 1, 0, 0].astype(int)
+        # Strict single-episode isolation & consecutive step order
+        assert len(set(ep_ids.tolist())) == 1
+        assert np.array_equal(np.diff(steps), np.ones(len(steps) - 1, dtype=int))
+        # Policy steps (step < 3) must have valid_mask=True and chunk_mask=0.0
+        ep_num = int(ep_ids[0])
+        for pos, stp in enumerate(steps):
+            if stp < 3:
+                assert float(cmask[i, pos].sum()) == 0.0
+            else:
+                assert float(cmask[i, pos].sum()) > 0.0
+            if stp == 0:
+                assert np.allclose(prev_a[i, pos], 0.0)
+            else:
+                expected_prev = np.arange((stp - 1) * 7, stp * 7, dtype=np.float32) * 1e-3 + ep_num * 0.01
+                assert np.allclose(prev_a[i, pos], expected_prev, atol=1e-6)
+                if pos > 0 and stp - 1 >= 3:
+                    assert np.allclose(prev_a[i, pos], acts[i, pos - 1, 0], atol=1e-6)
+        # Padded tail must be zero-masked
+        if len(v_idx) < 12:
+            assert float(cmask[i, len(v_idx) :].sum()) == 0.0
+
+    # Checkpoint state_dict round-trip
+    snap = buf.state_dict()
+    buf2 = LiveReplayBuffer(capacity_steps=25, image_channels=3, image_size=8, chunk_horizon=4, seed=1)
+    buf2.load_state_dict(snap)
+    batch2 = buf2.sample_sequence_batch(batch_size=4, seq_len=8, device="cpu")
+    assert batch2 is not None and batch2["obs_rgb"].shape == (4, 8, 3, 8, 8)
+
+
+def test_ark_live_learner_stateful_rpc_and_checkpoint(tmp_path: Path) -> None:
+    """End-to-end stateful Ark RPC server test: reset_episode, observe_step, infer, train, checkpoint."""
+    cfg = LiveLearnerConfig(
+        model=_tiny_policy_cfg().vision,
+        policy_type="ark",
+        ark=_tiny_ark_cfg(),
+        seq_len=8,
+        device="cpu",
+        use_bf16=False,
+        batch_size=2,
+        steps_per_block=2,
+        min_imitation_steps=4,
+        buffer_capacity=128,
+        update_mode="batch",
+        checkpoint_dir=str(tmp_path / "ckpts"),
+    )
+    engine = LiveLearnerEngine(cfg)
+    sock_dir = Path(tempfile.mkdtemp(prefix="vpvla_ark_t_", dir="/tmp"))
+    sock_path = sock_dir / "ark.sock"
+    server = RpcServer(handler=make_live_learner_handler(engine), unix_socket=sock_path, use_shm=False)
+    loop = asyncio.new_event_loop()
+    holder: dict[str, Any] = {}
+
+    def _run_srv() -> None:
+        asyncio.set_event_loop(loop)
+        task = loop.create_task(server.run())
+        holder["task"] = task
+        try:
+            loop.run_until_complete(task)
+        except asyncio.CancelledError:
+            pass
+
+    thread = threading.Thread(target=_run_srv, daemon=True)
+    thread.start()
+    deadline = time.monotonic() + 10.0
+    while not sock_path.exists() and time.monotonic() < deadline:
+        time.sleep(0.02)
+    assert sock_path.exists()
+
+    client = LivePolicyClient(unix_socket=str(sock_path), use_shm=False)
+    try:
+        rng = np.random.default_rng(0)
+        ep_t = 12
+        commit = client.commit_episode(
+            frames=rng.integers(0, 255, size=(ep_t, 3, 32, 32), dtype=np.uint8),
+            states=rng.standard_normal((ep_t, 8)).astype(np.float32) * 0.1,
+            actions=rng.standard_normal((ep_t, 7)).astype(np.float32) * 0.01,
+            intervened=np.ones(ep_t, dtype=np.bool_),
+            success=True,
+        )
+        assert commit["imitation_steps_added"] == ep_t
+
+        tr = client.train_steps(3)
+        assert tr["steps_run"] == 3 and tr["policy_version"] >= 1
+
+        st = client.status()
+        assert st["policy_type"] == "ark"
+        assert "ark" in st and 0.0 <= st["ark"]["realized_linear_frac"] <= 1.0
+
+        # Stateful episode decode sequence: reset -> infer -> observe_step -> infer(override)
+        client.reset_episode("ep_test")
+        rgb = rng.integers(0, 255, size=(3, 32, 32), dtype=np.uint8)
+        state = np.zeros(8, dtype=np.float32)
+        r1 = client.infer(rgb, state, session_id="ep_test", prev_action=np.zeros(7, dtype=np.float32))
+        assert r1["action_chunk"].shape == (5, 7)
+        assert r1["cache_step"] == 1
+
+        r2 = client.observe_step(rgb, state, session_id="ep_test", prev_action=r1["action_chunk"][0])
+        assert r2["cache_step"] == 2
+
+        r3 = client.infer(rgb, state, session_id="ep_test", routing_override="all_kv")
+        assert r3["cache_step"] == 3
+        assert r3["kv_retained_frac"] == pytest.approx(1.0)
+
+        ckpt_file = str(tmp_path / "ckpts" / "test.pt")
+        client.save_checkpoint(ckpt_file, include_buffer=True)
+        loaded = client.load_checkpoint(ckpt_file, load_buffer=True)
+        assert loaded["grad_steps"] == 3
+    finally:
+        client.close()
+        if "task" in holder:
+            loop.call_soon_threadsafe(holder["task"].cancel)
+        thread.join(timeout=5.0)
+        loop.close()
+        shutil.rmtree(sock_dir, ignore_errors=True)
+
+
+def test_multistep_rule_planner_probes_and_takeover_advance() -> None:
+    """Verify MultiStepRuleTaskPlanner, CueFlash/Blackout probes, and multi-step takeover skip."""
+    mp = MultiStepRuleTaskPlanner()
+    p2 = mp.plan("k", "put the spoon on the towel and the carrot on the plate", np.zeros((32, 32, 3), dtype=np.uint8))
+    assert p2.feasible and [(s.object_name, s.target_name) for s in p2.steps] == [
+        ("spoon", "towel"),
+        ("carrot", "plate"),
+    ]
+
+    p3 = mp.plan(
+        "k",
+        "put the spoon on the towel, the carrot on the plate, and the green cube on the yellow cube",
+        np.zeros((32, 32, 3), dtype=np.uint8),
+    )
+    assert p3.feasible and len(p3.steps) == 3
+
+    # Fake SAM returning two distinct plate masks at different depths
+    class _FakeSAM:
+        def segment(self, rgb: np.ndarray, prompt: str, threshold: float = 0.5) -> dict:
+            m_near = np.zeros(rgb.shape[:2], dtype=bool)
+            m_far = np.zeros(rgb.shape[:2], dtype=bool)
+            m_near[40:55, 10:25] = True  # closer plate
+            m_far[5:20, 40:55] = True  # farther plate
+            return {"masks": [m_near, m_far], "scores": [0.95, 0.92]}
+
+    rgb64 = np.full((64, 64, 3), 100, dtype=np.uint8)
+    depth64 = np.full((64, 64), 0.9, dtype=np.float32)
+    depth64[40:55, 10:25] = 0.55  # closer depth
+    depth64[5:20, 40:55] = 0.95  # farther depth
+    obs_near = Observation(
+        rgb=rgb64,
+        instruction="put the carrot on the plate that is closer to the camera",
+        camera=CameraObservation(rgb=rgb64, depth=depth64, intrinsic=np.eye(3), base_from_cam=np.eye(4)),
+        robot=RobotState(qpos=np.zeros(8), ee_pose=np.zeros(7), target_pose=np.zeros(7), finger_mean=0.03),
+    )
+    tp = TwoPlatesRuleTaskPlanner(_FakeSAM())
+    tp.observe(obs_near)
+    plan_near = tp.plan("e0", obs_near.instruction, rgb64)
+    assert plan_near.feasible and plan_near.steps[0].target_point is not None
+    assert plan_near.steps[0].target_point[1] > 35.0  # chose closer plate!
+
+    # CueFlash modifies only steps < 5
+    cue = CueFlashTransform(cue_steps=5, sam_client=_FakeSAM(), task_planner=tp)
+    cue.reset("e0", obs_near.instruction)
+    base_chw = np.full((3, 32, 32), 100, dtype=np.uint8)
+    f0 = cue(obs_near, base_chw, 0)
+    f5 = cue(obs_near, base_chw, 5)
+    assert not np.array_equal(f0, base_chw)
+    assert np.array_equal(f5, base_chw)
+
+    # Blackout zeroes only [12, 24)
+    blk = BlackoutTransform(start_step=12, end_step=24)
+    assert np.array_equal(blk(obs_near, base_chw, 11), base_chw)
+    assert int(blk(obs_near, base_chw, 15).sum()) == 0
+    assert np.array_equal(blk(obs_near, base_chw, 24), base_chw)
+
+    # Multi-step takeover skips already-completed subtask 0 (spoon already on towel)
+    class _StubMotion:
+        planner = None
+        gripper = 1.0
+
+        def reset_state(self) -> None: ...
+        def obstacle_view(self, *_a, **_kw):
+            return None
+
+    class _StubLocalizer:
+        sam_model = None
+
+        def locate(self, _obs, _view, name: str | None, _which: str, **_kw) -> LocatedObject | None:
+            coords = {
+                "spoon": np.array([0.10, 0.05]),
+                "towel": np.array([0.11, 0.06]),  # within 0.065m -> completed!
+                "carrot": np.array([-0.10, -0.10]),
+                "plate": np.array([0.20, 0.20]),
+            }
+            if name in coords:
+                return LocatedObject(center=coords[name], top=0.05, bottom=0.0)
+            return None
+
+    ctrl = PickAndPlaceController(_StubMotion(), _StubLocalizer(), task_planner=mp)  # type: ignore[arg-type]
+    ctrl.steps = [MoveStep("spoon", "towel"), MoveStep("carrot", "plate")]
+    ctrl.step_index = 0
+    assert ctrl._advance_completed_steps(obs_near) == 1

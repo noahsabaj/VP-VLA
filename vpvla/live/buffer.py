@@ -74,9 +74,12 @@ class LiveReplayBuffer:
         self._frames = np.zeros((self.capacity, self.image_channels, self.image_size, self.image_size), dtype=np.uint8)
         self._states = np.zeros((self.capacity, self.state_dim), dtype=np.float32)
         self._actions = np.zeros((self.capacity, self.action_dim), dtype=np.float32)
+        self._prev_actions = np.zeros((self.capacity, self.action_dim), dtype=np.float32)
         self._chunks = np.zeros((self.capacity, self.chunk_horizon, self.action_dim), dtype=np.float32)
         self._masks = np.zeros((self.capacity, self.chunk_horizon), dtype=np.float32)
         self._task_ids = np.zeros((self.capacity,), dtype=np.int64)
+        self._episode_ids = np.full((self.capacity,), -1, dtype=np.int64)
+        self._step_in_ep = np.zeros((self.capacity,), dtype=np.int32)
         self._intervened = np.zeros((self.capacity,), dtype=np.bool_)
         self._success = np.zeros((self.capacity,), dtype=np.bool_)
         self._is_offline = np.zeros((self.capacity,), dtype=np.bool_)
@@ -85,6 +88,7 @@ class LiveReplayBuffer:
         self._write_pos = 0
         self._size = 0
         self._total_episodes = 0
+        self._next_episode_id = 0
         self._successful_episodes = 0
         self._total_steps_written = 0
         self._online_indices = np.zeros((0,), dtype=np.int64)
@@ -120,14 +124,23 @@ class LiveReplayBuffer:
                     else:
                         break
 
+        prev_actions = np.zeros_like(actions)
+        if t > 1:
+            prev_actions[1:] = actions[:-1]
+
         with self._lock:
+            ep_id = self._next_episode_id
+            self._next_episode_id += 1
             idx = (np.arange(t, dtype=np.int64) + self._write_pos) % self.capacity
             self._frames[idx] = frames
             self._states[idx] = states
             self._actions[idx] = actions
+            self._prev_actions[idx] = prev_actions
             self._chunks[idx] = chunks
             self._masks[idx] = masks
             self._task_ids[idx] = int(ep.task_id)
+            self._episode_ids[idx] = ep_id
+            self._step_in_ep[idx] = np.arange(t, dtype=np.int32)
             self._intervened[idx] = intervened
             self._success[idx] = bool(ep.success)
             self._is_offline[idx] = bool(ep.is_offline)
@@ -180,6 +193,25 @@ class LiveReplayBuffer:
                 "imitation_steps": len(self._online_indices) + len(self._offline_indices),
             }
 
+    def _select_anchor_slots_locked(self, batch_size: int, new_data_ratio: float | None) -> np.ndarray | None:
+        self._refresh_indices_locked()
+        n_on = len(self._online_indices)
+        n_off = len(self._offline_indices)
+        if n_on + n_off == 0:
+            return None
+        if new_data_ratio is not None and n_on > 0 and n_off > 0:
+            n_batch_on = max(1, min(batch_size - 1, round(batch_size * float(new_data_ratio))))
+            n_batch_off = batch_size - n_batch_on
+            sel_on = self._online_indices[self._rng.integers(0, n_on, size=n_batch_on)]
+            sel_off = self._offline_indices[self._rng.integers(0, n_off, size=n_batch_off)]
+            return np.concatenate([sel_on, sel_off])
+        if n_off == 0:
+            return self._online_indices[self._rng.integers(0, n_on, size=batch_size)]
+        if n_on == 0:
+            return self._offline_indices[self._rng.integers(0, n_off, size=batch_size)]
+        pool = np.concatenate([self._online_indices, self._offline_indices])
+        return pool[self._rng.integers(0, len(pool), size=batch_size)]
+
     def sample_imitation_batch(
         self,
         batch_size: int,
@@ -189,25 +221,9 @@ class LiveReplayBuffer:
     ) -> dict[str, torch.Tensor] | None:
         """Sample a minibatch from D_H (successful intervention steps) with optional online upweighting."""
         with self._lock:
-            self._refresh_indices_locked()
-            n_on = len(self._online_indices)
-            n_off = len(self._offline_indices)
-            if n_on + n_off == 0:
+            chosen = self._select_anchor_slots_locked(batch_size, new_data_ratio)
+            if chosen is None:
                 return None
-
-            if new_data_ratio is not None and n_on > 0 and n_off > 0:
-                n_batch_on = max(1, min(batch_size - 1, round(batch_size * float(new_data_ratio))))
-                n_batch_off = batch_size - n_batch_on
-                sel_on = self._online_indices[self._rng.integers(0, n_on, size=n_batch_on)]
-                sel_off = self._offline_indices[self._rng.integers(0, n_off, size=n_batch_off)]
-                chosen = np.concatenate([sel_on, sel_off])
-            elif n_off == 0:
-                chosen = self._online_indices[self._rng.integers(0, n_on, size=batch_size)]
-            elif n_on == 0:
-                chosen = self._offline_indices[self._rng.integers(0, n_off, size=batch_size)]
-            else:
-                pool = np.concatenate([self._online_indices, self._offline_indices])
-                chosen = pool[self._rng.integers(0, len(pool), size=batch_size)]
 
             frames = self._frames[chosen].copy()
             states = self._states[chosen].copy()
@@ -225,6 +241,85 @@ class LiveReplayBuffer:
             "task_ids": torch.from_numpy(task_ids).to(device=dev, non_blocking=non_blocking),
         }
 
+    def sample_sequence_batch(
+        self,
+        batch_size: int,
+        seq_len: int,
+        *,
+        device: torch.device | str = "cpu",
+        new_data_ratio: float | None = None,
+    ) -> dict[str, torch.Tensor] | None:
+        """Sample left-aligned same-episode causal windows anchored on valid D_H steps.
+
+        Strictly preserves episode boundaries across ring-buffer wrap-around:
+        - `valid_mask (B, T)` is True for every real episode step (both policy and planner) in the window.
+        - `chunk_mask (B, T, H)` is non-zero ONLY on valid intervention steps (`y=1 & h_t=1`).
+        """
+        t_w = max(1, int(seq_len))
+        with self._lock:
+            chosen = self._select_anchor_slots_locked(batch_size, new_data_ratio)
+            if chosen is None:
+                return None
+
+            b = len(chosen)
+            frames = np.zeros((b, t_w, self.image_channels, self.image_size, self.image_size), dtype=np.uint8)
+            states = np.zeros((b, t_w, self.state_dim), dtype=np.float32)
+            prev_actions = np.zeros((b, t_w, self.action_dim), dtype=np.float32)
+            chunks = np.zeros((b, t_w, self.chunk_horizon, self.action_dim), dtype=np.float32)
+            masks = np.zeros((b, t_w, self.chunk_horizon), dtype=np.float32)
+            valid_mask = np.zeros((b, t_w), dtype=np.bool_)
+            task_ids = np.zeros((b,), dtype=np.int64)
+
+            cap = self.capacity
+            for i, anchor in enumerate(chosen):
+                anchor_i = int(anchor)
+                ep_id = int(self._episode_ids[anchor_i])
+                anchor_step = int(self._step_in_ep[anchor_i])
+                task_ids[i] = int(self._task_ids[anchor_i])
+
+                # Walk backward up to (t_w - 1) steps within the exact same contiguous episode
+                back = 0
+                max_back = min(t_w - 1, anchor_step)
+                while back < max_back:
+                    prev_slot = (anchor_i - (back + 1)) % cap
+                    if self._episode_ids[prev_slot] == ep_id and self._step_in_ep[prev_slot] == anchor_step - (back + 1):
+                        back += 1
+                    else:
+                        break
+
+                # If backward prefix is shorter than t_w, extend forward within the same episode
+                fwd = 0
+                max_fwd = (t_w - 1) - back
+                while fwd < max_fwd:
+                    next_slot = (anchor_i + (fwd + 1)) % cap
+                    if self._episode_ids[next_slot] == ep_id and self._step_in_ep[next_slot] == anchor_step + (fwd + 1):
+                        fwd += 1
+                    else:
+                        break
+
+                start_slot = (anchor_i - back) % cap
+                win_len = back + 1 + fwd
+                slots = (start_slot + np.arange(win_len, dtype=np.int64)) % cap
+
+                frames[i, :win_len] = self._frames[slots]
+                states[i, :win_len] = self._states[slots]
+                prev_actions[i, :win_len] = self._prev_actions[slots]
+                chunks[i, :win_len] = self._chunks[slots]
+                masks[i, :win_len] = self._masks[slots]
+                valid_mask[i, :win_len] = True
+
+        dev = torch.device(device)
+        non_blocking = dev.type == "cuda"
+        return {
+            "obs_rgb": torch.from_numpy(frames).to(device=dev, non_blocking=non_blocking),
+            "obs_state": torch.from_numpy(states).to(device=dev, non_blocking=non_blocking),
+            "prev_actions": torch.from_numpy(prev_actions).to(device=dev, non_blocking=non_blocking),
+            "actions": torch.from_numpy(chunks).to(device=dev, non_blocking=non_blocking),
+            "chunk_mask": torch.from_numpy(masks).to(device=dev, non_blocking=non_blocking),
+            "valid_mask": torch.from_numpy(valid_mask).to(device=dev, non_blocking=non_blocking),
+            "task_ids": torch.from_numpy(task_ids).to(device=dev, non_blocking=non_blocking),
+        }
+
     def state_dict(self) -> dict[str, Any]:
         """Serialize compact buffer snapshot for crash-safe resumption."""
         with self._lock:
@@ -234,14 +329,18 @@ class LiveReplayBuffer:
                 "write_pos": self._write_pos,
                 "size": n,
                 "total_episodes": self._total_episodes,
+                "next_episode_id": self._next_episode_id,
                 "successful_episodes": self._successful_episodes,
                 "total_steps_written": self._total_steps_written,
                 "frames": self._frames[:n].copy(),
                 "states": self._states[:n].copy(),
                 "actions": self._actions[:n].copy(),
+                "prev_actions": self._prev_actions[:n].copy(),
                 "chunks": self._chunks[:n].copy(),
                 "masks": self._masks[:n].copy(),
                 "task_ids": self._task_ids[:n].copy(),
+                "episode_ids": self._episode_ids[:n].copy(),
+                "step_in_ep": self._step_in_ep[:n].copy(),
                 "intervened": self._intervened[:n].copy(),
                 "success": self._success[:n].copy(),
                 "is_offline": self._is_offline[:n].copy(),
@@ -256,9 +355,19 @@ class LiveReplayBuffer:
             self._frames[:n] = state["frames"]
             self._states[:n] = state["states"]
             self._actions[:n] = state["actions"]
+            if "prev_actions" in state:
+                self._prev_actions[:n] = state["prev_actions"]
             self._chunks[:n] = state["chunks"]
             self._masks[:n] = state["masks"]
             self._task_ids[:n] = state["task_ids"]
+            if "episode_ids" in state:
+                self._episode_ids[:n] = state["episode_ids"]
+            else:
+                self._episode_ids[:n] = -1
+            if "step_in_ep" in state:
+                self._step_in_ep[:n] = state["step_in_ep"]
+            else:
+                self._step_in_ep[:n] = 0
             self._intervened[:n] = state["intervened"]
             self._success[:n] = state["success"]
             self._is_offline[:n] = state["is_offline"]
@@ -266,6 +375,7 @@ class LiveReplayBuffer:
             self._write_pos = int(state["write_pos"]) % self.capacity
             self._size = n
             self._total_episodes = int(state["total_episodes"])
+            self._next_episode_id = int(state.get("next_episode_id", self._total_episodes))
             self._successful_episodes = int(state["successful_episodes"])
             self._total_steps_written = int(state["total_steps_written"])
             self._indices_dirty = True

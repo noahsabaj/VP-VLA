@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import collections
 import zlib
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, Literal
 
@@ -230,6 +231,32 @@ class LivePolicyClient(ServiceClient):
     ) -> None:
         super().__init__(host, port, unix_socket=unix_socket, use_shm=use_shm, rpc=rpc)
 
+    def reset_episode(self, session_id: str = "default") -> dict[str, Any]:
+        return self._rpc.call({"type": "reset_episode", "session_id": str(session_id)})
+
+    def observe_step(
+        self,
+        obs_rgb_chw: np.ndarray,
+        obs_state: np.ndarray,
+        *,
+        session_id: str = "default",
+        prev_action: np.ndarray | None = None,
+        task_id: int = 0,
+        routing_override: Any = None,
+    ) -> dict[str, Any]:
+        payload: dict[str, Any] = {
+            "type": "observe_step",
+            "session_id": str(session_id),
+            "obs_rgb": np.ascontiguousarray(obs_rgb_chw, dtype=np.uint8),
+            "obs_state": np.ascontiguousarray(obs_state, dtype=np.float32),
+            "task_id": int(task_id),
+        }
+        if prev_action is not None:
+            payload["prev_action"] = np.ascontiguousarray(prev_action, dtype=np.float32)
+        if routing_override is not None:
+            payload["routing_override"] = routing_override
+        return self._rpc.call(payload)
+
     def infer(
         self,
         obs_rgb_chw: np.ndarray,
@@ -238,9 +265,13 @@ class LivePolicyClient(ServiceClient):
         task_id: int = 0,
         num_candidates: int | None = None,
         eta: float | None = None,
+        session_id: str = "default",
+        prev_action: np.ndarray | None = None,
+        routing_override: Any = None,
     ) -> dict[str, Any]:
         payload: dict[str, Any] = {
             "type": "infer",
+            "session_id": str(session_id),
             "obs_rgb": np.ascontiguousarray(obs_rgb_chw, dtype=np.uint8),
             "obs_state": np.ascontiguousarray(obs_state, dtype=np.float32),
             "task_id": int(task_id),
@@ -249,6 +280,10 @@ class LivePolicyClient(ServiceClient):
             payload["num_candidates"] = int(num_candidates)
         if eta is not None:
             payload["eta"] = float(eta)
+        if prev_action is not None:
+            payload["prev_action"] = np.ascontiguousarray(prev_action, dtype=np.float32)
+        if routing_override is not None:
+            payload["routing_override"] = routing_override
         return self._rpc.call(payload)
 
     def commit_episode(
@@ -313,6 +348,10 @@ class LiveImitationController:
         sam_refresh_every: int = 4,
         chunk_blend_alpha: float = 0.0,
         eval_ddim_eta: float | None = None,
+        use_episode_memory: bool = False,
+        session_id: str = "default",
+        obs_frame_transform: Callable[[Observation, np.ndarray, int], np.ndarray] | None = None,
+        routing_override_fn: Callable[[int], Any] | None = None,
     ) -> None:
         if execute_steps <= 0:
             raise ValueError(f"execute_steps must be positive, got {execute_steps}")
@@ -329,6 +368,10 @@ class LiveImitationController:
         self.sam_refresh_every = max(1, int(sam_refresh_every))
         self.chunk_blend_alpha = float(chunk_blend_alpha)
         self.eval_ddim_eta = eval_ddim_eta
+        self.use_episode_memory = bool(use_episode_memory)
+        self.session_id = str(session_id)
+        self.obs_frame_transform = obs_frame_transform
+        self.routing_override_fn = routing_override_fn
 
         if self.planner is not None:
             self.planner.pause_after_lift = self.monitor.cfg.handback_mode == "after_lift"
@@ -355,12 +398,21 @@ class LiveImitationController:
         self._states: list[np.ndarray] = []
         self._actions: list[np.ndarray] = []
         self._intervened: list[bool] = []
+        self._router_timeline: list[dict[str, Any]] = []
+        self._takeover_steps: list[int] = []
+        self._handback_steps: list[int] = []
+        self._grasp_contact_steps: list[int] = []
+        self._was_holding = False
 
     def reset(self, episode_key: str, instruction: str) -> None:
         self._reset_state(episode_key, instruction)
+        if self.obs_frame_transform is not None and hasattr(self.obs_frame_transform, "reset"):
+            self.obs_frame_transform.reset(episode_key, instruction)
         if self.planner is not None:
             self.planner.pause_after_lift = self.monitor.cfg.handback_mode == "after_lift"
             self.planner.reset(episode_key, instruction)
+        if self.use_episode_memory:
+            self.policy.reset_episode(self.session_id)
         try:
             st = self.policy.status()
             self._policy_version = int(st.get("policy_version", 0))
@@ -399,8 +451,35 @@ class LiveImitationController:
             return
         self.planner.begin_takeover(obs, self._last_policy_gripper)
 
-    def _query_live_policy(self, frame_chw: np.ndarray, state_8d: np.ndarray) -> tuple[np.ndarray, float]:
-        reply = self.policy.infer(frame_chw, state_8d, task_id=self.task_id, eta=self.eval_ddim_eta)
+    def _record_router_step(self, step_idx: int, reply: dict[str, Any], phase: str) -> None:
+        if "kv_retained_frac" in reply:
+            self._router_timeline.append(
+                {
+                    "step": int(step_idx),
+                    "phase": phase,
+                    "kv_retained_frac": float(reply["kv_retained_frac"]),
+                    "per_layer_kv_frac": list(reply.get("per_layer_kv_frac", [])),
+                }
+            )
+
+    def _query_live_policy(
+        self,
+        frame_chw: np.ndarray,
+        state_8d: np.ndarray,
+        prev_action: np.ndarray,
+        step_idx: int,
+    ) -> tuple[np.ndarray, float]:
+        override = self.routing_override_fn(step_idx) if self.routing_override_fn is not None else None
+        reply = self.policy.infer(
+            frame_chw,
+            state_8d,
+            task_id=self.task_id,
+            eta=self.eval_ddim_eta,
+            session_id=self.session_id,
+            prev_action=prev_action if self.use_episode_memory else None,
+            routing_override=override,
+        )
+        self._record_router_step(step_idx, reply, "policy_infer")
         chunk = np.asarray(reply["action_chunk"], dtype=np.float64)
         chunk_std = float(reply.get("chunk_std", 0.0))
         self._policy_version = int(reply.get("policy_version", self._policy_version))
@@ -424,6 +503,8 @@ class LiveImitationController:
         if step_idx == 0:
             first_look_stats: dict[str, Any] | None = None
             if self.planner is not None:
+                if hasattr(self.planner.task_planner, "observe"):
+                    self.planner.task_planner.observe(obs)
                 self.planner.motion.ensure_home(obs)
                 if self.run_first_look:
                     first_look_stats = self.planner.first_look(obs)
@@ -431,26 +512,37 @@ class LiveImitationController:
             self.monitor.start_episode(self.episode_key, task_name=self._task_name(), first_look_stats=first_look_stats)
 
         frame_chw = self._encode_obs_frame(obs)
+        if self.obs_frame_transform is not None:
+            frame_chw = np.ascontiguousarray(self.obs_frame_transform(obs, frame_chw, step_idx), dtype=np.uint8)
         state_8d = state_from_ee_pose(obs.robot.ee_pose, self._last_open).astype(np.float32)
+        prev_action = (
+            self._last_action_vec.astype(np.float32)
+            if self._last_action_vec is not None
+            else np.zeros(7, dtype=np.float32)
+        )
 
         # Check handback from planner back to policy if planner paused after lift
         if self.phase == "planner" and self.planner is not None and self.planner.phase == "await_handback":
             self.phase = "policy"
             self._chunk_queue.clear()
             self.monitor.reset_for_handback()
+            self._handback_steps.append(step_idx)
 
         if self.phase == "policy" and self.planner is not None:
             pre_reason = self.monitor.check_pre_step(step_idx, policy_version=self._policy_version)
             if pre_reason is not None:
+                self._takeover_steps.append(step_idx)
                 self._start_takeover(obs, pre_reason)
 
         intervened = self.phase == "planner"
+        memory_observed = False
         if not intervened:
             if self._chunk_queue:
                 act_vec = self._chunk_queue.popleft()
                 chunk_std = self._chunk_stds[-1] if self._chunk_stds else 0.0
             else:
-                act_vec, chunk_std = self._query_live_policy(frame_chw, state_8d)
+                act_vec, chunk_std = self._query_live_policy(frame_chw, state_8d, prev_action, step_idx)
+                memory_observed = True
             action = action_from_label(act_vec)
             self._last_policy_gripper = action.gripper
 
@@ -466,12 +558,31 @@ class LiveImitationController:
                     place_xyz=place_xyz,
                 )
                 if reason is not None:
+                    self._takeover_steps.append(step_idx)
                     self._start_takeover(obs, reason)
                     intervened = True
                     action = self.planner.step(obs)
         else:
             assert self.planner is not None
             action = self.planner.step(obs)
+
+        # Synchronize Ark episodic memory on queued chunk steps and planner intervention steps
+        if self.use_episode_memory and not memory_observed:
+            override = self.routing_override_fn(step_idx) if self.routing_override_fn is not None else None
+            obs_reply = self.policy.observe_step(
+                frame_chw,
+                state_8d,
+                session_id=self.session_id,
+                prev_action=prev_action,
+                task_id=self.task_id,
+                routing_override=override,
+            )
+            self._record_router_step(step_idx, obs_reply, "planner" if intervened else "policy_chunk")
+
+        holding_now = action.gripper < 0.0 and float(obs.robot.finger_mean) >= self.monitor.cfg.min_grip
+        if holding_now and not self._was_holding:
+            self._grasp_contact_steps.append(step_idx)
+        self._was_holding = holding_now
 
         label = label_from_action(action).astype(np.float32)
         self._last_open = float(label[6])
@@ -516,5 +627,12 @@ class LiveImitationController:
             "policy_version_end": self._policy_version,
             "median_weight_age_ms": float(np.median(self._weight_ages_ms)) if self._weight_ages_ms else 0.0,
             "median_chunk_std": float(np.median(self._chunk_stds)) if self._chunk_stds else 0.0,
+            "takeover_steps": list(self._takeover_steps),
+            "handback_steps": list(self._handback_steps),
+            "grasp_contact_steps": list(self._grasp_contact_steps),
+            "router_timeline": list(self._router_timeline),
+            "mean_kv_retained_frac": (
+                float(np.mean([e["kv_retained_frac"] for e in self._router_timeline])) if self._router_timeline else None
+            ),
             "commit": commit_res,
         }

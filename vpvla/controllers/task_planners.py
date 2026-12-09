@@ -145,6 +145,30 @@ class RuleTaskPlanner:
         return TaskPlan(source=self.source, feasible=True, steps=[MoveStep(object_name=obj, target_name=tgt)])
 
 
+class MultiStepRuleTaskPlanner:
+    """Multi-clause regex rule splitting compound instructions via `SUBTASK_SPLIT`.
+
+    Handles multi-step instructions such as 'put the spoon on the towel and the carrot on the plate'
+    without requiring a resident VLM server.
+    """
+
+    source = "rule_multistep"
+
+    def plan(self, episode_key: str, instruction: str, image: np.ndarray) -> TaskPlan:
+        clauses = [c.strip() for c in re.split(SUBTASK_SPLIT, instruction) if c.strip()]
+        steps: list[MoveStep] = []
+        for clause in clauses:
+            # Strip leading sequence adverbs ("then ", "finally ")
+            clean = re.sub(r"^(then|next|finally)\s+", "", clause, flags=re.IGNORECASE).strip()
+            obj = extract_target_from_task(clean)
+            tgt = extract_place_target(clean) or ""
+            if obj and tgt:
+                steps.append(MoveStep(object_name=obj, target_name=tgt))
+        if not steps:
+            return RuleTaskPlanner().plan(episode_key, instruction, image)
+        return TaskPlan(source=self.source, feasible=True, steps=steps)
+
+
 class VlmTaskPlanner:
     """Queries Qwen3-VL (`VLMClient.generate`) with `vlm_plan_prompt` on the first frame."""
 

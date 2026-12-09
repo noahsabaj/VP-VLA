@@ -139,6 +139,24 @@ class PickAndPlaceController:
         )
         return self.stats
 
+    def _advance_completed_steps(self, obs: Observation, *, xy_tol_m: float = 0.065) -> int:
+        """Hardware-real multi-step takeover check: skip subtasks whose object is already on its target."""
+        if len(self.steps) <= 1 or self.step_index >= len(self.steps) - 1:
+            return self.step_index
+        view = self.motion.obstacle_view(obs, self.depth_noise, no_depth_ids=self._no_depth_ids(obs))
+        while self.step_index < len(self.steps) - 1:
+            move = self.steps[self.step_index]
+            obj = self.localizer.locate(obs, view, move.object_name, "grasp", point=move.object_point)
+            tgt = self.localizer.locate(obs, view, move.target_name, "place", point=move.target_point)
+            if obj is None or tgt is None:
+                break
+            dist_xy = float(np.linalg.norm(obj.center[:2] - tgt.center[:2]))
+            if dist_xy <= xy_tol_m:
+                self.step_index += 1
+            else:
+                break
+        return self.step_index
+
     def begin_takeover(self, obs: Observation, last_policy_gripper: float) -> dict[str, Any]:
         """DAgger / live-imitation takeover entry point after a policy drove N steps."""
         self.motion.ensure_home(obs)
@@ -154,8 +172,14 @@ class PickAndPlaceController:
             self.motion.gripper = GRIPPER_OPEN
             if not self.steps:
                 self._approach(obs, is_first_look=True)
+                if len(self.steps) > 1 and self.phase != "done":
+                    before = self.step_index
+                    after = self._advance_completed_steps(obs)
+                    if after != before:
+                        self._approach(obs, is_first_look=False, locate_place=True)
             else:
-                self._approach(obs, is_first_look=False, locate_place=self.place is None)
+                self._advance_completed_steps(obs)
+                self._approach(obs, is_first_look=False, locate_place=True)
             return info
 
         self.first_look_done, self.motion.gripper = True, GRIPPER_CLOSED

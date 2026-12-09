@@ -25,6 +25,7 @@ from .selector import SelectorController, SuccessModel, TwoModelASM
 from .takeover import TakeoverController
 from .task_planners import (
     MoveStep,
+    MultiStepRuleTaskPlanner,
     RuleTaskPlanner,
     TaskPlan,
     TaskPlanner,
@@ -48,6 +49,7 @@ __all__ = [
     "MimicPolicyController",
     "MotionExecutor",
     "MoveStep",
+    "MultiStepRuleTaskPlanner",
     "ObjectLocalizer",
     "Observation",
     "PickAndPlaceController",

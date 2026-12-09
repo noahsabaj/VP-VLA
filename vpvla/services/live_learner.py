@@ -36,7 +36,9 @@ class LiveLearnerConfig:
     policy_type: Literal["markov", "ark"] = "markov"
     ark: ArkConfig = field(default_factory=ArkConfig)
     seq_len: int = 32
-    include_prev_action: bool = True
+    include_prev_action: bool = False
+    state_noise_std: float = 0.02
+    mem_dropout: float = 0.1
     use_current_vis_skip: bool = True
     grad_checkpoint_vision: bool = False
     device: str = "cuda"
@@ -89,6 +91,8 @@ class LiveLearnerEngine:
                 ark=cfg.ark,
                 seq_len=cfg.seq_len,
                 include_prev_action=cfg.include_prev_action,
+                state_noise_std=cfg.state_noise_std,
+                mem_dropout=cfg.mem_dropout,
                 use_current_vis_skip=cfg.use_current_vis_skip,
                 grad_checkpoint_vision=cfg.grad_checkpoint_vision,
             )
@@ -644,6 +648,9 @@ def build_argparser() -> argparse.ArgumentParser:
     p.add_argument("--ark-target-linear-frac", type=float, default=0.85)
     p.add_argument("--ark-approx-weight", type=float, default=2.0)
     p.add_argument("--ark-budget-lr", type=float, default=0.05)
+    p.add_argument("--include-prev-action", action="store_true")
+    p.add_argument("--state-noise-std", type=float, default=0.02)
+    p.add_argument("--mem-dropout", type=float, default=0.1)
     p.add_argument("--no-current-vis-skip", action="store_true")
     p.add_argument("--grad-checkpoint-vision", action="store_true")
     p.add_argument("--batch-size", type=int, default=256)
@@ -692,6 +699,9 @@ def main(argv: list[str] | None = None) -> None:
             budget_lr=args.ark_budget_lr,
         ),
         seq_len=args.seq_len,
+        include_prev_action=args.include_prev_action,
+        state_noise_std=args.state_noise_std,
+        mem_dropout=args.mem_dropout,
         use_current_vis_skip=not args.no_current_vis_skip,
         grad_checkpoint_vision=args.grad_checkpoint_vision,
         device=args.device,

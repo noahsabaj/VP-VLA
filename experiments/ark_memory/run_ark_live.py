@@ -71,6 +71,9 @@ class ArkLiveRunConfig:
     ark_approx_weight: float = 2.0
     ark_budget_lr: float = 0.05
     seq_len: int = 64
+    include_prev_action: bool = False
+    state_noise_std: float = 0.02
+    mem_dropout: float = 0.1
     no_current_vis_skip: bool = False
     grad_checkpoint_vision: bool = False
     probe: str = "none"  # "none" | "cue_flash" | "blackout"
@@ -525,6 +528,10 @@ def run_orchestrator(cfg: ArkLiveRunConfig) -> None:
         str(cfg.ark_approx_weight),
         "--ark-budget-lr",
         str(cfg.ark_budget_lr),
+        "--state-noise-std",
+        str(cfg.state_noise_std),
+        "--mem-dropout",
+        str(cfg.mem_dropout),
         "--batch-size",
         str(cfg.batch_size),
         "--lr",
@@ -543,6 +550,8 @@ def run_orchestrator(cfg: ArkLiveRunConfig) -> None:
         learner_cmd.append("--use-bf16")
     if cfg.compile_model:
         learner_cmd.append("--compile")
+    if cfg.include_prev_action:
+        learner_cmd.append("--include-prev-action")
     if cfg.no_current_vis_skip:
         learner_cmd.append("--no-current-vis-skip")
     if cfg.grad_checkpoint_vision:
@@ -663,6 +672,9 @@ def build_argparser() -> argparse.ArgumentParser:
     p.add_argument("--ark-approx-weight", type=float, default=2.0)
     p.add_argument("--ark-budget-lr", type=float, default=0.05)
     p.add_argument("--seq-len", type=int, default=64)
+    p.add_argument("--include-prev-action", action="store_true")
+    p.add_argument("--state-noise-std", type=float, default=0.02)
+    p.add_argument("--mem-dropout", type=float, default=0.1)
     p.add_argument("--no-current-vis-skip", action="store_true")
     p.add_argument("--grad-checkpoint-vision", action="store_true")
     p.add_argument("--probe", default="none", choices=["none", "cue_flash", "blackout"])
@@ -720,6 +732,9 @@ def main(argv: list[str] | None = None) -> None:
         ark_approx_weight=args.ark_approx_weight,
         ark_budget_lr=args.ark_budget_lr,
         seq_len=args.seq_len,
+        include_prev_action=args.include_prev_action,
+        state_noise_std=args.state_noise_std,
+        mem_dropout=args.mem_dropout,
         no_current_vis_skip=args.no_current_vis_skip,
         grad_checkpoint_vision=args.grad_checkpoint_vision,
         probe=args.probe,

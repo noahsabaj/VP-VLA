@@ -35,7 +35,9 @@ class ArkTemporalDiffusionConfig:
     vision: LiveDiffusionConfig = field(default_factory=LiveDiffusionConfig)
     ark: ArkConfig = field(default_factory=ArkConfig)
     seq_len: int = 32
-    include_prev_action: bool = True
+    include_prev_action: bool = False  # Disabled by default to prevent BC causal-confusion copycatting
+    state_noise_std: float = 0.02  # Training-only normalized state jitter breaking s_t - s_{t-1} copycatting
+    mem_dropout: float = 0.1
     use_current_vis_skip: bool = True
     grad_checkpoint_vision: bool = False
 
@@ -45,6 +47,8 @@ class ArkTemporalDiffusionConfig:
             "ark": self.ark.to_dict(),
             "seq_len": self.seq_len,
             "include_prev_action": self.include_prev_action,
+            "state_noise_std": self.state_noise_std,
+            "mem_dropout": self.mem_dropout,
             "use_current_vis_skip": self.use_current_vis_skip,
             "grad_checkpoint_vision": self.grad_checkpoint_vision,
         }
@@ -55,7 +59,9 @@ class ArkTemporalDiffusionConfig:
             vision=LiveDiffusionConfig.from_dict(data["vision"]),
             ark=ArkConfig.from_dict(data["ark"]),
             seq_len=int(data.get("seq_len", 32)),
-            include_prev_action=bool(data.get("include_prev_action", True)),
+            include_prev_action=bool(data.get("include_prev_action", False)),
+            state_noise_std=float(data.get("state_noise_std", 0.02)),
+            mem_dropout=float(data.get("mem_dropout", 0.1)),
             use_current_vis_skip=bool(data.get("use_current_vis_skip", True)),
             grad_checkpoint_vision=bool(data.get("grad_checkpoint_vision", False)),
         )
@@ -210,18 +216,25 @@ class ArkTemporalDiffusionPolicy(nn.Module):
 
         vis_feat = self._encode_frames(obs_rgb)  # (B, T, E)
         norm_state = self.normalizer.normalize_state(obs_state)  # (B, T, 8)
+        if self.training and self.cfg.state_noise_std > 0.0:
+            # Break s_t - s_{t-1} velocity-extrapolation copycatting in temporal BC
+            norm_state_ark = norm_state + torch.randn_like(norm_state) * self.cfg.state_noise_std
+        else:
+            norm_state_ark = norm_state
         task_emb_seq: torch.Tensor | None = None
         if self.task_embed is not None:
             tid = torch.zeros(b, dtype=torch.long, device=device) if task_ids is None else task_ids
             task_emb_seq = self.task_embed(tid.clamp(0, vcfg.num_tasks - 1)).unsqueeze(1).expand(b, t_len, -1)
 
-        step_tokens = self._build_step_tokens(vis_feat, norm_state, prev_actions, task_emb_seq)
+        step_tokens = self._build_step_tokens(vis_feat, norm_state_ark, prev_actions, task_emb_seq)
         mem_feat, ark_aux = self.ark.forward_sequence(
             step_tokens,
             valid_mask,
             compute_router_loss=True,
             update_budget_dual=self.training,
         )
+        if self.training and self.cfg.mem_dropout > 0.0:
+            mem_feat = F.dropout(mem_feat, p=self.cfg.mem_dropout, training=True)
 
         # Gather active supervised steps (h_t = 1 & y = 1 inside valid_mask)
         sup_mask = valid_mask & (chunk_mask.sum(dim=-1) > 0.0)  # (B, T)

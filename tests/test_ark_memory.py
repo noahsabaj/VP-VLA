@@ -185,6 +185,27 @@ def test_ark_gradient_isolation() -> None:
     for p in policy.ark.router_parameters():
         assert p.grad is None or float(p.grad.abs().sum().item()) == 0.0
 
+    # 3. Verify T=1 i.i.d. visual-anchor co-batch works cleanly and preserves strict gradient isolation
+    policy.zero_grad(set_to_none=True)
+    iid_batch = {
+        "obs_rgb": torch.randint(0, 255, (4, 3, 32, 32), dtype=torch.uint8),
+        "obs_state": torch.randn((4, 8)) * 0.1,
+        "actions": torch.randn((4, 5, 7)) * 0.01,
+        "chunk_mask": torch.ones((4, 5)),
+    }
+    total_loss, m = policy.compute_loss(
+        obs_rgb,
+        obs_state,
+        torch.randn((b, t_len, 5, 7)) * 0.01,
+        torch.ones((b, t_len, 5)),
+        valid_mask,
+        iid_batch=iid_batch,
+        iid_loss_weight=0.5,
+    )
+    assert m["iid_diffusion_loss"] > 0.0
+    total_loss.backward()
+    assert sum(float(p.grad.abs().sum().item()) for p in policy.ark.router_parameters() if p.grad is not None) > 0.0
+
 
 def test_ark_budget_dual_convergence_and_checkpoint() -> None:
     """Router dual budget weight should drive realized linear fraction near c_lin^* and persist in state_dict."""

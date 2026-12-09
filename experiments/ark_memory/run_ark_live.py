@@ -71,6 +71,8 @@ class ArkLiveRunConfig:
     ark_approx_weight: float = 2.0
     ark_budget_lr: float = 0.05
     seq_len: int = 64
+    iid_batch_size: int = 128
+    iid_loss_weight: float = 0.5
     include_prev_action: bool = False
     state_noise_std: float = 0.02
     mem_dropout: float = 0.1
@@ -510,6 +512,10 @@ def run_orchestrator(cfg: ArkLiveRunConfig) -> None:
         str(num_tasks),
         "--seq-len",
         str(cfg.seq_len),
+        "--iid-batch-size",
+        str(cfg.iid_batch_size),
+        "--iid-loss-weight",
+        str(cfg.iid_loss_weight),
         "--ark-d-model",
         str(cfg.ark_d_model),
         "--ark-layers",
@@ -672,6 +678,8 @@ def build_argparser() -> argparse.ArgumentParser:
     p.add_argument("--ark-approx-weight", type=float, default=2.0)
     p.add_argument("--ark-budget-lr", type=float, default=0.05)
     p.add_argument("--seq-len", type=int, default=64)
+    p.add_argument("--iid-batch-size", type=int, default=128)
+    p.add_argument("--iid-loss-weight", type=float, default=0.5)
     p.add_argument("--include-prev-action", action="store_true")
     p.add_argument("--state-noise-std", type=float, default=0.02)
     p.add_argument("--mem-dropout", type=float, default=0.1)
@@ -732,6 +740,8 @@ def main(argv: list[str] | None = None) -> None:
         ark_approx_weight=args.ark_approx_weight,
         ark_budget_lr=args.ark_budget_lr,
         seq_len=args.seq_len,
+        iid_batch_size=args.iid_batch_size,
+        iid_loss_weight=args.iid_loss_weight,
         include_prev_action=args.include_prev_action,
         state_noise_std=args.state_noise_std,
         mem_dropout=args.mem_dropout,

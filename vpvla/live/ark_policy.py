@@ -194,6 +194,49 @@ class ArkTemporalDiffusionPolicy(nn.Module):
         out = self.out_proj(F.silu(self.out_norm(h)))
         return out.reshape(b, self.cfg.vision.chunk_horizon, self.cfg.vision.action_dim)
 
+    def _diffusion_mse(
+        self,
+        mem_feat: torch.Tensor,  # (B, T, D)
+        vis_feat: torch.Tensor,  # (B, T, E)
+        norm_state: torch.Tensor,  # (B, T, 8)
+        actions: torch.Tensor,  # (B, T, H, 7)
+        chunk_mask: torch.Tensor,  # (B, T, H)
+        valid_mask: torch.Tensor,  # (B, T) bool
+        task_emb_seq: torch.Tensor | None,
+    ) -> torch.Tensor:
+        device = mem_feat.device
+        vcfg = self.cfg.vision
+        sup_mask = valid_mask & (chunk_mask.sum(dim=-1) > 0.0)
+        if not bool(sup_mask.any().item()):
+            return (mem_feat.sum() * 0.0).to(torch.float32)
+
+        mem_sup = mem_feat[sup_mask]
+        vis_sup = vis_feat[sup_mask]
+        state_sup = norm_state[sup_mask]
+        act_sup = self.normalizer.normalize_action(actions[sup_mask])
+        cmask_sup = chunk_mask[sup_mask]
+        task_sup = task_emb_seq[sup_mask] if task_emb_seq is not None else None
+
+        n_sup = act_sup.shape[0]
+        level_idx = torch.randint(0, vcfg.noise_levels, (n_sup,), device=device)
+        sqrt_ab = self.schedule.sqrt_alpha_bar[level_idx].view(n_sup, 1, 1)
+        sqrt_1m = self.schedule.sqrt_one_minus_alpha_bar[level_idx].view(n_sup, 1, 1)
+        noise = torch.randn_like(act_sup)
+        noised = sqrt_ab * act_sup + sqrt_1m * noise
+
+        pred_noise = self._predict_noise(
+            mem_sup,
+            vis_sup,
+            state_sup,
+            noised,
+            self.schedule.t_grid[level_idx],
+            task_sup,
+        )
+        sq_err = (noise - pred_noise) ** 2
+        m = cmask_sup.to(sq_err.dtype).unsqueeze(-1)
+        denom = (m.sum() * vcfg.action_dim).clamp_min(1.0)
+        return (sq_err * m).sum() / denom
+
     def compute_loss(
         self,
         obs_rgb: torch.Tensor,  # (B, T, C, H, W)
@@ -203,12 +246,16 @@ class ArkTemporalDiffusionPolicy(nn.Module):
         valid_mask: torch.Tensor,  # (B, T) bool
         prev_actions: torch.Tensor | None = None,  # (B, T, 7)
         task_ids: torch.Tensor | None = None,  # (B,)
+        iid_batch: dict[str, torch.Tensor] | None = None,
+        iid_loss_weight: float = 0.5,
     ) -> tuple[torch.Tensor, dict[str, Any]]:
-        """Jointly compute dense-window masked DDPM loss and detached Ark router loss.
+        """Jointly compute dense-window masked DDPM loss, optional T=1 i.i.d. visual-anchor loss,
+        and detached Ark router loss.
 
-        Returns `(total_loss, metrics)` where `total_loss = diffusion_loss + router_loss`.
-        Because router gradients and backbone gradients are strictly disjoint (Ark Section 3.2),
-        a single `total_loss.backward()` updates both cleanly without cross-contamination.
+        The optional `iid_batch` passes `B_iid` diverse single-frame transitions (`T=1`) through
+        the exact same encoder, Ark stack (`compute_router_loss=False`), and denoiser so the
+        SpatialSoftmax visual encoder receives high scene-pose diversity per gradient step without
+        perturbing multi-step Ark router statistics.
         """
         b, t_len = obs_rgb.shape[:2]
         device = obs_rgb.device
@@ -236,43 +283,46 @@ class ArkTemporalDiffusionPolicy(nn.Module):
         if self.training and self.cfg.mem_dropout > 0.0:
             mem_feat = F.dropout(mem_feat, p=self.cfg.mem_dropout, training=True)
 
-        # Gather active supervised steps (h_t = 1 & y = 1 inside valid_mask)
-        sup_mask = valid_mask & (chunk_mask.sum(dim=-1) > 0.0)  # (B, T)
-        if bool(sup_mask.any().item()):
-            mem_sup = mem_feat[sup_mask]
-            vis_sup = vis_feat[sup_mask]
-            state_sup = norm_state[sup_mask]
-            act_sup = self.normalizer.normalize_action(actions[sup_mask])
-            cmask_sup = chunk_mask[sup_mask]
-            task_sup = task_emb_seq[sup_mask] if task_emb_seq is not None else None
+        seq_diff_loss = self._diffusion_mse(
+            mem_feat, vis_feat, norm_state, actions, chunk_mask, valid_mask, task_emb_seq
+        )
 
-            n_sup = act_sup.shape[0]
-            level_idx = torch.randint(0, vcfg.noise_levels, (n_sup,), device=device)
-            sqrt_ab = self.schedule.sqrt_alpha_bar[level_idx].view(n_sup, 1, 1)
-            sqrt_1m = self.schedule.sqrt_one_minus_alpha_bar[level_idx].view(n_sup, 1, 1)
-            noise = torch.randn_like(act_sup)
-            noised = sqrt_ab * act_sup + sqrt_1m * noise
-
-            pred_noise = self._predict_noise(
-                mem_sup,
-                vis_sup,
-                state_sup,
-                noised,
-                self.schedule.t_grid[level_idx],
-                task_sup,
+        iid_diff_val = 0.0
+        if iid_batch is not None and iid_loss_weight > 0.0:
+            iid_rgb = iid_batch["obs_rgb"].unsqueeze(1)  # (B_iid, 1, C, H, W)
+            iid_state = iid_batch["obs_state"].unsqueeze(1)  # (B_iid, 1, 8)
+            iid_act = iid_batch["actions"].unsqueeze(1)  # (B_iid, 1, H, 7)
+            iid_cmask = iid_batch["chunk_mask"].unsqueeze(1)  # (B_iid, 1, H)
+            b_iid = iid_rgb.shape[0]
+            iid_valid = torch.ones((b_iid, 1), device=device, dtype=torch.bool)
+            iid_vis = self._encode_frames(iid_rgb)
+            iid_ns = self.normalizer.normalize_state(iid_state)
+            iid_task_emb: torch.Tensor | None = None
+            if self.task_embed is not None:
+                itid = iid_batch.get("task_ids")
+                if itid is None:
+                    itid = torch.zeros(b_iid, dtype=torch.long, device=device)
+                iid_task_emb = self.task_embed(itid.clamp(0, vcfg.num_tasks - 1)).unsqueeze(1)
+            iid_tok = self._build_step_tokens(iid_vis, iid_ns, None, iid_task_emb)
+            iid_mem, _ = self.ark.forward_sequence(
+                iid_tok, iid_valid, compute_router_loss=False, update_budget_dual=False
             )
-            sq_err = (noise - pred_noise) ** 2
-            m = cmask_sup.to(sq_err.dtype).unsqueeze(-1)
-            denom = (m.sum() * vcfg.action_dim).clamp_min(1.0)
-            diffusion_loss = (sq_err * m).sum() / denom
+            if self.training and self.cfg.mem_dropout > 0.0:
+                iid_mem = F.dropout(iid_mem, p=self.cfg.mem_dropout, training=True)
+            iid_diff_loss = self._diffusion_mse(iid_mem, iid_vis, iid_ns, iid_act, iid_cmask, iid_valid, iid_task_emb)
+            iid_diff_val = float(iid_diff_loss.detach().item())
+            w_iid = float(iid_loss_weight)
+            diffusion_loss = (1.0 - w_iid) * seq_diff_loss + w_iid * iid_diff_loss
         else:
-            diffusion_loss = (mem_feat.sum() * 0.0).to(torch.float32)
+            diffusion_loss = seq_diff_loss
 
         router_loss = ark_aux["router_loss"]
         total_loss = diffusion_loss + router_loss
         metrics: dict[str, Any] = {
             "total_loss": float(total_loss.detach().item()),
             "diffusion_loss": float(diffusion_loss.detach().item()),
+            "seq_diffusion_loss": float(seq_diff_loss.detach().item()),
+            "iid_diffusion_loss": iid_diff_val,
             "router_loss": float(router_loss.detach().item()),
             "approx_loss": float(ark_aux["approx_loss"].item()),
             "budget_loss": float(ark_aux["budget_loss"].item()),

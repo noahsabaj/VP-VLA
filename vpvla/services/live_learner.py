@@ -36,6 +36,8 @@ class LiveLearnerConfig:
     policy_type: Literal["markov", "ark"] = "markov"
     ark: ArkConfig = field(default_factory=ArkConfig)
     seq_len: int = 32
+    iid_batch_size: int = 128
+    iid_loss_weight: float = 0.5
     include_prev_action: bool = False
     state_noise_std: float = 0.02
     mem_dropout: float = 0.1
@@ -182,6 +184,7 @@ class LiveLearnerEngine:
             self._last_publish_monotonic = time.monotonic()
 
     def _train_one_step(self) -> float | None:
+        iid_batch: dict[str, torch.Tensor] | None = None
         if self.cfg.policy_type == "ark":
             batch = self.buffer.sample_sequence_batch(
                 self.cfg.batch_size,
@@ -189,6 +192,12 @@ class LiveLearnerEngine:
                 device=self.device,
                 new_data_ratio=self.cfg.new_data_ratio,
             )
+            if batch is not None and self.cfg.iid_batch_size > 0 and self.cfg.iid_loss_weight > 0.0:
+                iid_batch = self.buffer.sample_imitation_batch(
+                    self.cfg.iid_batch_size,
+                    device=self.device,
+                    new_data_ratio=self.cfg.new_data_ratio,
+                )
         else:
             batch = self.buffer.sample_imitation_batch(
                 self.cfg.batch_size,
@@ -212,6 +221,8 @@ class LiveLearnerEngine:
                         batch["valid_mask"],
                         prev_actions=batch["prev_actions"],
                         task_ids=batch["task_ids"],
+                        iid_batch=iid_batch,
+                        iid_loss_weight=self.cfg.iid_loss_weight,
                     )
                 else:
                     loss = self.train_model.compute_loss(
@@ -635,6 +646,8 @@ def build_argparser() -> argparse.ArgumentParser:
     p.add_argument("--execute-steps", type=int, default=3)
     p.add_argument("--num-tasks", type=int, default=1)
     p.add_argument("--seq-len", type=int, default=32)
+    p.add_argument("--iid-batch-size", type=int, default=128)
+    p.add_argument("--iid-loss-weight", type=float, default=0.5)
     p.add_argument("--ark-d-model", type=int, default=256)
     p.add_argument("--ark-layers", type=int, default=3)
     p.add_argument("--ark-heads", type=int, default=8)
@@ -699,6 +712,8 @@ def main(argv: list[str] | None = None) -> None:
             budget_lr=args.ark_budget_lr,
         ),
         seq_len=args.seq_len,
+        iid_batch_size=args.iid_batch_size,
+        iid_loss_weight=args.iid_loss_weight,
         include_prev_action=args.include_prev_action,
         state_noise_std=args.state_noise_std,
         mem_dropout=args.mem_dropout,

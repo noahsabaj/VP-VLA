@@ -192,7 +192,7 @@ def _run_eval_probe(
     policy_client.pause()
     t0 = time.perf_counter()
     use_mem = cfg.policy_type == "ark"
-    keyframe_window = (0, cfg.cue_steps) if cfg.probe == "cue_flash" else (cfg.blackout_start - 4, cfg.blackout_start)
+    keyframe_window = (0, cfg.cue_steps) if cfg.probe == "cue_flash" else (0, max(1, cfg.blackout_start))
     override_fn = make_routing_override_fn(causal_mode, keyframe_steps=keyframe_window) if use_mem else None
     try:
         st = policy_client.status()

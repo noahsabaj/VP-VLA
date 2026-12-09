@@ -234,18 +234,18 @@ def _run_eval_probe(
                     save_video=cfg.save_videos,
                 )
                 ok += int(rec.success)
-                mean_kv = rec.controller_stats.get("mean_kv_retained_frac")
+                mean_kv = rec.controller.get("mean_kv_retained_frac")
                 if mean_kv is not None:
                     kv_fracs.append(float(mean_kv))
-                if len(sample_timelines) < 4 and rec.controller_stats.get("router_timeline"):
+                if len(sample_timelines) < 4 and rec.controller.get("router_timeline"):
                     sample_timelines.append(
                         {
                             "task": task_name,
                             "episode_id": ep_id,
                             "success": bool(rec.success),
                             "steps": int(rec.steps),
-                            "grasp_contact_steps": rec.controller_stats.get("grasp_contact_steps", []),
-                            "router_timeline": rec.controller_stats["router_timeline"],
+                            "grasp_contact_steps": rec.controller.get("grasp_contact_steps", []),
+                            "router_timeline": rec.controller["router_timeline"],
                         }
                     )
             per_task[task_name] = ok / max(1, cfg.eval_episodes)
@@ -349,7 +349,7 @@ def run_worker(job: dict[str, Any]) -> None:
             active_s += ep_dt
             ep_counter += 1
 
-            cstats = rec.controller_stats
+            cstats = rec.controller
             row = {
                 "episode_idx": ep_counter,
                 "task": task_name,

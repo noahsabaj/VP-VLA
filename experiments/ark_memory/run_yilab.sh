@@ -120,32 +120,104 @@ case "$MODE" in
         --gpu 0 "$@"
     ;;
 
-  twostep)
-    # P3: Real multi-step long-horizon TwoStepSpoonAndCarrot-v0 (240 steps)
-    MINUTES="${MINUTES:-15}"
+  fiveway_p2)
+    # Full 5-way matched-budget comparison on BlackoutPutCarrot (t=6..26 blindfold)
+    MINUTES="${MINUTES:-20}"
     EVAL_EVERY="${EVAL_EVERY:-5}"
-    EVAL_EPS="${EVAL_EPS:-8}"
+    EVAL_EPS="${EVAL_EPS:-16}"
+    COMMON_P2=(
+      --tasks PutCarrotOnPlateInScene-v0
+      --out-root "$OUT_ROOT"
+      --probe blackout
+      --blackout-start 6
+      --blackout-end 26
+      --backbone resnet18
+      --image-size 160
+      --execute-steps 2
+      --minutes "$MINUTES"
+      --eval-every-minutes "$EVAL_EVERY"
+      --eval-episodes "$EVAL_EPS"
+      --gpu 0
+    )
+
     flock /data2/noah/gpu0_queue/lock \
       "$SIMPLER_PYTHON" -m experiments.ark_memory.run_ark_live \
-        --name p3_twostep_ark_15pct \
-        --tasks TwoStepSpoonAndCarrot-v0 \
-        --out-root "$OUT_ROOT" \
-        --policy-type ark \
-        --ark-routing-mode learned \
-        --ark-target-linear-frac 0.85 \
-        --seq-len 64 \
-        --backbone resnet18 \
-        --image-size 160 \
-        --execute-steps 2 \
-        --batch-size 16 \
-        --minutes "$MINUTES" \
-        --eval-every-minutes "$EVAL_EVERY" \
-        --eval-episodes "$EVAL_EPS" \
-        --gpu 0 "$@"
+        --name p2_5way_markov "${COMMON_P2[@]}" \
+        --policy-type markov --batch-size 256 --no-causal-eval "$@"
+
+    flock /data2/noah/gpu0_queue/lock \
+      "$SIMPLER_PYTHON" -m experiments.ark_memory.run_ark_live \
+        --name p2_5way_ark_15pct "${COMMON_P2[@]}" \
+        --policy-type ark --ark-routing-mode learned --ark-target-linear-frac 0.85 \
+        --seq-len 64 --iid-batch-size 128 --iid-loss-weight 0.5 \
+        --state-noise-std 0.02 --mem-dropout 0.1 --batch-size 4 "$@"
+
+    flock /data2/noah/gpu0_queue/lock \
+      "$SIMPLER_PYTHON" -m experiments.ark_memory.run_ark_live \
+        --name p2_5way_all_kv "${COMMON_P2[@]}" \
+        --policy-type ark --ark-routing-mode all_kv \
+        --seq-len 64 --iid-batch-size 128 --iid-loss-weight 0.5 \
+        --state-noise-std 0.02 --mem-dropout 0.1 --batch-size 4 --no-causal-eval "$@"
+
+    flock /data2/noah/gpu0_queue/lock \
+      "$SIMPLER_PYTHON" -m experiments.ark_memory.run_ark_live \
+        --name p2_5way_all_linear "${COMMON_P2[@]}" \
+        --policy-type ark --ark-routing-mode all_linear \
+        --seq-len 64 --iid-batch-size 128 --iid-loss-weight 0.5 \
+        --state-noise-std 0.02 --mem-dropout 0.1 --batch-size 4 --no-causal-eval "$@"
+
+    flock /data2/noah/gpu0_queue/lock \
+      "$SIMPLER_PYTHON" -m experiments.ark_memory.run_ark_live \
+        --name p2_5way_periodic_15pct "${COMMON_P2[@]}" \
+        --policy-type ark --ark-routing-mode periodic_budget --ark-target-linear-frac 0.85 \
+        --seq-len 64 --iid-batch-size 128 --iid-loss-weight 0.5 \
+        --state-noise-std 0.02 --mem-dropout 0.1 --batch-size 4 --no-causal-eval "$@"
+
+    "$STARVLA_PYTHON" -m experiments.ark_memory.plot_ark \
+      --runs "$OUT_ROOT/p2_5way_markov" "$OUT_ROOT/p2_5way_ark_15pct" \
+             "$OUT_ROOT/p2_5way_all_kv" "$OUT_ROOT/p2_5way_all_linear" \
+             "$OUT_ROOT/p2_5way_periodic_15pct" \
+      --ark-run "$OUT_ROOT/p2_5way_ark_15pct" \
+      --out "$OUT_ROOT/p2_5way_summary.png"
+    ;;
+
+  twostep)
+    # P3: Real multi-step long-horizon TwoStepSpoonAndCarrot-v0 (240 steps) A/B
+    MINUTES="${MINUTES:-25}"
+    EVAL_EVERY="${EVAL_EVERY:-5}"
+    EVAL_EPS="${EVAL_EPS:-8}"
+    COMMON_P3=(
+      --tasks TwoStepSpoonAndCarrot-v0
+      --out-root "$OUT_ROOT"
+      --backbone resnet18
+      --image-size 160
+      --execute-steps 2
+      --minutes "$MINUTES"
+      --eval-every-minutes "$EVAL_EVERY"
+      --eval-episodes "$EVAL_EPS"
+      --gpu 0
+    )
+
+    flock /data2/noah/gpu0_queue/lock \
+      "$SIMPLER_PYTHON" -m experiments.ark_memory.run_ark_live \
+        --name p3_twostep_ark_15pct "${COMMON_P3[@]}" \
+        --policy-type ark --ark-routing-mode learned --ark-target-linear-frac 0.85 \
+        --seq-len 96 --iid-batch-size 128 --iid-loss-weight 0.5 \
+        --state-noise-std 0.02 --mem-dropout 0.1 --batch-size 4 "$@"
+
+    flock /data2/noah/gpu0_queue/lock \
+      "$SIMPLER_PYTHON" -m experiments.ark_memory.run_ark_live \
+        --name p3_twostep_markov "${COMMON_P3[@]}" \
+        --policy-type markov --batch-size 256 --no-causal-eval "$@"
+
+    "$STARVLA_PYTHON" -m experiments.ark_memory.plot_ark \
+      --runs "$OUT_ROOT/p3_twostep_markov" "$OUT_ROOT/p3_twostep_ark_15pct" \
+      --ark-run "$OUT_ROOT/p3_twostep_ark_15pct" \
+      --out "$OUT_ROOT/p3_twostep_summary.png"
     ;;
 
   *)
-    echo "Usage: $0 {bench|cue_flash_ab|twostep} [extra args]" >&2
+    echo "Usage: $0 {bench|cue_flash_ab|fiveway_p2|twostep} [extra args]" >&2
     exit 1
     ;;
 esac

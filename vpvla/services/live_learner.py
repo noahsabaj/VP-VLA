@@ -59,7 +59,7 @@ class LiveLearnerConfig:
     num_candidates: int = 8
     ddim_eta: float = 1.0
     checkpoint_dir: str | None = None
-    checkpoint_every_steps: int = 500
+    checkpoint_every_steps: int = 2000
     max_sessions: int = 64
     seed: int = 0
 
@@ -505,7 +505,7 @@ class LiveLearnerEngine:
                 "policy_type": self.cfg.policy_type,
                 "model_cfg": self.cfg.model.to_dict(),
                 "model_state": {k: v.detach().cpu() for k, v in self.train_model.state_dict().items()},
-                "optimizer_state": self.optimizer.state_dict(),
+                "optimizer_state": copy.deepcopy(self.optimizer.state_dict()),
                 "grad_steps": self._grad_steps,
                 "policy_version": self._policy_version,
                 "last_loss": self._last_loss,
@@ -514,8 +514,9 @@ class LiveLearnerEngine:
             if isinstance(self.train_model, ArkTemporalDiffusionPolicy):
                 payload["ark_policy_cfg"] = self.train_model.cfg.to_dict()
                 payload["last_ark_metrics"] = dict(self._last_ark_metrics)
-            if include_buffer:
-                payload["buffer"] = self.buffer.state_dict()
+        # Serialize replay buffer outside `_gpu_lock` (buffer holds its own lock) so inference never stalls
+        if include_buffer:
+            payload["buffer"] = self.buffer.state_dict()
         torch.save(payload, tmp)
         os.replace(tmp, out)
         return out
@@ -678,7 +679,7 @@ def build_argparser() -> argparse.ArgumentParser:
     p.add_argument("--use-bf16", action="store_true")
     p.add_argument("--compile", action="store_true")
     p.add_argument("--checkpoint-dir", default=None)
-    p.add_argument("--checkpoint-every-steps", type=int, default=500)
+    p.add_argument("--checkpoint-every-steps", type=int, default=2000)
     p.add_argument("--resume-from", default=None)
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--benchmark", action="store_true")

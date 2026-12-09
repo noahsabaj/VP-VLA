@@ -17,7 +17,7 @@ Faithful PyTorch implementation of Bick et al., "Not Every Token Deserves Softma
 from __future__ import annotations
 
 import math
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass
 from typing import Any, Literal
 
 import torch
@@ -40,11 +40,11 @@ class ArkConfig:
     mlp_ratio: float = 2.6667
     router_threshold: float = 0.5
     target_linear_frac: float = 0.85  # c_lin^* = 1 - c_KV^*
-    approx_loss_weight: float = 1.0  # lambda_approx
+    approx_loss_weight: float = 2.0  # lambda_approx
     num_sampled_queries: int = 10  # |Q|
-    budget_lr: float = 0.5  # eta in Eq. 9
-    budget_ema_decay: float = 0.9
-    budget_lambda_init: float = 1.0
+    budget_lr: float = 0.05  # eta in Eq. 9
+    budget_ema_decay: float = 0.95
+    budget_lambda_init: float = 0.0
     budget_lambda_max: float = 10.0
     init_forget_bias: float = -2.944  # softplus(-2.944) ~= 0.05 -> f_t ~= 0.95
     routing_mode: RoutingMode = "learned"
@@ -129,19 +129,34 @@ def _merge_log_space(
     return v_out, log_z_out
 
 
-@dataclass
 class _GroupKVCache:
-    """Packed KV cache for one KV group `g` (Ark Algorithm 8)."""
+    """Contiguous preallocated packed KV cache for one KV group `g` (Ark Algorithm 8)."""
 
-    k_list: list[torch.Tensor] = field(default_factory=list)  # each (B, d_h) fp32
-    v_list: list[torch.Tensor] = field(default_factory=list)  # each (B, d_h) fp32
-    log_f_list: list[torch.Tensor] = field(default_factory=list)  # each (B,) fp32 cumulative L_g(p_n)
-    valid_list: list[torch.Tensor] = field(default_factory=list)  # each (B,) bool
-    positions: list[int] = field(default_factory=list)
+    def __init__(self, batch_size: int, head_dim: int, device: torch.device, init_cap: int = 64) -> None:
+        self._b = int(batch_size)
+        self._dh = int(head_dim)
+        self._device = device
+        self._cap = max(8, int(init_cap))
+        self.num_slots = 0
+        self._k = torch.empty((self._b, self._cap, self._dh), device=device, dtype=torch.float32)
+        self._v = torch.empty((self._b, self._cap, self._dh), device=device, dtype=torch.float32)
+        self._log_f = torch.empty((self._b, self._cap), device=device, dtype=torch.float32)
+        self._valid = torch.empty((self._b, self._cap), device=device, dtype=torch.bool)
+        self.positions: list[int] = []
 
-    @property
-    def num_slots(self) -> int:
-        return len(self.k_list)
+    def _grow(self) -> None:
+        new_cap = self._cap * 2
+        new_k = torch.empty((self._b, new_cap, self._dh), device=self._device, dtype=torch.float32)
+        new_v = torch.empty((self._b, new_cap, self._dh), device=self._device, dtype=torch.float32)
+        new_lf = torch.empty((self._b, new_cap), device=self._device, dtype=torch.float32)
+        new_val = torch.empty((self._b, new_cap), device=self._device, dtype=torch.bool)
+        n = self.num_slots
+        new_k[:, :n] = self._k[:, :n]
+        new_v[:, :n] = self._v[:, :n]
+        new_lf[:, :n] = self._log_f[:, :n]
+        new_val[:, :n] = self._valid[:, :n]
+        self._k, self._v, self._log_f, self._valid = new_k, new_v, new_lf, new_val
+        self._cap = new_cap
 
     def append(
         self,
@@ -151,19 +166,22 @@ class _GroupKVCache:
         valid: torch.Tensor,
         pos: int,
     ) -> None:
-        self.k_list.append(k_exp)
-        self.v_list.append(v)
-        self.log_f_list.append(pos_log_f)
-        self.valid_list.append(valid)
+        if self.num_slots >= self._cap:
+            self._grow()
+        idx = self.num_slots
+        self._k[:, idx] = k_exp
+        self._v[:, idx] = v
+        self._log_f[:, idx] = pos_log_f
+        self._valid[:, idx] = valid
         self.positions.append(int(pos))
+        self.num_slots += 1
 
     def packed(self) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
-        return (
-            torch.stack(self.k_list, dim=1),  # (B, M, d_h)
-            torch.stack(self.v_list, dim=1),  # (B, M, d_h)
-            torch.stack(self.log_f_list, dim=1),  # (B, M)
-            torch.stack(self.valid_list, dim=1),  # (B, M)
-        )
+        n = self.num_slots
+        return self._k[:, :n], self._v[:, :n], self._log_f[:, :n], self._valid[:, :n]
+
+    def valid_count(self) -> int:
+        return int(self._valid[:, : self.num_slots].sum().item()) if self.num_slots > 0 else 0
 
 
 @dataclass
@@ -189,12 +207,12 @@ class ArkLayerCache:
             v_mean=torch.zeros((batch_size, num_kv_groups, head_dim, head_dim), device=dev, dtype=torch.float32),
             log_z=torch.full((batch_size, num_kv_groups, head_dim), float("-inf"), device=dev, dtype=torch.float32),
             cum_log_f=torch.zeros((batch_size, num_kv_groups), device=dev, dtype=torch.float32),
-            kv_groups=[_GroupKVCache() for _ in range(num_kv_groups)],
+            kv_groups=[_GroupKVCache(batch_size, head_dim, dev) for _ in range(num_kv_groups)],
             step=0,
         )
 
     def kv_slots_per_group(self) -> list[int]:
-        return [int(sum(v.sum().item() for v in g.valid_list)) for g in self.kv_groups]
+        return [g.valid_count() for g in self.kv_groups]
 
     def carried_scalars(self) -> dict[str, int]:
         """Exact carried memory footprint (Ark Appendix A.4) for batch size 1."""

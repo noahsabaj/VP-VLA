@@ -642,8 +642,8 @@ def build_argparser() -> argparse.ArgumentParser:
         choices=["learned", "all_kv", "all_linear", "random_budget", "periodic_budget"],
     )
     p.add_argument("--ark-target-linear-frac", type=float, default=0.85)
-    p.add_argument("--ark-approx-weight", type=float, default=1.0)
-    p.add_argument("--ark-budget-lr", type=float, default=0.5)
+    p.add_argument("--ark-approx-weight", type=float, default=2.0)
+    p.add_argument("--ark-budget-lr", type=float, default=0.05)
     p.add_argument("--no-current-vis-skip", action="store_true")
     p.add_argument("--grad-checkpoint-vision", action="store_true")
     p.add_argument("--batch-size", type=int, default=256)

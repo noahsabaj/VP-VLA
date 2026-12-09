@@ -68,8 +68,8 @@ class ArkLiveRunConfig:
     ark_heads: int = 8
     ark_kv_groups: int = 2
     ark_lora_rank: int = 16
-    ark_approx_weight: float = 1.0
-    ark_budget_lr: float = 0.5
+    ark_approx_weight: float = 2.0
+    ark_budget_lr: float = 0.05
     seq_len: int = 64
     no_current_vis_skip: bool = False
     grad_checkpoint_vision: bool = False
@@ -666,8 +666,8 @@ def build_argparser() -> argparse.ArgumentParser:
     p.add_argument("--ark-heads", type=int, default=8)
     p.add_argument("--ark-kv-groups", type=int, default=2)
     p.add_argument("--ark-lora-rank", type=int, default=16)
-    p.add_argument("--ark-approx-weight", type=float, default=1.0)
-    p.add_argument("--ark-budget-lr", type=float, default=0.5)
+    p.add_argument("--ark-approx-weight", type=float, default=2.0)
+    p.add_argument("--ark-budget-lr", type=float, default=0.05)
     p.add_argument("--seq-len", type=int, default=64)
     p.add_argument("--no-current-vis-skip", action="store_true")
     p.add_argument("--grad-checkpoint-vision", action="store_true")

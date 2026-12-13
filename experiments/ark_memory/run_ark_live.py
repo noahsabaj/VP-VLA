@@ -36,6 +36,7 @@ from vpvla.controllers import (
     TwoModelASM,
     VlmTaskPlanner,
 )
+from vpvla.live.vision import ALL_BACKBONES, get_frozen_backbone_spec, is_frozen_backbone
 from vpvla.runner.gpu_guard import SETTING as OFF_LIMITS_ENV
 from vpvla.runner.gpu_guard import wrap_command
 from vpvla.runner.servers import allocate_ports, wait_port
@@ -70,6 +71,9 @@ class ArkLiveRunConfig:
     ark_lora_rank: int = 16
     ark_approx_weight: float = 2.0
     ark_budget_lr: float = 0.05
+    ark_async_shift: int = 0
+    ark_async_mode: str = "exp_only"
+    ark_async_layers: list[int] | None = None
     seq_len: int = 64
     iid_batch_size: int = 128
     iid_loss_weight: float = 0.5
@@ -87,6 +91,13 @@ class ArkLiveRunConfig:
     trigger_mode: str = "progress_watchdog"
     handback_mode: str = "finish"
     backbone: str = "resnet18"
+    vision_model_id: str | None = None
+    spatial_keypoint_channels: int = 96
+    feat_noise_std: float = 0.02
+    patch_dropout: float = 0.05
+    feature_cache_device: str = "auto"
+    vision_encode_batch_size: int = 32
+    buffer_capacity: int = 50_000
     image_size: int = 160
     chunk_horizon: int = 5
     execute_steps: int = 2
@@ -197,6 +208,10 @@ def _run_eval_probe(
     policy_client.pause()
     t0 = time.perf_counter()
     use_mem = cfg.policy_type == "ark"
+    need_temporal_vision = (
+        is_frozen_backbone(cfg.backbone) and get_frozen_backbone_spec(cfg.backbone).temporal_stride > 0
+    )
+    use_ep_sync = use_mem or need_temporal_vision
     keyframe_window = (0, cfg.cue_steps) if cfg.probe == "cue_flash" else (0, max(1, cfg.blackout_start))
     override_fn = make_routing_override_fn(causal_mode, keyframe_steps=keyframe_window) if use_mem else None
     try:
@@ -221,7 +236,7 @@ def _run_eval_probe(
                 commit_to_learner=False,
                 run_first_look=False,
                 eval_ddim_eta=0.0,
-                use_episode_memory=use_mem,
+                use_episode_memory=use_ep_sync,
                 session_id=f"eval_{probe_tag}_{causal_mode}_{task_idx}",
                 obs_frame_transform=probe_xform,
                 routing_override_fn=override_fn,
@@ -314,7 +329,10 @@ def run_worker(job: dict[str, Any]) -> None:
     existing_train = _read_jsonl(train_log_path) if cfg.resume else []
     prior_active_s = float(existing_curve[-1]["active_wall_seconds"]) if existing_curve else 0.0
     ep_counter = len(existing_train)
-    use_mem = cfg.policy_type == "ark"
+    need_temporal_vision = (
+        is_frozen_backbone(cfg.backbone) and get_frozen_backbone_spec(cfg.backbone).temporal_stride > 0
+    )
+    use_mem = (cfg.policy_type == "ark") or need_temporal_vision
 
     try:
         active_s = prior_active_s
@@ -502,6 +520,18 @@ def run_orchestrator(cfg: ArkLiveRunConfig) -> None:
         cfg.policy_type,
         "--backbone",
         cfg.backbone,
+        "--spatial-keypoint-channels",
+        str(cfg.spatial_keypoint_channels),
+        "--feat-noise-std",
+        str(cfg.feat_noise_std),
+        "--patch-dropout",
+        str(cfg.patch_dropout),
+        "--feature-cache-device",
+        cfg.feature_cache_device,
+        "--vision-encode-batch-size",
+        str(cfg.vision_encode_batch_size),
+        "--buffer-capacity",
+        str(cfg.buffer_capacity),
         "--image-size",
         str(cfg.image_size),
         "--chunk-horizon",
@@ -534,6 +564,10 @@ def run_orchestrator(cfg: ArkLiveRunConfig) -> None:
         str(cfg.ark_approx_weight),
         "--ark-budget-lr",
         str(cfg.ark_budget_lr),
+        "--ark-async-shift",
+        str(cfg.ark_async_shift),
+        "--ark-async-mode",
+        cfg.ark_async_mode,
         "--state-noise-std",
         str(cfg.state_noise_std),
         "--mem-dropout",
@@ -552,6 +586,11 @@ def run_orchestrator(cfg: ArkLiveRunConfig) -> None:
         str(cfg.seed),
         "--tf32",
     ]
+    if cfg.vision_model_id is not None:
+        learner_cmd.extend(["--vision-model-id", cfg.vision_model_id])
+    if cfg.ark_async_layers is not None:
+        learner_cmd.append("--ark-async-layers")
+        learner_cmd.extend(str(i) for i in cfg.ark_async_layers)
     if cfg.use_bf16:
         learner_cmd.append("--use-bf16")
     if cfg.compile_model:
@@ -677,6 +716,9 @@ def build_argparser() -> argparse.ArgumentParser:
     p.add_argument("--ark-lora-rank", type=int, default=16)
     p.add_argument("--ark-approx-weight", type=float, default=2.0)
     p.add_argument("--ark-budget-lr", type=float, default=0.05)
+    p.add_argument("--ark-async-shift", type=int, default=0)
+    p.add_argument("--ark-async-mode", default="exp_only", choices=["exp_only", "full_mixer"])
+    p.add_argument("--ark-async-layers", type=int, nargs="*", default=None)
     p.add_argument("--seq-len", type=int, default=64)
     p.add_argument("--iid-batch-size", type=int, default=128)
     p.add_argument("--iid-loss-weight", type=float, default=0.5)
@@ -693,7 +735,14 @@ def build_argparser() -> argparse.ArgumentParser:
     p.add_argument("--update-mode", default="live", choices=["live", "batch", "offline"])
     p.add_argument("--trigger-mode", default="progress_watchdog", choices=["progress_watchdog", "curriculum_random"])
     p.add_argument("--handback-mode", default="finish", choices=["finish", "after_lift"])
-    p.add_argument("--backbone", default="resnet18", choices=["tiny", "resnet18", "resnet34"])
+    p.add_argument("--backbone", default="resnet18", choices=list(ALL_BACKBONES))
+    p.add_argument("--vision-model-id", default=None)
+    p.add_argument("--spatial-keypoint-channels", type=int, default=96)
+    p.add_argument("--feat-noise-std", type=float, default=0.02)
+    p.add_argument("--patch-dropout", type=float, default=0.05)
+    p.add_argument("--feature-cache-device", default="auto")
+    p.add_argument("--vision-encode-batch-size", type=int, default=32)
+    p.add_argument("--buffer-capacity", type=int, default=50_000)
     p.add_argument("--image-size", type=int, default=160)
     p.add_argument("--chunk-horizon", type=int, default=5)
     p.add_argument("--execute-steps", type=int, default=2)
@@ -739,6 +788,9 @@ def main(argv: list[str] | None = None) -> None:
         ark_lora_rank=args.ark_lora_rank,
         ark_approx_weight=args.ark_approx_weight,
         ark_budget_lr=args.ark_budget_lr,
+        ark_async_shift=args.ark_async_shift,
+        ark_async_mode=args.ark_async_mode,
+        ark_async_layers=list(args.ark_async_layers) if args.ark_async_layers is not None else None,
         seq_len=args.seq_len,
         iid_batch_size=args.iid_batch_size,
         iid_loss_weight=args.iid_loss_weight,
@@ -756,6 +808,13 @@ def main(argv: list[str] | None = None) -> None:
         trigger_mode=args.trigger_mode,
         handback_mode=args.handback_mode,
         backbone=args.backbone,
+        vision_model_id=args.vision_model_id,
+        spatial_keypoint_channels=args.spatial_keypoint_channels,
+        feat_noise_std=args.feat_noise_std,
+        patch_dropout=args.patch_dropout,
+        feature_cache_device=args.feature_cache_device,
+        vision_encode_batch_size=args.vision_encode_batch_size,
+        buffer_capacity=args.buffer_capacity,
         image_size=args.image_size,
         chunk_horizon=args.chunk_horizon,
         execute_steps=args.execute_steps,

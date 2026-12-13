@@ -8,6 +8,7 @@ Phase 2 sparse-reward off-policy RL / IDQL without changing the data schema.
 from __future__ import annotations
 
 import threading
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
@@ -59,6 +60,9 @@ class LiveReplayBuffer:
         action_dim: int = 7,
         chunk_horizon: int = 5,
         seed: int = 0,
+        feature_shape: tuple[int, ...] | None = None,
+        feature_dtype: torch.dtype = torch.float16,
+        feature_device: torch.device | str = "cpu",
     ) -> None:
         if capacity_steps < chunk_horizon:
             raise ValueError(f"capacity_steps ({capacity_steps}) must be >= chunk_horizon ({chunk_horizon})")
@@ -70,6 +74,15 @@ class LiveReplayBuffer:
         self.chunk_horizon = int(chunk_horizon)
         self._rng = np.random.default_rng(seed)
         self._lock = threading.RLock()
+
+        self._feature_shape: tuple[int, ...] | None = tuple(int(d) for d in feature_shape) if feature_shape else None
+        self._feature_dtype = feature_dtype
+        self._feature_device = torch.device(feature_device)
+        self._features: torch.Tensor | None = (
+            torch.zeros((self.capacity, *self._feature_shape), dtype=self._feature_dtype, device=self._feature_device)
+            if self._feature_shape is not None
+            else None
+        )
 
         self._frames = np.zeros((self.capacity, self.image_channels, self.image_size, self.image_size), dtype=np.uint8)
         self._states = np.zeros((self.capacity, self.state_dim), dtype=np.float32)
@@ -95,12 +108,32 @@ class LiveReplayBuffer:
         self._offline_indices = np.zeros((0,), dtype=np.int64)
         self._indices_dirty = False
 
-    def add_episode(self, ep: EpisodePayload) -> dict[str, int]:
-        """Append one complete episode to the ring buffer and update imitation indices."""
+    @property
+    def has_features(self) -> bool:
+        return self._features is not None
+
+    @property
+    def feature_device(self) -> torch.device:
+        return self._feature_device
+
+    def add_episode(
+        self,
+        ep: EpisodePayload,
+        *,
+        features: torch.Tensor | np.ndarray | None = None,
+    ) -> dict[str, int]:
+        """Append one complete episode (and optional cached frozen vision features) to the ring buffer."""
         ep.validate()
         t = len(ep.actions)
         if t > self.capacity:
             raise ValueError(f"Episode length {t} exceeds buffer capacity {self.capacity}")
+
+        feat_t: torch.Tensor | None = None
+        if features is not None:
+            feat_t = torch.as_tensor(features)
+            if feat_t.shape[0] != t:
+                raise ValueError(f"Expected features leading dim T={t}, got {tuple(feat_t.shape)}")
+            feat_t = feat_t.to(device=self._feature_device, dtype=self._feature_dtype)
 
         frames = np.ascontiguousarray(ep.frames, dtype=np.uint8)
         states = np.ascontiguousarray(ep.states, dtype=np.float32)
@@ -133,6 +166,20 @@ class LiveReplayBuffer:
             self._next_episode_id += 1
             idx = (np.arange(t, dtype=np.int64) + self._write_pos) % self.capacity
             self._frames[idx] = frames
+            if feat_t is not None:
+                if self._features is None:
+                    self._feature_shape = tuple(int(d) for d in feat_t.shape[1:])
+                    self._features = torch.zeros(
+                        (self.capacity, *self._feature_shape),
+                        dtype=self._feature_dtype,
+                        device=self._feature_device,
+                    )
+                elif tuple(feat_t.shape[1:]) != self._feature_shape:
+                    raise ValueError(
+                        f"Feature shape mismatch: expected {self._feature_shape}, got {tuple(feat_t.shape[1:])}"
+                    )
+                idx_t = torch.from_numpy(idx).to(device=self._feature_device)
+                self._features[idx_t] = feat_t
             self._states[idx] = states
             self._actions[idx] = actions
             self._prev_actions[idx] = prev_actions
@@ -158,6 +205,40 @@ class LiveReplayBuffer:
                 "total_episodes": self._total_episodes,
                 "imitation_size": self.imitation_size,
             }
+
+    def reencode_features(self, encode_episode_fn: Callable[[np.ndarray], torch.Tensor]) -> int:
+        """Recompute cached frozen features for every episode currently stored in the ring buffer."""
+        with self._lock:
+            n = self._size
+            if n == 0:
+                return 0
+            ep_slots: dict[int, list[tuple[int, int]]] = {}
+            for slot in range(n):
+                ep_id = int(self._episode_ids[slot])
+                if ep_id < 0:
+                    continue
+                ep_slots.setdefault(ep_id, []).append((int(self._step_in_ep[slot]), slot))
+            work = []
+            for pairs in ep_slots.values():
+                pairs.sort(key=lambda item: item[0])
+                slots = np.asarray([slot for _, slot in pairs], dtype=np.int64)
+                work.append((slots, self._frames[slots].copy()))
+
+        encoded_steps = 0
+        for slots, frames in work:
+            feats = encode_episode_fn(frames).to(device=self._feature_device, dtype=self._feature_dtype)
+            with self._lock:
+                if self._features is None:
+                    self._feature_shape = tuple(int(d) for d in feats.shape[1:])
+                    self._features = torch.zeros(
+                        (self.capacity, *self._feature_shape),
+                        dtype=self._feature_dtype,
+                        device=self._feature_device,
+                    )
+                idx_t = torch.from_numpy(slots).to(device=self._feature_device)
+                self._features[idx_t] = feats
+                encoded_steps += len(slots)
+        return encoded_steps
 
     def _refresh_indices_locked(self) -> None:
         if not self._indices_dirty:
@@ -218,28 +299,40 @@ class LiveReplayBuffer:
         *,
         device: torch.device | str = "cpu",
         new_data_ratio: float | None = None,
+        include_frames: bool | None = None,
     ) -> dict[str, torch.Tensor] | None:
         """Sample a minibatch from D_H (successful intervention steps) with optional online upweighting."""
+        dev = torch.device(device)
+        non_blocking = dev.type == "cuda"
         with self._lock:
             chosen = self._select_anchor_slots_locked(batch_size, new_data_ratio)
             if chosen is None:
                 return None
 
-            frames = self._frames[chosen].copy()
+            want_frames = (self._features is None) if include_frames is None else bool(include_frames)
+            frames = self._frames[chosen].copy() if want_frames else None
+            feat_batch: torch.Tensor | None = None
+            if self._features is not None:
+                idx_t = torch.from_numpy(chosen).to(device=self._feature_device)
+                feat_batch = self._features[idx_t]
+                if feat_batch.device == dev:
+                    feat_batch = feat_batch.clone()
             states = self._states[chosen].copy()
             chunks = self._chunks[chosen].copy()
             masks = self._masks[chosen].copy()
             task_ids = self._task_ids[chosen].copy()
 
-        dev = torch.device(device)
-        non_blocking = dev.type == "cuda"
-        return {
-            "obs_rgb": torch.from_numpy(frames).to(device=dev, non_blocking=non_blocking),
+        out: dict[str, torch.Tensor] = {
             "obs_state": torch.from_numpy(states).to(device=dev, non_blocking=non_blocking),
             "actions": torch.from_numpy(chunks).to(device=dev, non_blocking=non_blocking),
             "chunk_mask": torch.from_numpy(masks).to(device=dev, non_blocking=non_blocking),
             "task_ids": torch.from_numpy(task_ids).to(device=dev, non_blocking=non_blocking),
         }
+        if frames is not None:
+            out["obs_rgb"] = torch.from_numpy(frames).to(device=dev, non_blocking=non_blocking)
+        if feat_batch is not None:
+            out["obs_feat"] = feat_batch.to(device=dev, non_blocking=non_blocking)
+        return out
 
     def sample_sequence_batch(
         self,
@@ -248,6 +341,7 @@ class LiveReplayBuffer:
         *,
         device: torch.device | str = "cpu",
         new_data_ratio: float | None = None,
+        include_frames: bool | None = None,
     ) -> dict[str, torch.Tensor] | None:
         """Sample left-aligned same-episode causal windows anchored on valid D_H steps.
 
@@ -256,13 +350,21 @@ class LiveReplayBuffer:
         - `chunk_mask (B, T, H)` is non-zero ONLY on valid intervention steps (`y=1 & h_t=1`).
         """
         t_w = max(1, int(seq_len))
+        dev = torch.device(device)
+        non_blocking = dev.type == "cuda"
         with self._lock:
             chosen = self._select_anchor_slots_locked(batch_size, new_data_ratio)
             if chosen is None:
                 return None
 
             b = len(chosen)
-            frames = np.zeros((b, t_w, self.image_channels, self.image_size, self.image_size), dtype=np.uint8)
+            want_frames = (self._features is None) if include_frames is None else bool(include_frames)
+            frames = (
+                np.zeros((b, t_w, self.image_channels, self.image_size, self.image_size), dtype=np.uint8)
+                if want_frames
+                else None
+            )
+            slot_mat = np.zeros((b, t_w), dtype=np.int64)
             states = np.zeros((b, t_w, self.state_dim), dtype=np.float32)
             prev_actions = np.zeros((b, t_w, self.action_dim), dtype=np.float32)
             chunks = np.zeros((b, t_w, self.chunk_horizon, self.action_dim), dtype=np.float32)
@@ -301,17 +403,27 @@ class LiveReplayBuffer:
                 win_len = back + 1 + fwd
                 slots = (start_slot + np.arange(win_len, dtype=np.int64)) % cap
 
-                frames[i, :win_len] = self._frames[slots]
+                slot_mat[i, :win_len] = slots
+                if frames is not None:
+                    frames[i, :win_len] = self._frames[slots]
                 states[i, :win_len] = self._states[slots]
                 prev_actions[i, :win_len] = self._prev_actions[slots]
                 chunks[i, :win_len] = self._chunks[slots]
                 masks[i, :win_len] = self._masks[slots]
                 valid_mask[i, :win_len] = True
 
-        dev = torch.device(device)
-        non_blocking = dev.type == "cuda"
-        return {
-            "obs_rgb": torch.from_numpy(frames).to(device=dev, non_blocking=non_blocking),
+            feat_seq: torch.Tensor | None = None
+            if self._features is not None:
+                slot_t = torch.from_numpy(slot_mat).to(device=self._feature_device)
+                feat_seq = self._features[slot_t]
+                if feat_seq.device == dev:
+                    feat_seq = feat_seq.clone()
+                vm_f = torch.from_numpy(valid_mask).to(device=feat_seq.device)
+                while vm_f.ndim < feat_seq.ndim:
+                    vm_f = vm_f.unsqueeze(-1)
+                feat_seq = feat_seq.masked_fill(~vm_f, 0)
+
+        out: dict[str, torch.Tensor] = {
             "obs_state": torch.from_numpy(states).to(device=dev, non_blocking=non_blocking),
             "prev_actions": torch.from_numpy(prev_actions).to(device=dev, non_blocking=non_blocking),
             "actions": torch.from_numpy(chunks).to(device=dev, non_blocking=non_blocking),
@@ -319,6 +431,11 @@ class LiveReplayBuffer:
             "valid_mask": torch.from_numpy(valid_mask).to(device=dev, non_blocking=non_blocking),
             "task_ids": torch.from_numpy(task_ids).to(device=dev, non_blocking=non_blocking),
         }
+        if frames is not None:
+            out["obs_rgb"] = torch.from_numpy(frames).to(device=dev, non_blocking=non_blocking)
+        if feat_seq is not None:
+            out["obs_feat"] = feat_seq.to(device=dev, non_blocking=non_blocking)
+        return out
 
     def state_dict(self) -> dict[str, Any]:
         """Serialize compact buffer snapshot for crash-safe resumption."""

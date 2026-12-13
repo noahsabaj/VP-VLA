@@ -26,6 +26,7 @@ from .network import (
     _FourierEmbedding,
     _ResidualMLPBlock,
 )
+from .vision import SpatialPatchAdapter, get_frozen_backbone_spec, is_frozen_backbone
 
 
 @dataclass(frozen=True)
@@ -82,14 +83,28 @@ class ArkTemporalDiffusionPolicy(nn.Module):
 
         self.normalizer = normalizer or ActionNormalizer()
         self.schedule = VPSchedule(vcfg.noise_levels, vcfg.beta_min, vcfg.beta_max)
-        # Disable per-frame jitter inside ResNet so we can apply temporally consistent per-episode jitter
-        self.encoder = GroupNormResNet(
-            in_channels=vcfg.in_channels,
-            backbone=vcfg.backbone,
-            base_channels=vcfg.base_channels,
-            embed_dim=vcfg.embed_dim,
-            color_jitter=False,
-        )
+        self.uses_frozen_features = is_frozen_backbone(vcfg.backbone)
+        self.encoder: nn.Module
+        if self.uses_frozen_features:
+            spec = get_frozen_backbone_spec(vcfg.backbone)
+            self.encoder = SpatialPatchAdapter(
+                feature_dim=spec.feature_dim,
+                grid_h=spec.grid_h,
+                grid_w=spec.grid_w,
+                embed_dim=vcfg.embed_dim,
+                keypoint_channels=vcfg.spatial_keypoint_channels,
+                feat_noise_std=vcfg.feat_noise_std,
+                patch_dropout=vcfg.patch_dropout,
+            )
+        else:
+            # Disable per-frame jitter inside ResNet so we can apply temporally consistent per-episode jitter
+            self.encoder = GroupNormResNet(
+                in_channels=vcfg.in_channels,
+                backbone=vcfg.backbone,
+                base_channels=vcfg.base_channels,
+                embed_dim=vcfg.embed_dim,
+                color_jitter=False,
+            )
         self.task_embed = nn.Embedding(vcfg.num_tasks, vcfg.task_embed_dim) if vcfg.num_tasks > 1 else None
 
         step_in_dim = (
@@ -137,10 +152,12 @@ class ArkTemporalDiffusionPolicy(nn.Module):
             chunks.append(x[:, :, 3 * views :])
         return torch.cat(chunks, dim=2)
 
-    def _encode_frames(self, obs_rgb: torch.Tensor) -> torch.Tensor:
-        """Encode `(B, T, C, H, W)` uint8/float frames with temporally consistent jitter."""
-        b, t_len, c, h, w = obs_rgb.shape
-        x = obs_rgb.to(torch.float32) / 255.0 if obs_rgb.dtype == torch.uint8 else obs_rgb.to(torch.float32)
+    def _encode_frames(self, obs_input: torch.Tensor) -> torch.Tensor:
+        """Encode `(B, T, C, H, W)` frames or `(B, T, N_tok, D)` cached frozen ViT tokens."""
+        if self.uses_frozen_features:
+            return self.encoder(obs_input)
+        b, t_len, c, h, w = obs_input.shape
+        x = obs_input.to(torch.float32) / 255.0 if obs_input.dtype == torch.uint8 else obs_input.to(torch.float32)
         if self.training and self.cfg.vision.color_jitter:
             x = self._apply_sequence_color_jitter(x)
         flat = x.reshape(b * t_len, c, h, w)
@@ -289,13 +306,14 @@ class ArkTemporalDiffusionPolicy(nn.Module):
 
         iid_diff_val = 0.0
         if iid_batch is not None and iid_loss_weight > 0.0:
-            iid_rgb = iid_batch["obs_rgb"].unsqueeze(1)  # (B_iid, 1, C, H, W)
+            iid_raw = iid_batch["obs_feat"] if self.uses_frozen_features else iid_batch["obs_rgb"]
+            iid_obs = iid_raw.unsqueeze(1)
             iid_state = iid_batch["obs_state"].unsqueeze(1)  # (B_iid, 1, 8)
             iid_act = iid_batch["actions"].unsqueeze(1)  # (B_iid, 1, H, 7)
             iid_cmask = iid_batch["chunk_mask"].unsqueeze(1)  # (B_iid, 1, H)
-            b_iid = iid_rgb.shape[0]
+            b_iid = iid_obs.shape[0]
             iid_valid = torch.ones((b_iid, 1), device=device, dtype=torch.bool)
-            iid_vis = self._encode_frames(iid_rgb)
+            iid_vis = self._encode_frames(iid_obs)
             iid_ns = self.normalizer.normalize_state(iid_state)
             iid_task_emb: torch.Tensor | None = None
             if self.task_embed is not None:
@@ -338,7 +356,7 @@ class ArkTemporalDiffusionPolicy(nn.Module):
     @torch.inference_mode()
     def observe_step(
         self,
-        obs_rgb: torch.Tensor,
+        obs_input: torch.Tensor,
         obs_state: torch.Tensor,
         cache: ArkStackCache,
         *,
@@ -346,25 +364,31 @@ class ArkTemporalDiffusionPolicy(nn.Module):
         task_id: int = 0,
         routing_override: RoutingOverride = None,
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, dict[str, Any]]:
-        """Encode one frame and advance `cache` by 1 Ark decode step without running DDIM."""
+        """Encode one frame or cached ViT token map and advance `cache` by 1 Ark decode step."""
         device = next(self.parameters()).device
-        if obs_rgb.ndim == 3:
-            obs_rgb = obs_rgb.unsqueeze(0)
+        if self.uses_frozen_features:
+            if obs_input.ndim == 2:
+                obs_input = obs_input.unsqueeze(0)
+        elif obs_input.ndim == 3:
+            obs_input = obs_input.unsqueeze(0)
         if obs_state.ndim == 1:
             obs_state = obs_state.unsqueeze(0)
-        obs_rgb = obs_rgb.to(device=device)
+        obs_input = obs_input.to(device=device)
         obs_state = obs_state.to(device=device, dtype=torch.float32)
         if prev_action is not None:
             if prev_action.ndim == 1:
                 prev_action = prev_action.unsqueeze(0)
             prev_action = prev_action.to(device=device, dtype=torch.float32)
 
-        x = obs_rgb.to(torch.float32) / 255.0 if obs_rgb.dtype == torch.uint8 else obs_rgb.to(torch.float32)
-        vis_feat = self.encoder(x)  # (B, E)
+        if self.uses_frozen_features:
+            vis_feat = self.encoder(obs_input)  # (B, E)
+        else:
+            x = obs_input.to(torch.float32) / 255.0 if obs_input.dtype == torch.uint8 else obs_input.to(torch.float32)
+            vis_feat = self.encoder(x)  # (B, E)
         norm_state = self.normalizer.normalize_state(obs_state)  # (B, 8)
         task_emb: torch.Tensor | None = None
         if self.task_embed is not None:
-            tid = torch.full((obs_rgb.shape[0],), int(task_id), dtype=torch.long, device=device)
+            tid = torch.full((obs_input.shape[0],), int(task_id), dtype=torch.long, device=device)
             task_emb = self.task_embed(tid.clamp(0, self.cfg.vision.num_tasks - 1))
 
         step_tok = self._build_step_tokens(vis_feat, norm_state, prev_action, task_emb)

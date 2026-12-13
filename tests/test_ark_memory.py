@@ -497,3 +497,197 @@ def test_multistep_rule_planner_probes_and_takeover_advance() -> None:
     ctrl.steps = [MoveStep("spoon", "towel"), MoveStep("carrot", "plate")]
     ctrl.step_index = 0
     assert ctrl._advance_completed_steps(obs_near) == 1
+
+
+@pytest.mark.parametrize("async_mode", ["exp_only", "full_mixer"])
+@pytest.mark.parametrize("async_shift", [1, 2])
+@pytest.mark.parametrize("pattern", ["learned", "all_kv", "all_linear", "alternating", "first_only", "random_per_layer"])
+def test_async_ark_sequence_matches_step_decode_exact(async_mode: str, async_shift: int, pattern: str) -> None:
+    """Exact fp32 parity (< 1e-5) for Async-Ark (`exp_only`) and full-mixer Async Attention (`full_mixer`)."""
+    torch.manual_seed(123)
+    cfg = _tiny_ark_cfg(
+        num_layers=3,
+        routing_mode="learned",
+        async_shift=async_shift,
+        async_mode=async_mode,
+        async_layers=(1, 2) if async_shift == 2 else None,
+    )
+    # Verify JSON/dict round-trip preserves async fields cleanly
+    rt = ArkConfig.from_dict(cfg.to_dict())
+    assert rt == cfg
+
+    stack = ArkStack(cfg).eval()
+    with torch.no_grad():
+        for blk in stack.blocks:
+            blk.mixer.lora_q_b.weight.normal_(0.0, 0.1)
+            blk.mixer.lora_k_b.weight.normal_(0.0, 0.1)
+            blk.mixer.w_f.weight.normal_(0.0, 0.2)
+
+    b, t_len, d = 2, 11, cfg.d_model
+    x = torch.randn((b, t_len, d), dtype=torch.float32)
+
+    override_seq: object
+    if pattern == "learned":
+        override_seq = None
+    elif pattern == "all_kv":
+        override_seq = "all_kv"
+    elif pattern == "all_linear":
+        override_seq = "all_linear"
+    elif pattern == "alternating":
+        m = torch.zeros((b, cfg.num_layers, t_len, cfg.num_kv_groups), dtype=torch.bool)
+        m[:, :, ::2, :] = True
+        override_seq = m
+    elif pattern == "first_only":
+        m = torch.zeros((b, cfg.num_layers, t_len, cfg.num_kv_groups), dtype=torch.bool)
+        m[:, :, 0, :] = True
+        override_seq = m
+    else:
+        override_seq = torch.rand((b, cfg.num_layers, t_len, cfg.num_kv_groups)) > 0.6
+
+    with torch.no_grad():
+        seq_out, _ = stack.forward_sequence(x, routing_override=override_seq, compute_router_loss=False)
+        assert torch.isfinite(seq_out).all()
+
+        cache = stack.init_cache(batch_size=b, device="cpu")
+        step_outs = []
+        for t in range(t_len):
+            step_ov = override_seq[:, :, t, :] if isinstance(override_seq, torch.Tensor) else override_seq
+            out_t, _ = stack.step_decode(x[:, t], cache, routing_override=step_ov)
+            assert torch.isfinite(out_t).all()
+            step_outs.append(out_t)
+        dec_out = torch.stack(step_outs, dim=1)
+
+        # Confirm T=1 edge case (both branches empty when all_kv & async_shift >= 1) never produces NaN
+        out_t1, _ = stack.forward_sequence(x[:, :1], routing_override="all_kv", compute_router_loss=False)
+        assert torch.isfinite(out_t1).all()
+
+    max_diff = float(torch.max(torch.abs(seq_out - dec_out)).item())
+    assert max_diff < 1e-5, f"Async parity failed ({async_mode}, n={async_shift}, {pattern}): max_diff={max_diff:.3e}"
+
+
+@pytest.mark.parametrize("async_mode", ["exp_only", "full_mixer"])
+def test_async_ark_causality_padding_and_nontrivial_shift(async_mode: str) -> None:
+    """Async attention must preserve strict causality, zero padding leakage, and differ from sync."""
+    torch.manual_seed(31)
+    sync_cfg = _tiny_ark_cfg(num_layers=2, async_shift=0, async_mode=async_mode)
+    async_cfg = _tiny_ark_cfg(num_layers=2, async_shift=1, async_mode=async_mode)
+    sync_stack = ArkStack(sync_cfg).eval()
+    async_stack = ArkStack(async_cfg).eval()
+    async_stack.load_state_dict(sync_stack.state_dict())
+
+    x1 = torch.randn((2, 9, sync_cfg.d_model))
+    x2 = x1.clone()
+    x2[:, 5:, :] = torch.randn((2, 4, sync_cfg.d_model)) * 25.0
+    valid = torch.ones((2, 9), dtype=torch.bool)
+    valid[:, 5:] = False
+
+    with torch.no_grad():
+        a1, _ = async_stack.forward_sequence(x1, valid_mask=valid, routing_override="all_kv", compute_router_loss=False)
+        a2, _ = async_stack.forward_sequence(x2, valid_mask=valid, routing_override="all_kv", compute_router_loss=False)
+        s1, _ = sync_stack.forward_sequence(x1, valid_mask=valid, routing_override="all_kv", compute_router_loss=False)
+
+    assert float(torch.max(torch.abs(a1[:, :5] - a2[:, :5])).item()) == 0.0
+    assert float(torch.max(torch.abs(a1[:, 5:])).item()) == 0.0
+    assert float(torch.max(torch.abs(a1[:, :5] - s1[:, :5])).item()) > 1e-3
+
+
+@pytest.mark.parametrize("backbone", ["mock_vit", "mock_levjepa"])
+@pytest.mark.parametrize("policy_type", ["ark", "markov"])
+def test_frozen_vision_cached_features_learner_and_resume(
+    backbone: str,
+    policy_type: str,
+    tmp_path: Path,
+) -> None:
+    """End-to-end test for frozen ViT patch extraction, cached-feature buffer, Async-Ark, and resume."""
+    rng = np.random.default_rng(77)
+    cfg = LiveLearnerConfig(
+        model=LiveDiffusionConfig(
+            image_size=32,
+            in_channels=3,
+            backbone=backbone,
+            embed_dim=32,
+            spatial_keypoint_channels=16,
+            denoiser_width=64,
+            denoiser_blocks=2,
+            fourier_dim=16,
+            chunk_horizon=5,
+            execute_steps=2,
+            noise_levels=4,
+            color_jitter=False,
+        ),
+        policy_type=policy_type,
+        ark=_tiny_ark_cfg(async_shift=1, async_mode="exp_only"),
+        seq_len=8,
+        iid_batch_size=8,
+        iid_loss_weight=0.5,
+        device="cpu",
+        use_bf16=False,
+        batch_size=4,
+        min_imitation_steps=4,
+        buffer_capacity=24,  # Small capacity to test ring-buffer wraparound with cached features
+        feature_cache_device="cpu",
+        vision_encode_batch_size=4,
+        update_mode="offline",
+        seed=5,
+    )
+    engine = LiveLearnerEngine(cfg)
+    assert engine.vision_extractor is not None
+    assert engine.buffer.has_features
+
+    # 1. Verify bit-for-bit train-vs-eval temporal pairing parity ([max(0, t-4), t] for mock_levjepa)
+    frames_ep = rng.integers(0, 255, size=(10, 3, 32, 32), dtype=np.uint8)
+    ep_feats = engine.vision_extractor.encode_episode(frames_ep, batch_size=4, out_device="cpu")
+    engine.reset_episode("parity_sess")
+    for t in range(10):
+        with engine._gpu_lock:
+            step_feat = engine._prepare_live_obs_locked(frames_ep[t], "parity_sess").squeeze(0)
+        max_diff = float(torch.max(torch.abs(ep_feats[t].float() - step_feat.float())).item())
+        assert max_diff < 1e-6, f"Train/eval temporal feature mismatch at t={t} for {backbone}: {max_diff}"
+
+    # 2. Commit 3 episodes (30 steps > capacity 24 -> exercises ring wraparound with cached features)
+    for _ in range(3):
+        frames = rng.integers(0, 255, size=(10, 3, 32, 32), dtype=np.uint8)
+        engine.commit_episode(
+            {
+                "frames": frames,
+                "states": rng.standard_normal((10, 8)).astype(np.float32) * 0.1,
+                "actions": rng.standard_normal((10, 7)).astype(np.float32) * 0.01,
+                "intervened": np.ones(10, dtype=np.bool_),
+                "success": True,
+            }
+        )
+
+    # Cached batches return `obs_feat` and omit raw uint8 `obs_rgb` by default
+    seq_b = engine.buffer.sample_sequence_batch(4, 12, device="cpu")
+    assert seq_b is not None and "obs_feat" in seq_b and "obs_rgb" not in seq_b
+    # Padded feature positions must stay strictly zero
+    pad_mask = ~seq_b["valid_mask"]
+    if bool(pad_mask.any().item()):
+        assert float(seq_b["obs_feat"][pad_mask].abs().max().item()) == 0.0
+
+    # 3. Train, observe_step, and infer
+    res = engine.train_steps(3)
+    assert res["steps_run"] == 3 and res["policy_version"] >= 1
+    st = engine.status()
+    assert st["uses_frozen_vision"] is True and st["backbone"] == backbone
+    assert np.isfinite(st["train_loss"])
+
+    engine.reset_episode("eval_s")
+    obs_reply = engine.observe_step(frames_ep[0], np.zeros(8, dtype=np.float32), session_id="eval_s")
+    assert obs_reply["policy_type"] == policy_type
+    inf_reply = engine.infer(frames_ep[1], np.zeros(8, dtype=np.float32), session_id="eval_s", num_candidates=4)
+    assert inf_reply["action_chunk"].shape == (5, 7)
+    assert np.isfinite(inf_reply["action_chunk"]).all()
+
+    # 4. Crash-safe checkpoint save (without duplicating cached features) + reload + auto-reencode
+    ckpt_path = tmp_path / f"{backbone}_{policy_type}.pt"
+    engine.save_checkpoint(ckpt_path, include_buffer=True)
+    raw_ckpt = torch.load(ckpt_path, map_location="cpu", weights_only=False)
+    assert "features" not in raw_ckpt["buffer"]
+
+    engine2 = LiveLearnerEngine(cfg)
+    engine2.load_checkpoint(ckpt_path, load_buffer=True)
+    assert engine2.buffer.has_features
+    res2 = engine2.train_steps(2)
+    assert res2["steps_run"] == 2
+    assert np.isfinite(engine2.status()["train_loss"])

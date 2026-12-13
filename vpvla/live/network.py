@@ -55,6 +55,10 @@ class LiveDiffusionConfig:
     beta_min: float = 0.1
     beta_max: float = 10.0
     color_jitter: bool = True
+    vision_model_id: str | None = None
+    spatial_keypoint_channels: int = 96
+    feat_noise_std: float = 0.02
+    patch_dropout: float = 0.05
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -267,13 +271,29 @@ class LiveDiffusionPolicy(nn.Module):
         self.cfg = cfg or LiveDiffusionConfig()
         self.normalizer = normalizer or ActionNormalizer()
         self.schedule = VPSchedule(self.cfg.noise_levels, self.cfg.beta_min, self.cfg.beta_max)
-        self.encoder = GroupNormResNet(
-            in_channels=self.cfg.in_channels,
-            backbone=self.cfg.backbone,
-            base_channels=self.cfg.base_channels,
-            embed_dim=self.cfg.embed_dim,
-            color_jitter=self.cfg.color_jitter,
-        )
+        from .vision import SpatialPatchAdapter, get_frozen_backbone_spec, is_frozen_backbone
+
+        self.uses_frozen_features = is_frozen_backbone(self.cfg.backbone)
+        self.encoder: nn.Module
+        if self.uses_frozen_features:
+            spec = get_frozen_backbone_spec(self.cfg.backbone)
+            self.encoder = SpatialPatchAdapter(
+                feature_dim=spec.feature_dim,
+                grid_h=spec.grid_h,
+                grid_w=spec.grid_w,
+                embed_dim=self.cfg.embed_dim,
+                keypoint_channels=self.cfg.spatial_keypoint_channels,
+                feat_noise_std=self.cfg.feat_noise_std,
+                patch_dropout=self.cfg.patch_dropout,
+            )
+        else:
+            self.encoder = GroupNormResNet(
+                in_channels=self.cfg.in_channels,
+                backbone=self.cfg.backbone,
+                base_channels=self.cfg.base_channels,
+                embed_dim=self.cfg.embed_dim,
+                color_jitter=self.cfg.color_jitter,
+            )
         self.fourier = _FourierEmbedding(self.cfg.fourier_dim)
         self.task_embed = nn.Embedding(self.cfg.num_tasks, self.cfg.task_embed_dim) if self.cfg.num_tasks > 1 else None
         flat_action_dim = self.cfg.chunk_horizon * self.cfg.action_dim
@@ -355,7 +375,10 @@ class LiveDiffusionPolicy(nn.Module):
         Returns `(selected_chunk (H, 7), chunk_std_m, all_candidates (K, H, 7))`.
         """
         device = next(self.parameters()).device
-        if obs_rgb.ndim == 3:
+        if self.uses_frozen_features:
+            if obs_rgb.ndim == 2:
+                obs_rgb = obs_rgb.unsqueeze(0)
+        elif obs_rgb.ndim == 3:
             obs_rgb = obs_rgb.unsqueeze(0)
         if obs_state.ndim == 1:
             obs_state = obs_state.unsqueeze(0)

@@ -16,8 +16,9 @@ Faithful PyTorch implementation of Bick et al., "Not Every Token Deserves Softma
 
 from __future__ import annotations
 
+import collections
 import math
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from typing import Any, Literal
 
 import torch
@@ -25,6 +26,7 @@ import torch.nn as nn
 import torch.nn.functional as F
 
 RoutingMode = Literal["learned", "all_kv", "all_linear", "random_budget", "periodic_budget"]
+AsyncMode = Literal["exp_only", "full_mixer"]
 RoutingOverride = Literal["all_kv", "all_linear"] | torch.Tensor | None
 
 
@@ -48,6 +50,12 @@ class ArkConfig:
     budget_lambda_max: float = 10.0
     init_forget_bias: float = -2.944  # softplus(-2.944) ~= 0.05 -> f_t ~= 0.95
     routing_mode: RoutingMode = "learned"
+    # Async Attention (Knupp et al., arXiv:2612.13771v1): n-token causal shift taking KV attention
+    # off the critical path. `exp_only` (Async-Ark) keeps O(1) linear state synchronous and shifts
+    # only the exponential KV readout; `full_mixer` shifts the entire mixer output (Eq. 4).
+    async_shift: int = 0
+    async_mode: AsyncMode = "exp_only"
+    async_layers: tuple[int, ...] | None = None
 
     def __post_init__(self) -> None:
         if self.d_model % self.num_heads != 0:
@@ -56,6 +64,21 @@ class ArkConfig:
             raise ValueError(f"num_heads ({self.num_heads}) must be divisible by num_kv_groups ({self.num_kv_groups})")
         if not (0.0 <= self.target_linear_frac <= 1.0):
             raise ValueError(f"target_linear_frac must be in [0, 1], got {self.target_linear_frac}")
+        if self.async_shift < 0:
+            raise ValueError(f"async_shift must be >= 0, got {self.async_shift}")
+        if self.async_mode not in ("exp_only", "full_mixer"):
+            raise ValueError(f"Unknown async_mode: {self.async_mode!r}")
+        if self.async_layers is not None:
+            for idx in self.async_layers:
+                if not (0 <= int(idx) < self.num_layers):
+                    raise ValueError(f"async_layers index {idx} out of range [0, {self.num_layers})")
+
+    def layer_async_shift(self, layer_idx: int) -> int:
+        if self.async_shift <= 0:
+            return 0
+        if self.async_layers is None or layer_idx in self.async_layers:
+            return int(self.async_shift)
+        return 0
 
     @property
     def head_dim(self) -> int:
@@ -66,11 +89,17 @@ class ArkConfig:
         return self.num_heads // self.num_kv_groups
 
     def to_dict(self) -> dict[str, Any]:
-        return asdict(self)
+        out = asdict(self)
+        if out["async_layers"] is not None:
+            out["async_layers"] = list(out["async_layers"])
+        return out
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> ArkConfig:
-        return cls(**data)
+        clean = dict(data)
+        if clean.get("async_layers") is not None:
+            clean["async_layers"] = tuple(int(i) for i in clean["async_layers"])
+        return cls(**clean)
 
 
 class _RMSNorm(nn.Module):
@@ -186,13 +215,16 @@ class _GroupKVCache:
 
 @dataclass
 class ArkLayerCache:
-    """Per-layer incremental decode state: log-space recurrent state + packed KV per KV group."""
+    """Per-layer incremental decode state: log-space recurrent state, packed KV, and async FIFOs."""
 
     v_mean: torch.Tensor  # (B, G, d_h, d_h) fp32
     log_z: torch.Tensor  # (B, G, d_h) fp32, initialized to -inf
     cum_log_f: torch.Tensor  # (B, G) fp32, initialized to 0.0
     kv_groups: list[_GroupKVCache]
     step: int = 0
+    pending_exp_o: collections.deque[torch.Tensor] = field(default_factory=collections.deque)
+    pending_exp_logz: collections.deque[torch.Tensor] = field(default_factory=collections.deque)
+    pending_mix_out: collections.deque[torch.Tensor] = field(default_factory=collections.deque)
 
     @classmethod
     def empty(
@@ -254,9 +286,12 @@ class ArkStackCache:
 class ArkMixer(nn.Module):
     """Single Ark sequence-mixing layer with per-KV-group routing and shared-denominator readout."""
 
-    def __init__(self, cfg: ArkConfig) -> None:
+    def __init__(self, cfg: ArkConfig, *, layer_idx: int = 0) -> None:
         super().__init__()
         self.cfg = cfg
+        self.layer_idx = int(layer_idx)
+        self._async_shift = cfg.layer_async_shift(self.layer_idx)
+        self._async_mode = cfg.async_mode
         d = cfg.d_model
         h = cfg.num_heads
         g = cfg.num_kv_groups
@@ -475,16 +510,50 @@ class ArkMixer(nn.Module):
         causal = torch.tril(torch.ones((t_len, t_len), device=device, dtype=torch.bool)).view(1, 1, t_len, t_len)
         attn_valid = causal & valid_mask[:, None, None, :]
 
-        # Joint Ark logits under ONE shared denominator (exact equivalence to Eqs. 5 & 12)
+        # Joint Ark readout (sync) or Async-Ark branch-split readout (exp branch shifted by n tokens)
         r_key_h = r_hard.permute(0, 2, 1).repeat_interleave(self._hpg, dim=1).unsqueeze(2)  # (B, H, 1, T)
-        s_ark = torch.where(r_key_h, s_exp, s_lin).masked_fill(~attn_valid, float("-inf"))
-        has_any = attn_valid.any(dim=-1, keepdim=True)
-        weights = torch.where(
-            has_any,
-            torch.softmax(s_ark.masked_fill(~has_any, 0.0), dim=-1),
-            torch.zeros_like(s_ark),
-        )
-        o_h = torch.matmul(weights, v_h)  # (B, H, T, d_h) fp32
+        if self._async_shift > 0 and self._async_mode == "exp_only":
+            lin_valid = (~r_key_h) & attn_valid
+            lin_has = lin_valid.any(dim=-1, keepdim=True)
+            s_lin_m = s_lin.masked_fill(~lin_valid, float("-inf")).masked_fill(~lin_has, 0.0)
+            log_z_lin = torch.where(
+                lin_has.squeeze(-1),
+                torch.logsumexp(s_lin_m, dim=-1),
+                torch.full((b, self._h, t_len), float("-inf"), device=device, dtype=torch.float32),
+            )
+            w_lin = torch.where(lin_has, torch.softmax(s_lin_m, dim=-1), torch.zeros_like(s_lin))
+            o_lin = torch.matmul(w_lin, v_h)
+
+            exp_valid = r_key_h & attn_valid
+            exp_has = exp_valid.any(dim=-1, keepdim=True)
+            s_exp_m = s_exp.masked_fill(~exp_valid, float("-inf")).masked_fill(~exp_has, 0.0)
+            log_z_exp = torch.where(
+                exp_has.squeeze(-1),
+                torch.logsumexp(s_exp_m, dim=-1),
+                torch.full((b, self._h, t_len), float("-inf"), device=device, dtype=torch.float32),
+            )
+            w_exp = torch.where(exp_has, torch.softmax(s_exp_m, dim=-1), torch.zeros_like(s_exp))
+            o_exp = torch.matmul(w_exp, v_h)
+
+            n_shift = self._async_shift
+            if n_shift < t_len:
+                o_exp_used = torch.cat([torch.zeros_like(o_exp[:, :, :n_shift]), o_exp[:, :, :-n_shift]], dim=2)
+                log_z_exp_used = torch.cat(
+                    [torch.full_like(log_z_exp[:, :, :n_shift], float("-inf")), log_z_exp[:, :, :-n_shift]], dim=2
+                )
+            else:
+                o_exp_used = torch.zeros_like(o_exp)
+                log_z_exp_used = torch.full_like(log_z_exp, float("-inf"))
+            o_h, _ = _merge_log_space(o_lin, log_z_lin, o_exp_used, log_z_exp_used)
+        else:
+            s_ark = torch.where(r_key_h, s_exp, s_lin).masked_fill(~attn_valid, float("-inf"))
+            has_any = attn_valid.any(dim=-1, keepdim=True)
+            weights = torch.where(
+                has_any,
+                torch.softmax(s_ark.masked_fill(~has_any, 0.0), dim=-1),
+                torch.zeros_like(s_ark),
+            )
+            o_h = torch.matmul(weights, v_h)  # (B, H, T, d_h) fp32
         o = o_h.permute(0, 2, 1, 3).to(x.dtype)  # (B, T, H, d_h)
 
         # Per-head RMSNorm + Swish output gate + output projection
@@ -547,7 +616,10 @@ class ArkMixer(nn.Module):
         q_lin_f = q_lin.float().view(b, self._g, self._hpg, self._dh)
         k_exp_f = k_exp.float()  # (B, G, d_h)
 
-        group_outputs: list[torch.Tensor] = []
+        o_lin_groups: list[torch.Tensor] = []
+        log_z_lin_groups: list[torch.Tensor] = []
+        o_exp_groups: list[torch.Tensor] = []
+        log_z_exp_groups: list[torch.Tensor] = []
         for g_idx in range(self._g):
             r_g = r_hard[:, g_idx]  # (B,) bool
             grp_cache = cache.kv_groups[g_idx]
@@ -597,13 +669,32 @@ class ArkMixer(nn.Module):
                 log_z_exp = torch.full((b, self._hpg), float("-inf"), device=device, dtype=torch.float32)
                 o_exp = torch.zeros((b, self._hpg, self._dh), device=device, dtype=torch.float32)
 
-            # Shared-denominator branch merge (Ark Eq. 12)
-            log_zs = torch.stack([log_z_lin, log_z_exp], dim=-1)  # (B, hpg, 2)
-            w_branch = torch.softmax(log_zs, dim=-1)
-            o_g = w_branch[..., 0:1] * o_lin + w_branch[..., 1:2] * o_exp
-            group_outputs.append(o_g)
+            o_lin_groups.append(o_lin)
+            log_z_lin_groups.append(log_z_lin)
+            o_exp_groups.append(o_exp)
+            log_z_exp_groups.append(log_z_exp)
 
-        o = torch.cat(group_outputs, dim=1).to(x_t.dtype)  # (B, H, d_h)
+        o_lin_all = torch.cat(o_lin_groups, dim=1)  # (B, H, d_h)
+        log_z_lin_all = torch.cat(log_z_lin_groups, dim=1)  # (B, H)
+        o_exp_all = torch.cat(o_exp_groups, dim=1)  # (B, H, d_h)
+        log_z_exp_all = torch.cat(log_z_exp_groups, dim=1)  # (B, H)
+
+        if self._async_shift > 0 and self._async_mode == "exp_only":
+            cache.pending_exp_o.append(o_exp_all)
+            cache.pending_exp_logz.append(log_z_exp_all)
+            if len(cache.pending_exp_o) > self._async_shift:
+                o_exp_used = cache.pending_exp_o.popleft()
+                log_z_exp_used = cache.pending_exp_logz.popleft()
+            else:
+                o_exp_used = torch.zeros_like(o_exp_all)
+                log_z_exp_used = torch.full_like(log_z_exp_all, float("-inf"))
+        else:
+            o_exp_used = o_exp_all
+            log_z_exp_used = log_z_exp_all
+
+        # Shared-denominator branch merge (Ark Eq. 12, empty-safe for Async-Ark t < n)
+        o_merged, _ = _merge_log_space(o_lin_all, log_z_lin_all, o_exp_used, log_z_exp_used)
+        o = o_merged.to(x_t.dtype)  # (B, H, d_h)
         o_normed = self.o_norm(o).reshape(b, self.cfg.d_model)
         out_t = self.w_o(F.silu(self.w_g(x_t)) * o_normed)
         cache.step += 1
@@ -613,10 +704,13 @@ class ArkMixer(nn.Module):
 class ArkBlock(nn.Module):
     """Pre-RMSNorm ArkMixer + Pre-RMSNorm SwiGLU residual block (Ark Section 3.3)."""
 
-    def __init__(self, cfg: ArkConfig) -> None:
+    def __init__(self, cfg: ArkConfig, *, layer_idx: int = 0) -> None:
         super().__init__()
+        self.cfg = cfg
+        self.layer_idx = int(layer_idx)
+        self._async_shift = cfg.layer_async_shift(self.layer_idx)
         self.norm1 = _RMSNorm(cfg.d_model)
-        self.mixer = ArkMixer(cfg)
+        self.mixer = ArkMixer(cfg, layer_idx=self.layer_idx)
         self.norm2 = _RMSNorm(cfg.d_model)
         self.mlp = _SwiGLU(cfg.d_model, cfg.mlp_ratio)
 
@@ -634,7 +728,17 @@ class ArkBlock(nn.Module):
             routing_override=routing_override,
             compute_router_aux=compute_router_aux,
         )
-        h = x + mix_out
+        if self._async_shift > 0 and self.cfg.async_mode == "full_mixer":
+            n_shift = self._async_shift
+            if n_shift < mix_out.shape[1]:
+                mix_used = torch.cat([torch.zeros_like(mix_out[:, :n_shift]), mix_out[:, :-n_shift]], dim=1)
+            else:
+                mix_used = torch.zeros_like(mix_out)
+            if valid_mask is not None:
+                mix_used = mix_used * valid_mask.unsqueeze(-1).to(mix_used.dtype)
+        else:
+            mix_used = mix_out
+        h = x + mix_used
         out = h + self.mlp(self.norm2(h))
         if valid_mask is not None:
             out = out * valid_mask.unsqueeze(-1).to(out.dtype)
@@ -648,7 +752,15 @@ class ArkBlock(nn.Module):
         routing_override: RoutingOverride = None,
     ) -> tuple[torch.Tensor, dict[str, torch.Tensor]]:
         mix_out, info = self.mixer.step_decode(self.norm1(x_t), cache, routing_override=routing_override)
-        h = x_t + mix_out
+        if self._async_shift > 0 and self.cfg.async_mode == "full_mixer":
+            cache.pending_mix_out.append(mix_out)
+            if len(cache.pending_mix_out) > self._async_shift:
+                mix_used = cache.pending_mix_out.popleft()
+            else:
+                mix_used = torch.zeros_like(mix_out)
+        else:
+            mix_used = mix_out
+        h = x_t + mix_used
         return h + self.mlp(self.norm2(h)), info
 
 
@@ -658,7 +770,7 @@ class ArkStack(nn.Module):
     def __init__(self, cfg: ArkConfig | None = None) -> None:
         super().__init__()
         self.cfg = cfg or ArkConfig()
-        self.blocks = nn.ModuleList([ArkBlock(self.cfg) for _ in range(self.cfg.num_layers)])
+        self.blocks = nn.ModuleList([ArkBlock(self.cfg, layer_idx=i) for i in range(self.cfg.num_layers)])
         self.final_norm = _RMSNorm(self.cfg.d_model)
 
         # Persisted in state_dict so atomic checkpoints resume exact dual state

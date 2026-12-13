@@ -500,7 +500,13 @@ def run_orchestrator(cfg: ArkLiveRunConfig) -> None:
     p_iter = iter(ports)
     learner_port = next(p_iter)
 
-    sock_root = "/tmp" if os.path.isdir("/tmp") else tempfile.gettempdir()
+    env_tmp = os.environ.get("TMPDIR")
+    if env_tmp and os.path.isdir(env_tmp):
+        sock_root = env_tmp
+    elif os.path.isdir("/tmp"):
+        sock_root = "/tmp"
+    else:
+        sock_root = tempfile.gettempdir()
     sock_dir = Path(tempfile.mkdtemp(prefix="vpvla_ark_", dir=sock_root))
     learner_sock = str(sock_dir / "learner.sock")
     endpoints: dict[str, Any] = {"host": "127.0.0.1", "learner_port": learner_port, "learner_socket": learner_sock}

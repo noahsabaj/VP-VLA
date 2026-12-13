@@ -213,15 +213,20 @@ class LiveReplayBuffer:
             if n == 0:
                 return 0
             ep_slots: dict[int, list[tuple[int, int]]] = {}
+            legacy_slots: list[int] = []
             for slot in range(n):
                 ep_id = int(self._episode_ids[slot])
                 if ep_id < 0:
-                    continue
-                ep_slots.setdefault(ep_id, []).append((int(self._step_in_ep[slot]), slot))
+                    legacy_slots.append(slot)
+                else:
+                    ep_slots.setdefault(ep_id, []).append((int(self._step_in_ep[slot]), slot))
             work = []
             for pairs in ep_slots.values():
                 pairs.sort(key=lambda item: item[0])
                 slots = np.asarray([slot for _, slot in pairs], dtype=np.int64)
+                work.append((slots, self._frames[slots].copy()))
+            if legacy_slots:
+                slots = np.asarray(legacy_slots, dtype=np.int64)
                 work.append((slots, self._frames[slots].copy()))
 
         encoded_steps = 0

@@ -115,6 +115,7 @@ class ArkLiveRunConfig:
     uncertainty_threshold: float = 0.012
     batch_size: int = 16  # sequences for ark; transitions for markov
     lr: float = 3e-4
+    weight_decay: float = 1e-2
     steps_per_block: int = 5
     offline_episodes: int = 40
     offline_train_steps: int = 2000
@@ -582,6 +583,8 @@ def run_orchestrator(cfg: ArkLiveRunConfig) -> None:
         str(cfg.batch_size),
         "--lr",
         str(cfg.lr),
+        "--weight-decay",
+        str(cfg.weight_decay),
         "--steps-per-block",
         str(cfg.steps_per_block),
         "--update-mode",
@@ -762,6 +765,7 @@ def build_argparser() -> argparse.ArgumentParser:
     p.add_argument("--rescue-step", type=int, default=55)
     p.add_argument("--batch-size", type=int, default=16)
     p.add_argument("--lr", type=float, default=3e-4)
+    p.add_argument("--weight-decay", type=float, default=1e-2)
     p.add_argument("--steps-per-block", type=int, default=5)
     p.add_argument("--no-causal-eval", action="store_true")
     p.add_argument("--gpu", type=int, default=0)
@@ -834,6 +838,7 @@ def main(argv: list[str] | None = None) -> None:
         rescue_step=args.rescue_step,
         batch_size=args.batch_size,
         lr=args.lr,
+        weight_decay=args.weight_decay,
         steps_per_block=args.steps_per_block,
         run_causal_eval=not args.no_causal_eval,
         gpu=args.gpu,

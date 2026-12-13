@@ -49,6 +49,7 @@ class LiveLearnerConfig:
     compile_model: bool = False
     batch_size: int = 256
     lr: float = 3e-4
+    weight_decay: float = 1e-2
     grad_clip: float = 10.0
     steps_per_block: int = 5
     min_imitation_steps: int = 16
@@ -133,7 +134,22 @@ class LiveLearnerEngine:
             self.train_model.encoder = torch.compile(self.train_model.encoder)  # type: ignore[assignment]
             self.infer_model.encoder = torch.compile(self.infer_model.encoder)  # type: ignore[assignment]
 
-        self.optimizer = torch.optim.Adam(self.train_model.parameters(), lr=cfg.lr)
+        decay_params: list[torch.nn.Parameter] = []
+        no_decay_params: list[torch.nn.Parameter] = []
+        for name, param in self.train_model.named_parameters():
+            if not param.requires_grad:
+                continue
+            if param.ndim < 2 or "bias" in name or "norm" in name or ".w_r." in name or ".w_f." in name:
+                no_decay_params.append(param)
+            else:
+                decay_params.append(param)
+        self.optimizer = torch.optim.AdamW(
+            [
+                {"params": decay_params, "weight_decay": float(cfg.weight_decay)},
+                {"params": no_decay_params, "weight_decay": 0.0},
+            ],
+            lr=cfg.lr,
+        )
         self.buffer = LiveReplayBuffer(
             capacity_steps=cfg.buffer_capacity,
             image_channels=cfg.model.in_channels,
@@ -767,6 +783,7 @@ def build_argparser() -> argparse.ArgumentParser:
     p.add_argument("--grad-checkpoint-vision", action="store_true")
     p.add_argument("--batch-size", type=int, default=256)
     p.add_argument("--lr", type=float, default=3e-4)
+    p.add_argument("--weight-decay", type=float, default=1e-2)
     p.add_argument("--steps-per-block", type=int, default=5)
     p.add_argument("--min-imitation-steps", type=int, default=16)
     p.add_argument("--buffer-capacity", type=int, default=50_000)
@@ -830,6 +847,7 @@ def main(argv: list[str] | None = None) -> None:
         compile_model=args.compile,
         batch_size=args.batch_size,
         lr=args.lr,
+        weight_decay=args.weight_decay,
         steps_per_block=args.steps_per_block,
         min_imitation_steps=args.min_imitation_steps,
         buffer_capacity=args.buffer_capacity,

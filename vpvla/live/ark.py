@@ -48,7 +48,8 @@ class ArkConfig:
     budget_ema_decay: float = 0.95
     budget_lambda_init: float = 0.0
     budget_lambda_max: float = 10.0
-    init_forget_bias: float = -2.944  # softplus(-2.944) ~= 0.05 -> f_t ~= 0.95
+    init_forget_bias: float = -2.944  # softplus(-2.944) ~= 0.05 -> f_t ~= 0.95 (fast local group)
+    init_forget_bias_min: float = -5.3  # softplus(-5.3) ~= 0.005 -> f_t ~= 0.995 (138-step episodic group)
     routing_mode: RoutingMode = "learned"
     # Async Attention (Knupp et al., arXiv:2612.13771v1): n-token causal shift taking KV attention
     # off the critical path. `exp_only` (Async-Ark) keeps O(1) linear state synchronous and shifts
@@ -318,10 +319,15 @@ class ArkMixer(nn.Module):
         self.q_norm_lin = _RMSNorm(dh)
         self.k_norm_lin = _RMSNorm(dh)
 
-        # Shared per-KV-group scalar forget gate f_{t,g} in (0, 1)
+        # Shared per-KV-group scalar forget gate f_{t,g} in (0, 1) with multi-scale horizon init
+        # (long-horizon episodic KV group ~0.995 + fast local working-memory group ~0.95)
         self.w_f = nn.Linear(d, g, bias=True)
         nn.init.zeros_(self.w_f.weight)
-        nn.init.constant_(self.w_f.bias, cfg.init_forget_bias)
+        with torch.no_grad():
+            if g > 1:
+                self.w_f.bias.copy_(torch.linspace(cfg.init_forget_bias_min, cfg.init_forget_bias, g))
+            else:
+                self.w_f.bias.fill_(cfg.init_forget_bias_min)
 
         # Per-KV-group write-time router (supervised solely by L_router, never L_diffusion)
         self.w_r = nn.Linear(d, g, bias=True)

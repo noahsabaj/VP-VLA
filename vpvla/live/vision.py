@@ -390,26 +390,29 @@ class SpatialPatchAdapter(nn.Module):
         cls_tok = flat[:, 0, :]
         patches = flat[:, 1:, :]
 
-        # Reduce D -> K first (10x smaller tensor) before spatial ops and regularization
+        # Reduce D -> K first (10x smaller tensor), normalize via gn1, then apply scale-invariant regularization
         p_red = self.patch_proj(patches)  # (N, H_p*W_p, K)
+        p_map = p_red.transpose(1, 2).reshape(-1, self.keypoint_channels, self.grid_h, self.grid_w)
+        h_norm = self.gn1(p_map)
+        cls_normed = self.cls_norm(cls_tok)
         if self.training:
             if self.feat_noise_std > 0.0:
-                p_red = p_red + torch.randn_like(p_red) * self.feat_noise_std
-                cls_tok = cls_tok + torch.randn_like(cls_tok) * self.feat_noise_std
+                h_norm = h_norm + torch.randn_like(h_norm) * self.feat_noise_std
+                cls_normed = cls_normed + torch.randn_like(cls_normed) * self.feat_noise_std
             if self.patch_dropout > 0.0:
-                keep = (torch.rand((p_red.shape[0], p_red.shape[1], 1), device=p_red.device) >= self.patch_dropout).to(
-                    p_red.dtype
-                )
-                p_red = p_red * keep / max(1e-6, 1.0 - self.patch_dropout)
+                keep = (
+                    torch.rand((h_norm.shape[0], 1, self.grid_h, self.grid_w), device=h_norm.device)
+                    >= self.patch_dropout
+                ).to(h_norm.dtype)
+                h_norm = h_norm * keep / max(1e-6, 1.0 - self.patch_dropout)
 
-        p_map = p_red.transpose(1, 2).reshape(-1, self.keypoint_channels, self.grid_h, self.grid_w)
-        h = F.silu(self.gn1(p_map))
+        h = F.silu(h_norm)
         h = h + F.silu(self.gn2(self.pw_conv(self.dw_conv(h))))
 
         keypoints = self.spatial_softmax(h)  # (N, 2K)
         sal_mean = h.mean(dim=(2, 3))  # (N, K)
         sal_max = h.amax(dim=(2, 3))  # (N, K)
-        cls_feat = F.silu(self.cls_proj(self.cls_norm(cls_tok)))  # (N, cls_dim)
+        cls_feat = F.silu(self.cls_proj(cls_normed))  # (N, cls_dim)
 
         fused = torch.cat([keypoints, sal_mean, sal_max, cls_feat], dim=-1)
         out = self.out_proj(self.out_norm(fused))

@@ -37,7 +37,12 @@ class ArkTemporalDiffusionConfig:
     ark: ArkConfig = field(default_factory=ArkConfig)
     seq_len: int = 32
     include_prev_action: bool = False  # Disabled by default to prevent BC causal-confusion copycatting
-    state_noise_std: float = 0.02  # Training-only normalized state jitter breaking s_t - s_{t-1} copycatting
+    ark_include_state: bool = (
+        False  # Exclude proprioception from Ark tokens to prevent s_t - s_{t-1} velocity copycatting
+    )
+    state_noise_std: float = 0.02  # Training-only normalized state jitter (when ark_include_state=True)
+    mem_lag_max: int = 32  # Random training-time lag on mem_feat[t - lag] to break recent-frame velocity copycatting
+    mem_lag_prob: float = 0.75  # Probability of applying Uniform(1, mem_lag_max) lag during training
     mem_dropout: float = 0.1
     use_current_vis_skip: bool = True
     grad_checkpoint_vision: bool = False
@@ -48,7 +53,10 @@ class ArkTemporalDiffusionConfig:
             "ark": self.ark.to_dict(),
             "seq_len": self.seq_len,
             "include_prev_action": self.include_prev_action,
+            "ark_include_state": self.ark_include_state,
             "state_noise_std": self.state_noise_std,
+            "mem_lag_max": self.mem_lag_max,
+            "mem_lag_prob": self.mem_lag_prob,
             "mem_dropout": self.mem_dropout,
             "use_current_vis_skip": self.use_current_vis_skip,
             "grad_checkpoint_vision": self.grad_checkpoint_vision,
@@ -61,7 +69,11 @@ class ArkTemporalDiffusionConfig:
             ark=ArkConfig.from_dict(data["ark"]),
             seq_len=int(data.get("seq_len", 32)),
             include_prev_action=bool(data.get("include_prev_action", False)),
+            # Preserve legacy checkpoints saved before `ark_include_state` existed (which included state)
+            ark_include_state=bool(data.get("ark_include_state", True)),
             state_noise_std=float(data.get("state_noise_std", 0.02)),
+            mem_lag_max=int(data.get("mem_lag_max", 0)),
+            mem_lag_prob=float(data.get("mem_lag_prob", 0.75)),
             mem_dropout=float(data.get("mem_dropout", 0.1)),
             use_current_vis_skip=bool(data.get("use_current_vis_skip", True)),
             grad_checkpoint_vision=bool(data.get("grad_checkpoint_vision", False)),
@@ -109,7 +121,7 @@ class ArkTemporalDiffusionPolicy(nn.Module):
 
         step_in_dim = (
             vcfg.embed_dim
-            + vcfg.state_dim
+            + (vcfg.state_dim if self.cfg.ark_include_state else 0)
             + (vcfg.action_dim if self.cfg.include_prev_action else 0)
             + (vcfg.task_embed_dim if self.task_embed is not None else 0)
         )
@@ -174,7 +186,9 @@ class ArkTemporalDiffusionPolicy(nn.Module):
         prev_action: torch.Tensor | None,  # (..., action_dim)
         task_emb: torch.Tensor | None,  # (..., task_embed_dim)
     ) -> torch.Tensor:
-        parts = [vis_feat, norm_state]
+        parts = [vis_feat]
+        if self.cfg.ark_include_state:
+            parts.append(norm_state)
         if self.cfg.include_prev_action:
             if prev_action is None:
                 prev_action = torch.zeros(
@@ -297,6 +311,16 @@ class ArkTemporalDiffusionPolicy(nn.Module):
             compute_router_loss=True,
             update_budget_dual=self.training,
         )
+        # Anti-copycat causal memory-lag augmentation: pair current (vis_t, state_t) with mem_{t - lag}
+        # so the denoiser cannot extrapolate recent arm velocity from mem_t and must extract persistent
+        # episodic state (e.g. step 0..4 cue flash, completed subtasks) from Ark memory.
+        if self.training and self.cfg.mem_lag_max > 0 and t_len > 1 and self.cfg.mem_lag_prob > 0.0:
+            max_lag = min(int(self.cfg.mem_lag_max), t_len - 1)
+            t_idx = torch.arange(t_len, device=device).unsqueeze(0).expand(b, t_len)
+            lags = torch.randint(1, max_lag + 1, (b, t_len), device=device)
+            apply_lag = torch.rand((b, t_len), device=device) < float(self.cfg.mem_lag_prob)
+            src_idx = torch.where(apply_lag, (t_idx - lags).clamp_min(0), t_idx)
+            mem_feat = torch.gather(mem_feat, dim=1, index=src_idx.unsqueeze(-1).expand_as(mem_feat))
         if self.training and self.cfg.mem_dropout > 0.0:
             mem_feat = F.dropout(mem_feat, p=self.cfg.mem_dropout, training=True)
 

@@ -40,7 +40,10 @@ class LiveLearnerConfig:
     iid_batch_size: int = 128
     iid_loss_weight: float = 0.5
     include_prev_action: bool = False
+    ark_include_state: bool = False
     state_noise_std: float = 0.02
+    mem_lag_max: int = 32
+    mem_lag_prob: float = 0.75
     mem_dropout: float = 0.1
     use_current_vis_skip: bool = True
     grad_checkpoint_vision: bool = False
@@ -118,7 +121,10 @@ class LiveLearnerEngine:
                 ark=cfg.ark,
                 seq_len=cfg.seq_len,
                 include_prev_action=cfg.include_prev_action,
+                ark_include_state=cfg.ark_include_state,
                 state_noise_std=cfg.state_noise_std,
+                mem_lag_max=cfg.mem_lag_max,
+                mem_lag_prob=cfg.mem_lag_prob,
                 mem_dropout=cfg.mem_dropout,
                 use_current_vis_skip=cfg.use_current_vis_skip,
                 grad_checkpoint_vision=cfg.grad_checkpoint_vision,
@@ -777,7 +783,10 @@ def build_argparser() -> argparse.ArgumentParser:
     p.add_argument("--ark-async-mode", default="exp_only", choices=["exp_only", "full_mixer"])
     p.add_argument("--ark-async-layers", type=int, nargs="*", default=None)
     p.add_argument("--include-prev-action", action="store_true")
+    p.add_argument("--ark-include-state", action="store_true")
     p.add_argument("--state-noise-std", type=float, default=0.02)
+    p.add_argument("--mem-lag-max", type=int, default=32)
+    p.add_argument("--mem-lag-prob", type=float, default=0.75)
     p.add_argument("--mem-dropout", type=float, default=0.1)
     p.add_argument("--no-current-vis-skip", action="store_true")
     p.add_argument("--grad-checkpoint-vision", action="store_true")
@@ -838,7 +847,10 @@ def main(argv: list[str] | None = None) -> None:
         iid_batch_size=args.iid_batch_size,
         iid_loss_weight=args.iid_loss_weight,
         include_prev_action=args.include_prev_action,
+        ark_include_state=args.ark_include_state,
         state_noise_std=args.state_noise_std,
+        mem_lag_max=args.mem_lag_max,
+        mem_lag_prob=args.mem_lag_prob,
         mem_dropout=args.mem_dropout,
         use_current_vis_skip=not args.no_current_vis_skip,
         grad_checkpoint_vision=args.grad_checkpoint_vision,

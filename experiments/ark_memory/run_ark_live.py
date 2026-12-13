@@ -78,7 +78,10 @@ class ArkLiveRunConfig:
     iid_batch_size: int = 128
     iid_loss_weight: float = 0.5
     include_prev_action: bool = False
+    ark_include_state: bool = False
     state_noise_std: float = 0.02
+    mem_lag_max: int = 32
+    mem_lag_prob: float = 0.75
     mem_dropout: float = 0.1
     no_current_vis_skip: bool = False
     grad_checkpoint_vision: bool = False
@@ -577,6 +580,10 @@ def run_orchestrator(cfg: ArkLiveRunConfig) -> None:
         cfg.ark_async_mode,
         "--state-noise-std",
         str(cfg.state_noise_std),
+        "--mem-lag-max",
+        str(cfg.mem_lag_max),
+        "--mem-lag-prob",
+        str(cfg.mem_lag_prob),
         "--mem-dropout",
         str(cfg.mem_dropout),
         "--batch-size",
@@ -606,6 +613,8 @@ def run_orchestrator(cfg: ArkLiveRunConfig) -> None:
         learner_cmd.append("--compile")
     if cfg.include_prev_action:
         learner_cmd.append("--include-prev-action")
+    if cfg.ark_include_state:
+        learner_cmd.append("--ark-include-state")
     if cfg.no_current_vis_skip:
         learner_cmd.append("--no-current-vis-skip")
     if cfg.grad_checkpoint_vision:
@@ -732,7 +741,10 @@ def build_argparser() -> argparse.ArgumentParser:
     p.add_argument("--iid-batch-size", type=int, default=128)
     p.add_argument("--iid-loss-weight", type=float, default=0.5)
     p.add_argument("--include-prev-action", action="store_true")
+    p.add_argument("--ark-include-state", action="store_true")
     p.add_argument("--state-noise-std", type=float, default=0.02)
+    p.add_argument("--mem-lag-max", type=int, default=32)
+    p.add_argument("--mem-lag-prob", type=float, default=0.75)
     p.add_argument("--mem-dropout", type=float, default=0.1)
     p.add_argument("--no-current-vis-skip", action="store_true")
     p.add_argument("--grad-checkpoint-vision", action="store_true")
@@ -805,7 +817,10 @@ def main(argv: list[str] | None = None) -> None:
         iid_batch_size=args.iid_batch_size,
         iid_loss_weight=args.iid_loss_weight,
         include_prev_action=args.include_prev_action,
+        ark_include_state=args.ark_include_state,
         state_noise_std=args.state_noise_std,
+        mem_lag_max=args.mem_lag_max,
+        mem_lag_prob=args.mem_lag_prob,
         mem_dropout=args.mem_dropout,
         no_current_vis_skip=args.no_current_vis_skip,
         grad_checkpoint_vision=args.grad_checkpoint_vision,

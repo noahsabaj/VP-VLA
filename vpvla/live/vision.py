@@ -359,8 +359,9 @@ class SpatialPatchAdapter(nn.Module):
         self.patch_dropout = float(patch_dropout)
 
         k = self.keypoint_channels
-        self.patch_norm = nn.LayerNorm(self.feature_dim)
-        self.conv_reduce = nn.Conv2d(self.feature_dim, k, kernel_size=1, bias=False)
+        # Project D -> K directly in (N, N_patch, D) layout before transposing to NCHW
+        # (avoids allocating/transposing 10x larger D-channel spatial maps on sequence batches)
+        self.patch_proj = nn.Linear(self.feature_dim, k, bias=False)
         self.gn1 = _gn(k)
         self.dw_conv = nn.Conv2d(k, k, kernel_size=3, padding=1, groups=k, bias=False)
         self.pw_conv = nn.Conv2d(k, k, kernel_size=1, bias=False)
@@ -389,19 +390,20 @@ class SpatialPatchAdapter(nn.Module):
         cls_tok = flat[:, 0, :]
         patches = flat[:, 1:, :]
 
+        # Reduce D -> K first (10x smaller tensor) before spatial ops and regularization
+        p_red = self.patch_proj(patches)  # (N, H_p*W_p, K)
         if self.training:
             if self.feat_noise_std > 0.0:
-                patches = patches + torch.randn_like(patches) * self.feat_noise_std
+                p_red = p_red + torch.randn_like(p_red) * self.feat_noise_std
                 cls_tok = cls_tok + torch.randn_like(cls_tok) * self.feat_noise_std
             if self.patch_dropout > 0.0:
-                keep = (
-                    torch.rand((patches.shape[0], patches.shape[1], 1), device=patches.device) >= self.patch_dropout
-                ).to(patches.dtype)
-                patches = patches * keep / max(1e-6, 1.0 - self.patch_dropout)
+                keep = (torch.rand((p_red.shape[0], p_red.shape[1], 1), device=p_red.device) >= self.patch_dropout).to(
+                    p_red.dtype
+                )
+                p_red = p_red * keep / max(1e-6, 1.0 - self.patch_dropout)
 
-        p = self.patch_norm(patches)
-        p_map = p.transpose(1, 2).reshape(-1, dim, self.grid_h, self.grid_w)
-        h = F.silu(self.gn1(self.conv_reduce(p_map)))
+        p_map = p_red.transpose(1, 2).reshape(-1, self.keypoint_channels, self.grid_h, self.grid_w)
+        h = F.silu(self.gn1(p_map))
         h = h + F.silu(self.gn2(self.pw_conv(self.dw_conv(h))))
 
         keypoints = self.spatial_softmax(h)  # (N, 2K)

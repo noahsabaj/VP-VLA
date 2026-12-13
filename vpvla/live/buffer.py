@@ -314,9 +314,8 @@ class LiveReplayBuffer:
             feat_batch: torch.Tensor | None = None
             if self._features is not None:
                 idx_t = torch.from_numpy(chosen).to(device=self._feature_device)
+                # Fancy indexing already allocates a fresh detached copy
                 feat_batch = self._features[idx_t]
-                if feat_batch.device == dev:
-                    feat_batch = feat_batch.clone()
             states = self._states[chosen].copy()
             chunks = self._chunks[chosen].copy()
             masks = self._masks[chosen].copy()
@@ -415,13 +414,13 @@ class LiveReplayBuffer:
             feat_seq: torch.Tensor | None = None
             if self._features is not None:
                 slot_t = torch.from_numpy(slot_mat).to(device=self._feature_device)
+                # Fancy indexing already allocates a fresh detached copy
                 feat_seq = self._features[slot_t]
-                if feat_seq.device == dev:
-                    feat_seq = feat_seq.clone()
-                vm_f = torch.from_numpy(valid_mask).to(device=feat_seq.device)
-                while vm_f.ndim < feat_seq.ndim:
-                    vm_f = vm_f.unsqueeze(-1)
-                feat_seq = feat_seq.masked_fill(~vm_f, 0)
+                if not bool(valid_mask.all()):
+                    vm_f = torch.from_numpy(valid_mask).to(device=feat_seq.device)
+                    while vm_f.ndim < feat_seq.ndim:
+                        vm_f = vm_f.unsqueeze(-1)
+                    feat_seq.masked_fill_(~vm_f, 0)
 
         out: dict[str, torch.Tensor] = {
             "obs_state": torch.from_numpy(states).to(device=dev, non_blocking=non_blocking),

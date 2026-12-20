@@ -151,3 +151,80 @@ def test_matching_trials_requires_same_scene(tmp_path) -> None:
     with pytest.raises(ValueError, match="Unpaired"):
         compare_runs(partial, base)
     assert compare_runs(partial, base, allow_partial=True).n_episodes == 1
+
+
+def test_input_digests_cover_both_detectors_and_vlm_shards(tmp_path) -> None:
+    from vpvla.config import PolicyConfig
+    from vpvla.services.sam31 import SAM31_REVISION, SAM31_SHA256
+
+    qwen = tmp_path / "qwen"
+    qwen.mkdir()
+    (qwen / "model.safetensors").write_bytes(b"frozen weights")
+    (qwen / "vocab.json").write_bytes(b"{}")
+    ckpt = tmp_path / "p.pt"
+    ckpt.write_bytes(b"model")
+    cfg = EvalConfig(
+        name="trial",
+        controller="selector",
+        policy=PolicyConfig(kind="vpvla", ckpt_path=str(ckpt), vlm_extra_args=[f"--model-path={qwen}"]),
+    )
+    machine = MachineConfig()
+    first = eval_provenance(cfg, machine)
+    for name in ("vp_sam", "planner_sam"):
+        assert first["inputs"][name] == {"revision": SAM31_REVISION, "sha256": SAM31_SHA256}
+    assert {"vlm/vocab.json", "vlm/model.safetensors"} <= first["inputs"].keys()
+    (qwen / "README.md").write_text("ignored notes")
+    check_identity(first, eval_provenance(cfg, machine))
+    (qwen / "vocab.json").write_bytes(b'{"added":1}')
+    with pytest.raises(ValueError, match="inputs changed"):
+        check_identity(first, eval_provenance(cfg, machine))
+    cfg.policy.sam_extra_args = ["--checkpoint", str(ckpt)]
+    shared = eval_provenance(cfg, machine)["inputs"]
+    assert shared["vp_sam"] == shared["planner_sam"] == shared["checkpoint"]
+
+
+def test_mimic_inputs_include_video_decoder_and_stats(tmp_path) -> None:
+    from vpvla.config import PolicyConfig
+    from vpvla.services.mimic_video import ACTION_ITERATION, EXPERIMENT, VIDEO_MODEL
+
+    for rel in (
+        f"video_backbone/{VIDEO_MODEL}.pt",
+        f"action_decoder/{EXPERIMENT}_{ACTION_ITERATION}.pt",
+        "dataset_statistics/bridge.json",
+    ):
+        p = tmp_path / rel
+        p.parent.mkdir()
+        p.write_text("default")
+    cfg = EvalConfig(name="m", controller="vla", policy=PolicyConfig(kind="mimic"))
+    machine = MachineConfig(mimic_checkpoints=str(tmp_path))
+    first = eval_provenance(cfg, machine)
+    assert set(first["inputs"]) == {"stats", "video_model", "action_model"}
+    override = tmp_path / "replacement.pt"
+    override.write_text("new")
+    cfg.policy.policy_extra_args = [f"--video-model={override}"]
+    second = eval_provenance(cfg, machine)
+    assert second["inputs"]["video_model"]["path"] == str(override.resolve())
+    with pytest.raises(ValueError, match="inputs changed"):
+        check_identity(first, second)
+
+
+def test_default_sam_checkpoint_is_revision_and_content_pinned(monkeypatch, tmp_path) -> None:
+    import hashlib
+
+    import huggingface_hub
+
+    from vpvla.services import sam31
+
+    p = tmp_path / "sam.pt"
+    p.write_bytes(b"test data")
+
+    def download(*, repo_id, revision, filename):
+        assert (repo_id, revision, filename) == (sam31.SAM31_HF_REPO, sam31.SAM31_REVISION, sam31.SAM31_CKPT_NAME)
+        return str(p)
+
+    monkeypatch.setattr(huggingface_hub, "hf_hub_download", download)
+    monkeypatch.setattr(sam31, "SAM31_SHA256", hashlib.sha256(p.read_bytes()).hexdigest())
+    assert sam31.default_checkpoint() == str(p)
+    p.write_bytes(b"different")
+    with pytest.raises(ValueError, match="checkpoint does not match"):
+        sam31.default_checkpoint()

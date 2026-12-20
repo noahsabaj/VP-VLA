@@ -18,8 +18,12 @@ from vpvla.schema import current_git_commit
 def file_digest(path: Path) -> str:
     digest = hashlib.sha256()
     with path.open("rb") as fh:
+        before = os.fstat(fh.fileno())
         for chunk in iter(lambda: fh.read(4 * 1024 * 1024), b""):
             digest.update(chunk)
+    after = path.stat()
+    if not os.path.samestat(before, after) or (before.st_size, before.st_mtime_ns) != (after.st_size, after.st_mtime_ns):
+        raise ValueError(f"Input changed while hashing {path}")
     return digest.hexdigest()
 
 
@@ -67,12 +71,49 @@ def provenance(
     return info
 
 
+def _option(args: Sequence[str], flag: str, default: str = "") -> str:
+    """Resolve the final argparse value, including --option=path overrides."""
+    value = default
+    for i, arg in enumerate(args):
+        key, sep, inline = arg.partition("=")
+        if key == flag:
+            if not sep and (i + 1 == len(args) or args[i + 1].startswith("--")):
+                raise ValueError(f"Missing value for {flag}")
+            value = inline if sep else args[i + 1]
+    return value
+
+
+def model_directory(folder: Path) -> dict[str, Path]:
+    """Include local model shards, tokenizers and processor settings, excluding documentation and caches."""
+    return {
+        f"vlm/{p.name}": p
+        for p in sorted(folder.glob("*"))
+        if p.suffix in {".safetensors", ".bin", ".json", ".txt", ".model", ".jinja"} and p.is_file()
+    }
+
+
 def eval_provenance(cfg: EvalConfig, machine: MachineConfig) -> dict[str, Any]:
     files: dict[str, Path] = {}
+    args = cfg.policy.policy_extra_args
+    if cfg.needs_vp_servers() or cfg.needs_planner_vlm():
+        from vpvla.services.vlm import DEFAULT_VLM_PATH
+
+        vlm_args = cfg.policy.vlm_extra_args if cfg.needs_vp_servers() else []
+        folder = Path(_option(vlm_args, "--model-path", DEFAULT_VLM_PATH))
+        files.update(model_directory(REPO_ROOT / folder))
+    sam_args = {}
+    if cfg.needs_vp_servers():
+        sam_args["vp_sam"] = cfg.policy.sam_extra_args
+    if cfg.needs_planner_sam():
+        # An empty planner override shares the VP detector when there is one.
+        sam_args["planner_sam"] = cfg.planner.sam_extra_args or sam_args.get("vp_sam", [])
+    for name, flags in sam_args.items():
+        if checkpoint := _option(flags, "--checkpoint"):
+            files[name] = REPO_ROOT / checkpoint
     if cfg.controller == "selector" and cfg.selector_path:
         files["selector"] = Path(cfg.selector_path)
     if cfg.needs_policy_server() and cfg.policy.kind == "vpvla":
-        ckpt = Path(cfg.policy.ckpt_path or machine.default_ckpt)
+        ckpt = REPO_ROOT / _option(args, "--ckpt_path", cfg.policy.ckpt_path or machine.default_ckpt)
         files["checkpoint"] = ckpt
         for name in ("config.json", "config.yaml", "dataset_statistics.json"):
             for folder in (ckpt.parent.parent, ckpt.parent):
@@ -80,14 +121,29 @@ def eval_provenance(cfg: EvalConfig, machine: MachineConfig) -> dict[str, Any]:
                     files[name] = folder / name
                     break
     if cfg.needs_policy_server() and cfg.policy.kind == "mimic":
-        args = cfg.policy.policy_extra_args
-        for index, arg in enumerate(args):
-            flag, _, value = arg.partition("=")
-            if flag in ("--stats", "--action-model"):
-                files[flag] = Path(value or args[index + 1])
+        from vpvla.services.mimic_video import EXPERIMENT, checkpoint_files
+
+        def override(flag: str) -> Path | None:
+            return REPO_ROOT / value if (value := _option(args, flag)) else None
+
+        checkpoints = REPO_ROOT / _option(args, "--checkpoints", machine.mimic_checkpoints)
+        files.update(
+            checkpoint_files(
+                checkpoints,
+                _option(args, "--experiment", EXPERIMENT),
+                override("--video-model"),
+                override("--action-model"),
+                override("--stats"),
+            )
+        )
     info = provenance(machine, files=files)
+    if sam_args:
+        from vpvla.services.sam31 import SAM31_REVISION, SAM31_SHA256
+
+        for name in sam_args.keys() - files.keys():
+            info["inputs"][name] = {"revision": SAM31_REVISION, "sha256": SAM31_SHA256}
     if cfg.needs_policy_server() and cfg.policy.kind == "mimic":
-        info["mimic_checkpoints"] = str(Path(machine.mimic_checkpoints).resolve())
+        info["mimic_checkpoints"] = str(checkpoints.resolve())
     return info
 
 

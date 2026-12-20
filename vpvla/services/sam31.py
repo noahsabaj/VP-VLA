@@ -6,14 +6,29 @@ import argparse
 import collections
 import hashlib
 import logging
+from pathlib import Path
 from typing import Any
 
 import numpy as np
+
+from vpvla.provenance import file_digest
 
 from .rpc import ServiceClient, add_rpc_args, enable_tf32, serve_rpc
 
 SAM31_HF_REPO = "facebook/sam3.1"
 SAM31_CKPT_NAME = "sam3.1_multiplex.pt"
+# The cached detector used for the YiLab replication. Never advance to a new main mid-study.
+SAM31_REVISION = "daa63191845a41281374e725f4c9e51c7a824460"
+SAM31_SHA256 = "0567debeec80ba4ac6369540c6c248025283cb3ff2b92827509e57e2b3541cb6"
+
+
+def default_checkpoint() -> str:
+    from huggingface_hub import hf_hub_download
+
+    path = hf_hub_download(repo_id=SAM31_HF_REPO, revision=SAM31_REVISION, filename=SAM31_CKPT_NAME)
+    if file_digest(Path(path)) != SAM31_SHA256:
+        raise ValueError(f"Cached SAM checkpoint does not match revision {SAM31_REVISION}")
+    return path
 
 
 def state_to_result(state: dict[str, Any], mask_threshold: float) -> dict[str, Any]:
@@ -90,9 +105,7 @@ class SAM31Model:
         from sam3.model.sam3_image_processor import Sam3Processor
 
         if checkpoint_path is None:
-            from huggingface_hub import hf_hub_download
-
-            checkpoint_path = hf_hub_download(repo_id=SAM31_HF_REPO, filename=SAM31_CKPT_NAME)
+            checkpoint_path = default_checkpoint()
 
         self.device = device
         self._cache_size = max(1, int(cache_size))

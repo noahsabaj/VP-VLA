@@ -21,13 +21,19 @@ jobs:
       - run: pip install ruff==0.15.8
       - name: Ruff (runtime errors, whole repo)
         run: ruff check . --select E9,F63,F7,F82 --output-format github
-      - name: Ruff (full rules + formatting on vpvla and tests)
+      - name: Check runtime, experiments and tools
         run: |
-          ruff check vpvla tests --output-format github
-          ruff format --check vpvla tests
+          paths=(vpvla tests experiments/{live_imitation,ark_memory,transfer} scripts/snapshot.py)
+          ruff check "${paths[@]}" --output-format github
+          ruff format --check "${paths[@]}"
+          shellcheck scripts/{yilab,gpu0}.sh experiments/{ark_memory,live_imitation}/run_yilab.sh
 
   smoke-test:
     runs-on: ubuntu-latest
+    env:
+      OMP_NUM_THREADS: "2"
+      OPENBLAS_NUM_THREADS: "1"
+      MKL_NUM_THREADS: "2"
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
@@ -37,6 +43,10 @@ jobs:
       - name: Install dependencies
         run: |
           pip install torch==2.6.0 torchvision==0.21.0 --index-url https://download.pytorch.org/whl/cpu
-          pip install transformers==4.57.0 accelerate==1.5.2 numpy==1.26.4 pillow omegaconf rich msgpack opencv-python-headless matplotlib pytest
+          pip install transformers==4.57.0 accelerate==1.5.2 numpy==1.26.4 pillow omegaconf rich msgpack opencv-python-headless matplotlib pytest websockets==16.1.1 tomli
       - name: Run test suite
         run: pytest -v
+      - name: Verify paper ledger and manuscript numbers
+        run: |
+          python experiments/paper/score_paper.py --check-verified
+          python paper/scripts/check_numbers.py

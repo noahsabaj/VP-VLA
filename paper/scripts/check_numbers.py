@@ -12,6 +12,8 @@ Usage: python paper/scripts/check_numbers.py [-v]
 
 from __future__ import annotations
 
+import csv
+import gzip
 import json
 import re
 import sys
@@ -19,7 +21,11 @@ from pathlib import Path
 
 PAPER_DIR = Path(__file__).resolve().parents[1]
 LEDGER = PAPER_DIR / "data" / "verified_results.json"
-SOURCES = [PAPER_DIR / "main.tex", *sorted((PAPER_DIR / "sections").glob("*.tex"))]
+SOURCES = [
+    PAPER_DIR / "main.tex",
+    *sorted((PAPER_DIR / "sections").glob("*.tex")),
+    *sorted((PAPER_DIR / "tables").glob("*.tex")),
+]
 
 # Design constants of the protocol and the method. They are stated in the configs and the
 # pre-registration, not measured, so the ledger does not hold them.
@@ -32,14 +38,14 @@ STRUCTURAL = {
     "360": "step limit for three moves",
     "21": "tasks in the evaluation",
     "20": "fine-tuning steps in thousands",
-    "0.59": "training steps of VLA-PL in millions",
-    "1.25": "training steps of VLA-S in millions",
     "1000": "DAgger corrections",
     "40": "last policy step before a DAgger takeover",
     "95": "confidence level; percentile of the object's top surface",
     "10000": "bootstrap draws",
     "0.05": "significance level",
-    "0.1": "resolution of the NVML energy counter in seconds",
+    "0.1": "auxiliary prompt loss weight",
+    "0.012": "coefficient of range noise (HARSH_DEPTH)",
+    "20000": "optimizer updates per VLA fine-tuning run",
     "0.5": "probability of missing target depth; routing threshold",
     "0.25": "escalation margin; first level of the depth sweep",
     "1600": "episodes of the feature ablation (four cells of 400)",
@@ -177,7 +183,37 @@ def main() -> int:
     ledger = json.loads(LEDGER.read_text())
     values: list[float] = []
     _ledger_numbers(ledger, values)
+    data = LEDGER.parent
+    for name in ("standalone_comparisons", "energy", "routing/diagnostics", "historical_handoffs"):
+        _ledger_numbers(json.loads((data / (name + ".json")).read_text()), values)
+    demonstrations = json.loads((data / "demonstrations.json").read_text())
+    _ledger_numbers(demonstrations, values)
     derived = _derived(ledger)
+
+    def count(label, number):
+        derived[label] = (number, number)
+
+    for name in ("planner", "self"):
+        count(f"{name} steps, millions", demonstrations["all"][name]["frames_with_rewordings"] / 1_000_000)
+        standard = {
+            "PutSpoonOnTableClothInScene-v0",
+            "PutCarrotOnPlateInScene-v0",
+            "StackGreenCubeOnYellowCubeBakedTexInScene-v0",
+            "PutEggplantInBasketScene-v0",
+        }
+        count(
+            f"{name} standard demonstrations", sum(demonstrations["tasks"][t][name]["demonstrations"] for t in standard)
+        )
+    with gzip.open(data / "routing/trials.csv.gz", "rt") as f:
+        train = [r for r in csv.DictReader(f) if r["split"] == "train"]
+    count("selector training rows", len(train))
+    count("harder training layouts", sum(r["condition"] == "T3_clean" for r in train))
+    count("language gate", sum(r["gate"] == "1" for r in train))
+    count("fit rows", sum(r["gate"] == "0" for r in train))
+    diagnostics = json.loads((data / "routing/diagnostics.json").read_text())
+    for name, row in diagnostics.items():
+        if "rescues" in row:
+            count(f"{name} net", abs(row["rescues"] - row["losses"]))
     ranges = list(derived.values())
 
     missing: list[tuple[str, int, str, str]] = []

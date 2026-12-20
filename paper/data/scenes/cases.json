@@ -1,0 +1,52 @@
+[
+  {
+    "frame": "NovelCarrotByTowelOnPlate-v0__e18__2.png",
+    "rgb_shape_sha256": "fcd3022c3c27877c1a71554246cd6aad1413d2275ff17ba893997234e8b1cfc0",
+    "episode": "NovelCarrotByTowelOnPlate-v0/e18/2",
+    "instruction": "put the carrot that is closer to the towel on the plate",
+    "planner": true,
+    "policy": false,
+    "decision": {
+      "p_planner": 0.6759323512477015,
+      "p_vla": 0.8466563652608825,
+      "choice": "vla"
+    },
+    "points": {
+      "object": "carrot",
+      "target": "plate",
+      "object_point": [
+        332.28,
+        348.712
+      ],
+      "target_point": [
+        268.38,
+        170.524
+      ]
+    }
+  },
+  {
+    "frame": "NovelEggplantOnPlate-v0__e18__2.png",
+    "rgb_shape_sha256": "bef4f165eb67a50f3f0f2598794e3593ff4ce3b1ff87f0fad68756070f016d07",
+    "episode": "NovelEggplantOnPlate-v0/e18/2",
+    "instruction": "put the eggplant on the plate",
+    "planner": false,
+    "policy": true,
+    "decision": {
+      "p_planner": 0.2139474347848864,
+      "p_vla": 0.6309691496120726,
+      "choice": "vla"
+    },
+    "points": {
+      "object": "eggplant",
+      "target": "plate",
+      "object_point": [
+        138.024,
+        273.509
+      ],
+      "target_point": [
+        447.3,
+        218.424
+      ]
+    }
+  }
+]

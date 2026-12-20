@@ -1,10 +1,33 @@
-\section{Where Each Coupling Stops Helping}
+\section{When Switching Hurts}
 \label{sec:limits}
+\subsection{Task and sensor changes together}
+VLA-PL improves over \vla{0} on $T_5$ ($27.9\%$ vs.\ $19.8\%$), but its average hides substantial variation. It succeeds on $68.8\%$ of new pairings, $15.6\%$ of new objects and $2.1\%$ of multi-step requests. Rotation and reach have little information about these distinctions.
 
-\textbf{Targeting demo layouts hurt ($H_6$).} We expected demos on layouts where the planner succeeds and \vla{0} fails to teach more. Instead, VLA-PLT trails VLA-PL by $3.6\pp$ across $T_1$ and $T_2$ combined ($p = 0.026$). One round of DAgger recovers the loss ($+3.3\pp$ for VLA-PLTD over VLA-PLT, $p = 0.05$) without passing VLA-PL. Focusing on hard layouts likely narrowed workspace coverage.
+\begin{table}[t]
+\centering
+\caption{Success on Trials Where the Scores Favor the Policy}
+\label{tab:conditional}
+\scriptsize
+\setlength{\tabcolsep}{3.8pt}
+\begin{tabular}{@{}lrccccr@{}}
+\toprule
+& & \multicolumn{2}{c}{Planner (\%)} & \multicolumn{2}{c}{VLA-PL (\%)} & Within \\
+\cmidrule(lr){3-4}\cmidrule(lr){5-6}
+Condition & $n$ & Pred. & Obs. & Pred. & Obs. & task (pp)\\
+\midrule
+\tableinput tables/conditional.tex
+\bottomrule
+\end{tabular}
 
-\textbf{More demos of the same tasks saturate quickly.} On $T_1$, VLA-P scores $77.5\%$, $79.2\%$, and $77.2\%$ with $406$, $1{,}006$, and $2{,}006$ planner demos (up to $50$, $125$, and $250$ per task). The bottleneck appears to be task and object diversity, not demo count.
+\vspace{2pt}
+\raggedright\scriptsize{Predicted and observed successes use the same $n$ trials selected by scores. The final column measures $\Delta-\Delta_{\rm shuffle}$ over \emph{all} trials in a condition, including language-gated switches.}
+\end{table}
 
-\textbf{Distillation does not reach unseen tasks.} On $T_5$, VLA-PL beats \vla{0} ($27.9\%$ vs.\ $19.8\%$; McNemar $p = 0.0013$) yet stays far behind the planner: it solves $68.8\%$ of unseen object--target pairs, $15.6\%$ of new objects, and only $2.1\%$ of multi-step tasks. On unseen tasks, unified-system success rests almost entirely on the planner.
+On clean $T_5$ the policy predictor rarely affects execution. Harsh noise lowers the planner score, causing $340$ switches in $384$ trials. On these layouts the mean predicted success of VLA-PL is $75.8\%$ and its observed success is $30.0\%$ (Table~\ref{tab:conditional}). The planner would have solved $51.8\%$. The selector loses $111$ successes while rescuing $37$.
 
-\textbf{Routing adds little when one controller dominates---and breaks under joint shift.} On clean depth with \vla{0}, the ASM adds just $1.2\pp$ over the planner, and on clean unseen tasks the unified system adds $0.8\pp$. Routing pays off under degraded depth and in GPU energy. Under unseen tasks with harsh depth, however, frame-0 routing falls below the planner alone (Section~\ref{sec:exploratory}): reliable selection there requires an unseen-task signal or per-subtask routing.
+When target depth is missing, the policy predictor is nearly as overconfident. Yet the planner succeeds on only $0.7\%$ of the $147$ delegated trials. Even a policy solving $28.6\%$ of them rescues $42$ successes at the cost of one. Randomly assigning the same number of switches within each task would cost $7.1\pp$. The selector instead gains $10.7\pp$.
+
+Holding the underlying layout and RGB policy rollout fixed, the gain from routing is $29.9\pp$ larger with missing depth than with harsh noise ($95\%$ paired interval $[24.7,35.4]$). The difference is positive for all eight tasks. Omitting any one task gives estimates between $25.9$ and $33.0\pp$. This exploratory result motivated a separate evaluation on new layouts.
+
+\subsection{Limits of demonstration selection}
+Targeting layouts by the original policy's weaknesses reduces success by $3.6\pp$ across $T_1$ and $T_2$ ($H_6$). A round of takeover corrections recovers $3.3\pp$ relative to VLA-PLT. With canonical wording, $406$, $1{,}006$ and $2{,}006$ planner demonstrations yield $77.5\%$, $79.2\%$ and $77.2\%$ on $T_1$. These three fits at fixed update count show no monotone advantage from additional demonstrations. They cannot separate optimization variability from coverage.

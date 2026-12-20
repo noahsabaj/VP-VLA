@@ -189,6 +189,27 @@ def relative_to_bases(base: Path, final: Path) -> dict:
     return result
 
 
+def handoff_audit(final: Path) -> dict:
+    """Historical logs retain only the most recent activation, not each subtask's prompt."""
+    cells = {}
+    for depth in ("harsh", "miss"):
+        episodes = Run.load(final / f"ablation_per_subtask_t5_{depth}").records
+        expected = {(task, i) for task in suite_tasks("novel") for i in range(48)}
+        if {(r.task, r.episode_id) for r in episodes} != expected:
+            raise ValueError("Incomplete historical per-move study")
+        calls = [r.controller["policy_data"] for r in episodes if r.controller.get("policy_data")]
+        flags = [d["handoff_used"] for d in calls]
+        if any(type(flag) is not bool for flag in flags):
+            raise ValueError("Malformed policy handoff marker")
+        cells[depth] = {
+            "episodes": len(episodes),
+            "successes": sum(r.success for r in episodes),
+            "policy_episodes": len(calls),
+            "last_handoff_false": flags.count(False),
+        }
+    return cells
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -204,9 +225,13 @@ def main():
         print(f"Matched {n} named ledger fields to rescored episode records.")
         comparisons = args.energy.with_name("standalone_comparisons.json")
         recalculated = relative_to_bases(base, args.data / "paper_runs_final")
+        handoffs = args.energy.with_name("historical_handoffs.json")
+        evidence = handoff_audit(args.data / "paper_runs_final")
         if args.export:
+            handoffs.write_text(json.dumps(evidence, indent=2, sort_keys=True) + "\n")
             comparisons.write_text(json.dumps(recalculated, indent=2, sort_keys=True) + "\n")
         compare_tree(json.loads(comparisons.read_text()), recalculated)
+        compare_tree(json.loads(handoffs.read_text()), evidence)
     report = args.energy.with_suffix(".json")
     if args.export:
         if not args.data:

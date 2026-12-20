@@ -1,0 +1,14 @@
+{
+  "harsh": {
+    "episodes": 384,
+    "last_handoff_false": 99,
+    "policy_episodes": 163,
+    "successes": 228
+  },
+  "miss": {
+    "episodes": 384,
+    "last_handoff_false": 100,
+    "policy_episodes": 156,
+    "successes": 239
+  }
+}

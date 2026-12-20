@@ -31,9 +31,14 @@
   linkcolor=linkblue,
   citecolor=linkblue,
   urlcolor=linkblue,
-  pdftitle={Planning Teaches, Routing Protects: Co-Adaptive Integration of VLM-Guided Motion Planners and Vision-Language-Action Policies},
+  pdftitle={When Should a Robot Choose a Vision-Language-Action Policy over Its Motion Planner?},
   pdfauthor={Yi Zhu and Noah Sabaj}
 }
+
+% Use the primitive input here. LaTeX input hooks after a row interfere with booktabs.
+\makeatletter
+\let\tableinput\@@input
+\makeatother
 
 % Units and names used throughout
 \newcommand{\pp}{\,\text{pp}}
@@ -51,9 +56,9 @@
 \setlength{\abovecaptionskip}{4pt}
 \setlength{\belowcaptionskip}{2pt}
 
-\title{\LARGE\bfseries Planning Teaches, Routing Protects: Co-Adaptive Integration of VLM-Guided Motion Planners and Vision-Language-Action Policies}
+\title{\LARGE\bfseries When Should a Robot Choose a Vision-Language-Action Policy over Its Motion Planner?}
 
-\author{Yi Zhu and Noah Sabaj\thanks{The authors are with the Department of Computer Science, Wayne State University, Detroit, MI, USA. Results that were not pre-registered are marked exploratory.}
+\author{Yi Zhu and Noah Sabaj\thanks{The authors are with the Department of Computer Science, Wayne State University, Detroit, MI, USA.}
 }
 
 \begin{document}
@@ -71,7 +76,7 @@
 \input{sections/06_boundaries}
 \input{sections/07_limitations_conclusion}
 
-\IEEEtriggeratref{8}
+% Reference columns are balanced after final pagination.
 \bibliographystyle{IEEEtran}
 \bibliography{references}
 

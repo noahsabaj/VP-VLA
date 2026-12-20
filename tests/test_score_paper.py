@@ -205,3 +205,39 @@ def test_choice_metrics_and_energy_ci(tmp_path) -> None:
     )
     scored = _score_energy_run(e_run, null_run, 30.0)
     assert scored["controller_gpu_kj"] == 2.0 and scored["controller_gpu_kj_ci"] == [2.0, 2.0]
+
+
+def test_energy_and_semantic_audit_reject_silent_substitution(tmp_path):
+    from experiments.paper.audit import compare_tree, energy_sensitivity
+
+    path = DEFAULT_VERIFIED_JSON.with_name("energy.csv")
+    report = energy_sensitivity(path)
+    assert report["original"]["clean"]["saving_pct"] == 68.0
+    assert report["additional_idle_subtraction"]["clean"]["saving_pct"] == 67.9
+    assert report["additional_idle_subtraction"]["harsh"]["saving_pct"] == 7.5
+    broken = tmp_path / "energy.csv"
+    broken.write_text("\n".join(path.read_text().splitlines()[:-1]))
+    with pytest.raises(ValueError, match="complete"):
+        energy_sensitivity(broken)
+    with pytest.raises(ValueError, match="clean"):
+        compare_tree({"clean": 94.2, "harsh": 82.5}, {"clean": 82.5, "harsh": 94.2})
+    with pytest.raises(ValueError, match="reported"):
+        compare_tree({"reported": False}, {"reported": 0})
+    with pytest.raises(ValueError, match="p_value"):
+        compare_tree({"p_value": 1.0e-42}, {"p_value": 1.0e-32})
+
+
+def test_reject_missing_energy_and_missing_null(tmp_path):
+    run = _write_run(tmp_path, "measured", [{"task": TASK_A, "episode_id": 0, "joules": 100}])
+    with pytest.raises(ValueError, match="Missing simulator"):
+        _controller_joules(run, {})
+    run.records[0].gpu_energy_joules = None
+    with pytest.raises(ValueError, match="Incomplete"):
+        _controller_joules(run, {TASK_A: 10.0})
+
+
+def test_unpaired_followup_is_never_silently_scored(tmp_path):
+    _write_run(tmp_path, "ablation_per_subtask_t5_harsh", [{"task": TASK_A, "episode_id": 0}])
+    _write_run(tmp_path, "ablation_vlmplan_t5_harsh", [{"task": TASK_A, "episode_id": i} for i in range(2)])
+    with pytest.raises(ValueError, match="Unpaired"):
+        score_final_tests(tmp_path, tmp_path, tmp_path / "models")

@@ -1,0 +1,54 @@
+{
+  "additional_idle_subtraction": {
+    "clean": {
+      "ci_kj": [
+        5.213,
+        5.396
+      ],
+      "p": 3.0517578125e-05,
+      "saving_kj": 5.294,
+      "saving_pct": 67.9
+    },
+    "harsh": {
+      "ci_kj": [
+        0.105,
+        1.058
+      ],
+      "p": 0.035125732421875,
+      "saving_kj": 0.589,
+      "saving_pct": 7.5
+    },
+    "mean_kj": {
+      "married_t1_clean": 2.5025,
+      "married_t1_harsh": 7.2081,
+      "vlapl_t1_clean": 7.7968,
+      "vlmplan_t1_clean": 0.5234
+    }
+  },
+  "original": {
+    "clean": {
+      "ci_kj": [
+        5.89,
+        6.099
+      ],
+      "p": 3.0517578125e-05,
+      "saving_kj": 5.983,
+      "saving_pct": 68.0
+    },
+    "harsh": {
+      "ci_kj": [
+        0.096,
+        1.176
+      ],
+      "p": 0.038818359375,
+      "saving_kj": 0.645,
+      "saving_pct": 7.3
+    },
+    "mean_kj": {
+      "married_t1_clean": 2.8122,
+      "married_t1_harsh": 8.1502,
+      "vlapl_t1_clean": 8.7949,
+      "vlmplan_t1_clean": 0.5799
+    }
+  }
+}

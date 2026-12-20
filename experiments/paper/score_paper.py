@@ -72,18 +72,17 @@ def _sim_joules_per_step(null_run: Any | None) -> dict[str, float]:
 
 
 def _controller_joules(run: Any, sim_per_step: dict[str, float]) -> dict[tuple[str, int], float]:
-    return {
-        (r.task, r.episode_id): r.gpu_energy_joules - sim_per_step.get(r.task, 0.0) * r.steps
-        for r in run.records
-        if r.gpu_energy_joules is not None
-    }
+    missing = {r.task for r in run.records} - sim_per_step.keys()
+    if missing:
+        raise ValueError(f"Missing simulator energy measurements for {sorted(missing)}")
+    if any(r.gpu_energy_joules is None or not np.isfinite(r.gpu_energy_joules) for r in run.records):
+        raise ValueError(f"Incomplete GPU energy readings in {run.name}")
+    return {(r.task, r.episode_id): r.gpu_energy_joules - sim_per_step[r.task] * r.steps for r in run.records}
 
 
 def _planner_share_pct(run: Any) -> float | None:
     choices = [
-        str(p["choice"])
-        for r in run.records
-        if isinstance(p := r.controller.get("selector"), dict) and "choice" in p
+        str(p["choice"]) for r in run.records if isinstance(p := r.controller.get("selector"), dict) and "choice" in p
     ]
     return round(100.0 * float(np.mean([c == "planner" for c in choices])), 1) if choices else None
 
@@ -115,9 +114,14 @@ def _score_energy_run(run: Any, null_run: Any | None, idle_watts: float | None) 
 
 def _energy_test(new_run: Any, base_run: Any, sim_per_step: dict[str, float], label: str) -> dict[str, Any]:
     _, _, _, compare_arms, *_ = _vpvla_analysis()
+    from vpvla.schema import matched_keys
+
+    matched_keys(new_run.by_key, base_run.by_key)
     new_j = {k: float(round(v)) for k, v in _controller_joules(new_run, sim_per_step).items()}
     base_j = {k: float(round(v)) for k, v in _controller_joules(base_run, sim_per_step).items()}
     c = compare_arms(new_j, base_j, label=label, unit_mode="index")
+    if c.n_episodes != len(new_j):
+        raise ValueError(f"{label}: incomplete energy index clusters")
     return {
         "new_kj": round(c.new_rate / 1000.0, 2),
         "base_kj": round(c.base_rate / 1000.0, 2),
@@ -135,7 +139,13 @@ def _merge_outcomes(parts: list[tuple[str, dict[tuple[str, int], float]]]) -> di
     return {(f"{pfx}:{k[0]}", k[1]): v for pfx, d in parts for k, v in d.items()}
 
 
-def _cell_row(res: dict[str, Any], *, policy_key: str = "vlapl_pct", asm_key: str = "married_asm_pct", share_key: str = "planner_share_pct") -> dict[str, Any]:
+def _cell_row(
+    res: dict[str, Any],
+    *,
+    policy_key: str = "vlapl_pct",
+    asm_key: str = "married_asm_pct",
+    share_key: str = "planner_share_pct",
+) -> dict[str, Any]:
     return {
         "n": res["n_episodes"],
         "vlmplan_pct": round(100.0 * res["planner_rate"], 1),
@@ -173,13 +183,21 @@ def score_gap1(runs_dir: Path, models_dir: Path) -> dict[str, Any]:
         if pr is None or vr is None:
             missing.extend(n for n, r in ((p_name, pr), (v_name, vr)) if r is None)
             continue
+        expected = {"T1": 400, "T2": 96, "T3": 240, "T5": 384}[label[:2]]
+        if len(pr.records) != expected or len(vr.records) != expected:
+            missing.append(f"{label}: expected {expected} paired trials")
+            continue
         scored[label] = offline_asm_eval(pr, vr, asm)
         out["cells"][label] = _cell_row(scored[label])
 
     planned = []
     if "T1_harsh" in scored and "T1_miss" in scored:
-        asm_u1 = _merge_outcomes([("h", scored["T1_harsh"]["outcomes"]["asm"]), ("m", scored["T1_miss"]["outcomes"]["asm"])])
-        plan_u1 = _merge_outcomes([("h", scored["T1_harsh"]["outcomes"]["planner"]), ("m", scored["T1_miss"]["outcomes"]["planner"])])
+        asm_u1 = _merge_outcomes(
+            [("h", scored["T1_harsh"]["outcomes"]["asm"]), ("m", scored["T1_miss"]["outcomes"]["asm"])]
+        )
+        plan_u1 = _merge_outcomes(
+            [("h", scored["T1_harsh"]["outcomes"]["planner"]), ("m", scored["T1_miss"]["outcomes"]["planner"])]
+        )
         planned.append(compare_arms(asm_u1, plan_u1, label="U1_married_vs_vlmplan_degraded", unit_mode="index"))
 
     if "T5_clean" in scored:
@@ -193,8 +211,12 @@ def score_gap1(runs_dir: Path, models_dir: Path) -> dict[str, Any]:
         )
 
     if all(k in scored for k in ("T1_harsh", "T1_miss", "T5_clean")):
-        asm_u3 = _merge_outcomes([(p, scored[k]["outcomes"]["asm"]) for p, k in (("h", "T1_harsh"), ("m", "T1_miss"), ("t5", "T5_clean"))])
-        vla_u3 = _merge_outcomes([(p, scored[k]["outcomes"]["policy"]) for p, k in (("h", "T1_harsh"), ("m", "T1_miss"), ("t5", "T5_clean"))])
+        asm_u3 = _merge_outcomes(
+            [(p, scored[k]["outcomes"]["asm"]) for p, k in (("h", "T1_harsh"), ("m", "T1_miss"), ("t5", "T5_clean"))]
+        )
+        vla_u3 = _merge_outcomes(
+            [(p, scored[k]["outcomes"]["policy"]) for p, k in (("h", "T1_harsh"), ("m", "T1_miss"), ("t5", "T5_clean"))]
+        )
         planned.append(compare_arms(asm_u3, vla_u3, label="U3_married_vs_vlapl_degraded_plus_T5", unit_mode="episode"))
 
         from vpvla.analysis.stats import sign_flip, unit_sums
@@ -228,13 +250,24 @@ def score_gap1(runs_dir: Path, models_dir: Path) -> dict[str, Any]:
             )
         }
 
-    if (cl := _try_load(runs_dir, "g1_closed_loop_married_t1_harsh")) is not None:
+    if (cl := _try_load(runs_dir, "g1_closed_loop_married_t1_harsh")) is not None and len(cl.records) == 400:
         out["closed_loop_t1_harsh_pct"] = round(100.0 * cl.success_rate(), 1)
         out["closed_loop_t1_harsh_planner_share_pct"] = _planner_share_pct(cl)
+    else:
+        missing.append("g1_closed_loop_married_t1_harsh")
 
     idle_p = runs_dir / "idle_power.json"
     idle_w = json.loads(idle_p.read_text(encoding="utf-8")).get("watts") if idle_p.is_file() else None
     null_r = _try_load(runs_dir, "g1_energy_null_t1")
+    if (
+        null_r is None
+        or len(null_r.records) != 64
+        or any(r.gpu_energy_joules is None or r.steps < 1 for r in null_r.records)
+    ):
+        missing.append("g1_energy_null_t1")
+        null_r = None
+    if idle_w is None:
+        missing.append("idle_power.json")
     energy_runs: dict[str, Any] = {}
     for ename in (
         "g1_energy_vlmplan_t1_clean",
@@ -242,7 +275,15 @@ def score_gap1(runs_dir: Path, models_dir: Path) -> dict[str, Any]:
         "g1_energy_married_t1_clean",
         "g1_energy_married_t1_harsh",
     ):
-        if (er := _try_load(runs_dir, ename)) is not None:
+        if (er := _try_load(runs_dir, ename)) is None or len(er.records) != 64:
+            missing.append(ename)
+        elif null_r is not None:
+            from vpvla.schema import matched_keys
+
+            matched_keys(null_r.by_key, er.by_key)
+            if any(r.gpu_energy_joules is None for r in er.records):
+                missing.append(f"{ename}: missing energy")
+                continue
             energy_runs[ename] = er
             out["energy"][ename] = _score_energy_run(er, null_r, idle_w)
 
@@ -253,11 +294,14 @@ def score_gap1(runs_dir: Path, models_dir: Path) -> dict[str, Any]:
         if (married := energy_runs.get(f"g1_energy_married_t1_{depth}")) is not None and vlapl_energy is not None:
             u4_parts[depth] = _energy_test(married, vlapl_energy, sim_j, f"U4_married_{depth}_vs_vlapl_energy")
 
-    p_values = [c.p_value for c in planned] + ([max(p["p_value"] for p in u4_parts.values())] if len(u4_parts) == 2 else [])
+    p_values = [c.p_value for c in planned] + (
+        [max(p["p_value"] for p in u4_parts.values())] if len(u4_parts) == 2 else []
+    )
     if p_values:
         from vpvla.analysis.stats import holm
 
-        flags = holm(p_values, alpha=0.05)
+        # Never shrink the family just because another arm is missing.
+        flags = holm(p_values, alpha=0.05) if len(p_values) == 4 else [None] * len(p_values)
         for cmp_obj, sig in zip(planned, flags, strict=False):
             out["tests"][cmp_obj.label] = {
                 "diff_pp": round(100.0 * cmp_obj.diff, 1),
@@ -340,7 +384,12 @@ def score_gap2(runs_dir: Path) -> dict[str, Any]:
     if planned:
         flags, lines = holm_report(planned, alpha=0.05)
         for c, sig, line in zip(planned, flags, lines, strict=True):
-            out["tests"][c.label] = {"diff_pp": round(100.0 * c.diff, 1), "p_value": c.p_value, "significant": sig, "summary": line}
+            out["tests"][c.label] = {
+                "diff_pp": round(100.0 * c.diff, 1),
+                "p_value": c.p_value,
+                "significant": sig,
+                "summary": line,
+            }
 
     if halted := sorted(p for p in runs_dir.glob("g2_mimicp_iid11_BROKEN*") if (p / "episodes.jsonl").is_file()):
         v1 = Run.load(halted[0])
@@ -410,9 +459,16 @@ def score_final_tests(final_dir: Path, base_dir: Path, models_dir: Path) -> dict
             out["runs"][name] = _run_summary(run)
 
     base_names = (
-        "vlmplan_iid16_none", "g1_vlmplan_t1_harsh", "g1_vlmplan_t1_miss", "g1_vlmplan_t3_harsh",
-        "vlapl_iid16", "vlapl_harder_iid17", "vlapl_novel_iid18",
-        "g1_closed_loop_married_t1_harsh", "g2_mimic0_t1", "pseed31_iid16_harsh",
+        "vlmplan_iid16_none",
+        "g1_vlmplan_t1_harsh",
+        "g1_vlmplan_t1_miss",
+        "g1_vlmplan_t3_harsh",
+        "vlapl_iid16",
+        "vlapl_harder_iid17",
+        "vlapl_novel_iid18",
+        "g1_closed_loop_married_t1_harsh",
+        "g2_mimic0_t1",
+        "pseed31_iid16_harsh",
     )
     base = {name: load(base_dir, name) for name in base_names}
     asms = {}
@@ -425,9 +481,18 @@ def score_final_tests(final_dir: Path, base_dir: Path, models_dir: Path) -> dict
     def test(label: str, new: Any, old: Any, unit_mode: str = "index") -> None:
         if new is None or old is None:
             return
+        if not isinstance(new, dict) and not isinstance(old, dict):
+            from vpvla.schema import matched_keys
+
+            matched_keys(new.by_key, old.by_key)
         new_out = new if isinstance(new, dict) else {k: float(r.success) for k, r in new.by_key.items()}
         old_out = old if isinstance(old, dict) else {k: float(r.success) for k, r in old.by_key.items()}
-        out["tests"][label] = _comparison(compare_arms(new_out, old_out, label=label, unit_mode=unit_mode))
+        if new_out.keys() != old_out.keys():
+            raise ValueError(f"{label}: unmatched trial IDs")
+        comparison = compare_arms(new_out, old_out, label=label, unit_mode=unit_mode)
+        if comparison.n_episodes != len(new_out):
+            raise ValueError(f"{label}: incomplete paired clusters")
+        out["tests"][label] = _comparison(comparison)
 
     vlapl_t1, mimic0_t1 = base["vlapl_iid16"], base["g2_mimic0_t1"]
     t1_planner_runs = (
@@ -439,7 +504,10 @@ def score_final_tests(final_dir: Path, base_dir: Path, models_dir: Path) -> dict
     unified_out: dict[str, dict[tuple[str, int], float]] = {}
     for label, planner_run in t1_planner_runs:
         if planner_run is not None and vlapl_t1 is not None and "unified" in asms and "rich" in asms:
-            std, rich = offline_asm_eval(planner_run, vlapl_t1, asms["unified"]), offline_asm_eval(planner_run, vlapl_t1, asms["rich"])
+            std, rich = (
+                offline_asm_eval(planner_run, vlapl_t1, asms["unified"]),
+                offline_asm_eval(planner_run, vlapl_t1, asms["rich"]),
+            )
             unified_out[label] = std["outcomes"]["asm"]
             out["offline"][label] = {
                 **_cell_row(std, asm_key="unified_asm_pct", share_key="unified_planner_share_pct"),
@@ -454,16 +522,32 @@ def score_final_tests(final_dir: Path, base_dir: Path, models_dir: Path) -> dict
             test(f"mimic0_asm_vs_mimic0_{label}", res["outcomes"]["asm"], res["outcomes"]["policy"])
 
     test("closed_loop_mimic0_asm_vs_mimic0_T1_harsh", final["g2_closed_loop_mimic0_asm_t1_harsh"], mimic0_t1)
-    test("closed_loop_mimic0_asm_vs_rule_planner_T1_harsh", final["g2_closed_loop_mimic0_asm_t1_harsh"], base["pseed31_iid16_harsh"])
+    test(
+        "closed_loop_mimic0_asm_vs_rule_planner_T1_harsh",
+        final["g2_closed_loop_mimic0_asm_t1_harsh"],
+        base["pseed31_iid16_harsh"],
+    )
     test("monodepth_vs_vlmplan_T1_miss", final["ablation_t1_miss_monodepth"], base["g1_vlmplan_t1_miss"])
     test("monodepth_vs_unified_asm_T1_miss", final["ablation_t1_miss_monodepth"], unified_out.get("T1_miss"))
     test("monodepth_vs_vlapl_T1", final["ablation_t1_miss_monodepth"], vlapl_t1)
-    test("escalate_vs_closed_loop_unified_T1_harsh", final["ablation_escalate_t1_harsh"], base["g1_closed_loop_married_t1_harsh"])
+    test(
+        "escalate_vs_closed_loop_unified_T1_harsh",
+        final["ablation_escalate_t1_harsh"],
+        base["g1_closed_loop_married_t1_harsh"],
+    )
     test("escalate_vs_vlapl_T1_harsh", final["ablation_escalate_t1_harsh"], vlapl_t1)
 
-    escalate_t3, planner_t3, vlapl_t3 = final["ablation_escalate_t3_harsh"], base["g1_vlmplan_t3_harsh"], base["vlapl_harder_iid17"]
+    escalate_t3, planner_t3, vlapl_t3 = (
+        final["ablation_escalate_t3_harsh"],
+        base["g1_vlmplan_t3_harsh"],
+        base["vlapl_harder_iid17"],
+    )
     if planner_t3 is not None and vlapl_t3 is not None and "unified" in asms:
-        test("escalate_vs_unified_asm_T3_harsh", escalate_t3, offline_asm_eval(planner_t3, vlapl_t3, asms["unified"])["outcomes"]["asm"])
+        test(
+            "escalate_vs_unified_asm_T3_harsh",
+            escalate_t3,
+            offline_asm_eval(planner_t3, vlapl_t3, asms["unified"])["outcomes"]["asm"],
+        )
     test("escalate_vs_vlapl_T3_harsh", escalate_t3, vlapl_t3)
 
     vlapl_t5 = base["vlapl_novel_iid18"]
@@ -490,21 +574,34 @@ def score_final_tests(final_dir: Path, base_dir: Path, models_dir: Path) -> dict
             continue
         if vlapl_t5 is not None:
             res = offline_asm_eval(planner_t5, vlapl_t5, asm_t5)
-            out["offline"][f"T5_{depth}"] = _cell_row(res, asm_key="unified_asm_pct", share_key="unified_planner_share_pct")
+            out["offline"][f"T5_{depth}"] = _cell_row(
+                res, asm_key="unified_asm_pct", share_key="unified_planner_share_pct"
+            )
             test(f"unified_asm_vs_vlmplan_T5_{depth}", res["outcomes"]["asm"], res["outcomes"]["planner"], "episode")
             test(f"unified_asm_vs_vlapl_T5_{depth}", res["outcomes"]["asm"], res["outcomes"]["policy"], "episode")
             test(f"per_subtask_{depth}_vs_unified_asm_T5", per_sub, res["outcomes"]["asm"], unit_mode="episode")
 
-    out["status"] = "complete" if not out["missing"] else "partial"
+    out["status"] = "complete" if not out["missing"] and not out.get("not_run") else "partial"
     return out
 
 
 def validate_verified_json(path: Path) -> None:
     data = json.loads(path.read_text(encoding="utf-8"))
     required = (
-        "marriage_study", "instruction_study", "vlm_plan_study", "depth_sweep", "missing_depth",
-        "camera_noise", "vlm_router", "harder_system", "energy_study", "vlmplan_clean_t1_t5",
-        "mimic_video_baseline", "pending_gap1", "pending_gap2", "final_tests",
+        "marriage_study",
+        "instruction_study",
+        "vlm_plan_study",
+        "depth_sweep",
+        "missing_depth",
+        "camera_noise",
+        "vlm_router",
+        "harder_system",
+        "energy_study",
+        "vlmplan_clean_t1_t5",
+        "mimic_video_baseline",
+        "pending_gap1",
+        "pending_gap2",
+        "final_tests",
     )
     if missing := [k for k in required if k not in data]:
         raise SystemExit(f"verified_results.json missing keys: {', '.join(missing)}")
@@ -516,7 +613,16 @@ def validate_verified_json(path: Path) -> None:
     assert data["pending_gap1"]["energy"]["g1_energy_vlapl_t1_clean"]["controller_gpu_kj"] == 8.79
     assert data["pending_gap1"]["tests"]["U4_married_vs_vlapl_energy"]["significant"] is True
     assert set(data["final_tests"]["runs"]) >= set(FINAL_RUNS)
-    print(f"OK: verified_results.json validated ({len(required)} sections, zero inconsistencies)")
+    for key, cell in data["pending_gap1"]["cells"].items():
+        best = max(cell["vlmplan_pct"], cell["vlapl_pct"], cell["married_asm_pct"])
+        if not (cell["n"] > 0 and best <= cell["oracle_pct"] <= 100):
+            raise ValueError(f"{key}: inconsistent success counts or oracle upper bound")
+    for key, row in data["final_tests"]["tests"].items():
+        if abs(row["new_pct"] - row["base_pct"] - row["diff_pp"]) > 0.151:
+            raise ValueError(f"{key}: paired effect disagrees with rates")
+        if not (0 <= row["p_value"] <= 1 and row["up"] + row["down"] <= row["units"] <= row["episodes"]):
+            raise ValueError(f"{key}: invalid p-value or unit counts")
+    print(f"Checked {len(required)} required ledger sections and their internal constraints.")
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -547,8 +653,13 @@ def main(argv: list[str] | None = None) -> None:
         args.out.write_text(text, encoding="utf-8")
     if args.merge_into is not None:
         base = json.loads(args.merge_into.read_text(encoding="utf-8"))
-        base.update(report)
-        args.merge_into.write_text(json.dumps(base, indent=2) + "\n", encoding="utf-8")
+        for name, results in report.items():
+            if name in base and results.get("status") != "complete":
+                raise ValueError(f"Refusing to replace {name} with partial results. Use --out for a separate report.")
+            base[name] = {**base.get(name, {}), **results}
+        tmp = args.merge_into.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(base, indent=2) + "\n", encoding="utf-8")
+        tmp.replace(args.merge_into)
 
 
 if __name__ == "__main__":

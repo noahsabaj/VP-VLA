@@ -1,0 +1,158 @@
+{
+  "T1_clean": {
+    "planner": {
+      "ci_pp": [
+        4.25,
+        8.75
+      ],
+      "diff_pp": 6.5,
+      "episodes": 400,
+      "losses": 1,
+      "p": 2.1606683731079102e-07,
+      "rescues": 27,
+      "units": 100
+    },
+    "policy": {
+      "ci_pp": [
+        9.25,
+        17.25
+      ],
+      "diff_pp": 13.25,
+      "episodes": 400,
+      "losses": 9,
+      "p": 2.19746748575389e-09,
+      "rescues": 62,
+      "units": 100
+    }
+  },
+  "T1_harsh": {
+    "planner": {
+      "ci_pp": [
+        28.0,
+        38.5
+      ],
+      "diff_pp": 33.25,
+      "episodes": 400,
+      "losses": 12,
+      "p": 4.373570147327523e-20,
+      "rescues": 145,
+      "units": 100
+    },
+    "policy": {
+      "ci_pp": [
+        -1.75,
+        4.75
+      ],
+      "diff_pp": 1.5,
+      "episodes": 400,
+      "losses": 20,
+      "p": 0.4613911821367651,
+      "rescues": 26,
+      "units": 100
+    }
+  },
+  "T1_miss": {
+    "planner": {
+      "ci_pp": [
+        28.25,
+        38.0
+      ],
+      "diff_pp": 33.0,
+      "episodes": 400,
+      "losses": 1,
+      "p": 6.617444900424222e-24,
+      "rescues": 133,
+      "units": 100
+    },
+    "policy": {
+      "ci_pp": [
+        2.0,
+        7.506
+      ],
+      "diff_pp": 4.75,
+      "episodes": 400,
+      "losses": 6,
+      "p": 0.002177901566028595,
+      "rescues": 25,
+      "units": 100
+    }
+  },
+  "T3_clean": {
+    "planner": {
+      "ci_pp": [
+        -3.333,
+        0.833
+      ],
+      "diff_pp": -1.25,
+      "episodes": 240,
+      "losses": 5,
+      "p": 0.453125,
+      "rescues": 2,
+      "units": 48
+    },
+    "policy": {
+      "ci_pp": [
+        21.25,
+        32.917
+      ],
+      "diff_pp": 27.083,
+      "episodes": 240,
+      "losses": 15,
+      "p": 1.2369127944111824e-10,
+      "rescues": 80,
+      "units": 48
+    }
+  },
+  "T3_harsh": {
+    "planner": {
+      "ci_pp": [
+        14.167,
+        26.667
+      ],
+      "diff_pp": 20.417,
+      "episodes": 240,
+      "losses": 14,
+      "p": 4.4994521886110306e-08,
+      "rescues": 63,
+      "units": 48
+    },
+    "policy": {
+      "ci_pp": [
+        1.25,
+        9.583
+      ],
+      "diff_pp": 5.417,
+      "episodes": 240,
+      "losses": 11,
+      "p": 0.0290817990899086,
+      "rescues": 24,
+      "units": 48
+    }
+  },
+  "T5_clean": {
+    "planner": {
+      "ci_pp": [
+        0.0,
+        1.823
+      ],
+      "diff_pp": 0.781,
+      "episodes": 384,
+      "losses": 0,
+      "p": 0.25,
+      "rescues": 3,
+      "units": 384
+    },
+    "policy": {
+      "ci_pp": [
+        49.219,
+        57.292
+      ],
+      "diff_pp": 53.125,
+      "episodes": 384,
+      "losses": 0,
+      "p": 7.778769097326427e-62,
+      "rescues": 204,
+      "units": 384
+    }
+  }
+}

@@ -24,3 +24,15 @@ Compare the following paired differences in task success with task-stratified pe
 Report controller success rates and rescues and losses, the measured fraction of valid depth inside the detected mask, and first-view horizontal destination errors on trials where both original conditions and both corrections returned a center. Log the error count separately. Estimate errors using the first simulator goal only, which can differ from the language model's intended first move. Compare against the frozen controller choices A, F and G using the original localization with the paired RGB outcomes. A practical question is whether a robot should try to recover its target estimate before delegating a partially observed destination.
 
 Repeat at 50% loss as a secondary check of sensitivity to the fixed 30% validity threshold. Treat the two severities as repeated measurements on the same layouts. Report each separately, including available results if collection is interrupted. The interventions isolate two synthetic spatial patterns. They cannot estimate failure prevalence or hardware safety.
+
+## Reproduction
+
+In a [pinned lab checkout](../../docs/yilab.md), run `python -m experiments.transfer.partial_config --out "$base/partial"` with `base` set to the study directory. Use `scripts/gpu0.sh eval --config` with each of the eight files in the printed order and set `RUNS_DIR="$base/partial"`. After simulation, collect the study outcomes and the independently measured RGB trials.
+
+```bash
+snapshot=$(python scripts/snapshot.py fetch iros27/partial iros27/transfer/t5_vla iros27/transfer/models) || exit 1
+python -m experiments.transfer.partial --raw "$snapshot/iros27"
+python -m experiments.transfer.partial --check
+```
+
+The export verifies measured layouts and instructions, matching model files, dose, condition, version and completeness. It also checks each compact replay against the deployed routing implementation. The first-frame localization error uses simulator coordinates only for evaluation. The summary counts how often all four initial masks have exactly the same number of visible and removed actor pixels.

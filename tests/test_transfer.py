@@ -210,3 +210,54 @@ def test_complete_holes_can_be_a_much_simpler_problem():
     check_draws(Run(Path("."), None, [r]), 18, [trial])
     with pytest.raises(ValueError, match="assignment"):
         check_draws(Run(Path("."), None, [r]), 18, [replace(trial, valid_depth=0.6)])
+
+
+def test_partial_losses_use_the_same_layout_units_for_both_corrections(tmp_path):
+    from experiments.transfer.export import _csv
+    from experiments.transfer.partial import ELIGIBLE, KEYS, ORDER, PartialTrial, load_table, summarize
+
+    rows = []
+    for pattern, method in ORDER:
+        for task, i in sorted(KEYS):
+            eligible = (task, i) in ELIGIBLE
+            side = pattern == "side"
+            projected = eligible and method == "plane"
+            ok = int(not side or projected)
+            rows.append(
+                PartialTrial(
+                    f"target_{pattern}_80_{method}",
+                    task,
+                    i,
+                    ok,
+                    0,
+                    1,
+                    1,
+                    0.2 if eligible else 1,
+                    0.9,
+                    0.5,
+                    "none",
+                    "move",
+                    100 if eligible else 0,
+                    80 if eligible else 0,
+                    ("right" if side else "scatter") if eligible else "none",
+                    int(projected),
+                    error_mm=None if i == 1 else (1.0 if ok else 20.0),
+                    shift_mm=19.0 if projected else None,
+                )
+            )
+    path = tmp_path / "trials.csv"
+    _csv(path, rows)
+    assert list(load_table(path)) == rows
+    report = summarize(load_table(path), (80,))["80"]
+    assert report["matched_error_n"] == 217 and report["same_mask_count"] == 224
+    assert report["interaction"]["diff_pp"] == 100 and report["correction_side"]["positive"] == 224
+    assert report["cells"]["scatter_raw"]["median_error_mm"] == 1
+    assert report["side_routing"]["G"]["switched"] == 224
+    with pytest.raises(ValueError, match="Duplicate"):
+        summarize([*rows, rows[-1]], (80,))
+    with pytest.raises(ValueError, match="Incomplete"):
+        summarize(rows[:-1], (80,))
+    i = next(i for i, r in enumerate(rows) if r.visible)
+    rows[i] = replace(rows[i], removed=79)
+    with pytest.raises(ValueError, match="Mask violates"):
+        summarize(rows, (80,))

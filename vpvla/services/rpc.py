@@ -12,7 +12,10 @@ import asyncio
 import atexit
 import collections
 import logging
+import math
+import mmap
 import os
+import sys
 import threading
 import time
 import traceback
@@ -112,19 +115,39 @@ class ShmSendPool:
         self.close()
 
 
+def _attach_reader(name: str) -> shared_memory.SharedMemory | mmap.mmap:
+    """Leave unlinking to the sender, even when a standalone receiver exits early."""
+    if not name or "/" in name or "\x00" in name:
+        raise ValueError("Invalid POSIX shared memory name")
+    if os.name != "posix":
+        return shared_memory.SharedMemory(name=name, create=False)
+    if sys.version_info >= (3, 13):
+        return shared_memory.SharedMemory(name=name, create=False, track=False)
+
+    # Earlier CPython registers every SharedMemory attachment for cleanup. Unregistering
+    # manually could instead unregister a sender in the same process or process family.
+    import _posixshmem
+
+    fd = _posixshmem.shm_open("/" + name, os.O_RDONLY, mode=0o600)
+    try:
+        return mmap.mmap(fd, os.fstat(fd).st_size, access=mmap.ACCESS_READ)
+    finally:
+        os.close(fd)
+
+
 class ShmRecvCache:
     """Bounded per-connection handle cache for reading sender-owned shared memory blocks."""
 
     def __init__(self, max_handles: int = 32) -> None:
         self._max_handles = max(1, int(max_handles))
-        self._handles: collections.OrderedDict[str, shared_memory.SharedMemory] = collections.OrderedDict()
+        self._handles: collections.OrderedDict[str, shared_memory.SharedMemory | mmap.mmap] = collections.OrderedDict()
 
     def decode_descriptor(self, obj: dict[Any, Any]) -> np.ndarray:
         raw_name = obj[b"name"]
         name = raw_name.decode("utf-8") if isinstance(raw_name, (bytes, bytearray)) else str(raw_name)
         shm = self._handles.get(name)
         if shm is None:
-            shm = shared_memory.SharedMemory(name=name, create=False)
+            shm = _attach_reader(name)
             self._handles[name] = shm
             while len(self._handles) > self._max_handles:
                 _, old = self._handles.popitem(last=False)
@@ -134,8 +157,17 @@ class ShmRecvCache:
             self._handles.move_to_end(name)
         dtype = np.dtype(obj[b"dtype"])
         shape = tuple(int(s) for s in obj[b"shape"])
-        count = int(np.prod(shape)) if shape else 1
-        return np.frombuffer(shm.buf, dtype=dtype, count=count).reshape(shape).copy()
+        buffer = shm if isinstance(shm, mmap.mmap) else shm.buf
+        count = math.prod(shape)
+        size = count * dtype.itemsize
+        if (
+            dtype.kind in ("V", "O", "c")
+            or any(dim < 0 for dim in shape)
+            or size > len(buffer)
+            or size != obj[b"nbytes"]
+        ):
+            raise ValueError("Invalid shared array shape, dtype or size")
+        return np.frombuffer(buffer, dtype=dtype, count=count).reshape(shape).copy()
 
     def close(self) -> None:
         for shm in self._handles.values():

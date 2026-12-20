@@ -11,6 +11,9 @@
 from __future__ import annotations
 
 import asyncio
+import os
+import subprocess
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -75,6 +78,37 @@ def test_shm_pool_roundtrip_resize_and_cleanup() -> None:
         recv.close()
         pool.close()
         assert len(pool._slots) == 0
+
+
+@pytest.mark.skipif(os.name != "posix", reason="Independent POSIX shared memory cleanup")
+def test_exiting_worker_cannot_unlink_sender_slot() -> None:
+    pool = ShmSendPool(threshold_bytes=16)
+    try:
+        # Each reader has a different lifetime and an independent multiprocessing tracker.
+        frames = np.arange(1000, dtype=np.int32)
+        raw = packb(frames, shm_pool=pool)
+        script = """import sys
+from vpvla.services.rpc import unpackb
+assert unpackb(sys.stdin.buffer.read()).sum()==499500
+"""
+        for _ in range(2):
+            p = subprocess.run([sys.executable, "-c", script], input=raw, capture_output=True, check=True, timeout=20)
+            assert b"resource_tracker" not in p.stderr
+    finally:
+        pool.close()
+
+
+def test_shared_descriptors_must_fit_owned_storage() -> None:
+    pool, cache = ShmSendPool(threshold_bytes=16), ShmRecvCache()
+    try:
+        d = pool.encode_array(np.arange(1000, dtype=np.int32))
+        for bad in ({b"shape": (-1,)}, {b"nbytes": 0}, {b"shape": (2**32, 2**32)}, {b"dtype": "O"}):
+            with pytest.raises(ValueError):
+                cache.decode_descriptor({**d, **bad})
+        assert cache.decode_descriptor(d).sum() == 499500
+    finally:
+        cache.close()
+        pool.close()
 
 
 def test_shm_slot_names_fit_the_macos_limit() -> None:

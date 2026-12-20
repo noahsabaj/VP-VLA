@@ -6,21 +6,16 @@ set -euo pipefail
 MODE="${1:-bench}"
 shift || true
 
-source /data2/noah/vpvla-env.sh > /dev/null
-export CUDA_VISIBLE_DEVICES=0
-export OFF_LIMITS_GPUS=1
-export SIMPLER_PYTHON=/data2/noah/envs/simpler_env/bin/python
-export STARVLA_PYTHON=/data2/noah/envs/starVLA/bin/python
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$REPO_DIR"
 export PYTHONPATH="$REPO_DIR"
+export STARVLA_PYTHON="${STARVLA_PYTHON:-/data2/noah/envs/starVLA/bin/python}"
 OUT_ROOT="${ARK_OUT_ROOT:-/data2/noah/ark_memory_runs}"
 mkdir -p "$OUT_ROOT"
 
 case "$MODE" in
   bench)
-    flock /data2/noah/gpu0_queue/lock \
-      "$STARVLA_PYTHON" -m experiments.ark_memory.eval_ark_diagnostics \
+    scripts/gpu0.sh ark-benchmark \
         --device cuda \
         --backbone resnet18 \
         --image-size 160 \
@@ -37,8 +32,7 @@ case "$MODE" in
     EVAL_EPS="${EVAL_EPS:-8}"
 
     # 1. Markovian 1-frame baseline
-    flock /data2/noah/gpu0_queue/lock \
-      "$SIMPLER_PYTHON" -m experiments.ark_memory.run_ark_live \
+    scripts/gpu0.sh ark \
         --name p1_cue_markov \
         --tasks CarrotOnNearPlate-v0 CarrotOnFarPlate-v0 \
         --out-root "$OUT_ROOT" \
@@ -56,8 +50,7 @@ case "$MODE" in
         --gpu 0 "$@"
 
     # 2. Ark-Routed Memory (15% KV target + zero-retraining causal rerouting diagnostics)
-    flock /data2/noah/gpu0_queue/lock \
-      "$SIMPLER_PYTHON" -m experiments.ark_memory.run_ark_live \
+    scripts/gpu0.sh ark \
         --name p1_cue_ark_15pct \
         --tasks CarrotOnNearPlate-v0 CarrotOnFarPlate-v0 \
         --out-root "$OUT_ROOT" \
@@ -78,8 +71,7 @@ case "$MODE" in
         --gpu 0 "$@"
 
     # 3. Pure Linear Recurrent (0% KV)
-    flock /data2/noah/gpu0_queue/lock \
-      "$SIMPLER_PYTHON" -m experiments.ark_memory.run_ark_live \
+    scripts/gpu0.sh ark \
         --name p1_cue_linear_0pct \
         --tasks CarrotOnNearPlate-v0 CarrotOnFarPlate-v0 \
         --out-root "$OUT_ROOT" \
@@ -100,8 +92,7 @@ case "$MODE" in
         --gpu 0 "$@"
 
     # 4. Full Softmax Transformer (100% KV)
-    flock /data2/noah/gpu0_queue/lock \
-      "$SIMPLER_PYTHON" -m experiments.ark_memory.run_ark_live \
+    scripts/gpu0.sh ark \
         --name p1_cue_allkv_100pct \
         --tasks CarrotOnNearPlate-v0 CarrotOnFarPlate-v0 \
         --out-root "$OUT_ROOT" \
@@ -142,34 +133,29 @@ case "$MODE" in
       --gpu 0
     )
 
-    flock /data2/noah/gpu0_queue/lock \
-      "$SIMPLER_PYTHON" -m experiments.ark_memory.run_ark_live \
+    scripts/gpu0.sh ark \
         --name p2_5way_markov "${COMMON_P2[@]}" \
         --policy-type markov --batch-size 256 --no-causal-eval "$@"
 
-    flock /data2/noah/gpu0_queue/lock \
-      "$SIMPLER_PYTHON" -m experiments.ark_memory.run_ark_live \
+    scripts/gpu0.sh ark \
         --name p2_5way_ark_15pct "${COMMON_P2[@]}" \
         --policy-type ark --ark-routing-mode learned --ark-target-linear-frac 0.85 \
         --seq-len 64 --iid-batch-size 128 --iid-loss-weight 0.5 \
         --state-noise-std 0.02 --mem-dropout 0.1 --batch-size 4 "$@"
 
-    flock /data2/noah/gpu0_queue/lock \
-      "$SIMPLER_PYTHON" -m experiments.ark_memory.run_ark_live \
+    scripts/gpu0.sh ark \
         --name p2_5way_all_kv "${COMMON_P2[@]}" \
         --policy-type ark --ark-routing-mode all_kv \
         --seq-len 64 --iid-batch-size 128 --iid-loss-weight 0.5 \
         --state-noise-std 0.02 --mem-dropout 0.1 --batch-size 4 --no-causal-eval "$@"
 
-    flock /data2/noah/gpu0_queue/lock \
-      "$SIMPLER_PYTHON" -m experiments.ark_memory.run_ark_live \
+    scripts/gpu0.sh ark \
         --name p2_5way_all_linear "${COMMON_P2[@]}" \
         --policy-type ark --ark-routing-mode all_linear \
         --seq-len 64 --iid-batch-size 128 --iid-loss-weight 0.5 \
         --state-noise-std 0.02 --mem-dropout 0.1 --batch-size 4 --no-causal-eval "$@"
 
-    flock /data2/noah/gpu0_queue/lock \
-      "$SIMPLER_PYTHON" -m experiments.ark_memory.run_ark_live \
+    scripts/gpu0.sh ark \
         --name p2_5way_periodic_15pct "${COMMON_P2[@]}" \
         --policy-type ark --ark-routing-mode periodic_budget --ark-target-linear-frac 0.85 \
         --seq-len 64 --iid-batch-size 128 --iid-loss-weight 0.5 \
@@ -200,15 +186,13 @@ case "$MODE" in
       --gpu 0
     )
 
-    flock /data2/noah/gpu0_queue/lock \
-      "$SIMPLER_PYTHON" -m experiments.ark_memory.run_ark_live \
+    scripts/gpu0.sh ark \
         --name p3_twostep_ark_15pct "${COMMON_P3[@]}" \
         --policy-type ark --ark-routing-mode learned --ark-target-linear-frac 0.85 \
         --seq-len 96 --iid-batch-size 128 --iid-loss-weight 0.5 \
         --state-noise-std 0.02 --mem-dropout 0.1 --batch-size 4 "$@"
 
-    flock /data2/noah/gpu0_queue/lock \
-      "$SIMPLER_PYTHON" -m experiments.ark_memory.run_ark_live \
+    scripts/gpu0.sh ark \
         --name p3_twostep_markov "${COMMON_P3[@]}" \
         --policy-type markov --batch-size 256 --no-causal-eval "$@"
 

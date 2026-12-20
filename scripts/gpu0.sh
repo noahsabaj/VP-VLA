@@ -17,6 +17,11 @@ export MIMIC_PYTHON="${MIMIC_PYTHON:-$root/mimic-video/model/.venv/bin/python}"
 export MIMIC_CHECKPOINTS="${MIMIC_CHECKPOINTS:-$root/playground/Pretrained_models/mimic-video}"
 export TMPDIR="${TMPDIR:-$root/tmp}"
 export OMP_NUM_THREADS="${OMP_NUM_THREADS:-2}" OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=2
+if [[ "${1:-}" == environment ]]; then
+    shift
+    export CUDA_VISIBLE_DEVICES=""
+    exec "$SIMPLER_PYTHON" -m vpvla.environment "$@"
+fi
 mkdir -p "$queue/paper" "$TMPDIR"
 
 # The orchestrators launch each GPU child through Landlock. Nesting Landlock around
@@ -32,7 +37,7 @@ case "${1:-}" in
     placement) command=("${guard[@]}" "$SIMPLER_PYTHON" -m experiments.ark_memory.placement) ;;
     live-benchmark) command=("${guard[@]}" "$STARVLA_PYTHON" -m vpvla.services.live_learner --benchmark) ;;
     ark-benchmark) command=("${guard[@]}" "$STARVLA_PYTHON" -m experiments.ark_memory.eval_ark_diagnostics) ;;
-    *) echo 'Usage: scripts/gpu0.sh {eval|finetune|sweep|live|ark|ark-frozen|placement|live-benchmark|ark-benchmark} [arguments]' >&2; exit 2 ;;
+    *) echo 'Usage: scripts/gpu0.sh {environment|eval|finetune|sweep|live|ark|ark-frozen|placement|live-benchmark|ark-benchmark} [arguments]' >&2; exit 2 ;;
 esac
 shift
 

@@ -514,7 +514,10 @@ def main(argv: list[str] | None = None) -> None:
             root = machine.run_dir(row["name"])
             manifest = read_manifest(root)
             stamp = manifest.provenance
-            identity = {key: stamp.get(key) for key in ("source_sha256", "inputs", "mimic_checkpoints", "simulator")}
+            identity = {
+                key: stamp.get(key)
+                for key in ("source_sha256", "inputs", "mimic_checkpoints", "simulator", "environment")
+            }
             if (
                 stamp.get("dirty") is not False
                 or manifest.git_commit != stamp.get("commit")

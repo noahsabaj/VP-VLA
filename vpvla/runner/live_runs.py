@@ -10,8 +10,8 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
-from vpvla.config import MachineConfig
-from vpvla.provenance import check_config, check_identity, provenance, run_lock
+from vpvla.config import REPO_ROOT, MachineConfig
+from vpvla.provenance import check_config, check_identity, model_directory, provenance, run_lock
 from vpvla.scenes import get_task
 from vpvla.schema import RunManifest, read_manifest, write_manifest
 
@@ -51,7 +51,23 @@ def live_run(cfg: Any, machine: MachineConfig, experiment: str) -> Iterator[Path
     root = (Path(cfg.out_root) / cfg.name).resolve()
     with run_lock(root):
         files = {"selector": Path(cfg.selector_path)} if cfg.selector_path else {}
-        meta = provenance(machine, extra_packages=[f"experiments/{experiment}"], files=files)
+        roles = ["simpler", "starvla"]
+        if (
+            cfg.target_source == "camera"
+            or getattr(cfg, "use_visual_prompts", False)
+            or getattr(cfg, "probe", None) == "cue_flash"
+        ):
+            roles.append("sam31")
+        if cfg.task_source == "vlm":
+            from vpvla.services.vlm import DEFAULT_VLM_PATH
+
+            roles.append("vlm")
+            files.update(model_directory(REPO_ROOT / DEFAULT_VLM_PATH))
+        meta = provenance(machine, extra_packages=[f"experiments/{experiment}"], files=files, roles=roles)
+        if "sam31" in roles:
+            from vpvla.services.sam31 import SAM31_REVISION, SAM31_SHA256
+
+            meta["inputs"]["sam31"] = {"revision": SAM31_REVISION, "sha256": SAM31_SHA256}
         config = {"experiment": experiment, **cfg.to_dict()}
         if (root / "run.json").exists():
             if not cfg.resume:

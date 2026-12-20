@@ -85,6 +85,35 @@ def test_run_lock_is_exclusive_and_recovers(tmp_path) -> None:
         assert tmp_path.is_dir()
 
 
+def test_machine_versions_are_role_specific_and_keep_private_settings_out(monkeypatch):
+    import sys
+
+    from vpvla.environment import difference, inventory
+
+    monkeypatch.setenv("PIP_EXTRA_INDEX_URL", "https://private.example.invalid/index")
+    machine = MachineConfig(simpler_python=sys.executable, starvla_python=sys.executable)
+    found = inventory(machine, ("simpler", "starvla"))
+    assert found["simpler"]["numpy"] == found["starvla"]["numpy"]
+    assert found["simpler"]["python"].startswith(f"{sys.version_info.major}.{sys.version_info.minor}.")
+    assert "private" not in json.dumps(found) and sys.executable not in json.dumps(found)
+    assert inventory(machine, ("sam31",)) == {"sam31": {"available": False}}
+    with pytest.raises(ValueError, match="role"):
+        inventory(machine, ("unknown",))
+    changed = {"simpler": found["simpler"], "starvla": {**found["starvla"], "torch": "other"}}
+    assert len(list(difference(found, changed))) == 1
+    with pytest.raises(ValueError, match=r"starvla\.torch"):
+        check_identity({"environment": found}, {"environment": changed})
+
+
+def test_record_only_needed_services_for_evaluation():
+    machine = MachineConfig()
+    manifest = eval_provenance(EvalConfig(name="cost", controller="null"), machine)
+    assert set(manifest["environment"]) == {"simpler"}
+    cfg = EvalConfig(name="test_depth", controller="planner")
+    cfg.planner.task_source = "vlm"
+    assert set(eval_provenance(cfg, machine)["environment"]) == {"simpler", "sam31", "vlm"}
+
+
 def test_real_launch_path_and_resume_checks(tmp_path, monkeypatch) -> None:
     from contextlib import nullcontext
 

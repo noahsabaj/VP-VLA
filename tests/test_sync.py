@@ -49,6 +49,9 @@ def test_sync_keeps_running_checkouts_detached_and_refuses_drift(tmp_path):
     run(tmp_path, "git", "clone", origin, local)
     (local / "scripts").mkdir()
     shutil.copyfile(ROOT / "scripts/yilab.sh", local / "scripts/yilab.sh")
+    env_check = local / "scripts/gpu0.sh"
+    env_check.write_text('#!/bin/bash\n[[ "$*" == "environment --check docs/yilab-stack.json" ]] && echo matched\n')
+    env_check.chmod(0o700)
     (local / ".gitignore").write_text("/playground\n")
     run(local, "git", "add", ".")
     run(local, "git", "commit", "-m", "Initial")
@@ -56,6 +59,7 @@ def test_sync_keeps_running_checkouts_detached_and_refuses_drift(tmp_path):
     run(tmp_path, "git", "clone", origin, lab)
     (lab / "playground").mkdir()
     sync("status")
+    assert sync("env") == "matched"
     pinned = Path(sync("pin"))
     original = run(pinned, "git", "rev-parse", "HEAD")
     assert pinned.name == original
@@ -63,6 +67,7 @@ def test_sync_keeps_running_checkouts_detached_and_refuses_drift(tmp_path):
     assert (pinned / "playground").samefile(lab / "playground")
     assert Path(sync("pin")) == pinned
     (local / "new").write_text("edit")
+    sync("env", success=False)
     sync("sync", success=False)
     run(local, "git", "add", "new")
     run(local, "git", "commit", "-m", "Update")
@@ -70,6 +75,7 @@ def test_sync_keeps_running_checkouts_detached_and_refuses_drift(tmp_path):
     run(local, "git", "push", "origin", "main")
     sync("status", success=False)
     (lab / "uncommitted").write_text("local work")
+    sync("env", success=False)
     sync("sync", success=False)
     assert (lab / "uncommitted").read_text() == "local work"
     (lab / "uncommitted").unlink()

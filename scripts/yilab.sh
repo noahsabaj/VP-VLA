@@ -2,7 +2,7 @@
 # Run from the Mac. GitHub is the source for both fast-forwards and pinned GPU jobs.
 set -euo pipefail
 mode=${1:-status}
-case "$mode" in status|sync|pin) ;; *) echo 'Usage: scripts/yilab.sh [status|sync|pin]' >&2; exit 2 ;; esac
+case "$mode" in status|sync|pin|env) ;; *) echo 'Usage: scripts/yilab.sh [status|sync|pin|env]' >&2; exit 2 ;; esac
 cd "$(dirname "$0")/.."
 host="${YILAB_HOST:-yilab}"
 repo="${YILAB_REPO:-/data2/noah/VP-VLA}"
@@ -30,10 +30,11 @@ cd "$repo"
 repo=$(pwd -P)
 printf 'YiLab  %s %s (%s)\n' "$(git rev-parse HEAD)" "$(git branch --show-current)" "$repo" >&2
 git status --short >&2
-if [[ "$mode" == status ]]; then
-    git worktree list >&2
+if [[ "$mode" == status || "$mode" == env ]]; then
+    if [[ "$mode" == status ]]; then git worktree list >&2; fi
     [[ "$(git branch --show-current)" == "$branch" && "$(git rev-parse HEAD)" == "$head" &&
        -z "$(git status --porcelain)" ]] || { echo 'YiLab and Mac checkouts differ.' >&2; exit 1; }
+    if [[ "$mode" == env ]]; then exec scripts/gpu0.sh environment --check docs/yilab-stack.json; fi
     exit 0
 fi
 git fetch --no-tags origin "refs/heads/$branch"

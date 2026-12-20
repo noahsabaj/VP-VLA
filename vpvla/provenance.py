@@ -54,11 +54,18 @@ def checkout(root: Path) -> dict[str, Any]:
 
 
 def provenance(
-    machine: MachineConfig, *, extra_packages: Sequence[str] = (), files: Mapping[str, Path] | None = None
+    machine: MachineConfig,
+    *,
+    extra_packages: Sequence[str] = (),
+    files: Mapping[str, Path] | None = None,
+    roles: Sequence[str] = ("simpler",),
 ) -> dict[str, Any]:
     """Record code, simulator and explicit artifact identities once, outside timed episodes."""
+    from vpvla.environment import inventory
+
     simulator = Path(machine.simplerenv_path)
     info = checkout(REPO_ROOT)
+    info["environment"] = inventory(machine, roles)
     info["source_sha256"] = source_digest(REPO_ROOT, ["vpvla", "starVLA", *extra_packages])
     if machine.simplerenv_path and simulator.is_dir():
         info["simulator"] = checkout(simulator)
@@ -136,7 +143,14 @@ def eval_provenance(cfg: EvalConfig, machine: MachineConfig) -> dict[str, Any]:
                 override("--stats"),
             )
         )
-    info = provenance(machine, files=files)
+    roles = ["simpler"]
+    if cfg.needs_policy_server():
+        roles.append("mimic" if cfg.policy.kind == "mimic" else "starvla")
+    if sam_args:
+        roles.append("sam31")
+    if cfg.needs_vp_servers() or cfg.needs_planner_vlm() or cfg.needs_depth_server():
+        roles.append("vlm")
+    info = provenance(machine, files=files, roles=roles)
     if sam_args:
         from vpvla.services.sam31 import SAM31_REVISION, SAM31_SHA256
 
@@ -152,6 +166,11 @@ def check_identity(previous: dict[str, Any], current: dict[str, Any]) -> None:
     for key in ("source_sha256", "simulator", "inputs", "mimic_checkpoints"):
         if previous.get(key) != current.get(key):
             raise ValueError(f"Cannot resume: {key} changed. Use a new run name.")
+    if previous.get("environment") != current.get("environment"):
+        from vpvla.environment import difference
+
+        changes = list(difference(previous.get("environment", {}), current.get("environment", {})))
+        raise ValueError(f"Cannot resume with a changed environment ({', '.join(changes)}). Use a new run name.")
 
 
 def check_config(previous: dict[str, Any], current: dict[str, Any], *, ignore: set[str]) -> None:

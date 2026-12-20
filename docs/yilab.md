@@ -21,6 +21,14 @@ scripts/yilab.sh status
 
 Sync fetches the exact published revision and advances clean lab main by fast-forward. If it stops for uncommitted or divergent changes, preserve those changes on a branch and reconcile them through Git. A different feature branch on the lab is also a stop condition. Whole-tree copies, forced resets and two-way file mirroring can destroy evidence of drift.
 
+## Check software versions
+
+Run `scripts/yilab.sh env` on the Mac after synchronizing main. This reads package metadata on the lab with CUDA hidden. It compares the simulator, action policy, SAM, language model and mimic-video environments against the [December 20 inventory](yilab-stack.json). A nonzero exit indicates a changed checkout, an unavailable host or a list of version differences. Different services deliberately use different interpreters.
+
+New evaluation and online learning manifests record the versions for the services they use. A resumed job checks those versions against its own original manifest. Older pinned runs do not acquire this information retroactively. The inventory covers selected dependencies, Python and the host architecture. It cannot establish identical driver versions, binary builds or rendering behavior.
+
+To review a deliberate environment change, run `scripts/gpu0.sh environment` on the lab and compare its JSON with the inventory in Git. Keep older environments available for reproducing their jobs. Record a new baseline only after running the relevant validation checks. Neither command installs or upgrades anything.
+
 ## Start a run from any pushed branch
 
 ```bash

@@ -26,6 +26,7 @@ from vpvla.live.ark_policy import ArkTemporalDiffusionConfig, ArkTemporalDiffusi
 from vpvla.live.buffer import EpisodePayload, LiveReplayBuffer
 from vpvla.live.network import LiveDiffusionConfig, LiveDiffusionPolicy
 from vpvla.live.vision import ALL_BACKBONES, FrozenVisionExtractor, is_frozen_backbone
+from vpvla.live.weights import load_policy_state, portable_state
 from vpvla.services.rpc import RpcServer, add_rpc_args, enable_tf32
 
 
@@ -642,7 +643,9 @@ class LiveLearnerEngine:
             payload: dict[str, Any] = {
                 "policy_type": self.cfg.policy_type,
                 "model_cfg": self.cfg.model.to_dict(),
-                "model_state": {k: v.detach().to("cpu", copy=True) for k, v in self.train_model.state_dict().items()},
+                "model_state": portable_state(
+                    {k: v.detach().to("cpu", copy=True) for k, v in self.train_model.state_dict().items()}
+                ),
                 "torch_rng": torch.get_rng_state(),
                 "cuda_rng": torch.cuda.get_rng_state(self.device) if self.device.type == "cuda" else None,
                 "episodes_since_batch_train": self._episodes_since_batch_train,
@@ -665,8 +668,8 @@ class LiveLearnerEngine:
     def load_checkpoint(self, path: str | Path, *, load_buffer: bool = True) -> dict[str, Any]:
         ckpt = torch.load(Path(path), map_location="cpu", weights_only=False)
         with self._gpu_lock:
-            self.train_model.load_state_dict(ckpt["model_state"])
-            self.infer_model.load_state_dict(ckpt["model_state"])
+            load_policy_state(self.train_model, ckpt["model_state"])
+            load_policy_state(self.infer_model, ckpt["model_state"])
             if "optimizer_state" in ckpt:
                 self.optimizer.load_state_dict(ckpt["optimizer_state"])
             self._grad_steps = int(ckpt.get("grad_steps", 0))

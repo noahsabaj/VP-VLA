@@ -821,3 +821,48 @@ def test_offline_ark_runner_trains_and_keeps_identical_snapshot(tmp_path, monkey
         len(curve.read_text().splitlines()) == 1 and len((root / "train_episodes.jsonl").read_text().splitlines()) == 2
     )
     assert next(root.glob("interrupted-*/train_episodes.jsonl")).read_text().endswith('{"partial"')
+
+
+def test_compiled_policy_checkpoint_transfers_to_eager_and_back():
+    from vpvla.live.weights import load_policy_state, portable_state
+
+    eager = torch.nn.Sequential(torch.nn.Linear(4, 3))
+    wrapped = torch.nn.Sequential(torch.nn.Module())
+    wrapped[0].add_module("_orig_mod", torch.nn.Linear(4, 3))
+    load_policy_state(eager, wrapped.state_dict())
+    assert torch.equal(eager[0].weight, wrapped[0]._orig_mod.weight)
+    with torch.no_grad():
+        eager[0].weight.zero_()
+    load_policy_state(wrapped, eager.state_dict())
+    assert not torch.count_nonzero(wrapped[0]._orig_mod.weight)
+    with pytest.raises(ValueError, match="Ambiguous"):
+        portable_state({**eager.state_dict(), **wrapped.state_dict()})
+    with pytest.raises(ValueError, match="Incompatible"):
+        load_policy_state(eager, {})
+
+
+def test_fixed_history_cue_replay_is_paired_and_late_markov_effect_is_zero():
+    from experiments.ark_memory.cue_replay import STEPS, compare, readout, rms_mm
+    from vpvla.live.network import LiveDiffusionPolicy
+
+    torch.manual_seed(33)
+    cfg = _tiny_policy_cfg()
+    trace = {
+        "centers": np.array([[0.25, 0.65], [0.75, 0.35]]),
+        "frames": np.random.default_rng(20).integers(0, 255, (STEPS, 3, 32, 32), dtype=np.uint8),
+        "state": np.zeros((STEPS, 8), np.float32),
+        "action": np.zeros((STEPS, 7), np.float32),
+    }
+    for policy in (LiveDiffusionPolicy(cfg.vision), ArkTemporalDiffusionPolicy(cfg)):
+        results = {k: values for k, values, _ in compare(policy.eval(), trace, 322)}
+        assert set(results) == {"early_4", "early_12", "early_30", "visible_30"}
+        assert results["visible_30"]["candidates_mm"] > 0
+        assert results["early_4"]["redraw_mm"] > 0
+        if isinstance(policy, LiveDiffusionPolicy):
+            assert results["early_30"]["selected_mm"] == results["early_12"]["candidates_mm"] == 0
+    assert np.all(readout(np.ones((8, 2, 2))) == 0.5)
+    assert np.all(readout(np.tile([[[-1], [1]]], (8, 1, 1))) == 1.0)
+    delta = np.zeros((8, 5, 7))
+    delta[:, :2, 0] = 0.003
+    delta[:, 2:, :] = 100
+    assert rms_mm(delta, np.zeros_like(delta)) == pytest.approx(3.0)

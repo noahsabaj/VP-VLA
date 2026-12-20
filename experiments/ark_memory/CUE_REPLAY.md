@@ -26,3 +26,9 @@ python -m experiments.ark_memory.cue_replay --traces "$CACHE" --out "$RESULTS" \
 ```
 
 The last evaluation checkpoint is identified by its probe tag. Training and replay IDs are checked for overlap. The per-layout CSV stores the two command-change measures, the changed-seed reference and the held-out ranking outcome. The summary records checkpoint, analysis and trace fingerprints. The actual recordings and weights remain on the host.
+
+## Directional follow-up
+
+After seeing the historical cue sensitivity, we added a descriptive directional check. The same recordings and fixed query times are used. For each pair, subtract the near-cued translation command from the far-cued command. Project this difference onto the unit horizontal vector from the near to the far plate, averaging the first two commands and matched noise draws. Positive values indicate relative motion toward the cued plate. We also report the corresponding mean over all candidates. Report means and descriptive 95% percentile intervals from 10,000 layout resamples with seed zero.
+
+The recorded Bridge scene uses an arm base rotated by π around the vertical axis. The world and base horizontal axes therefore have opposite signs. On all 48 recordings, wrist and object displacement while the carrot was at least 4 cm above its starting height agreed more closely after that sign change. This coordinate check uses the recorded successful motion and never enters the model. The projection is a local measure of commanded translation. It cannot measure executed trajectories, eventual placement or behavior on an independently reached state.

@@ -41,3 +41,28 @@ def test_interrupted_historical_probes_are_kept_separate():
     assert sum(len(r["changed_version"]) for r in runs) == 25
     partial = [r for r in runs if not r["complete"]]
     assert len(partial) == 1 and partial[0]["training_rows_after_last_probe"] == 37
+
+
+def test_far_plate_projection_in_robot_base_frame():
+    import numpy as np
+
+    from experiments.ark_memory.cue_replay import plate_axis, projected_mm
+
+    objects = np.zeros((4, 3, 3))
+    objects[:, 1, 0] = -0.2
+    objects[:, 2, 0] = 0.2
+    objects[1:, 0, 2] = 0.08
+    objects[-1, 0, 0] = -0.1
+    wrist = np.zeros((4, 8))
+    wrist[-1, 0] = 0.1
+    axis = plate_axis(objects, wrist)
+    np.testing.assert_allclose(axis, [1, 0])
+    near = np.zeros((2, 8, 5, 7))
+    far = near.copy()
+    far[:, :, :2, 0] = 0.003
+    far[:, :, :2, 1] = 0.03
+    far[:, :, 2:, :] = 12
+    assert projected_mm(near, far, axis) == pytest.approx(3)
+    assert projected_mm(far, near, axis) == pytest.approx(-3)
+    with pytest.raises(ValueError, match="coordinate"):
+        plate_axis(objects, -wrist)

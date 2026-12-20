@@ -58,6 +58,8 @@ def collect(data: Path, traces: Path):
             mask = z["object_map"][0]
             state = z["states"][:STEPS]
             action = z["actions"][:STEPS]
+            xyz = z["object_xyz"]
+            observed = z["states"]
         if not all("plate" in x for x in meta["objects"][1:3]):
             raise ValueError("Expected two plates after the carrot")
         # The object map uses one-based IDs. In this task plate 2 is the far target.
@@ -79,13 +81,36 @@ def collect(data: Path, traces: Path):
         finally:
             cap.release()
         path = traces / f"{index}.npz"
-        np.savez(path, frames=np.stack(frames), state=state, action=action, centers=centers)
+        axis = plate_axis(xyz, observed)
+        np.savez(path, frames=np.stack(frames), state=state, action=action, centers=centers, axis=axis)
         records[index] = file_digest(path)
         if len(records) == COUNT:
             break
     if len(records) != COUNT:
         raise ValueError(f"Expected {COUNT} complete held-out prefixes, found {len(records)}")
     (traces / "traces.json").write_text(json.dumps(records, indent=2, sort_keys=True) + "\n")
+
+
+def plate_axis(xyz, states):
+    """Near-to-far axis in arm coordinates. Bridge uses a half turn about world Z."""
+    # Object zero is the carrot. Object one is the requested far plate in these recordings.
+    axis = np.asarray(xyz[0, 2, :2] - xyz[0, 1, :2], dtype=float)
+    lifted = np.flatnonzero(xyz[:, 0, 2] - xyz[0, 0, 2] > 0.04)
+    if np.linalg.norm(axis) < 1e-5 or len(lifted) < 2:
+        raise ValueError("Cannot verify plate direction in a successful trajectory")
+    # Check the convention against episode motion while the gripper carries the carrot.
+    start, end = lifted[0], lifted[-1]
+    world = xyz[end, 0, :2] - xyz[start, 0, :2]
+    base = states[end, :2] - states[start, :2]
+    if np.linalg.norm(base + world) >= np.linalg.norm(base - world):
+        raise ValueError("Recorded wrist and object motion disagree on the coordinate convention")
+    return axis / np.linalg.norm(axis)
+
+
+def projected_mm(near, far, axis):
+    """Average the far-minus-near command change along the near-to-far axis."""
+    delta = far[..., :2, :2] - near[..., :2, :2]
+    return float(1000 * np.mean(delta @ axis))
 
 
 def readout(features: np.ndarray) -> np.ndarray:
@@ -210,6 +235,9 @@ def compare(model, trace, index: int):
                 "candidates_mm": rms_mm(near[2], far[2]),
                 "redraw_mm": rms_mm(np.stack([near[1][0], far[1][0]]), np.stack([near[1][1], far[1][1]])),
             }
+            if "axis" in trace:
+                measure["selected_projection_mm"] = projected_mm(near[1], far[1], trace["axis"])
+                measure["candidates_projection_mm"] = projected_mm(near[2], far[2], trace["axis"])
             if isinstance(model, LiveDiffusionPolicy) and window == "early" and step >= 5:
                 if measure["candidates_mm"] or measure["selected_mm"] or not np.array_equal(near[0], far[0]):
                     raise ValueError("A memoryless model received different late observations or noise")
@@ -235,7 +263,21 @@ def summarize(rows: list[dict]):
             if not np.isfinite(v).all() or np.min(v) < 0:
                 raise ValueError("Invalid displacement")
             result[k] = round(float(np.median(v)), 7)
-        result["ranking_pct"] = round(100 * float(np.mean([float(r["rank"]) for r in group])), 2)
+        ranks = [float(r["rank"]) for r in group]
+        if not set(ranks) <= {0.0, 0.5, 1.0}:
+            raise ValueError("Invalid paired rank")
+        result["ranking_pct"] = round(100 * float(np.mean(ranks)), 2)
+        if "selected_projection_mm" in group[0]:
+            for k in ("selected", "candidates"):
+                proj = np.array([float(r[k + "_projection_mm"]) for r in group])
+                if not np.all(np.abs(proj) <= np.array([float(r[k + "_mm"]) for r in group]) + 1e-9):
+                    raise ValueError("Projection exceeds the RMS command change")
+                means = np.random.default_rng(0).choice(proj, (10000, len(proj))).mean(1)
+                result[k + "_projection_mm"] = {
+                    "mean": round(float(proj.mean()), 7),
+                    "ci": [round(float(q), 7) for q in np.quantile(means, [0.025, 0.975])],
+                    "positive": int(np.sum(proj > 0)),
+                }
         out[label] = result
     return out
 

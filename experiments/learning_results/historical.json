@@ -1,0 +1,545 @@
+[
+  {
+    "arm": "markov",
+    "assisted_training_successes": 62,
+    "changed_version": [],
+    "complete": true,
+    "condition": "none",
+    "last": {
+      "active_s": 301.547,
+      "policy_version": 849,
+      "probe": "min_005_ep065",
+      "successes": 1,
+      "total": 16,
+      "train_n": 65,
+      "updates": 4245
+    },
+    "name": "smoke_live_carrot",
+    "planner_steps": 2782,
+    "probe_count": 4,
+    "training_rows_after_last_probe": 0,
+    "training_steps": 4254,
+    "update_mode": "live"
+  },
+  {
+    "arm": "markov",
+    "assisted_training_successes": 53,
+    "changed_version": [],
+    "complete": true,
+    "condition": "none",
+    "last": {
+      "active_s": 306.988,
+      "policy_version": 800,
+      "probe": "min_005_ep059",
+      "successes": 2,
+      "total": 16,
+      "train_n": 59,
+      "updates": 4000
+    },
+    "name": "smoke_spatial_carrot",
+    "planner_steps": 2616,
+    "probe_count": 4,
+    "training_rows_after_last_probe": 0,
+    "training_steps": 4292,
+    "update_mode": "live"
+  },
+  {
+    "arm": "ark",
+    "assisted_training_successes": 109,
+    "changed_version": [
+      "min_008_ep079"
+    ],
+    "complete": true,
+    "condition": "cue_flash",
+    "last": {
+      "active_s": 720.95,
+      "policy_version": 1954,
+      "probe": "min_012_ep117",
+      "successes": 1,
+      "total": 16,
+      "train_n": 117,
+      "updates": 9771
+    },
+    "name": "f1_cue_dinov2_ark_sync",
+    "planner_steps": 5752,
+    "probe_count": 3,
+    "training_rows_after_last_probe": 0,
+    "training_steps": 9344,
+    "update_mode": "live"
+  },
+  {
+    "arm": "ark",
+    "assisted_training_successes": 113,
+    "changed_version": [
+      "min_006_ep067"
+    ],
+    "complete": true,
+    "condition": "cue_flash",
+    "last": {
+      "active_s": 720.364,
+      "policy_version": 1893,
+      "probe": "min_012_ep130",
+      "successes": 0,
+      "total": 16,
+      "train_n": 130,
+      "updates": 9466
+    },
+    "name": "f2_cue_dinov2_ark_sync",
+    "planner_steps": 6167,
+    "probe_count": 2,
+    "training_rows_after_last_probe": 0,
+    "training_steps": 9549,
+    "update_mode": "live"
+  },
+  {
+    "arm": "ark",
+    "assisted_training_successes": 130,
+    "changed_version": [
+      "min_010_ep105"
+    ],
+    "complete": true,
+    "condition": "blackout",
+    "last": {
+      "active_s": 906.637,
+      "policy_version": 2090,
+      "probe": "min_015_ep150",
+      "successes": 4,
+      "total": 16,
+      "train_n": 150,
+      "updates": 10451
+    },
+    "name": "lv_blk_ark_sync",
+    "planner_steps": 6585,
+    "probe_count": 3,
+    "training_rows_after_last_probe": 0,
+    "training_steps": 10622,
+    "update_mode": "live"
+  },
+  {
+    "arm": "ark",
+    "assisted_training_successes": 128,
+    "changed_version": [
+      "min_010_ep099"
+    ],
+    "complete": true,
+    "condition": "blackout",
+    "last": {
+      "active_s": 909.635,
+      "policy_version": 2000,
+      "probe": "min_015_ep147",
+      "successes": 0,
+      "total": 16,
+      "train_n": 147,
+      "updates": 10000
+    },
+    "name": "lv_blk_async_ark",
+    "planner_steps": 6602,
+    "probe_count": 3,
+    "training_rows_after_last_probe": 0,
+    "training_steps": 10610,
+    "update_mode": "live"
+  },
+  {
+    "arm": "markov",
+    "assisted_training_successes": 134,
+    "changed_version": [],
+    "complete": true,
+    "condition": "blackout",
+    "last": {
+      "active_s": 902.357,
+      "policy_version": 13426,
+      "probe": "min_015_ep155",
+      "successes": 0,
+      "total": 16,
+      "train_n": 155,
+      "updates": 67130
+    },
+    "name": "lv_blk_markov",
+    "planner_steps": 6827,
+    "probe_count": 3,
+    "training_rows_after_last_probe": 0,
+    "training_steps": 10220,
+    "update_mode": "live"
+  },
+  {
+    "arm": "ark",
+    "assisted_training_successes": 119,
+    "changed_version": [],
+    "complete": true,
+    "condition": "cue_flash",
+    "last": {
+      "active_s": 724.687,
+      "policy_version": 1648,
+      "probe": "min_012_ep128",
+      "successes": 0,
+      "total": 16,
+      "train_n": 128,
+      "updates": 8240
+    },
+    "name": "p1_cue_ark_12m",
+    "planner_steps": 6409,
+    "probe_count": 3,
+    "training_rows_after_last_probe": 0,
+    "training_steps": 9858,
+    "update_mode": "live"
+  },
+  {
+    "arm": "ark",
+    "assisted_training_successes": 31,
+    "changed_version": [],
+    "complete": true,
+    "condition": "cue_flash",
+    "last": {
+      "active_s": 486.085,
+      "policy_version": 600,
+      "probe": "min_008_ep039",
+      "successes": 0,
+      "total": 16,
+      "train_n": 39,
+      "updates": 3000
+    },
+    "name": "p1_cue_ark_15pct",
+    "planner_steps": 1850,
+    "probe_count": 2,
+    "training_rows_after_last_probe": 0,
+    "training_steps": 3001,
+    "update_mode": "live"
+  },
+  {
+    "arm": "markov",
+    "assisted_training_successes": 40,
+    "changed_version": [],
+    "complete": false,
+    "condition": "cue_flash",
+    "last": {
+      "active_s": 245.522,
+      "policy_version": 704,
+      "probe": "min_004_ep046",
+      "successes": 0,
+      "total": 16,
+      "train_n": 46,
+      "updates": 3522
+    },
+    "name": "p1_cue_markov",
+    "planner_steps": 2274,
+    "probe_count": 1,
+    "training_rows_after_last_probe": 37,
+    "training_steps": 3454,
+    "update_mode": "live"
+  },
+  {
+    "arm": "markov",
+    "assisted_training_successes": 107,
+    "changed_version": [
+      "min_004_ep044"
+    ],
+    "complete": true,
+    "condition": "cue_flash",
+    "last": {
+      "active_s": 724.808,
+      "policy_version": 2146,
+      "probe": "min_012_ep127",
+      "successes": 0,
+      "total": 16,
+      "train_n": 127,
+      "updates": 10733
+    },
+    "name": "p1_cue_markov_12m",
+    "planner_steps": 6270,
+    "probe_count": 3,
+    "training_rows_after_last_probe": 0,
+    "training_steps": 9996,
+    "update_mode": "live"
+  },
+  {
+    "arm": "ark",
+    "assisted_training_successes": 148,
+    "changed_version": [
+      "min_005_ep045",
+      "min_020_ep178"
+    ],
+    "complete": true,
+    "condition": "blackout",
+    "last": {
+      "active_s": 1205.976,
+      "policy_version": 1901,
+      "probe": "min_020_ep178",
+      "successes": 0,
+      "total": 16,
+      "train_n": 178,
+      "updates": 9509
+    },
+    "name": "p2_5way_all_kv",
+    "planner_steps": 8080,
+    "probe_count": 4,
+    "training_rows_after_last_probe": 0,
+    "training_steps": 12893,
+    "update_mode": "live"
+  },
+  {
+    "arm": "ark",
+    "assisted_training_successes": 146,
+    "changed_version": [],
+    "complete": true,
+    "condition": "blackout",
+    "last": {
+      "active_s": 1202.78,
+      "policy_version": 1908,
+      "probe": "min_020_ep175",
+      "successes": 5,
+      "total": 16,
+      "train_n": 175,
+      "updates": 9540
+    },
+    "name": "p2_5way_all_linear",
+    "planner_steps": 7884,
+    "probe_count": 4,
+    "training_rows_after_last_probe": 0,
+    "training_steps": 12829,
+    "update_mode": "live"
+  },
+  {
+    "arm": "ark",
+    "assisted_training_successes": 160,
+    "changed_version": [
+      "final_learned",
+      "final_all_kv",
+      "final_all_linear",
+      "final_drop_keyframes",
+      "final_keep_only_keyframes"
+    ],
+    "complete": true,
+    "condition": "blackout",
+    "last": {
+      "active_s": 1200.048,
+      "policy_version": 1808,
+      "probe": "min_020_ep180",
+      "successes": 2,
+      "total": 16,
+      "train_n": 180,
+      "updates": 9043
+    },
+    "name": "p2_5way_ark_15pct",
+    "planner_steps": 8411,
+    "probe_count": 4,
+    "training_rows_after_last_probe": 0,
+    "training_steps": 12997,
+    "update_mode": "live"
+  },
+  {
+    "arm": "markov",
+    "assisted_training_successes": 202,
+    "changed_version": [],
+    "complete": true,
+    "condition": "blackout",
+    "last": {
+      "active_s": 1201.195,
+      "policy_version": 3968,
+      "probe": "min_020_ep222",
+      "successes": 7,
+      "total": 16,
+      "train_n": 222,
+      "updates": 19843
+    },
+    "name": "p2_5way_markov",
+    "planner_steps": 9982,
+    "probe_count": 4,
+    "training_rows_after_last_probe": 0,
+    "training_steps": 16308,
+    "update_mode": "live"
+  },
+  {
+    "arm": "ark",
+    "assisted_training_successes": 160,
+    "changed_version": [],
+    "complete": true,
+    "condition": "blackout",
+    "last": {
+      "active_s": 1202.12,
+      "policy_version": 1896,
+      "probe": "min_020_ep177",
+      "successes": 0,
+      "total": 16,
+      "train_n": 177,
+      "updates": 9483
+    },
+    "name": "p2_5way_periodic_15pct",
+    "planner_steps": 8250,
+    "probe_count": 4,
+    "training_rows_after_last_probe": 0,
+    "training_steps": 13011,
+    "update_mode": "live"
+  },
+  {
+    "arm": "ark",
+    "assisted_training_successes": 100,
+    "changed_version": [
+      "final_learned",
+      "final_all_kv",
+      "final_all_linear",
+      "final_drop_keyframes",
+      "final_keep_only_keyframes"
+    ],
+    "complete": true,
+    "condition": "blackout",
+    "last": {
+      "active_s": 722.785,
+      "policy_version": 1273,
+      "probe": "min_012_ep119",
+      "successes": 0,
+      "total": 16,
+      "train_n": 119,
+      "updates": 6368
+    },
+    "name": "p2_blk_ark_12m",
+    "planner_steps": 5287,
+    "probe_count": 3,
+    "training_rows_after_last_probe": 0,
+    "training_steps": 8270,
+    "update_mode": "live"
+  },
+  {
+    "arm": "ark",
+    "assisted_training_successes": 80,
+    "changed_version": [
+      "min_008_ep070"
+    ],
+    "complete": true,
+    "condition": "blackout",
+    "last": {
+      "active_s": 743.335,
+      "policy_version": 924,
+      "probe": "min_012_ep096",
+      "successes": 2,
+      "total": 16,
+      "train_n": 96,
+      "updates": 4620
+    },
+    "name": "p2_blk_ark_iid_12m",
+    "planner_steps": 4200,
+    "probe_count": 3,
+    "training_rows_after_last_probe": 0,
+    "training_steps": 6796,
+    "update_mode": "live"
+  },
+  {
+    "arm": "ark",
+    "assisted_training_successes": 103,
+    "changed_version": [],
+    "complete": true,
+    "condition": "blackout",
+    "last": {
+      "active_s": 724.709,
+      "policy_version": 1194,
+      "probe": "min_012_ep119",
+      "successes": 0,
+      "total": 16,
+      "train_n": 119,
+      "updates": 5970
+    },
+    "name": "p2_blk_ark_nocopy_12m",
+    "planner_steps": 5375,
+    "probe_count": 3,
+    "training_rows_after_last_probe": 0,
+    "training_steps": 8240,
+    "update_mode": "live"
+  },
+  {
+    "arm": "markov",
+    "assisted_training_successes": 116,
+    "changed_version": [
+      "min_008_ep090"
+    ],
+    "complete": true,
+    "condition": "blackout",
+    "last": {
+      "active_s": 721.794,
+      "policy_version": 1994,
+      "probe": "min_012_ep133",
+      "successes": 3,
+      "total": 16,
+      "train_n": 133,
+      "updates": 9970
+    },
+    "name": "p2_blk_markov_12m",
+    "planner_steps": 5916,
+    "probe_count": 3,
+    "training_rows_after_last_probe": 0,
+    "training_steps": 9344,
+    "update_mode": "live"
+  },
+  {
+    "arm": "ark",
+    "assisted_training_successes": 97,
+    "changed_version": [
+      "min_005_ep029",
+      "min_025_ep141"
+    ],
+    "complete": true,
+    "condition": "none",
+    "last": {
+      "active_s": 1512.768,
+      "policy_version": 1916,
+      "probe": "min_025_ep141",
+      "successes": 0,
+      "total": 8,
+      "train_n": 141,
+      "updates": 9584
+    },
+    "name": "p3_twostep_all_linear",
+    "planner_steps": 13214,
+    "probe_count": 5,
+    "training_rows_after_last_probe": 0,
+    "training_steps": 16998,
+    "update_mode": "live"
+  },
+  {
+    "arm": "ark",
+    "assisted_training_successes": 90,
+    "changed_version": [
+      "min_025_ep136",
+      "final_learned",
+      "final_all_kv",
+      "final_all_linear"
+    ],
+    "complete": true,
+    "condition": "none",
+    "last": {
+      "active_s": 1505.485,
+      "policy_version": 1838,
+      "probe": "min_025_ep136",
+      "successes": 0,
+      "total": 8,
+      "train_n": 136,
+      "updates": 9194
+    },
+    "name": "p3_twostep_ark_15pct",
+    "planner_steps": 12957,
+    "probe_count": 5,
+    "training_rows_after_last_probe": 0,
+    "training_steps": 16928,
+    "update_mode": "live"
+  },
+  {
+    "arm": "markov",
+    "assisted_training_successes": 106,
+    "changed_version": [],
+    "complete": true,
+    "condition": "none",
+    "last": {
+      "active_s": 1506.439,
+      "policy_version": 4800,
+      "probe": "min_025_ep182",
+      "successes": 0,
+      "total": 8,
+      "train_n": 182,
+      "updates": 24000
+    },
+    "name": "p3_twostep_markov",
+    "planner_steps": 15329,
+    "probe_count": 5,
+    "training_rows_after_last_probe": 0,
+    "training_steps": 20793,
+    "update_mode": "live"
+  }
+]

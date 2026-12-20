@@ -665,6 +665,38 @@ class LiveLearnerEngine:
         os.replace(tmp, out)
         return out
 
+    @classmethod
+    def frozen_checkpoint(cls, path: str | Path, *, device: str = "cpu") -> LiveLearnerEngine:
+        """Restore only the evaluated architecture and weights. No optimizer, RNG or replay restore."""
+        saved = torch.load(path, map_location="cpu", weights_only=True)
+        kind = saved["policy_type"]
+        settings = LiveLearnerConfig(
+            model=LiveDiffusionConfig.from_dict(saved["model_cfg"]),
+            policy_type=kind,
+            update_mode="offline",
+            device=device,
+            buffer_capacity=128,
+            checkpoint_every_steps=0,
+        )
+        if kind == "ark":
+            cfg = ArkTemporalDiffusionConfig.from_dict(saved["ark_policy_cfg"])
+            if cfg.vision != settings.model:
+                raise ValueError("Saved vision and memory configurations disagree")
+            settings.ark = cfg.ark
+            settings.seq_len = cfg.seq_len
+            settings.include_prev_action = cfg.include_prev_action
+            settings.ark_include_state = cfg.ark_include_state
+            settings.use_current_vis_skip = cfg.use_current_vis_skip
+        engine = cls(settings)
+        engine.pause()
+        load_policy_state(engine.train_model, saved["model_state"])
+        load_policy_state(engine.infer_model, saved["model_state"])
+        engine._policy_version = int(saved["policy_version"])
+        engine._grad_steps = engine._published_step = int(saved["grad_steps"])
+        if engine._infer_stream is not None:
+            engine._infer_stream.wait_stream(torch.cuda.current_stream(engine.device))
+        return engine
+
     def load_checkpoint(self, path: str | Path, *, load_buffer: bool = True) -> dict[str, Any]:
         ckpt = torch.load(Path(path), map_location="cpu", weights_only=False)
         with self._gpu_lock:

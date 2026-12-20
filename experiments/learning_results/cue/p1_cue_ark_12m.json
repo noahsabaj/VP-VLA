@@ -1,0 +1,36 @@
+{
+  "checkpoint": "min_012_ep128.pt",
+  "decoder_sha256": "cdee618857a7dab3c756a05c63d23907db2e822ad5fba4c4332814764dfc1170",
+  "grad_steps": 8241,
+  "grad_steps_at_probe_start": 8240,
+  "policy_type": "ark",
+  "results": {
+    "early_12": {
+      "candidates_mm": 0.5737245,
+      "ranking_pct": 91.67,
+      "redraw_mm": 1.4560128,
+      "selected_mm": 0.7065522
+    },
+    "early_30": {
+      "candidates_mm": 0.3340331,
+      "ranking_pct": 85.42,
+      "redraw_mm": 0.9901495,
+      "selected_mm": 0.3342731
+    },
+    "early_4": {
+      "candidates_mm": 4.4899203,
+      "ranking_pct": 100.0,
+      "redraw_mm": 2.0002103,
+      "selected_mm": 4.3886994
+    },
+    "visible_30": {
+      "candidates_mm": 2.2707888,
+      "ranking_pct": 100.0,
+      "redraw_mm": 1.0871293,
+      "selected_mm": 2.1164213
+    }
+  },
+  "sha256": "a333c2710f76684c4f719632b5b7f478de10ffa583d120416c2889b093aef899",
+  "torch": "2.6.0+cu124",
+  "traces_sha256": "0904a6223f325b2ebca4c0c9b7d922103ecd44b225c89fea41d274f921189124"
+}

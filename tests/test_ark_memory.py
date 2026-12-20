@@ -866,3 +866,66 @@ def test_fixed_history_cue_replay_is_paired_and_late_markov_effect_is_zero():
     delta[:, :2, 0] = 0.003
     delta[:, 2:, :] = 100
     assert rms_mm(delta, np.zeros_like(delta)) == pytest.approx(3.0)
+
+
+@pytest.mark.parametrize("kind", ["markov", "ark"])
+def test_frozen_eval_ignores_optimizer_and_reuses_seeded_actions(tmp_path, kind):
+    model_cfg = _tiny_policy_cfg()
+    engine = LiveLearnerEngine(
+        LiveLearnerConfig(
+            policy_type=kind,
+            model=model_cfg.vision,
+            ark=model_cfg.ark,
+            seq_len=6,
+            device="cpu",
+            buffer_capacity=32,
+            update_mode="offline",
+            ark_include_state=True,
+            include_prev_action=True,
+        )
+    )
+    engine.pause()
+    ckpt = engine.save_checkpoint(tmp_path / "step.pt", include_buffer=False)
+    saved = torch.load(ckpt, map_location="cpu", weights_only=True)
+    saved["optimizer_state"] = {"not_a_current_optimizer": True}
+    saved["model_state"] = {k.replace("encoder.", "encoder._orig_mod.", 1): v for k, v in saved["model_state"].items()}
+    torch.save(saved, ckpt)
+    frozen = LiveLearnerEngine.frozen_checkpoint(ckpt)
+    assert frozen.status()["paused"]
+    with pytest.raises(RuntimeError, match="frozen"):
+        frozen.train_steps(1)
+    frame = np.random.default_rng(71).integers(0, 255, (3, 32, 32), dtype=np.uint8)
+    state = np.zeros(8, dtype=np.float32)
+
+    def query(client):
+        if kind == "ark":
+            client.reset_episode("episode")
+            client.observe_step(frame, state, session_id="episode")
+        return client.infer(frame, state, session_id="episode", sample_seed=133, eta=0.0)["action_chunk"]
+
+    np.testing.assert_array_equal(query(engine), query(frozen))
+    np.testing.assert_array_equal(query(frozen), query(frozen))
+
+
+def test_probe_audit_reports_drift_and_rejects_assistance(tmp_path):
+    from experiments.learning_audit import probe
+    from vpvla.schema import EpisodeRecord, append_episode
+
+    task = "PutCarrotOnPlateInScene-v0"
+    controller = {
+        "trigger_mode": "always_policy",
+        "intervened_steps": 0,
+        "policy_steps": 4,
+        "policy_version_start": 8,
+        "policy_version_end": 8,
+    }
+    cfg = dict(tasks=[task], eval_layout_seed=31, eval_episodes=1)
+    score = dict(eval_total=1, eval_ok=1, eval_success=1.0, per_task_success={task: 1.0})
+    row = EpisodeRecord(f"{task}/e31/0", task, 0, 31, True, "put carrot on plate", True, 4, 1.0, controller=controller)
+    append_episode(tmp_path, row)
+    assert probe(tmp_path, cfg, score, 8)[1]
+    assert not probe(tmp_path, cfg, score, 7)[1]
+    controller["takeover_steps"] = [1]
+    append_episode(tmp_path / "mixed", row)
+    with pytest.raises(ValueError, match="assisted"):
+        probe(tmp_path / "mixed", cfg, score, 8)

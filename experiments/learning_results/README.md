@@ -1,0 +1,23 @@
+# Live imitation and memory evidence
+
+These are development experiments on a learner trained from scratch. The main VLA paper uses pretrained policies. A success while the planner can intervene does not count as a success by the autonomous learner.
+
+## Audit of the earlier runs
+
+The [historical audit](historical.json) covers the two initial live smoke tests and all 21 archived memory runs. Of these, 22 reached their original evaluation budget. The interrupted eight-minute near/far baseline recorded 83 training episodes but only completed its first evaluation after 46. Its remaining 37 episodes did not get a final evaluation. Its historical record is preserved separately from the replacement run.
+
+Twelve runs have at least one policy-version mismatch, across 25 evaluations. The field `changed_version` includes regular evaluations whose initial or final episode policy version differs from the declared snapshot and end-of-run interventions whose version differs from the last ordinary snapshot. A mismatch can occur between probes as well as within one probe. A stable version cannot verify that diffusion noise was paired. Treat these curves as development history.
+
+## Frozen comparisons
+
+Use the last saved **evaluation** checkpoint of each original five-way blackout and three-way two-step run. Repeat the original held-out seeds and use new iid31 layouts, with 16 trials per blackout arm and eight per two-step arm. Use the same noise seed at the same layout and time across arms. Do not resume training. The blackout conceals RGB from frame 6 through 25. On iid31 repeat the learned router with all-linear and all-key/value overrides. On the blackout task also override the first six frames only and keep only those frames in key/value memory. The default label `learned` in raw logs means no intervention. For the fixed baselines this retains their native settings. This is a new evaluation of saved weights with the current decoder. It cannot repair the historical trial stream in place.
+
+The lab launcher accepts each archived study name separately, for example
+
+```bash
+scripts/gpu0.sh ark-frozen p2_5way_ark_15pct --from-root "$ARCHIVE" --out "$NEW_RESULTS"
+```
+
+## Early cue replay
+
+The [cue replay protocol](../ark_memory/CUE_REPLAY.md) compares two versions of an identical history. In both historical 12-minute checkpoints, the gradient step in the saved weights is one higher than the step recorded at the beginning of the evaluation. The replay freezes the actual saved weights and records their fingerprints. It measures command sensitivity and external decoding of the target. The [per-layout files](cue/) contain no video or model weights.

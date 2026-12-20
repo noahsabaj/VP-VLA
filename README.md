@@ -131,7 +131,7 @@ Use the [fixed validation probe](docs/architecture.md#measuring-learning-on-fixe
 
 ## Paper
 
-The original [results ledger](paper/data/verified_results.json) is preserved. The companion evidence under `paper/data/` includes disaggregated outcome pairs, training-set coverage and energy measurements. The study-specific scorers regenerate the additional analyses. The build checks the manuscript and supplement against a checksum manifest. Both documents are in the same source ZIP. Compile `main.tex` and `supplement.tex` separately from its root.
+The original [results ledger](paper/data/verified_results.json) is preserved. The companion evidence under `paper/data/` includes disaggregated outcome pairs, training-set coverage and energy measurements. The study-specific scorers regenerate the additional analyses. The build checks the manuscript and supplement against a checksum manifest. Both documents are in the same source ZIP. Compile `main.tex` and `supplement.tex` separately from its root. The release script fixes the source date at the start of this revision cycle to keep repeated builds on the same toolchain byte-identical. PDF and ZIP timestamps identify the source epoch. Use Git for the edit history.
 
 ```bash
 # These checks need no GPU, simulator or network access.

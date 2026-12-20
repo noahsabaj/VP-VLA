@@ -117,6 +117,129 @@
         "simple_ok": 41,
         "simple_switches": 146
       },
+      "by_task": {
+        "NovelCanOnTowel-v0": {
+          "assigned": {
+            "learned": 0,
+            "n": 15,
+            "planner": 0,
+            "policy": 0,
+            "threshold": 0
+          },
+          "unassigned": {
+            "learned": 0,
+            "n": 33,
+            "planner": 0,
+            "policy": 0,
+            "threshold": 0
+          }
+        },
+        "NovelCarrotByTowelOnPlate-v0": {
+          "assigned": {
+            "learned": 7,
+            "n": 22,
+            "planner": 0,
+            "policy": 7,
+            "threshold": 7
+          },
+          "unassigned": {
+            "learned": 23,
+            "n": 26,
+            "planner": 23,
+            "policy": 4,
+            "threshold": 23
+          }
+        },
+        "NovelCarrotInBasket-v0": {
+          "unassigned": {
+            "learned": 48,
+            "n": 48,
+            "planner": 48,
+            "policy": 21,
+            "threshold": 48
+          }
+        },
+        "NovelEggplantOnPlate-v0": {
+          "assigned": {
+            "learned": 20,
+            "n": 21,
+            "planner": 0,
+            "policy": 20,
+            "threshold": 20
+          },
+          "unassigned": {
+            "learned": 27,
+            "n": 27,
+            "planner": 26,
+            "policy": 25,
+            "threshold": 26
+          }
+        },
+        "NovelNotOrangeOnTowel-v0": {
+          "assigned": {
+            "learned": 7,
+            "n": 21,
+            "planner": 1,
+            "policy": 7,
+            "threshold": 7
+          },
+          "unassigned": {
+            "learned": 27,
+            "n": 27,
+            "planner": 27,
+            "policy": 6,
+            "threshold": 27
+          }
+        },
+        "NovelSpongeOnPlate-v0": {
+          "assigned": {
+            "learned": 6,
+            "n": 19,
+            "planner": 0,
+            "policy": 6,
+            "threshold": 6
+          },
+          "unassigned": {
+            "learned": 29,
+            "n": 29,
+            "planner": 29,
+            "policy": 9,
+            "threshold": 29
+          }
+        },
+        "NovelStackOnPlate-v0": {
+          "assigned": {
+            "learned": 1,
+            "n": 25,
+            "planner": 0,
+            "policy": 1,
+            "threshold": 1
+          },
+          "unassigned": {
+            "learned": 21,
+            "n": 23,
+            "planner": 21,
+            "policy": 1,
+            "threshold": 21
+          }
+        },
+        "NovelThreeStep-v0": {
+          "assigned": {
+            "learned": 0,
+            "n": 23,
+            "planner": 0,
+            "policy": 0,
+            "threshold": 0
+          },
+          "unassigned": {
+            "learned": 18,
+            "n": 25,
+            "planner": 18,
+            "policy": 0,
+            "threshold": 18
+          }
+        }
+      },
       "interval_pp": [
         0.0,
         0.78125
@@ -130,6 +253,12 @@
       "simple_ok": 233,
       "simple_rescues": 41,
       "simple_switches": 146,
+      "standardized_pct": {
+        "learned": 59.2334,
+        "planner": 47.05151,
+        "policy": 28.06564,
+        "threshold": 59.00192
+      },
       "unassigned": {
         "clean_planner_ok": 186,
         "learned_ok": 193,

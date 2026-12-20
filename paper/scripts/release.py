@@ -11,12 +11,15 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
-from zipfile import ZIP_DEFLATED, ZipFile
+from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 ROOT = Path(__file__).resolve().parents[1]
 MANIFEST = ROOT / "release.json"
 DOCUMENTS = ("main", "supplement")
+# The source date identifies this revision cycle, independent of build time or checkout mtimes.
+EPOCH = 1797790555  # 2026-12-20 18:15:55 UTC
 
 
 def sources():
@@ -31,7 +34,7 @@ def sources():
 
 
 def fingerprint():
-    files = [*sources(), *(ROOT / f"{name}.pdf" for name in DOCUMENTS), *ROOT.glob("scripts/make_*.py")]
+    files = [*sources(), *(ROOT / f"{name}.pdf" for name in DOCUMENTS), *sorted(ROOT.glob("scripts/*.py"))]
     files.extend(p for p in ROOT.joinpath("data").rglob("*") if p.suffix in {".json", ".csv", ".gz", ".png"})
     files.extend(
         [
@@ -58,6 +61,7 @@ def script(name, *args):
 
 
 def build():
+    os.environ.update(SOURCE_DATE_EPOCH=str(EPOCH), TZ="UTC", PYTHONHASHSEED="0")
     script("make_tables.py")
     script("check_numbers.py")
     script("make_figures.py")
@@ -109,7 +113,10 @@ def package(path: Path):
         candidate = Path(staging) / "source.zip"
         with ZipFile(candidate, "w", compression=ZIP_DEFLATED) as archive:
             for src in sources():
-                archive.write(src, arcname=src.relative_to(ROOT))
+                entry = ZipInfo(src.relative_to(ROOT).as_posix(), time.gmtime(EPOCH)[:6])
+                entry.create_system = 3
+                entry.external_attr = 0o100644 << 16
+                archive.writestr(entry, src.read_bytes(), compress_type=ZIP_DEFLATED)
         with ZipFile(candidate) as archive:
             if archive.testzip() is not None or any(
                 archive.read(src.relative_to(ROOT).as_posix()) != src.read_bytes() for src in sources()

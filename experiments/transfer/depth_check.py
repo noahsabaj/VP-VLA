@@ -69,6 +69,35 @@ def legacy():
     return rows
 
 
+def fixed_frequency(cell: dict, seed: int):
+    """Standardize each eligible task to a 50:50 mixture, regardless of how often a hole was drawn."""
+    strata = defaultdict(list)
+    for key, row in cell.items():
+        strata[key[0], assigned(key, seed)].append(row)
+    tasks = sorted({k[0] for k in cell})
+    rates = defaultdict(float)
+    counts = {}
+    for task in tasks:
+        groups = (False,) if task in MissingDepth.SCENE_TARGETS else (True, False)
+        counts[task] = {}
+        for state in groups:
+            rows = strata[task, state]
+            if not rows:
+                raise ValueError("Empty depth stratum")
+            score = {
+                "planner": sum(r.planner for r in rows),
+                "policy": sum(r.policy for r in rows),
+                "threshold": sum(r.policy if r.valid_depth < 0.30 else r.planner for r in rows),
+                "learned": sum(r.outcome("A") for r in rows),
+            }
+            if seed == 27:
+                score["guard"] = sum(r.outcome("G") for r in rows)
+            counts[task]["assigned" if state else "unassigned"] = {"n": len(rows), **score}
+            for name, success in score.items():
+                rates[name] += success / (len(tasks) * len(groups) * len(rows))
+    return {"by_task": counts, "standardized_pct": {k: round(100 * v, 5) for k, v in rates.items()}}
+
+
 def compare_depth(rows: list[Trial], suite: str, seed: int):
     cells = defaultdict(dict)
     for r in rows:
@@ -101,6 +130,8 @@ def compare_depth(rows: list[Trial], suite: str, seed: int):
             "interval_pp": [round(x * 100, 5) for x in (comp.ci_low, comp.ci_high)],
         }
         if level == "miss":
+            if suite == "t5":
+                metrics.update(fixed_frequency(cell, seed))
             for active in (True, False):
                 subset = [k for k in cell if assigned(k, seed) == active]
                 metrics["assigned" if active else "unassigned"] = {

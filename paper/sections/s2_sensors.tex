@@ -34,6 +34,8 @@ On $T_5$, the scores and the simple rule disagree on just one trial under the mi
 
 We also checked repeatability on the $238$ layouts without an assigned hole. The two separately executed planner runs disagree on $16$ outcomes ($11$ gains, $5$ losses). Thus a difference between individual rollouts can arise even on intact layouts. The contrasts estimate performance under the stated implementations and resets.
 
+Across the seven eligible tasks, the fraction assigned a hole can differ from the nominal probability. As an exploratory sensitivity check we give assigned and unassigned layouts equal weight within each eligible task. The exempt basket retains only its unassigned rate. Averaging the eight task rates then gives $47.1\%$ planner success on \lay{18}, compared with $50.3\%$ at the observed mixture.
+
 \subsection{Real-camera measurements}
 Motivated by work on misleading depth returns~\cite{adhikari2026diagnosing}, we measure a specific failure of the simulator's coverage rule. ClearGrasp~\cite{sajjan2020cleargrasp} supplies matched observations of transparent objects and opaque replicas. At each native-resolution pixel $j$ let $v_j$ indicate a valid raw return, $b_j$ a valid reference, and $e_j$ their absolute discrepancy when both are valid. Over the $N$ annotated foreground pixels, define
 \[

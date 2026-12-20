@@ -306,3 +306,20 @@ def test_extra_view_value_holds_the_number_of_reservations_fixed_within_tasks():
     assert summary["no_look"] == summary["fallback"] == 224 and summary["reserved"] == 0
     with pytest.raises(ValueError, match="complete"):
         summarize(rows[:-1])
+
+
+def test_frequency_check_keeps_exempt_baskets_and_reweights_each_task():
+    from experiments.transfer.depth_check import assigned, fixed_frequency
+    from experiments.transfer.score import Trial
+
+    task = "NovelSpongeOnPlate-v0"
+    keys = [(task, i) for i in range(100)]
+    positives = [k for k in keys if assigned(k, 27)]
+    negatives = [k for k in keys if not assigned(k, 27)]
+    cohort = [*positives[:7], negatives[0], *(("NovelCarrotInBasket-v0", i) for i in range(8))]
+    data = {k: Trial("t5_miss", *k, int(not assigned(k, 27)), 0, 1, 1, 0.1, 0.3, 0.5, "none") for k in cohort}
+    assert sum(t.planner for t in data.values()) == 9
+    assert fixed_frequency(data, 27)["standardized_pct"]["planner"] == 75
+    del data[negatives[0]]
+    with pytest.raises(ValueError, match="Empty depth"):
+        fixed_frequency(data, 27)

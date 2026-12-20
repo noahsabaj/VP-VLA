@@ -1,0 +1,36 @@
+# Real sensor check
+
+The test asks how often our 30% depth gate would accept a region with insufficient accurate returns. It uses paired recordings from the ClearGrasp project, with annotated masks. Each recording of a transparent object has a reference capture in which an opaque replica occupies the same position. We apply the simulator rule at the original camera resolution. The [protocol](PROTOCOL.md) specifies the decision, reference uncertainty and sensitivity checks.
+
+## Results
+
+![Each point gives the valid fraction and the upper bound on the accurate fraction in one annotated foreground region. Orange triangles pass the threshold but miss the accuracy criterion.](support.png)
+
+The gate would accept 82 of 113 test frames. In **51 to 61 of the 82**, fewer than 30% of the region's pixels agreed with the paired reference within 20 mm. Even allowing a 50 mm discrepancy leaves at least 20 accepted test frames below that coverage. These ranges come from unresolved reference pixels. They are not confidence intervals.
+
+| Camera and split | Frames | Accepted | Below required coverage at 20 mm | After two-pixel erosion | Background |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| D415 test | 90 | 59 | 43–52 of 59 | 44–52 of 59 | 0 of 90 |
+| D435 test | 23 | 23 | 8–9 of 23 | 8–9 of 23 | 0 of 23 |
+| D435 validation | 173 | 147 | 93–100 of 147 | 92–97 of 144 | 0 of 173 |
+
+The result also appears at the scale of connected regions. Of 180 accepted components in the combined test frames, 93–112 fell below 30% agreement at 20 mm. The component analysis does not identify individual objects reliably when they overlap. Erosion reduces boundary effects but cannot correct misregistration between captures. All estimates use annotated regions and include the transparent objects' surroundings only for the separate background check. The experiment provides no estimate of robot task success.
+
+A validity check recognizes conspicuous holes. These recordings show why it is also worth checking whether repeated depth readings or a second view support the geometry. That is a separate test to run on a calibrated arm.
+
+## Reproduce the counts
+
+The [per-region counts](results/support.csv) contain sufficient statistics for reconstructing the [summary](results/summary.json). Verify them with `python -m experiments.depth_audit.cleargrasp` on CPU. To independently extract the same counts from the authors' original data, download the 1.81 GB evaluation archive. The script checks its SHA-256 before reading the named camera channels. Use an OpenCV build with OpenEXR support. No training data, inference model or GPU is needed.
+
+```bash
+mkdir -p output/cleargrasp
+curl -fL 'https://storage.googleapis.com/cleargrasp/cleargrasp-dataset-test-val.tar?generation=1582472522833776' \
+     -o output/cleargrasp/evaluation.tar
+OPENCV_IO_ENABLE_OPENEXR=1 python -m experiments.depth_audit.cleargrasp \
+    --archive output/cleargrasp/evaluation.tar --out output/cleargrasp/check
+diff -ru experiments/depth_audit/results output/cleargrasp/check
+```
+
+The [official evaluator](https://github.com/Shreeyak/cleargrasp/blob/master/eval_depth_completion/eval_depth_completion.py) identifies the raw transparent capture and the opaque reference. We use the red channel of each EXR. The `returned` column counts valid raw pixels. The `unknown` column counts valid raw pixels without a usable reference. `within_20`, for example, counts measured pixels within 20 mm of their paired reference. A lower bound on the number of unsupported acceptances gives every unknown pixel the benefit of the doubt. The upper bound counts none of those pixels as verified. The binary comparisons use integer arithmetic to include exactly 30%.
+
+The data come from [Sajjan et al., ClearGrasp (ICRA 2020)](https://arxiv.org/abs/1910.02550), via the [real-world dataset page](https://sites.google.com/view/cleargrasp/real-world-dataset). [Adhikari, Diagnosing Silent Depth Failures on Transparent Objects (2026 preprint)](https://arxiv.org/abs/2612.22514) studies error direction and pixel-level reliability on these and other recordings. Our outcome is a decision by one fixed coverage rule. We computed these results directly from the paired files.

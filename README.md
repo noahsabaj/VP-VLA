@@ -8,6 +8,7 @@ This project studies when a robot should follow a motion plan and when it should
 - [Exploratory controller learning curves](experiments/dynamics/) on the original standard tasks
 - [Imitation and memory checks](experiments/learning_results/) with paired interventions on saved policies
 - [Timing and validation protocol](experiments/paper/SPEED.md) for choosing runtime settings on one layout set and testing on another
+- [A simple depth threshold](experiments/transfer/diagnostics/) and a [real-camera check](experiments/depth_audit/) of how often that rule accepts misleading returns
 
 The archived routing study can be checked with Python 3.10+ and NumPy 1.26.4. Run `python -m experiments.paper.replay` to refit the four predictors and check all four U comparisons on CPU. GPU work on YiLab uses the [guarded launcher](docs/yilab.md).
 

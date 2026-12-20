@@ -1,0 +1,252 @@
+{
+  "archive_sha256": "7a420da2821835d071db33d61f562e1f350ec2455b50e031ec44eac3dac40acb",
+  "groups": {
+    "d415_real-test": {
+      "background": {
+        "accepted": 90,
+        "n": 90,
+        "unsupported_10mm": [
+          0,
+          0
+        ],
+        "unsupported_20mm": [
+          0,
+          0
+        ],
+        "unsupported_30mm": [
+          0,
+          0
+        ],
+        "unsupported_50mm": [
+          0,
+          0
+        ]
+      },
+      "component": {
+        "accepted": 134,
+        "n": 233,
+        "unsupported_10mm": [
+          109,
+          125
+        ],
+        "unsupported_20mm": [
+          78,
+          94
+        ],
+        "unsupported_30mm": [
+          67,
+          79
+        ],
+        "unsupported_50mm": [
+          30,
+          60
+        ]
+      },
+      "eroded": {
+        "accepted": 59,
+        "n": 90,
+        "unsupported_10mm": [
+          55,
+          56
+        ],
+        "unsupported_20mm": [
+          44,
+          52
+        ],
+        "unsupported_30mm": [
+          37,
+          42
+        ],
+        "unsupported_50mm": [
+          19,
+          27
+        ]
+      },
+      "foreground": {
+        "accepted": 59,
+        "n": 90,
+        "unsupported_10mm": [
+          55,
+          56
+        ],
+        "unsupported_20mm": [
+          43,
+          52
+        ],
+        "unsupported_30mm": [
+          37,
+          44
+        ],
+        "unsupported_50mm": [
+          18,
+          28
+        ]
+      }
+    },
+    "d435_real-test": {
+      "background": {
+        "accepted": 23,
+        "n": 23,
+        "unsupported_10mm": [
+          0,
+          0
+        ],
+        "unsupported_20mm": [
+          0,
+          0
+        ],
+        "unsupported_30mm": [
+          0,
+          0
+        ],
+        "unsupported_50mm": [
+          0,
+          0
+        ]
+      },
+      "component": {
+        "accepted": 46,
+        "n": 46,
+        "unsupported_10mm": [
+          26,
+          31
+        ],
+        "unsupported_20mm": [
+          15,
+          18
+        ],
+        "unsupported_30mm": [
+          12,
+          15
+        ],
+        "unsupported_50mm": [
+          5,
+          9
+        ]
+      },
+      "eroded": {
+        "accepted": 23,
+        "n": 23,
+        "unsupported_10mm": [
+          17,
+          17
+        ],
+        "unsupported_20mm": [
+          8,
+          9
+        ],
+        "unsupported_30mm": [
+          6,
+          6
+        ],
+        "unsupported_50mm": [
+          2,
+          3
+        ]
+      },
+      "foreground": {
+        "accepted": 23,
+        "n": 23,
+        "unsupported_10mm": [
+          13,
+          15
+        ],
+        "unsupported_20mm": [
+          8,
+          9
+        ],
+        "unsupported_30mm": [
+          6,
+          6
+        ],
+        "unsupported_50mm": [
+          2,
+          3
+        ]
+      }
+    },
+    "d435_real-val": {
+      "background": {
+        "accepted": 173,
+        "n": 173,
+        "unsupported_10mm": [
+          0,
+          0
+        ],
+        "unsupported_20mm": [
+          0,
+          0
+        ],
+        "unsupported_30mm": [
+          0,
+          0
+        ],
+        "unsupported_50mm": [
+          0,
+          0
+        ]
+      },
+      "component": {
+        "accepted": 341,
+        "n": 399,
+        "unsupported_10mm": [
+          280,
+          297
+        ],
+        "unsupported_20mm": [
+          193,
+          218
+        ],
+        "unsupported_30mm": [
+          157,
+          179
+        ],
+        "unsupported_50mm": [
+          88,
+          132
+        ]
+      },
+      "eroded": {
+        "accepted": 144,
+        "n": 173,
+        "unsupported_10mm": [
+          123,
+          131
+        ],
+        "unsupported_20mm": [
+          92,
+          97
+        ],
+        "unsupported_30mm": [
+          73,
+          85
+        ],
+        "unsupported_50mm": [
+          49,
+          58
+        ]
+      },
+      "foreground": {
+        "accepted": 147,
+        "n": 173,
+        "unsupported_10mm": [
+          123,
+          132
+        ],
+        "unsupported_20mm": [
+          93,
+          100
+        ],
+        "unsupported_30mm": [
+          72,
+          87
+        ],
+        "unsupported_50mm": [
+          50,
+          60
+        ]
+      }
+    }
+  },
+  "support_sha256": "10687f39c2568fb810f1576e09badde97244f7eae80b914584c09d3f8301d41b"
+}

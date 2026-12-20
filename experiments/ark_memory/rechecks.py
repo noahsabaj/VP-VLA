@@ -12,7 +12,7 @@ from pathlib import Path
 
 from vpvla.analysis import compare_arms
 from vpvla.provenance import file_digest
-from vpvla.schema import matched_keys, read_manifest
+from vpvla.schema import load_episodes, matched_keys, read_manifest
 
 from .frozen import BLACKOUT, FRESH_SEED, TWO_STEP, settings, variants, verify_freeze
 
@@ -173,6 +173,84 @@ def save(out: Path, name: str, rows: list[dict], report, audit):
         (out / f"{filename}.json").write_text(json.dumps(data, indent=2, sort_keys=True, allow_nan=False) + "\n")
 
 
+def retarget_rows(root: Path, out: Path):
+    from .placement import TASK
+
+    cfg, audit = provenance(root, "retarget")
+    teacher = json.loads((out / "placement_sources.json").read_text())
+    hashes = {k: v for k, v in teacher["inputs"].items() if k.startswith("prefix_")}
+    if (
+        cfg["experiment"] != "retarget_control"
+        or audit["inputs"] != hashes
+        or audit["simulator"] != teacher["simulator"]
+        or len(hashes) != 16
+    ):
+        raise ValueError("Recorded interventions are based on different inputs")
+    rows = []
+    reference = None
+    audit["logs"] = {}
+    for goal in ("far", "near"):
+        records = {(r.task, r.episode_id): r for r in load_episodes(root / goal)}
+        if reference is None:
+            reference = records
+        audit["logs"][goal] = file_digest(root / goal / "episodes.jsonl")
+        for key in matched_keys(reference, records, same_instruction=True):
+            r = records[key]
+            c = r.controller
+            if (
+                r.task != TASK
+                or r.layout_seed != 100
+                or not r.layout_per_episode
+                or not r.layout_truth
+                or c["goal"] != goal
+                or c["mode"] != "retarget_control"
+                or f"prefix_{r.episode_id}" not in hashes
+                or r.success != r.episode_stats["carrot_on_plate"]
+            ):
+                raise ValueError("Invalid retargeted trial")
+            rows.append(
+                dict(
+                    index=r.episode_id,
+                    goal=goal,
+                    handoff=c["handoff"],
+                    steps=r.steps,
+                    rise_mm=c["rise_mm"],
+                    initial_error_m=c["initial_error_m"],
+                    on_far=int(r.success),
+                    on_near=int(r.episode_stats["carrot_on_other_plate"]),
+                )
+            )
+    return rows, audit
+
+
+def score_retarget(rows: list[dict]):
+    groups = defaultdict(dict)
+    for r in rows:
+        i, goal = int(r["index"]), r["goal"]
+        if (
+            not 160 <= i < 300
+            or goal in groups[i]
+            or not 0 < int(r["handoff"]) < int(r["steps"]) <= 120
+            or (str(r["on_far"]), str(r["on_near"])) not in {("1", "0"), ("0", "1"), ("0", "0")}
+            or not math.isfinite(float(r["rise_mm"]))
+            or not math.isfinite(float(r["initial_error_m"]))
+        ):
+            raise ValueError("Invalid or repeated control")
+        groups[i][goal] = r
+    if len(groups) != 16 or any(
+        set(pair) != {"near", "far"} or pair["near"]["handoff"] != pair["far"]["handoff"] for pair in groups.values()
+    ):
+        raise ValueError("Incomplete pickup controls")
+    return dict(
+        layouts=len(groups),
+        both_goals=sum(int(g["near"]["on_near"]) * int(g["far"]["on_far"]) for g in groups.values()),
+        near_correct=sum(int(g["near"]["on_near"]) for g in groups.values()),
+        far_correct=sum(int(g["far"]["on_far"]) for g in groups.values()),
+        min_lift_mm=min(float(r["rise_mm"]) for r in rows),
+        max_initial_error_m=max(float(r["initial_error_m"]) for r in rows),
+    )
+
+
 def check(out: Path, name: str, scorer):
     with (out / f"{name}.csv").open() as f:
         rows = list(csv.DictReader(f))
@@ -184,7 +262,7 @@ def check(out: Path, name: str, scorer):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("study", choices=("frozen", "placement"))
+    parser.add_argument("study", choices=("frozen", "placement", "retarget"))
     parser.add_argument("--root", type=Path, help="Raw results for the selected study")
     parser.add_argument("--archive", type=Path, help="Original ark_memory_runs folder for the frozen study")
     parser.add_argument("--out", type=Path, default=OUT)
@@ -196,6 +274,11 @@ def main():
                 parser.error("--archive is required for exporting the frozen study")
             rows, audit = extract(args.root, args.archive)
             save(args.out, "frozen", rows, scorer(rows), audit)
+    elif args.study == "retarget":
+        scorer = score_retarget
+        if args.root:
+            rows, audit = retarget_rows(args.root, args.out)
+            save(args.out, args.study, rows, scorer(rows), audit)
     else:
         from .placement import results, score_placement
 

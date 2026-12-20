@@ -222,3 +222,28 @@ def test_conflicting_requests_must_swap_destinations_on_the_same_layout():
     assert plate_outcomes({(NEAR, 1): one, (FAR, 1): one})["both_goals"] == 1
     assert plate_outcomes({(NEAR, 1): one, (FAR, 1): other})["same_destination_class"] == 1
     assert plate_outcomes({(NEAR, 1): other, (FAR, 1): other})["both_wrong"] == 1
+
+
+def test_retarget_control_counts_the_requested_plate_and_keeps_all_layouts():
+    from experiments.ark_memory.rechecks import score_retarget
+
+    rows = []
+    for i in range(160, 176):
+        for goal in ("near", "far"):
+            rows.append(
+                dict(
+                    goal=goal,
+                    index=i,
+                    steps=50,
+                    handoff=22,
+                    on_far=int(goal == "far"),
+                    on_near=int(goal == "near" and i > 162),
+                    rise_mm=42.5,
+                    initial_error_m=0.0,
+                )
+            )
+    result = score_retarget(rows)
+    assert result["far_correct"] == 16 and result["near_correct"] == result["both_goals"] == 13
+    rows[-1]["handoff"] = 21
+    with pytest.raises(ValueError, match="Incomplete"):
+        score_retarget(rows)

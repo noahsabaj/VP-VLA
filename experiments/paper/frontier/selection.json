@@ -1,0 +1,78 @@
+{
+  "features": [
+    [
+      "plan_ok",
+      "plan_path_ratio"
+    ],
+    [
+      "plan_ok",
+      "plan_path_ratio",
+      "grasp_sam3_score",
+      "place_sam3_score"
+    ],
+    [
+      "plan_ok",
+      "plan_path_ratio",
+      "grasp_valid_depth_frac",
+      "place_valid_depth_frac"
+    ],
+    [
+      "plan_ok",
+      "plan_path_ratio",
+      "grasp_valid_depth_frac",
+      "place_valid_depth_frac",
+      "grasp_depth_roughness_rel",
+      "place_depth_roughness_rel"
+    ],
+    [
+      "plan_ok",
+      "plan_path_ratio",
+      "grasp_valid_depth_frac",
+      "place_valid_depth_frac",
+      "grasp_depth_roughness_rel",
+      "grasp_depth_spread",
+      "grasp_grip_margin",
+      "pregrasp_corridor_points"
+    ],
+    [
+      "plan_ok",
+      "plan_path_ratio",
+      "grasp_valid_depth_frac",
+      "place_valid_depth_frac",
+      "grasp_depth_roughness",
+      "place_depth_roughness",
+      "grasp_sam3_score",
+      "place_sam3_score"
+    ]
+  ],
+  "groups": 148,
+  "rows": 1845,
+  "seen": {
+    "mean_log_loss": [
+      0.48935606,
+      0.48857226,
+      0.33974664,
+      0.33973544,
+      0.33971718,
+      0.34115046
+    ],
+    "selected_index": {
+      "rich": 4,
+      "unified": 2
+    }
+  },
+  "t5": {
+    "mean_log_loss": [
+      0.50153658,
+      0.5011423,
+      0.33768012,
+      0.33798874,
+      0.3384413,
+      0.33958532
+    ],
+    "selected_index": {
+      "rich": 2,
+      "unified": 2
+    }
+  }
+}

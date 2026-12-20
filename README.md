@@ -1,6 +1,13 @@
 # VP-VLA
 
-Unified robotics evaluation, motion planning, adaptive selection, analysis, and fine-tuning platform built alongside `starVLA/` (from [VP-VLA, arXiv:2603.22003](https://arxiv.org/abs/2603.22003)).
+This project studies when a robot should follow a motion plan and when it should switch to a vision-language-action policy. It builds on [VP-VLA](https://arxiv.org/abs/2603.22003) and tests the two controllers on matched SimplerEnv layouts.
+
+- [Research draft](paper/main.pdf) and [original study protocol](experiments/paper/SCOPE_FREEZE.md)
+- [Reproducible paired trials](paper/data/routing/) and [new transfer study](experiments/transfer/PROTOCOL.md)
+- [Mac, GitHub and YiLab workflow](docs/yilab.md) for synchronized checkouts, pinned jobs and verified results
+- [Exploratory controller learning curves](experiments/dynamics/) on the original standard tasks
+
+The archived routing study can be checked with Python 3.10+ and NumPy 1.26.4. Run `python -m experiments.paper.replay` to refit the four predictors and check all four U comparisons on CPU. GPU work on YiLab uses the [guarded launcher](docs/yilab.md).
 
 > **Historical archive tags:** Pre-refactor studies are preserved in `archive/pre-refactor-2026-11` and `archive/mimic-video-train-2026-11`; pruned upstream `starVLA`/`deployment` models and one-off paper bash runners are preserved in `pre-delete-half-2026-12-07`. Use `python -m vpvla import-legacy` to convert any old `$RUNS_DIR` folder into the unified v2 format.
 
@@ -18,10 +25,12 @@ vpvla/               First-class platform package (`python -m vpvla ...`)
   controllers/       Shared MotionExecutor + composable controllers (Planner, VP-VLA, mimic-video,
                      TwoModelASM Selector, DAgger Takeover)
   runner/            Pure-Python EvalOrchestrator, free-port ServerManager, worker, Landlock GPU guard
+  live/              Online imitation, replay buffer, diffusion policies and Ark memory
   analysis/          Exact nonparametric stats, composable Run/Holm comparisons, legacy importer
   training/          DemoRecorder (with finger joints), LeRobot & mimic-video exporters, rewordings, 1-GPU finetune
 starVLA/             VP-VLA model & training framework (QwenOFT)
-scripts/             Environment setup helpers (`build_env_sam31.sh`)
+experiments/         Historical scoring, transfer, learning curves, live imitation and memory
+scripts/             Host reconciliation, GPU queue guard, immutable result snapshots and environment setup
 docs/                Architecture overview (`docs/architecture.md`)
 tests/               Fast CPU unit tests (full ruff + pytest CI)
 ```
@@ -50,11 +59,15 @@ Because `starVLA`, `sam31` (Meta SAM 3.1), `sam3` (Qwen3-VL), `simpler_env` (Man
 
 ### 2. Run Evaluations
 
-No bash runners or manual port math — `vpvla eval` validates configs upfront, allocates free ports, boots only required servers (with optional MPS and Landlock GPU guard), runs `K` sim workers in parallel, and writes `<run_dir>/run.json` + `<run_dir>/episodes.jsonl`:
+The following examples use a configured standalone host. On YiLab use the guarded launcher described above. The CLI validates the configuration, allocates free ports, starts the requested servers and saves a manifest and per-episode records.
 
 ```bash
 # Planner-only eval (MPlib + SAM 3.1 + VLM plan) on novel scenes
 python -m vpvla eval --name planner_novel --controller planner --task-source vlm \
+    --suite novel --layouts iid18 --episodes 48 --gpu 0 --workers 4
+
+# RGB policy on the same novel layouts
+python -m vpvla eval --name vpvla_novel --controller vla --policy vpvla \
     --suite novel --layouts iid18 --episodes 48 --gpu 0 --workers 4
 
 # VP-VLA learned policy on SimplerEnv with reworded instructions
@@ -96,8 +109,8 @@ python -m vpvla eval --name demos_train --controller planner --suite harder --la
 
 # Inspect and export demonstrations to LeRobot v2.0 (VP-VLA) or safetensors (mimic-video)
 python -m vpvla demos inspect runs/demos_train/demos
-python -m vpvla demos export-lerobot runs/demos_train/demos --out data/my_ds \
-    --stats checkpoint/dataset_statistics.json --visual-prompts vp_data --reword
+python -m vpvla demos export-lerobot runs/demos_train/demos --out data/planner_demos \
+    --stats checkpoint/dataset_statistics.json --visual-prompts vp_data
 python -m vpvla demos export-mimic runs/demos_train/demos --out mimic_data/my_ds \
     --embeddings mimic_data/t5_cache.npz --checkpoints "$MIMIC_CHECKPOINTS"
 
@@ -107,34 +120,34 @@ python -m vpvla finetune my_run vla_p --data-root data --vp-dir vp_data --gpu 0
 
 ---
 
-## Development & CI
+Use the [fixed validation probe](docs/architecture.md#measuring-learning-on-fixed-examples) to measure learning on separate demonstration layouts. The optional validation tree must have corresponding visual prompts.
 
-CI enforces `ruff check vpvla tests`, `ruff format --check vpvla tests`, and `pytest -v` on every push and pull request.
+## Development and CI
 
-```bash
-ruff check vpvla tests
-ruff format --check vpvla tests
-pytest -v
-```
+[CI](.github/workflows/ci.yml) runs on pushes to main, pull requests and manual dispatch. It checks runtime errors across the repository, lints core packages, runs CPU tests and reproduces the paper checks. For a local test run use the versions in the workflow and run `OMP_NUM_THREADS=2 OPENBLAS_NUM_THREADS=1 pytest -q`.
 
 ## Paper
 
-The manuscript is in `paper/` (`main.tex`, `sections/`). Its numbers come from one ledger, `paper/data/verified_results.json`.
+The original [results ledger](paper/data/verified_results.json) is preserved. The companion evidence under `paper/data/` includes disaggregated outcome pairs, training-set coverage and energy measurements. The study-specific scorers regenerate the additional analyses. The PDF and all its source and data inputs are tracked by checksum.
 
 ```bash
-# Score the paper's runs (Gap #1, Gap #2 and the final tests) from their run folders
-python experiments/paper/score_paper.py --runs-dir "$PAPER_RUNS" --final-runs-dir "$PAPER_RUNS_FINAL"
-
-# Check the ledger, draw the figures from it, build the PDF, and check the text's numbers against the ledger
+# These checks need no GPU, simulator or network access.
 python experiments/paper/score_paper.py --check-verified
-python paper/scripts/make_figures.py
-(cd paper && tectonic main.tex)   # or pdflatex + bibtex
+python -m experiments.paper.audit
+python -m experiments.paper.replay
+python -m experiments.paper.demonstrations
+python paper/scripts/make_tables.py --check
 python paper/scripts/check_numbers.py
+python paper/scripts/release.py
+
+# Regenerate the tables and figures, build in a fresh directory and verify the source ZIP.
+# Requires Matplotlib, Pillow and Tectonic with the IEEEtran bundle.
+python paper/scripts/release.py --build --zip output/VP-VLA-IROS-2027.zip
 ```
 
-`experiments/paper/SCOPE_FREEZE.md` has the pre-registered hypotheses. Results that came after it are marked exploratory in the ledger and in the text.
+For a full audit against the original snapshot, run `python -m experiments.paper.audit --data SNAPSHOT_ROOT`. The [legacy scoring script](experiments/paper/replay_legacy.sh) reconstructs the earlier evaluations from their archived code. The lexical number checker is a final sanity check. The named tests and regenerated tables provide the comparison-specific checks.
 
-## Citation
+## Upstream policy citation
 
 ```bibtex
 @article{wang2026vp,

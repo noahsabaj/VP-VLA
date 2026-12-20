@@ -1,0 +1,60 @@
+# One code history and reproducible lab runs
+
+GitHub holds the shared source, the Mac is the normal editing checkout and the lab stores large inputs and raw results. The main lab checkout is `/data2/noah/VP-VLA`. The previous home and `VP-VLA-fast` paths point to that directory. They are aliases of one working tree. Editing any of the three changes the same files.
+
+## Start on the Mac
+
+```bash
+git switch main
+git pull --ff-only
+scripts/yilab.sh status
+```
+
+The status command compares the checked-out branch, HEAD and uncommitted state with GitHub and the canonical lab checkout. It also lists the worktrees used for running jobs. Use `YILAB_HOST` and `YILAB_REPO` to override the SSH alias and checkout path. Connect the university VPN when SSH requires it.
+
+Commit edits and push them to GitHub. After a change reaches main, run
+
+```bash
+scripts/yilab.sh sync
+scripts/yilab.sh status
+```
+
+Sync fetches the exact published revision and advances clean lab main by fast-forward. If it stops for uncommitted or divergent changes, preserve those changes on a branch and reconcile them through Git. A different feature branch on the lab is also a stop condition. Whole-tree copies, forced resets and two-way file mirroring can destroy evidence of drift.
+
+## Start a run from any pushed branch
+
+```bash
+revision=$(scripts/yilab.sh pin) || exit 1
+printf 'YiLab working directory is %s\n' "$revision"
+```
+
+Pin creates or reuses a clean detached worktree at the complete commit ID. It links the same `playground` assets. The canonical checkout can move while the job is running. Use that printed path as the working directory in your lab terminal. A shell example using the standard lab location follows.
+
+```bash
+# On the Mac, after the pin command above
+ssh -t yilab "cd '$revision' && RUNS_DIR=/data2/noah/runs scripts/gpu0.sh eval \
+  --name planner_iid30 --controller planner --task-source vlm \
+  --suite simpler --layouts iid30 --episodes 8 --workers 4 --resume"
+```
+
+The command above runs in the foreground. For long jobs, enter a persistent terminal session on the lab host and run the same command there. Start a job in its pinned directory. Use a distinct run name for every changed scientific condition. The guard uses both lab queue locks, observes stop flags before launch, waits for a free GPU 0 and starts model processes with the off-limits GPU blocked. The lock only coordinates cooperating jobs. Energy experiments also need a separate log of GPU utilization. The guard resolves NVIDIA indices to device nodes, which can have different numbers.
+
+The `eval`, `finetune`, `sweep`, `live` and `ark` modes accept their respective CLI arguments. The live and memory study scripts call this guard themselves. Default lab paths expect a preconfigured environment file at `/data2/noah/vpvla-env.sh`. Run `scripts/gpu0.sh` directly from the selected worktree. Keep GPUs and credentials out of Git configuration.
+
+## Resume and verify
+
+- Keep the original worktree while a job or its retries are active. Use the same configuration and `--resume`. Ordinary evaluation writes a manifest, takes a directory lock and skips completed keys. Live training restores the last complete frozen evaluation checkpoint and preserves interrupted suffixes separately.
+- Runtime source and local model fingerprints protect new resumes. They cover the simulator source, the configured action checkpoint and its metadata, the local Qwen directory, the pinned default SAM detector or explicit detector files, and the main mimic-video weights and statistics when applicable. Machine-specific packages, nonlocal overrides and hardware can still differ. A single run manifest cannot establish identical numerical behavior.
+- Keep raw logs, videos, demonstration archives and weights on the lab. Transfer the allowlisted metadata of a completed run into a new, content-addressed snapshot. Run these commands on the Mac.
+
+```bash
+snapshot=$(python scripts/snapshot.py fetch runs/planner_iid30) || exit 1
+python scripts/snapshot.py verify "$snapshot"
+python -m vpvla summarize "$snapshot/runs/planner_iid30"
+```
+
+The snapshot tool checks files before and after collection and verifies the extracted content against a checksum manifest. It does not certify that an experiment has finished. The study scorers check the expected trial counts and pairing. Do not edit a snapshot in place. Recollect after completing a partial run and keep the snapshot identifier with the analysis.
+
+## Retire a pin
+
+After the final worker and scorer have exited, run `git worktree list` in the canonical lab checkout. Confirm that the target is a clean, detached revision, that the revision is still reachable on GitHub and that any ignored results live outside it. Use `git worktree remove /path/to/the/finished/pin` for that one worktree. Keep `playground`, raw runs, and backups outside Git. No running worker should depend on a moving branch.

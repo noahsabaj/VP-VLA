@@ -85,8 +85,14 @@ def pack(root: Path, folders: list[str]) -> None:
         checksums = {p.relative_to(root).as_posix(): _hash(p) for p in sorted(paths)}
         for path, initial in before.items():
             final = path.stat()
-            if initial.st_mtime_ns != final.st_mtime_ns or initial.st_ino != final.st_ino:
+            if (
+                initial.st_mtime_ns != final.st_mtime_ns
+                or initial.st_size != final.st_size
+                or not os.path.samestat(initial, final)
+            ):
                 raise RuntimeError(f"{path} changed during collection, retry after the run finishes")
+        if {p for folder in folders for p in _paths(root, folder)} != paths:
+            raise RuntimeError("The set of result files changed during collection, retry after the run finishes")
         import io
 
         payload = json.dumps(checksums, indent=2, sort_keys=True).encode() + b"\n"
@@ -97,6 +103,8 @@ def pack(root: Path, folders: list[str]) -> None:
 
 def verify(folder: Path) -> str:
     """Check completeness and content even when the VPN is unavailable."""
+    if any(p.is_symlink() for p in folder.rglob("*")):
+        raise ValueError("Unexpected symlink in experiment snapshot")
     hashes = json.loads((folder / MANIFEST).read_bytes())
     actual = {
         p.relative_to(folder).as_posix(): _hash(p) for p in folder.rglob("*") if p.is_file() and p != folder / MANIFEST
@@ -104,7 +112,10 @@ def verify(folder: Path) -> str:
     if not hashes or hashes != actual:
         diff = [n for n in sorted(set(actual) | set(hashes)) if actual.get(n) != hashes.get(n)]
         raise ValueError(f"Invalid snapshot. Changed or missing files: {diff[:8]}")
-    return _hash(folder / MANIFEST)
+    digest = _hash(folder / MANIFEST)
+    if len(folder.name) == 64 and all(c in "0123456789abcdef" for c in folder.name) and folder.name != digest:
+        raise ValueError("Snapshot name does not match its checksum manifest")
+    return digest
 
 
 def collect(stream, destination: Path) -> str:
@@ -143,7 +154,9 @@ def main() -> None:
             with (
                 Path(__file__).open("rb") as code,
                 subprocess.Popen(
-                    ["ssh", "-o", "BatchMode=yes", "--", args.host, command], stdin=code, stdout=subprocess.PIPE
+                    ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", "--", args.host, command],
+                    stdin=code,
+                    stdout=subprocess.PIPE,
                 ) as proc,
             ):
                 digest = collect(proc.stdout, stage)

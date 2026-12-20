@@ -32,8 +32,9 @@ printf 'YiLab  %s %s (%s)\n' "$(git rev-parse HEAD)" "$(git branch --show-curren
 git status --short >&2
 if [[ "$mode" == status ]]; then
     git worktree list >&2
-    [[ "$(git rev-parse HEAD)" == "$head" && -z "$(git status --porcelain)" ]]
-    exit
+    [[ "$(git branch --show-current)" == "$branch" && "$(git rev-parse HEAD)" == "$head" &&
+       -z "$(git status --porcelain)" ]] || { echo 'YiLab and Mac checkouts differ.' >&2; exit 1; }
+    exit 0
 fi
 git fetch --no-tags origin "refs/heads/$branch"
 [[ "$(git rev-parse FETCH_HEAD)" == "$head" ]] || { echo 'Remote origin changed. Retry.' >&2; exit 1; }
@@ -46,11 +47,13 @@ if [[ "$mode" == sync ]]; then
     target=$repo
 else
     target="$(dirname "$repo")/vpvla-revisions/$head"
+    [[ ! -L "$target" ]] || { echo 'Expected a registered worktree directory.' >&2; exit 1; }
     if [[ ! -e "$target" ]]; then
         git worktree add --detach "$target" "$head" >&2
     fi
     cd "$target"
-    [[ -z "$(git branch --show-current)" ]] || { echo 'Expected detached revision.' >&2; exit 1; }
+    [[ "$(git rev-parse --show-toplevel)" == "$(pwd -P)" && -z "$(git branch --show-current)" &&
+       "$(git rev-parse HEAD)" == "$head" ]] || { echo 'Expected the requested detached revision.' >&2; exit 1; }
     [[ "$(realpath "$(git rev-parse --git-common-dir)")" == "$(realpath "$repo/.git")" ]] || exit 1
     if [[ -d "$repo/playground" && ! -e playground && ! -L playground ]]; then
         ln -s "$(realpath "$repo/playground")" playground

@@ -1,0 +1,23 @@
+\section{Matching the Demonstrations}
+We compared successful planner rollouts used to train VLA-PL with successful rollouts of the starting policy used for VLA-S. Each dataset uses the same nine tasks. The $T_1$ tasks occupy the first four rows of Table~\ref{tab:coverage}. The other five belong to the harder suite $T_3$. Both datasets contain the original instruction and four rewordings for each demonstration. The policy receives the same number of optimization steps in the two training runs.
+
+\begin{table}[t]
+\centering
+\caption{Demonstrations, Recorded Steps and Matched Layouts}
+\label{tab:coverage}
+\scriptsize
+\setlength{\tabcolsep}{3.1pt}
+\begin{tabular}{@{}lrrrrr@{}}
+\toprule
+& \multicolumn{2}{c}{Rollouts} & \multicolumn{2}{c}{Steps with rewordings} & Same\\
+\cmidrule(lr){2-3}\cmidrule(lr){4-5}
+Task & Plan & Self & Plan & Self & layout\\
+\midrule
+\tableinput tables/coverage.tex
+\bottomrule
+\end{tabular}
+\end{table}
+
+We paired recordings by task and layout index on \lay{100}. All $918$ shared indices have identical initial object positions and matching instructions. This check does not assert that the paths, actions or final poses match. Before duplicating trajectories for language augmentation, the paired demonstrations average $52.9$ recorded steps for the planner and $125.2$ for the starting policy. Frame counts include recorded steps through termination or timeout. They give no direct measure of motion quality.
+
+The far-plate task illustrates a selection problem. The planner collection contains $250$ successes there, the self-rollout collection just two. Conversely, the standard tasks supply $1{,}417$ successful self-rollouts and $1{,}000$ planner demonstrations. The reported $H_2$ comparison measures the two collection procedures. A matched follow-up could use the shared layouts and sample tasks and trajectories with identical probabilities. That would also limit the comparison to cases on which both teachers succeeded.

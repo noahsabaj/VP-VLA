@@ -16,11 +16,13 @@ from zipfile import ZIP_DEFLATED, ZipFile
 
 ROOT = Path(__file__).resolve().parents[1]
 MANIFEST = ROOT / "release.json"
+DOCUMENTS = ("main", "supplement")
 
 
 def sources():
     return [
-        ROOT / "main.tex",
+        *(ROOT / f"{name}.tex" for name in DOCUMENTS),
+        ROOT / "format.tex",
         ROOT / "references.bib",
         *sorted(ROOT.glob("sections/*.tex")),
         *sorted(ROOT.glob("tables/*.tex")),
@@ -29,13 +31,14 @@ def sources():
 
 
 def fingerprint():
-    files = [*sources(), ROOT / "main.pdf", *ROOT.glob("scripts/make_*.py")]
+    files = [*sources(), *(ROOT / f"{name}.pdf" for name in DOCUMENTS), *ROOT.glob("scripts/make_*.py")]
     files.extend(p for p in ROOT.joinpath("data").rglob("*") if p.suffix in {".json", ".csv", ".gz", ".png"})
     files.extend(
         [
             ROOT / "../experiments/transfer/diagnostics/depth_historical.json",
             ROOT / "../experiments/depth_audit/results/summary.json",
             ROOT / "../experiments/depth_audit/results/support.csv",
+            ROOT / "../experiments/depth_audit/plot.py",
         ]
     )
     return {p.relative_to(ROOT).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(files)}
@@ -47,7 +50,7 @@ def check():
     changed = sorted(p for p in stored.keys() | actual.keys() if stored.get(p) != actual.get(p))
     if changed:
         raise SystemExit(f"Paper changed since the last build: {changed}. Run python paper/scripts/release.py --build")
-    print(f"Verified the paper PDF and {len(actual) - 1} inputs.")
+    print(f"Verified both paper PDFs and {len(actual) - len(DOCUMENTS)} inputs.")
 
 
 def script(name, *args):
@@ -58,6 +61,11 @@ def build():
     script("make_tables.py")
     script("check_numbers.py")
     script("make_figures.py")
+    subprocess.run(
+        [sys.executable, "-m", "experiments.depth_audit.plot", "--out", str(ROOT / "figures/fig5_camera.pdf")],
+        check=True,
+        cwd=ROOT.parent,
+    )
     # Copy just the files that will be in the archive. Old aux/bbl files and local symlinks
     # cannot hide missing dependencies here.
     with tempfile.TemporaryDirectory() as directory:
@@ -66,14 +74,23 @@ def build():
             dst = tmp / src.relative_to(ROOT)
             dst.parent.mkdir(exist_ok=True)
             shutil.copyfile(src, dst)
-        subprocess.run(["tectonic", "--untrusted", "-k", "--keep-logs", "main.tex"], check=True, cwd=tmp)
-        log = (tmp / "main.log").read_text(errors="replace")
-        if re.search(r"undefined (references|citations)|(?:Reference|Citation) .+ undefined|Overfull \\[hv]box", log):
-            raise SystemExit("Resolve unbound references or overflowing boxes before updating the PDF")
-        pdf = (tmp / "main.pdf").read_bytes()
-        if not pdf.startswith(b"%PDF-"):
-            raise ValueError("Compilation did not produce a PDF")
-        replace(ROOT / "main.pdf", pdf)
+        compiled = {}
+        for name in DOCUMENTS:
+            subprocess.run(["tectonic", "--untrusted", "-k", "--keep-logs", name + ".tex"], check=True, cwd=tmp)
+            log = (tmp / f"{name}.log").read_text(errors="replace")
+            issue = re.search(
+                r"undefined (references|citations)|(?:Reference|Citation) .+ undefined|Overfull \\[hv]box", log
+            )
+            if issue:
+                raise SystemExit(
+                    f"Resolve references or overflowing boxes in {name}: {log[issue.start() : issue.end() + 120]}"
+                )
+            pdf = (tmp / f"{name}.pdf").read_bytes()
+            if not pdf.startswith(b"%PDF-"):
+                raise ValueError("Compilation did not produce a PDF")
+            compiled[name] = pdf
+        for name, pdf in compiled.items():
+            replace(ROOT / f"{name}.pdf", pdf)
         replace(MANIFEST, (json.dumps(fingerprint(), indent=2, sort_keys=True) + "\n").encode())
 
 

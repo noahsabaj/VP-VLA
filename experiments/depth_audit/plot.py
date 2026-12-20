@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 import csv
 from pathlib import Path
 
@@ -105,12 +106,22 @@ def draw(path: Path):
         fontsize=9.7,
         handletextpad=0.3,
     )
-    fig.text(
-        0.075, 0.944, "When does the depth check accept misleading measurements?", color=INK, weight="bold", fontsize=15
-    )
-    fig.savefig(path, dpi=175, facecolor="white")
+    if path.suffix == ".pdf":
+        fig.savefig(path, facecolor="white", bbox_inches="tight", pad_inches=0.025, metadata={"CreationDate": None})
+    else:
+        fig.text(
+            0.075,
+            0.944,
+            "When does the depth check accept misleading measurements?",
+            color=INK,
+            weight="bold",
+            fontsize=15,
+        )
+        fig.savefig(path, dpi=175, facecolor="white")
     plt.close(fig)
 
 
 if __name__ == "__main__":
-    draw(Path(__file__).with_name("support.png"))
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--out", type=Path, default=Path(__file__).with_name("support.png"))
+    draw(parser.parse_args().out)

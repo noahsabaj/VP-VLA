@@ -63,39 +63,6 @@ None of the three planned contrasts clears the multiplicity threshold. In partic
 \raggedright\scriptsize{Sp, Ca, Tw and Pl denote spoon, carrot, towel and plate. Follow is the percentage solving both goals. \tn{a}Rule and VP-marks front ends agree.}
 \end{table}
 
-\subsection{Routing Between the Planner and the Released Policy}
-\label{sec:routing}
-Early routing studies paired the planner with \vla{0}, before VLA-PL existed (Table~\ref{tab:routing}, Fig.~\ref{fig:depth}).
-
-\begin{table}[t]
-\centering
-\caption{Routing Between a Planner and VLA-0 (\% Success)}
-\label{tab:routing}
-\scriptsize
-\setlength{\tabcolsep}{2.4pt}
-\begin{tabular}{@{}lcccccc@{}}
-\toprule
-\textbf{Layouts, condition} & \textbf{Eps.} & \textbf{Planner} & \textbf{VLA-0} & \textbf{ASM} & \textbf{Other} & \textbf{Oracle} \\
-\midrule
-\tableinput tables/routing.tex
-\bottomrule
-\end{tabular}
-
-\vspace{2pt}
-\raggedright\scriptsize{Depth sweep ($2{,}800$ episodes on \lay{15}) in Fig.~\ref{fig:depth}a. Planners use VLM plans unless marked \tn{r}rule. Other denotes a comparison router. \tn{a}Better controller on nearest training layouts. \tn{b}Best controller per task. \tn{c}Planner if $\hat{P}_{\text{plan}} \ge$ policy task rate. \tn{d}Planner if $\hat{P}_{\text{plan}} \ge 0.5$. \tn{e}VLM router given per-task rates.}
-\end{table}
-
-\begin{figure*}[t]
-\centering
-\includegraphics[width=\textwidth]{figures/fig3_depth_and_missing.pdf}
-\caption{Routing between the VLM-plan planner and \vla{0} on \lay{15}. (a)~Depth-noise sweep ($400$ episodes per level, with harsh depth at $1$). (b)~Missing target depth, split by whether target depth was present or dropped.}
-\label{fig:depth}
-\end{figure*}
-
-\textbf{Depth sweep.} At the harsh setting the specialized ASM achieves $63.5\%$ versus $45.0\%$ for the planner and $50.5\%$ for \vla{0}. A different ASM trained on clean and harsh depth routes $84$ of $400$ trials to the policy under clean sensing and $239$ at twice the harsh setting. Averaged over seven levels, the latter selector gains $3.2\pp$ against a reference that uses the stronger standalone controller for each level ($p=0.0045$). Its advantage ranges from $+10.0\pp$ at the harsh setting to $-4.0\pp$ at twice that noise. When destination depth is missing, the planner solves only $2.1\%$ of the $142$ affected trials. Using depth validity sends all $142$ to \vla{0}.
-
-\textbf{Alternative selectors.} On \lay{14}, Qwen3-VL given controller descriptions always selects \vla{0}. Adding task success rates yields static per-task routing ($65.0\%$ vs.\ $72.0\%$ for the ASM). Its confidence discriminates outcomes poorly, with areas under the ROC curve of $0.53$ for the planner and $0.51$ for the policy, compared with $0.80$ and $0.79$ for the ASM~\cite{delong1988comparing}. Simpler rules remain competitive on harder reworded scenes and under RGB corruption (Table~\ref{tab:routing}).
-
 \subsection{Complete Systems (\texorpdfstring{$H_4$, $H_5$, $U_1$--$U_3$}{H4, H5, U1-U3})}
 \label{sec:systems}
 Table~\ref{tab:systems} compares all three systems.
@@ -159,36 +126,7 @@ We run $64$ trials per condition, one at a time (Table~\ref{tab:energy}). In the
 \label{fig:energy}
 \end{figure}
 
-\subsection{A Second Policy Family}
-\label{sec:mimic}
-We also tested mimic-video~\cite{mimicvideo2025}, a video-action model without visual prompts. On the $96$ fixed standard episodes, our implementation matched its native loop on every outcome. The released model (mimic-0) reaches $47.8\%$ on $T_1$.
+\subsection{Additional Checks}
+\textbf{A different policy family.} With the released mimic-video policy~\cite{mimicvideo2025}, closed-loop selection with the rule planner reaches $66.8\%$ under harsh depth on $T_1$, compared with $47.8\%$ for the policy. Fine-tuning its action decoder on planner demonstrations failed our preliminary check, leaving $M_1$--$M_3$ untested.
 
-\textbf{Failed training check.} Fine-tuning the action decoder on $240$ planner demonstrations ($60$ per standard task) produced just $17$ successes in $188$ trials before stopping. A second attempt with low-rank adapters and the pretrained normalization statistics solved seven of $16$ trials against $12$ for mimic-0. We stopped before testing $M_1$--$M_3$.
-
-\textbf{Exploratory routing.} Combining mimic-0 with the rule planner in closed loop under harsh depth achieves $66.8\%$ on $T_1$, exceeding mimic-0 by $19.0\pp$ and the planner by $15.8\pp$. This tests selection with another policy family. The original hypotheses concerned a fine-tuned model and remain untested.
-
-\subsection{Exploratory Ablations}
-\label{sec:exploratory}
-Table~\ref{tab:exploratory} reports follow-up comparisons outside the original testing families.
-
-\begin{table}[t]
-\centering
-\caption{Success in Exploratory Ablations (\%)}
-\label{tab:exploratory}
-\scriptsize
-\setlength{\tabcolsep}{1.6pt}
-\begin{tabular}{@{}lccccc@{}}
-\toprule
-\textbf{Ablation (suite, depth)} & \textbf{Eps.} & \textbf{New} & \textbf{Ref.} & \textbf{$\Delta$, pp [$95\%$ CI]} & \textbf{$p$} \\
-\midrule
-\tableinput tables/exploratory.tex
-\bottomrule
-\end{tabular}
-
-\vspace{2pt}
-\raggedright\scriptsize{Unadjusted paired tests. References are \tn{a}VLM planning alone, \tn{b}unified replay and \tn{c}closed-loop unified routing.}
-\end{table}
-
-\textbf{Depth completion and escalation.} When valid depth falls below $0.3$, scale-aligned Depth Anything~V2 Small~\cite{yang2024depthanythingv2} lifts planning on missing-depth $T_1$ from $52.8\%$ to $80.8\%$. Routing still gains $5.0\pp$ over depth completion. Allowing a feasible planner to try first when it trails the policy by at most $0.25$, then switching on failure, shows no clear gain on harsh $T_1$ or $T_3$. Adding depth roughness, spread, grip margin and corridor occupancy changes just one outcome over $1{,}600$ seen-task trials.
-
-\textbf{Historical per-move routing.} Choosing a controller per move with escalation reaches $59.4\%$ on harsh $T_5$. A code audit found that an instruction mismatch could reset the policy to the full request. In $99$ of $163$ policy episodes the final activation lacked the intended handoff. The $55$-step limit applied only before a subsequent move. These runs estimate the combined implementation's performance and cannot identify the contribution of atomic instructions. We test that change separately.
+\textbf{Recovery and handoff.} Monocular completion~\cite{yang2024depthanythingv2} improves planning from $52.8\%$ to $80.8\%$ in the missing-depth condition on $T_1$. The selector without completion scores $5.0\pp$ higher. On harsh $T_5$, an exploratory system that can switch between moves reaches $59.4\%$. In $99$ of its $163$ policy episodes the last handoff lost the intended prompt. We isolate the prompt change separately. The supplement gives the implementation audit, earlier tests with \vla{0} and sensor checks.

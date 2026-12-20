@@ -289,12 +289,82 @@ def conditional(data):
         )
 
 
+def threshold(_data):
+    archive = json.loads((PAPER.parent / "experiments/transfer/diagnostics/depth_historical.json").read_text())
+    for task in ("t1", "t5"):
+        if task == "t5":
+            yield MID
+        for condition, label in (("clean", "clean"), ("harsh", "harsh"), ("miss", "missing")):
+            d = archive[task][condition]
+            yield row(
+                f"$T_{task[1]}$ {label}",
+                d["n"],
+                d["planner_ok"],
+                d["rgb_ok"],
+                d["simple_ok"],
+                d["learned_ok"],
+                d["actions_differ"],
+            )
+
+
+def coverage(_data):
+    sources = json.loads((PAPER / "data/demonstrations.json").read_text())
+    pairs = (
+        ("PutCarrotOnPlateInScene-v0", "Carrot"),
+        ("PutSpoonOnTableClothInScene-v0", "Spoon"),
+        ("PutEggplantInBasketScene-v0", "Eggplant"),
+        ("StackGreenCubeOnYellowCubeBakedTexInScene-v0", "Cubes"),
+        ("ClutteredCarrotOnPlate-v0", "Cluttered carrot"),
+        ("ClutteredSpoonOnTowel-v0", "Cluttered spoon"),
+        ("CarrotOnNearPlate-v0", "Near plate"),
+        ("CarrotOnFarPlate-v0", "Far plate"),
+        ("TwoStepSpoonAndCarrot-v0", "Two moves"),
+        ("all", "Total"),
+    )
+    for name, label in pairs:
+        if name == "all":
+            yield MID
+        d = sources["all"] if name == "all" else sources["tasks"][name]
+        yield row(
+            label,
+            *(
+                f"{d[source][metric]:,}".replace(",", "{,}")
+                for metric in ("demonstrations", "frames_with_rewordings")
+                for source in ("planner", "self")
+            ),
+            d["matched"],
+        )
+
+
+def camera(_data):
+    measurements = json.loads((PAPER.parent / "experiments/depth_audit/results/summary.json").read_text())["groups"]
+    for key, label in (("d415_real-test", "D415 test"), ("d435_real-test", "D435 test"), ("d435_real-val", "D435 val.")):
+        d = measurements[key]["foreground"]
+        bounds = []
+        for tolerance in (10, 20, 30, 50):
+            a, b = d[f"unsupported_{tolerance}mm"]
+            bounds.append(f"{a}--{b}" if a != b else str(a))
+        yield row(label, d["n"], d["accepted"], *bounds)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true")
     args = parser.parse_args()
     data = json.loads((PAPER / "data/verified_results.json").read_text())
-    tables = (hypotheses, distillation, choice, routing, systems, energy, exploratory, conditional)
+    tables = (
+        hypotheses,
+        distillation,
+        choice,
+        routing,
+        systems,
+        energy,
+        exploratory,
+        conditional,
+        threshold,
+        camera,
+        coverage,
+    )
     for table in tables:
         path = PAPER / "tables" / (table.__name__ + ".tex")
         text = "\n".join(table(data)) + "\n"

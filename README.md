@@ -2,7 +2,7 @@
 
 This project studies when a robot should follow a motion plan and when it should switch to a vision-language-action policy. It builds on [VP-VLA](https://arxiv.org/abs/2603.22003) and tests the two controllers on matched SimplerEnv layouts.
 
-- [Research draft](paper/main.pdf) and [original study protocol](experiments/paper/SCOPE_FREEZE.md)
+- [Research draft](paper/main.pdf), [supplementary analyses](paper/supplement.pdf) and [original study protocol](experiments/paper/SCOPE_FREEZE.md)
 - [Reproducible paired trials](paper/data/routing/) and [new transfer study](experiments/transfer/PROTOCOL.md)
 - [Mac, GitHub and YiLab workflow](docs/yilab.md) for synchronized checkouts, pinned jobs and verified results
 - [Exploratory controller learning curves](experiments/dynamics/) on the original standard tasks
@@ -131,13 +131,16 @@ Use the [fixed validation probe](docs/architecture.md#measuring-learning-on-fixe
 
 ## Paper
 
-The original [results ledger](paper/data/verified_results.json) is preserved. The companion evidence under `paper/data/` includes disaggregated outcome pairs, training-set coverage and energy measurements. The study-specific scorers regenerate the additional analyses. The PDF and all its source and data inputs are tracked by checksum.
+The original [results ledger](paper/data/verified_results.json) is preserved. The companion evidence under `paper/data/` includes disaggregated outcome pairs, training-set coverage and energy measurements. The study-specific scorers regenerate the additional analyses. The build checks the manuscript and supplement against a checksum manifest. Both documents are in the same source ZIP. Compile `main.tex` and `supplement.tex` separately from its root.
 
 ```bash
 # These checks need no GPU, simulator or network access.
 python experiments/paper/score_paper.py --check-verified
 python -m experiments.paper.audit
 python -m experiments.paper.replay
+python -m experiments.transfer.depth_check
+python -m experiments.depth_audit.cleargrasp
+python -m experiments.paper.frontier
 python -m experiments.paper.demonstrations
 python paper/scripts/make_tables.py --check
 python paper/scripts/check_numbers.py

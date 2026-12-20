@@ -1,0 +1,68 @@
+\section{What Does the Depth Check Detect?}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{figures/fig5_camera.pdf}
+\caption{Real ClearGrasp recordings~\cite{sajjan2020cleargrasp}. Each point represents an annotated foreground mask in one frame. Horizontal position is the fraction of pixels that returned valid depth. Vertical position is the largest fraction that could agree with the reference to within $20$\,mm if every unresolved return were accurate. Orange triangles pass the validity check but fail the agreement check even under that assumption.}
+\label{fig:camera}
+\end{figure*}
+
+\subsection{Isolating the simulator intervention}
+The full-hole condition assigns a dropout independently to each eligible episode with probability $0.5$ and excludes static baskets. In assigned episodes we set depth to zero at all pixels of the simulator's destination actor. Controller features use the detected mask. We verified the recorded assignments by reproducing the generator's draw for every episode key.
+
+The comparison rule switches when less than $30\%$ of the detected destination mask has depth between $0.001$ and $2$\,m. It treats an absent mask as zero coverage. The learned adaptive selection module (ASM) uses this fraction alongside source depth validity, a pregrasp check, path length ratio, grasp rotation and reach. It includes task indicators for familiar tasks and uses a separate task-free fit for $T_5$.
+
+\begin{table}[t]
+\centering
+\caption{Successful Trials and Controller Disagreements}
+\label{tab:onesignal}
+\scriptsize
+\setlength{\tabcolsep}{3.1pt}
+\begin{tabular}{@{}lrrrrrr@{}}
+\toprule
+Suite, depth & Trials & Plan & Policy & Rule & ASM & Disagree \\
+\midrule
+\tableinput tables/threshold.tex
+\bottomrule
+\end{tabular}
+
+\vspace{2pt}
+\raggedright\scriptsize{Policy means VLA-PL. Disagree counts trials on which the rule and ASM choose different controllers. $T_1$ uses the standard tasks, $T_5$ the unfamiliar tasks. The missing condition includes unassigned trials.}
+\end{table}
+
+On $T_5$, the scores and the simple rule disagree on just one trial under the missing condition (Table~\ref{tab:onesignal}). Of the $146$ affected layouts, the planner had solved $122$ with clean depth. It solves one when the hole is present. The policy rescues $41$ distinct failures and loses that one success. The ASM rescues one further trial without an assigned hole. Under harsh noise the relationship reverses. The ASM switches on $340$ trials while the rule makes no switches.
+
+We also checked repeatability on the $238$ layouts without an assigned hole. The two separately executed planner runs disagree on $16$ outcomes ($11$ gains, $5$ losses). Thus a difference between individual rollouts can arise even on intact layouts. The contrasts estimate performance under the stated implementations and resets.
+
+\subsection{Real-camera measurements}
+Motivated by work on misleading depth returns~\cite{adhikari2026diagnosing}, we measure a specific failure of the simulator's coverage rule. ClearGrasp~\cite{sajjan2020cleargrasp} supplies matched observations of transparent objects and opaque replicas. At each native-resolution pixel $j$ let $v_j$ indicate a valid raw return, $b_j$ a valid reference, and $e_j$ their absolute discrepancy when both are valid. Over the $N$ annotated foreground pixels, define
+\[
+\begin{aligned}
+A&=\tfrac{1}{N}\sum_j v_j,\\
+L_\tau&=\tfrac{1}{N}\sum_{j:\,v_j b_j=1}{\bf1}[e_j\leq\tau],\\
+U_\tau&=L_\tau+\tfrac{1}{N}\sum_j v_j(1-b_j).
+\end{aligned}
+\]
+The gate accepts if $A\geq0.3$. Among accepted frames, $U_\tau<0.3$ counts definite shortfalls in supported coverage and $L_\tau<0.3$ counts possible shortfalls. The bounds concern missing reference pixels and assume valid reference measurements are accurate. The range is unrelated to sampling uncertainty.
+
+\begin{table}[t]
+\centering
+\caption{Accepted Frames Below $30\%$ Agreement}
+\label{tab:sensor}
+\scriptsize
+\setlength{\tabcolsep}{3.5pt}
+\begin{tabular}{@{}lrrrrrr@{}}
+\toprule
+& & & \multicolumn{4}{c}{Tolerance $\tau$ (mm)}\\
+\cmidrule(lr){4-7}
+Camera & Frames & Pass & $10$ & $20$ & $30$ & $50$ \\
+\midrule
+\tableinput tables/camera.tex
+\bottomrule
+\end{tabular}
+
+\vspace{2pt}
+\raggedright\scriptsize{Pass counts frames meeting the depth availability threshold. Entries give lower and upper counts of failures among passing frames, using all annotated foreground pixels.}
+\end{table}
+
+The discrepancy is visible on both cameras (Fig.~\ref{fig:camera}, Table~\ref{tab:sensor}). Eroding masks by two pixels leaves the test acceptance count unchanged. At $20$\,mm the lower bound on failures increases by one frame. Splitting the original masks into connected components of at least $200$ pixels yields $180$ accepted test components, of which $93$--$112$ fall short. The area outside each foreground mask and more than five pixels from its boundary passes both checks on every test frame. Components can contain touching objects. Misalignment of the reference and transparent captures can also affect agreement.

@@ -23,6 +23,7 @@ PAPER_DIR = Path(__file__).resolve().parents[1]
 LEDGER = PAPER_DIR / "data" / "verified_results.json"
 SOURCES = [
     PAPER_DIR / "main.tex",
+    PAPER_DIR / "supplement.tex",
     *sorted((PAPER_DIR / "sections").glob("*.tex")),
     *sorted((PAPER_DIR / "tables").glob("*.tex")),
 ]
@@ -39,6 +40,8 @@ STRUCTURAL = {
     "21": "tasks in the evaluation",
     "20": "fine-tuning steps in thousands and camera agreement tolerance in mm",
     "30": "percentage of valid or accurate depth required by the sensor rule",
+    "0.001": "minimum valid depth in meters",
+    "200": "minimum component area in annotated pixels",
     "1000": "DAgger corrections",
     "40": "last policy step before a DAgger takeover",
     "95": "confidence level; percentile of the object's top surface",
@@ -203,6 +206,19 @@ def main() -> int:
     camera = json.loads((experiments / "depth_audit/results/summary.json").read_text())["groups"]
     _ledger_numbers(camera, values)
     real = [camera[f"{d}_real-test"]["foreground"] for d in ("d415", "d435")]
+    components = [camera[f"{d}_real-test"]["component"] for d in ("d415", "d435")]
+    count("Test components", sum(r["accepted"] for r in components))
+    for bound in (0, 1):
+        count(f"Unsupported components {bound}", sum(r["unsupported_20mm"][bound] for r in components))
+    intact = miss["unassigned"]
+    changed = intact["planner_outcomes_changed"]
+    net = intact["planner_ok"] - intact["clean_planner_ok"]
+    count("Intact gains", (changed + net) / 2)
+    count("Intact losses", (changed - net) / 2)
+    with (data / "demonstrations.csv").open() as source:
+        joint = [r for r in csv.DictReader(source) if r["max_initial_xyz_error_m"]]
+    for kind in ("planner", "self"):
+        count(f"Mean length on matched {kind} demonstrations", sum(int(r[f"{kind}_steps"]) for r in joint) / len(joint))
     for key in ("n", "accepted"):
         count(f"ClearGrasp test {key}", sum(record[key] for record in real))
     for mm in (20, 50):

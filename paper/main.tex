@@ -1,60 +1,6 @@
 \documentclass[letterpaper, 10pt, conference]{IEEEtran}
 
-\IEEEoverridecommandlockouts
-
-\usepackage{iftex}
-\ifPDFTeX
-  \usepackage[utf8]{inputenc}
-  \usepackage[T1]{fontenc}
-\else
-  \usepackage[T1]{fontenc}
-\fi
-\usepackage{cite}
-\usepackage{amsmath,amssymb}
-\usepackage{graphicx}
-\usepackage{booktabs}
-\usepackage{array}
-\usepackage{xcolor}
-\usepackage{colortbl}
-\usepackage{microtype}
-\usepackage{hyperref}
-
-\definecolor{linkblue}{HTML}{1D4ED8}
-\definecolor{rowtint}{HTML}{F3F5F8}
-\definecolor{ourrow}{HTML}{ECFDF5}
-\definecolor{gainc}{HTML}{047857}
-\definecolor{lossc}{HTML}{B91C1C}
-\definecolor{mutedc}{HTML}{64748B}
-
-\hypersetup{
-  colorlinks=true,
-  linkcolor=linkblue,
-  citecolor=linkblue,
-  urlcolor=linkblue,
-  pdftitle={When Should a Robot Choose a Vision-Language-Action Policy over Its Motion Planner?},
-  pdfauthor={Yi Zhu and Noah Sabaj}
-}
-
-% Use the primitive input here. LaTeX input hooks after a row interfere with booktabs.
-\makeatletter
-\let\tableinput\@@input
-\makeatother
-
-% Units and names used throughout
-\newcommand{\pp}{\,\text{pp}}
-\newcommand{\lay}[1]{\texttt{iid#1}}
-\newcommand{\tn}[1]{\textsuperscript{#1}}
-\newcommand{\vla}[1]{\mbox{VLA-#1}}
-\newcommand{\pass}{\textcolor{gainc}{\textbf{pass}}}
-\newcommand{\fail}{\textcolor{lossc}{\textbf{fail}}}
-\newcommand{\ns}{\textcolor{mutedc}{n.s.}}
-\newcommand{\up}[1]{\textcolor{gainc}{#1}}
-\newcommand{\dn}[1]{\textcolor{lossc}{#1}}
-
-\setlength{\textfloatsep}{7pt plus 2pt minus 2pt}
-\setlength{\dbltextfloatsep}{7pt plus 2pt minus 2pt}
-\setlength{\abovecaptionskip}{4pt}
-\setlength{\belowcaptionskip}{2pt}
+\input{format}
 
 \title{\LARGE\bfseries When Should a Robot Choose a Vision-Language-Action Policy over Its Motion Planner?}
 

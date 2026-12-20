@@ -45,7 +45,10 @@ def _load_structured_file(path: Path) -> dict[str, Any]:
             raise RuntimeError("Reading YAML configs requires PyYAML (`pip install pyyaml`)") from exc
         data = yaml.safe_load(text) or {}
     elif suffix == ".toml":
-        import tomllib
+        try:
+            import tomllib
+        except ImportError:  # Python 3.10
+            import tomli as tomllib
 
         data = tomllib.loads(text)
     else:
@@ -315,6 +318,8 @@ class EvalConfig:
             raise ValueError("EvalConfig.name must be non-empty")
         _check_in(self.controller, ("vla", "planner", "selector", "takeover", "null"), "controller")
         if self.tasks:
+            if len(set(self.tasks)) != len(self.tasks):
+                raise ValueError("tasks contains duplicates")
             for t in self.tasks:
                 _check_in(t, TASKS, "task")
         else:
@@ -352,6 +357,8 @@ class EvalConfig:
             lo, hi = self.episode_range
             if lo < 0 or hi <= lo:
                 raise ValueError(f"episode_range must satisfy 0 <= start < end, got {self.episode_range}")
+            if all(lo >= self.layouts.episodes_for(t) for t in tasks):
+                raise ValueError(f"episode_range {self.episode_range} is outside all task layouts")
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -359,7 +366,9 @@ class EvalConfig:
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> EvalConfig:
         valid_keys = {f.name for f in fields(cls)}
-        kw = {k: v for k, v in data.items() if k in valid_keys}
+        if unknown := set(data) - valid_keys:
+            raise ValueError(f"Unknown EvalConfig option(s): {', '.join(sorted(unknown))}")
+        kw = dict(data)
         layouts_val = kw.get("layouts", "paper")
         if isinstance(layouts_val, str):
             kw["layouts"] = LayoutConfig.parse(layouts_val)

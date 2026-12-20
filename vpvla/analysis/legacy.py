@@ -138,11 +138,12 @@ def import_legacy_run(legacy_dir: str | Path, out_dir: str | Path, *, run_name: 
 
     dst.mkdir(parents=True, exist_ok=True)
     ep_file = dst / "episodes.jsonl"
-    if ep_file.exists():
-        ep_file.unlink()
+    if ep_file.exists() or (dst / "run.json").exists():
+        raise FileExistsError(f"Legacy import would overwrite an existing run in {dst}")
     manifest = RunManifest(
         run_name=run_name or src.name,
         config={"controller": source_kind, "imported_from": str(src)},
+        git_commit="unknown",
     )
     write_manifest(dst, manifest)
     for key in sorted(by_key):

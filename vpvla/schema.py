@@ -25,13 +25,13 @@ EPISODES_FILE = "episodes.jsonl"
 def current_git_commit(repo_root: Path | None = None) -> str:
     try:
         out = subprocess.check_output(
-            ["git", "rev-parse", "--short", "HEAD"],
-            cwd=str(repo_root) if repo_root else None,
+            ["git", "rev-parse", "--verify", "HEAD"],
+            cwd=repo_root or Path(__file__).resolve().parents[1],
             stderr=subprocess.DEVNULL,
             text=True,
         )
         return out.strip()
-    except Exception:
+    except (OSError, subprocess.CalledProcessError):
         return "unknown"
 
 
@@ -49,6 +49,7 @@ class RunManifest:
     created_at: str = ""
     server_metadata: dict[str, Any] = field(default_factory=dict)
     schema_version: int = SCHEMA_VERSION
+    provenance: dict[str, Any] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         if not self.created_at:
@@ -68,6 +69,7 @@ class RunManifest:
             created_at=data.get("created_at", ""),
             server_metadata=dict(data.get("server_metadata") or {}),
             schema_version=int(data.get("schema_version", SCHEMA_VERSION)),
+            provenance=dict(data.get("provenance") or {}),
         )
 
 
@@ -98,6 +100,8 @@ class EpisodeRecord:
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> EpisodeRecord:
+        if not isinstance(data["success"], bool):
+            raise ValueError(f"Expected boolean success for {data['episode_key']}, got {data['success']!r}")
         raw_energy = data.get("gpu_energy_joules")
         return cls(
             episode_key=data["episode_key"],
@@ -145,7 +149,8 @@ def append_episode(run_dir: str | Path, record: EpisodeRecord, filename: str = E
     line = (json.dumps(record.to_dict(), default=float) + "\n").encode("utf-8")
     fd = os.open(str(path), os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o644)
     try:
-        os.write(fd, line)
+        if os.write(fd, line) != len(line):
+            raise OSError(f"Incomplete episode write to {path}")
     finally:
         os.close(fd)
     return path
@@ -176,3 +181,39 @@ def load_episodes(run_dir: str | Path, *, allow_missing: bool = False) -> list[E
 def completed_episode_ids(run_dir: str | Path) -> set[tuple[str, int]]:
     """Return {(task, episode_id)} already written in `run_dir`, for automatic --resume."""
     return {(r.task, r.episode_id) for r in load_episodes(run_dir, allow_missing=True)}
+
+
+def matched_keys(
+    left: dict[tuple[str, int], EpisodeRecord],
+    right: dict[tuple[str, int], EpisodeRecord],
+    *,
+    allow_partial: bool = False,
+    same_instruction: bool = False,
+) -> list[tuple[str, int]]:
+    """Pair identical physical trials, never just matching indices from different layout seeds.
+
+    An instruction intervention is allowed for a general comparison. Training and replay
+    require the same prompt when both logs include it. Some legacy exports omit prompts.
+    """
+    if not allow_partial and left.keys() != right.keys():
+        raise ValueError(
+            f"Unpaired episodes: {len(left.keys() - right.keys())} only in first run, "
+            f"{len(right.keys() - left.keys())} only in second"
+        )
+    keys = sorted(left.keys() & right.keys())
+    if not keys:
+        raise ValueError("No matched episodes between runs")
+    for key in keys:
+        a, b = left[key], right[key]
+        if (a.layout_seed, a.layout_per_episode) != (b.layout_seed, b.layout_per_episode):
+            raise ValueError(f"Layout seed or mode mismatch for {key}: {a.episode_key} vs {b.episode_key}")
+        if same_instruction and a.instruction and b.instruction and a.instruction != b.instruction:
+            raise ValueError(f"Instruction mismatch for {key}: {a.instruction!r} vs {b.instruction!r}")
+        if a.layout_truth and b.layout_truth:
+            for name in ("source_xy", "target_xy", "source_yaw", "objects_xy"):
+                if name in a.layout_truth and name in b.layout_truth:
+                    import numpy as np
+
+                    if not np.allclose(a.layout_truth[name], b.layout_truth[name], rtol=0, atol=1e-6):
+                        raise ValueError(f"Layout geometry mismatch for {key} at {name}")
+    return keys

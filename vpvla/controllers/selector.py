@@ -10,7 +10,7 @@ from typing import Any
 import numpy as np
 
 from vpvla.scenes import fixed_layout_group, get_task, suite_tasks
-from vpvla.schema import EpisodeRecord, load_episodes
+from vpvla.schema import EpisodeRecord, load_episodes, matched_keys
 
 from .base import Controller, Observation, StepAction
 from .planner import PickAndPlaceController
@@ -298,8 +298,9 @@ def train_two_model_from_runs(
         p_by_key = {(r.task, r.episode_id): r for r in load_episodes(pair.planner_dir)}
         v_lists: dict[tuple[str, int], list[float]] = {}
         for pdir in pair.policy_dirs:
-            for r in load_episodes(pdir):
-                v_lists.setdefault((r.task, r.episode_id), []).append(float(r.success))
+            v_by_key = {(r.task, r.episode_id): r for r in load_episodes(pdir)}
+            for key in matched_keys(p_by_key, v_by_key, same_instruction=True):
+                v_lists.setdefault(key, []).append(float(v_by_key[key].success))
         for key, rec in p_by_key.items():
             if key in v_lists and vlm_plan_gate(rec.controller) is None:
                 matched_records.append(rec)
@@ -312,7 +313,11 @@ def train_two_model_from_runs(
         planner_candidates=planner_candidates,
         vla_candidates=vla_candidates,
         task_columns=task_columns,
-        trained_on={"pairs": [str(p.planner_dir) for p in pairs]},
+        trained_on={
+            "pairs": [str(p.planner_dir) for p in pairs],
+            "policies": [[str(d) for d in p.policy_dirs] for p in pairs],
+            "matched_non_gated": len(matched_records),
+        },
     )
 
 

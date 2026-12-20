@@ -16,7 +16,16 @@ from pathlib import Path
 from typing import Any
 
 from vpvla.config import REPO_ROOT, EvalConfig, MachineConfig
-from vpvla.schema import RunManifest, completed_episode_ids, load_episodes, read_manifest, write_manifest
+from vpvla.provenance import check_config, check_identity, eval_provenance, run_lock
+from vpvla.schema import (
+    EPISODES_FILE,
+    MANIFEST_FILE,
+    SCHEMA_VERSION,
+    RunManifest,
+    load_episodes,
+    read_manifest,
+    write_manifest,
+)
 
 from .gpu_guard import SETTING as OFF_LIMITS_ENV
 from .gpu_guard import wrap_command
@@ -26,7 +35,16 @@ from .servers import ServerEndpoints, ServerManager
 def plan_work_items(cfg: EvalConfig, run_dir: Path | None = None) -> list[tuple[str, int]]:
     """Compute ordered (task, episode_id) work items, skipping already-completed episodes on resume."""
     tasks = cfg.resolved_tasks()
-    done = completed_episode_ids(run_dir) if (cfg.resume and run_dir is not None) else set()
+    done: set[tuple[str, int]] = set()
+    if cfg.resume and run_dir is not None:
+        for record in load_episodes(run_dir, allow_missing=True):
+            if (
+                record.task not in tasks
+                or not 0 <= record.episode_id < cfg.layouts.episodes_for(record.task)
+                or (record.layout_seed, record.layout_per_episode) != (cfg.layouts.seed, cfg.layouts.per_episode)
+            ):
+                raise ValueError(f"Unexpected episode or layout in {run_dir}: {record.episode_key}")
+            done.add((record.task, record.episode_id))
     items: list[tuple[str, int]] = []
     # Interleave tasks by episode index so every task progresses evenly across workers
     per_task: dict[str, list[int]] = {}
@@ -95,26 +113,37 @@ def _verify_gpu_guard(machine: MachineConfig) -> None:
         raise RuntimeError(f"OFF_LIMITS_GPUS guard failed before launch: {res.stderr.strip() or res.stdout.strip()}")
 
 
-def _prepare_run_dir(cfg: EvalConfig, run_dir: Path) -> None:
-    manifest_path = run_dir / "run.json"
-    if manifest_path.exists():
-        if not cfg.resume:
-            raise FileExistsError(
-                f"Run directory {run_dir} already exists; pass --resume to continue or pick a new name"
-            )
-        existing = read_manifest(run_dir)
-        if existing.config.get("controller") != cfg.controller:
-            prev = existing.config.get("controller")
-            raise ValueError(f"Cannot resume {run_dir}: existing controller={prev!r}, got {cfg.controller!r}")
-    else:
-        run_dir.mkdir(parents=True, exist_ok=True)
-        write_manifest(run_dir, RunManifest(run_name=cfg.name, config=cfg.to_dict()))
+def _check_existing(cfg: EvalConfig, run_dir: Path) -> RunManifest | None:
+    if not (run_dir / MANIFEST_FILE).exists():
+        if (run_dir / EPISODES_FILE).exists():
+            raise ValueError(f"Refusing to append to episodes without a manifest in {run_dir}")
+        return None
+    if not cfg.resume:
+        raise FileExistsError(f"Run {run_dir} already exists. Pass --resume or pick a new name.")
+    existing = read_manifest(run_dir)
+    if existing.schema_version != SCHEMA_VERSION or existing.run_name != cfg.name:
+        raise ValueError(f"Run identity or schema mismatch in {run_dir}")
+    runtime = {"resume", "episode_range"}
+    if not cfg.measure_energy:
+        runtime.update({"workers", "gpu"})
+    check_config(existing.config, cfg.to_dict(), ignore=runtime)
+    return existing
 
 
 def run_eval(cfg: EvalConfig, machine: MachineConfig, *, dry_run: bool = False) -> Path:
-    """Validate config, start model servers, run sharded sim workers, and return `run_dir`."""
+    """Validate config before launch, then hold the run lock through final verification."""
     cfg.validate()
-    run_dir = machine.run_dir(cfg.name)
+    if cfg.gpu < 0 or cfg.gpu in machine.off_limits_gpus:
+        raise ValueError(f"GPU {cfg.gpu} unavailable or off limits")
+    run_dir = machine.run_dir(cfg.name).resolve()
+    if dry_run:
+        return _evaluate(cfg, machine, run_dir, dry_run=True)
+    with run_lock(run_dir):
+        return _evaluate(cfg, machine, run_dir, dry_run=False)
+
+
+def _evaluate(cfg: EvalConfig, machine: MachineConfig, run_dir: Path, *, dry_run: bool) -> Path:
+    existing = _check_existing(cfg, run_dir)
     items = plan_work_items(cfg, run_dir if cfg.resume else None)
     shards = shard_work_items(items, cfg.workers)
 
@@ -127,13 +156,19 @@ def run_eval(cfg: EvalConfig, machine: MachineConfig, *, dry_run: bool = False) 
         )
         return run_dir
 
-    validate_machine_for_config(cfg, machine)
-    _verify_gpu_guard(machine)
-    _prepare_run_dir(cfg, run_dir)
-
     if not items:
         print(f"{cfg.name}: all episodes already completed in {run_dir}")
         return run_dir
+
+    validate_machine_for_config(cfg, machine)
+    _verify_gpu_guard(machine)
+    info = eval_provenance(cfg, machine)
+    if existing is None:
+        write_manifest(run_dir, RunManifest(run_name=cfg.name, config=cfg.to_dict(), provenance=info))
+    elif existing.provenance:
+        check_identity(existing.provenance, info)
+    elif existing.git_commit == "unknown" or not info["commit"].startswith(existing.git_commit) or info["dirty"]:
+        raise ValueError("Legacy manifest cannot verify code for resume. Use the original clean commit or a new run.")
 
     log_dir = run_dir / "logs"
     log_dir.mkdir(parents=True, exist_ok=True)
@@ -146,6 +181,9 @@ def run_eval(cfg: EvalConfig, machine: MachineConfig, *, dry_run: bool = False) 
 
     elapsed = time.perf_counter() - t0
     records = load_episodes(run_dir, allow_missing=True)
+    missing = set(items) - {(r.task, r.episode_id) for r in records}
+    if missing:
+        raise RuntimeError(f"{len(missing)} requested episodes missing after workers exited: {min(missing)}")
     rate = 100.0 * sum(r.success for r in records) / len(records) if records else 0.0
     print(f"DONE {cfg.name}: {len(records)} episodes, success={rate:.1f}% ({elapsed:.0f}s) -> {run_dir}")
     return run_dir
@@ -201,9 +239,13 @@ def _launch_workers(
         if failed:
             details = ", ".join(f"worker_{i} (exit {rc})" for i, rc in failed)
             raise RuntimeError(f"Evaluation workers failed: {details}; see {log_dir}")
-    except KeyboardInterrupt:
+    finally:
         for _, proc, log_fh in procs:
             if proc.poll() is None:
                 proc.terminate()
+                try:
+                    proc.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait()
             log_fh.close()
-        raise

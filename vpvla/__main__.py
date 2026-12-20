@@ -14,9 +14,6 @@ from vpvla.config import (
     EvalConfig,
     LayoutConfig,
     MachineConfig,
-    NoiseConfig,
-    PlannerConfig,
-    PolicyConfig,
 )
 from vpvla.controllers.selector import TrainingPair, TwoModelASM, train_two_model_from_runs
 from vpvla.runner import run_eval
@@ -38,52 +35,55 @@ def _add_args(parser: argparse.ArgumentParser, specs: list[tuple[Any, ...]]) -> 
         parser.add_argument(*(flags if isinstance(flags, tuple) else (flags,)), **kw)
 
 
-def _cmd_eval(args: argparse.Namespace) -> None:
-    machine = MachineConfig.resolve(args.machine_config)
+def _eval_config(args: argparse.Namespace) -> EvalConfig:
+    """Apply only explicitly supplied CLI options to the file or dataclass defaults."""
     if args.config:
         cfg = EvalConfig.load(args.config)
-        for attr in ("name", "gpu", "workers"):
-            if (val := getattr(args, attr)) is not None:
-                setattr(cfg, attr, val)
-        if args.resume:
-            cfg.resume = True
+    elif args.name:
+        cfg = EvalConfig(name=args.name)
     else:
-        if not args.name:
-            raise SystemExit("Pass either --config FILE or --name RUN_NAME")
-        cfg = EvalConfig(
-            name=args.name,
-            controller=args.controller,
-            suite=args.suite,
-            tasks=args.tasks,
-            layouts=LayoutConfig.parse(args.layouts, episodes=args.episodes),
-            instruction_set=args.instruction_set,
-            noise=NoiseConfig(args.depth_noise, args.rgb_noise, args.missing_depth, args.noise_seed),
-            planner=PlannerConfig(
-                task_source=args.task_source,
-                target_source=args.target_source,
-                planner_seed=args.planner_seed,
-                vlm_plan_min_score=args.vlm_plan_min_score,
-            ),
-            policy=PolicyConfig(
-                kind=args.policy,
-                ckpt_path=args.ckpt,
-                action_instruction=args.action_instruction,
-                fast=not args.no_fast,
-                vlm_seed_offset=args.vlm_seed_offset,
-            ),
-            selector_path=args.selector,
-            takeover_steps=tuple(args.takeover_steps) if args.takeover_steps else None,  # type: ignore[arg-type]
-            gpu=0 if args.gpu is None else args.gpu,
-            workers=4 if args.workers is None else args.workers,
-            mps=args.mps,
-            episode_steps=args.episode_steps,
-            save_videos=not args.no_videos,
-            record_demos=args.record_demos,
-            measure_energy=args.measure_energy,
-            resume=args.resume,
-            episode_range=tuple(args.episode_range) if args.episode_range else None,  # type: ignore[arg-type]
-        )
-    run_eval(cfg, machine, dry_run=args.dry_run)
+        raise SystemExit("Pass either --config FILE or --name RUN_NAME")
+    for obj, options in (
+        (
+            cfg,
+            "name controller suite tasks instruction_set gpu workers mps episode_steps",
+        ),
+        (cfg, "record_demos measure_energy resume"),
+        (cfg.planner, "task_source target_source planner_seed vlm_plan_min_score"),
+        (cfg.policy, "action_instruction vlm_seed_offset"),
+        (cfg.noise, "missing_depth"),
+    ):
+        for field in options.split():
+            if (value := getattr(args, field)) is not None:
+                setattr(obj, field, value)
+    if args.suite is not None and args.tasks is None:
+        cfg.tasks = None
+    if args.layouts is not None:
+        cfg.layouts = LayoutConfig.parse(args.layouts, episodes=args.episodes)
+    elif args.episodes is not None:
+        cfg.layouts.episodes = args.episodes
+    for key in ("episode_range", "takeover_steps"):
+        if (value := getattr(args, key)) is not None:
+            setattr(cfg, key, tuple(value))
+    for obj, field, value in (
+        (cfg.noise, "depth", args.depth_noise),
+        (cfg.noise, "rgb", args.rgb_noise),
+        (cfg.noise, "seed", args.noise_seed),
+        (cfg.policy, "kind", args.policy),
+        (cfg.policy, "ckpt_path", args.ckpt),
+        (cfg, "selector_path", args.selector),
+    ):
+        if value is not None:
+            setattr(obj, field, value)
+    if args.no_videos:
+        cfg.save_videos = False
+    if args.no_fast:
+        cfg.policy.fast = False
+    return cfg
+
+
+def _cmd_eval(args: argparse.Namespace) -> None:
+    run_eval(_eval_config(args), MachineConfig.resolve(args.machine_config), dry_run=args.dry_run)
 
 
 def _cmd_energy_idle(args: argparse.Namespace) -> None:
@@ -109,7 +109,9 @@ def _cmd_summarize(args: argparse.Namespace) -> None:
 
 
 def _cmd_compare(args: argparse.Namespace) -> None:
-    cmp = compare_runs(Run.load(args.new_run), Run.load(args.base_run), unit_mode=args.unit)
+    cmp = compare_runs(
+        Run.load(args.new_run), Run.load(args.base_run), unit_mode=args.unit, allow_partial=args.allow_partial
+    )
     print(cmp.format_line(significant=cmp.p_value < args.alpha))
 
 
@@ -189,36 +191,36 @@ def build_parser() -> argparse.ArgumentParser:
             ("--config", {"type": Path, "default": None}),
             ("--machine-config", {"type": Path, "default": None}),
             ("--name", {"type": str, "default": None}),
-            ("--controller", {"default": "planner", "choices": ["vla", "planner", "selector", "takeover", "null"]}),
-            ("--suite", {"default": "simpler", "choices": ["simpler", "harder", "novel", "choice"]}),
+            ("--controller", {"default": None, "choices": ["vla", "planner", "selector", "takeover", "null"]}),
+            ("--suite", {"default": None, "choices": ["simpler", "harder", "novel", "choice"]}),
             ("--tasks", {"nargs": "+", "default": None}),
-            ("--layouts", {"default": "paper"}),
+            ("--layouts", {"default": None}),
             ("--episodes", {"type": int, "default": None}),
             ("--episode-range", {"type": int, "nargs": 2, "default": None, "metavar": ("START", "END")}),
-            ("--instruction-set", {"default": "default"}),
-            ("--depth-noise", {"default": "none"}),
-            ("--rgb-noise", {"default": "none"}),
-            ("--missing-depth", {"default": "none", "choices": ["none", "target"]}),
-            ("--noise-seed", {"type": int, "default": 0}),
-            ("--task-source", {"default": "rule", "choices": ["rule", "vlm", "vp"]}),
-            ("--target-source", {"default": "camera", "choices": ["camera", "sim"]}),
-            ("--planner-seed", {"type": int, "default": 0}),
-            ("--vlm-plan-min-score", {"type": float, "default": 0.0}),
-            ("--policy", {"default": "vpvla", "choices": ["vpvla", "mimic"]}),
+            ("--instruction-set", {"default": None}),
+            ("--depth-noise", {"default": None}),
+            ("--rgb-noise", {"default": None}),
+            ("--missing-depth", {"default": None, "choices": ["none", "target"]}),
+            ("--noise-seed", {"type": int, "default": None}),
+            ("--task-source", {"default": None, "choices": ["rule", "vlm", "vp"]}),
+            ("--target-source", {"default": None, "choices": ["camera", "sim"]}),
+            ("--planner-seed", {"type": int, "default": None}),
+            ("--vlm-plan-min-score", {"type": float, "default": None}),
+            ("--policy", {"default": None, "choices": ["vpvla", "mimic"]}),
             ("--ckpt", {"default": None}),
-            ("--action-instruction", {"default": "task", "choices": ["task", "subtask"]}),
-            ("--no-fast", {"action": "store_true"}),
-            ("--vlm-seed-offset", {"type": int, "default": 0}),
+            ("--action-instruction", {"default": None, "choices": ["task", "subtask"]}),
+            ("--no-fast", {"action": "store_true", "default": None}),
+            ("--vlm-seed-offset", {"type": int, "default": None}),
             ("--selector", {"default": None}),
             ("--takeover-steps", {"type": int, "nargs": 2, "default": None, "metavar": ("LO", "HI")}),
             ("--gpu", {"type": int, "default": None}),
             ("--workers", {"type": int, "default": None}),
             ("--mps", {"action": argparse.BooleanOptionalAction, "default": None}),
             ("--episode-steps", {"type": int, "default": None}),
-            ("--no-videos", {"action": "store_true"}),
-            ("--record-demos", {"action": "store_true"}),
-            ("--measure-energy", {"action": "store_true"}),
-            ("--resume", {"action": "store_true"}),
+            ("--no-videos", {"action": "store_true", "default": None}),
+            ("--record-demos", {"action": "store_true", "default": None}),
+            ("--measure-energy", {"action": "store_true", "default": None}),
+            ("--resume", {"action": "store_true", "default": None}),
             ("--dry-run", {"action": "store_true"}),
         ],
     )
@@ -239,6 +241,7 @@ def build_parser() -> argparse.ArgumentParser:
             ("new_run", {}),
             ("base_run", {}),
             ("--unit", {"default": "episode", "choices": ["episode", "index"]}),
+            ("--allow-partial", {"action": "store_true", "help": "Compare only the intersection of episode IDs"}),
             ("--alpha", {"type": float, "default": 0.05}),
         ],
     )

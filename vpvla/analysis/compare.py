@@ -17,7 +17,7 @@ import numpy as np
 
 from vpvla.controllers.selector import TwoModelASM
 from vpvla.scenes import TASKS
-from vpvla.schema import EpisodeRecord, RunManifest, load_episodes, read_manifest
+from vpvla.schema import EpisodeRecord, RunManifest, load_episodes, matched_keys, read_manifest
 
 from .stats import bootstrap_interval, cluster_bootstrap_interval, holm, sign_flip, unit_sums
 
@@ -189,8 +189,10 @@ def compare_runs(
     unit_mode: UnitMode = "episode",
     draws: int = 10000,
     seed: int = 0,
+    allow_partial: bool = False,
 ) -> PairComparison:
     """Compare two `Run` objects on their matched episodes."""
+    matched_keys(new_run.by_key, base_run.by_key, allow_partial=allow_partial)
     new_map = {k: float(r.success) for k, r in new_run.by_key.items()}
     base_map = {k: float(r.success) for k, r in base_run.by_key.items()}
     return compare_arms(
@@ -222,9 +224,7 @@ def offline_asm_eval(
     energy_vla_kj: float = 9.5,
 ) -> dict[str, Any]:
     """Score a trained TwoModelASM offline on paired planner & policy Runs (optional Lagrangian energy weight)."""
-    keys = sorted(set(planner_run.by_key) & set(policy_run.by_key))
-    if not keys:
-        raise ValueError("No matched episodes between planner_run and policy_run")
+    keys = matched_keys(planner_run.by_key, policy_run.by_key, same_instruction=True)
     planner_out: dict[tuple[str, int], float] = {}
     policy_out: dict[tuple[str, int], float] = {}
     asm_out: dict[tuple[str, int], float] = {}

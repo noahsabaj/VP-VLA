@@ -5,9 +5,10 @@ from __future__ import annotations
 import argparse
 import csv
 import json
-from collections import Counter
+from collections import Counter, defaultdict
 from pathlib import Path
 
+from vpvla.analysis import compare_arms
 from vpvla.provenance import check_config, file_digest
 from vpvla.schema import load_episodes, matched_keys, read_manifest
 
@@ -79,7 +80,12 @@ def summarize(root: Path, *, memory: bool, legacy: bool = False):
     source = {}
     if not legacy:
         run = read_manifest(root)
-        if run.run_name != root.name or run.provenance["dirty"] or run.provenance["simulator"]["dirty"]:
+        if (
+            run.run_name != root.name
+            or run.git_commit != run.provenance["commit"]
+            or run.provenance["dirty"] is not False
+            or run.provenance["simulator"]["dirty"] is not False
+        ):
             raise ValueError(f"Unidentified or modified code in {root}")
         experiment = "ark_memory" if memory else "live_imitation"
         check_config(run.config, {"experiment": experiment, **config}, ignore={"resume", "out_root", "gpu"})
@@ -183,6 +189,8 @@ def summarize(root: Path, *, memory: bool, legacy: bool = False):
         result.update(
             provenance=source,
             curve=by_probe,
+            tasks=config["tasks"],
+            eval_episodes=config["eval_episodes"],
             training_sha256=file_digest(root / "train_episodes.jsonl"),
             triggers=dict(Counter(t for r in train for t in r.controller.get("trigger_reasons", []))),
             training_seed=config["train_layout_seed"],
@@ -208,6 +216,7 @@ def summarize(root: Path, *, memory: bool, legacy: bool = False):
 def export(root: Path, out: Path, *, legacy=False):
     reports = []
     evaluations = []
+    training = []
     for experiment, names in (("live", LIVE), ("ark", CUE)):
         memory = experiment == "ark"
         folder = root / (("ark_memory_runs" if memory else "live_imitation_runs") if legacy else experiment)
@@ -222,6 +231,19 @@ def export(root: Path, out: Path, *, legacy=False):
             reports.append(result)
             evaluations.extend(rows)
             if not legacy:
+                for r in load_episodes(
+                    d / ("offline_demos" if result["update_mode"] == "offline" else "train_rollouts")
+                ):
+                    training.append(
+                        dict(
+                            run=d.name,
+                            task=r.task,
+                            index=r.episode_id,
+                            success=int(r.success),
+                            steps=r.steps,
+                            interventions=r.controller["intervened_steps"],
+                        )
+                    )
                 group = tuple(sorted(final))
                 matched_keys(reference.setdefault(group, final), final, same_instruction=True)
             print(
@@ -234,21 +256,118 @@ def export(root: Path, out: Path, *, legacy=False):
             )
     out.mkdir(parents=True, exist_ok=True)
     if not legacy:
-        with (out / "evaluation.csv").open("w", newline="") as f:
-            writer = csv.DictWriter(f, fieldnames=evaluations[0].keys(), lineterminator="\n")
-            writer.writeheader()
-            writer.writerows(evaluations)
+        for file, rows in (("evaluation.csv", evaluations), ("training.csv", training)):
+            with (out / file).open("w", newline="") as f:
+                writer = csv.DictWriter(f, fieldnames=rows[0].keys(), lineterminator="\n")
+                writer.writeheader()
+                writer.writerows(rows)
     target = out / ("historical.json" if legacy else "runs.json")
     target.write_text(json.dumps(reports, indent=2, sort_keys=True, allow_nan=False) + "\n")
+    if not legacy:
+        (out / "comparisons.json").write_text(
+            json.dumps(compact_analysis(out), indent=2, sort_keys=True, allow_nan=False) + "\n"
+        )
+
+
+def compact_analysis(folder: Path):
+    """Reconstruct final paired contrasts and reject assisted or mixed-version denominators."""
+    records = json.loads((folder / "runs.json").read_text())
+    if Counter(r["name"] for r in records) != Counter(LIVE + CUE):
+        raise ValueError("Missing or repeated training arm")
+    training = defaultdict(list)
+    with (folder / "training.csv").open() as f:
+        for r in csv.DictReader(f):
+            if r["success"] not in ("0", "1") or not 0 <= int(r["interventions"]) <= int(r["steps"]):
+                raise ValueError("Incorrect assisted rollout")
+            training[r["run"]].append(r)
+    if set(training) != set(LIVE + CUE):
+        raise ValueError("Incomplete training logs")
+    probes = defaultdict(dict)
+    with (folder / "evaluation.csv").open() as f:
+        for r in csv.DictReader(f):
+            key = r["task"], int(r["index"])
+            cell = probes[r["run"], r["probe"]]
+            if key in cell or r["success"] not in ("0", "1"):
+                raise ValueError("Invalid or repeated autonomous trial")
+            cell[key] = r
+    final = {}
+    report = {}
+    for record in records:
+        name = record["name"]
+        train = training[name]
+        curve = record["curve"]
+        last = record["last"]
+        if (
+            not record["complete"]
+            or record["changed_version"]
+            or record["training_seed"] == record["eval_seed"]
+            or curve[-1] != last
+            or record["probe_count"] != len(curve)
+            or len(train) != last["train_n"]
+            or [int(t["index"]) for t in train] != list(range(len(train)))
+            or any(r["task"] != record["tasks"][i % len(record["tasks"])] for i, r in enumerate(train))
+            or sum(int(t["success"]) for t in train) != record["assisted_training_successes"]
+            or sum(int(t["steps"]) for t in train) != record["training_steps"]
+            or sum(int(t["interventions"]) for t in train) != record["planner_steps"]
+        ):
+            raise ValueError(f"Incorrect training record for {name}")
+        keys = {(task, i) for task in record["tasks"] for i in range(record["eval_episodes"])}
+        extra = (
+            [{"probe": f"final_{x}", "policy_version": last["policy_version"]} for x in OVERRIDES]
+            if name == CUE[1]
+            else []
+        )
+        for point in [*curve, *extra]:
+            cell = probes.pop((name, point["probe"]), {})
+            if cell.keys() != keys or any(int(x["policy_version"]) != point["policy_version"] for x in cell.values()):
+                raise ValueError(f"Changed evaluation keys or policy version for {name}")
+            scores = {k: int(t["success"]) for k, t in cell.items()}
+            if "total" in point and (sum(scores.values()) != point["successes"] or len(cell) != point["total"]):
+                raise ValueError("Published autonomous counts disagree")
+            if point["probe"] == last["probe"] or "total" not in point:
+                label = name if "total" in point else point["probe"]
+                final[label] = scores
+                report[label] = dict(n=len(cell), success=sum(scores.values()))
+                if name in CUE:
+                    report[label].update(
+                        other_plate=sum(int(x["other_plate"]) for x in cell.values()),
+                        cue_seen=sum(int(x["cue_seen"]) for x in cell.values()),
+                    )
+    if probes:
+        raise ValueError("Unexpected evaluation probes")
+    for base, names in (
+        (LIVE[0], LIVE[2:]),
+        (CUE[0], CUE[1:]),
+        ("final_learned", ["final_" + x for x in OVERRIDES[1:]]),
+    ):
+        for name in names:
+            c = compare_arms(final[name], final[base], unit_mode="index")
+            report[name]["paired"] = dict(
+                reference=base,
+                units=c.n_units,
+                diff_pp=round(c.diff * 100, 5),
+                ci_pp=[round(c.ci_low * 100, 5), round(c.ci_high * 100, 5)],
+            )
+    return report
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("root", type=Path)
-    parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("root", type=Path, nargs="?")
+    parser.add_argument("--out", type=Path, default=Path(__file__).with_name("learning_results"))
+    parser.add_argument("--check", action="store_true")
     parser.add_argument("--legacy", action="store_true", help="Report old curves and version changes separately")
     args = parser.parse_args()
-    export(args.root, args.out, legacy=args.legacy)
+    if args.check:
+        if args.root or args.legacy:
+            parser.error("--check uses only the compact fresh results")
+        if compact_analysis(args.out) != json.loads((args.out / "comparisons.json").read_text()):
+            raise SystemExit("Stale controller comparisons")
+        print("Verified all eight learner histories and final intervention comparisons.")
+    elif args.root:
+        export(args.root, args.out, legacy=args.legacy)
+    else:
+        parser.error("Provide a snapshot or --check")
 
 
 if __name__ == "__main__":

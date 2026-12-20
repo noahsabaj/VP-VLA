@@ -34,3 +34,9 @@ python -m experiments.ark_memory.rechecks placement --root "$PLACEMENT"
 ```
 
 The export checks task, layout, model, simulator and per-trial control records. Rerun either command with only the study name to reproduce the outcome summaries from the released tables. The [placement protocol](../ark_memory/PLACEMENT.md) supplies successful recorded pickups in a separate study. The complete planner replay is a positive control.
+
+## Checking the new learner histories
+
+Use `python -m experiments.learning_audit SNAPSHOT/iros27` after collecting all four live-imitation and four cue-flash runs. The export keeps assisted training steps and autonomous evaluation trials in separate files. The comparison uses the final scheduled probe of each model. The rerouting controls compare the same checkpoint and layout indices with its native routing behavior.
+
+Run `python -m experiments.learning_audit --check` after export to recalculate the reported contrasts. Intervals resample layout indices. They describe a single trained model per arm. The live, batch and offline conditions have different numbers of updates and demonstrations, so they cannot isolate an effect of learning schedule.

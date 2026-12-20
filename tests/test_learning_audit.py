@@ -133,3 +133,63 @@ def test_rechecks_pair_an_override_to_its_own_native_checkpoint():
         summarize(rows[:-1])
     with pytest.raises(ValueError, match="Duplicate"):
         summarize([*rows, rows[-1]])
+
+
+def test_compact_learners_reject_changes_to_evaluation_or_training(tmp_path):
+    from experiments.learning_audit import CUE, LIVE, OVERRIDES, compact_analysis
+
+    def save(path, rows):
+        with (tmp_path / path).open("w", newline="") as f:
+            w = csv.DictWriter(f, fieldnames=rows[0].keys())
+            w.writeheader()
+            w.writerows(rows)
+
+    arms = []
+    train = []
+    tests = []
+    for name in (*LIVE, *CUE):
+        probe = dict(probe="ordinary", policy_version=6, train_n=1, successes=1, total=2)
+        tasks = ["cue" if name in CUE else "spoon" if "spoon" in name else "carrot"]
+        arms.append(
+            dict(
+                name=name,
+                tasks=tasks,
+                complete=True,
+                changed_version=[],
+                training_seed=100,
+                eval_seed=16,
+                curve=[probe],
+                last=probe,
+                probe_count=1,
+                training_steps=3,
+                planner_steps=2,
+                assisted_training_successes=1,
+                eval_episodes=2,
+            )
+        )
+        train.append(dict(run=name, task=tasks[0], index=0, success=1, steps=3, interventions=2))
+        tags = ["ordinary"]
+        if name == CUE[1]:
+            tags.extend("final_" + m for m in OVERRIDES)
+        for t in tags:
+            for i in range(2):
+                tests.append(
+                    dict(
+                        run=name, task=tasks[0], index=i, probe=t, success=i, policy_version=6, other_plate=0, cue_seen=1
+                    )
+                )
+    (tmp_path / "runs.json").write_text(json.dumps(arms))
+    save("training.csv", train)
+    save("evaluation.csv", tests)
+    result = compact_analysis(tmp_path)
+    assert len(result) == len(LIVE) + len(CUE) + len(OVERRIDES)
+    assert result["final_all_linear"]["paired"]["reference"] == "final_learned"
+    assert result["offline_matched_carrot"]["paired"]["diff_pp"] == 0
+    tests[-1]["policy_version"] = 7
+    save("evaluation.csv", tests)
+    with pytest.raises(ValueError, match="policy version"):
+        compact_analysis(tmp_path)
+    train[0]["interventions"] = 0
+    save("training.csv", train)
+    with pytest.raises(ValueError, match="training record"):
+        compact_analysis(tmp_path)

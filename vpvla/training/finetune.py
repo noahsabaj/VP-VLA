@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from vpvla.config import REPO_ROOT, MachineConfig
+from vpvla.runner.gpu_guard import wrap_command
 from vpvla.schema import current_git_commit
 
 
@@ -33,6 +34,9 @@ class FinetuneConfig:
     lr_action: float | None = None
     lr_vlm: float | None = None
     allow_busy_gpu: bool = False
+    validation_root: str | None = None
+    validation_vp_dir: str | None = None
+    eval_interval: int | None = None
 
 
 def lookup_mixture_datasets(data_mix: str) -> list[str]:
@@ -55,6 +59,12 @@ def build_finetune_command(cfg: FinetuneConfig, machine: MachineConfig) -> tuple
         raise ValueError(f"max_steps ({cfg.max_steps}) must be a positive multiple of save_interval ({save_interval})")
     if not 0 <= cfg.frozen_layers <= 36:
         raise ValueError(f"frozen_layers must be 0..36 (Qwen3-VL-4B has 36), got {cfg.frozen_layers}")
+    if cfg.gpu < 0 or cfg.gpu in machine.off_limits_gpus:
+        raise ValueError(f"GPU {cfg.gpu} is invalid or off limits")
+    if bool(cfg.validation_root) != bool(cfg.validation_vp_dir):
+        raise ValueError("Supply --validation-root and --validation-vp-dir together")
+    if cfg.eval_interval is not None and cfg.eval_interval <= 0:
+        raise ValueError("eval_interval must be positive")
 
     ckpt = Path(cfg.ckpt or machine.default_ckpt)
     config_yaml = Path(cfg.config_yaml) if cfg.config_yaml else ckpt.parent.parent / "config.yaml"
@@ -116,7 +126,13 @@ def build_finetune_command(cfg: FinetuneConfig, machine: MachineConfig) -> tuple
         str(cfg.warmup_steps),
         "--trainer.save_interval",
         str(save_interval),
+        "--trainer.validation_root",
+        str(Path(cfg.validation_root).resolve()) if cfg.validation_root else "null",
+        "--trainer.validation_vp_dir",
+        str(Path(cfg.validation_vp_dir).resolve()) if cfg.validation_vp_dir else "null",
     ]
+    if cfg.eval_interval is not None:
+        cmd += ["--trainer.eval_interval", str(cfg.eval_interval)]
     if cfg.base_vlm:
         cmd += ["--framework.qwenvl.base_vlm", cfg.base_vlm]
     if cfg.lr_action is not None:
@@ -147,6 +163,15 @@ def launch_finetune(cfg: FinetuneConfig, machine: MachineConfig, *, dry_run: boo
             raise FileNotFoundError(f"Missing LeRobot dataset {Path(cfg.data_root) / ds}")
         if not (Path(cfg.vp_dir) / ds).is_dir():
             raise FileNotFoundError(f"Missing visual prompts dir {Path(cfg.vp_dir) / ds}")
+    if cfg.validation_root and cfg.validation_vp_dir:
+        from starVLA.training.action_probe import validate_split
+
+        validate_split(Path(cfg.data_root), Path(cfg.validation_root), datasets)
+        for ds in datasets:
+            if not (Path(cfg.validation_vp_dir) / ds).is_dir():
+                raise FileNotFoundError(f"Missing validation prompts dir {Path(cfg.validation_vp_dir) / ds}")
+            if (Path(cfg.validation_vp_dir) / ds).samefile(Path(cfg.vp_dir) / ds):
+                raise ValueError("Use separate visual prompts for validation")
 
     if not cfg.allow_busy_gpu:
         pids = subprocess.check_output(
@@ -156,7 +181,8 @@ def launch_finetune(cfg: FinetuneConfig, machine: MachineConfig, *, dry_run: boo
         if pids:
             raise RuntimeError(f"GPU {cfg.gpu} is busy (PIDs: {pids}); pass --allow-busy-gpu to override")
 
-    run_dir.mkdir(parents=True, exist_ok=True)
+    cmd = wrap_command(cmd, machine.starvla_python, machine.off_limits_gpus)
+    run_dir.mkdir(parents=True, exist_ok=False)
     (run_dir / "launch.txt").write_text(
         f"git {current_git_commit(REPO_ROOT)}\n"
         f"sets: {' '.join(datasets)}\n"
@@ -165,6 +191,8 @@ def launch_finetune(cfg: FinetuneConfig, machine: MachineConfig, *, dry_run: boo
     )
     env = dict(os.environ)
     env["CUDA_VISIBLE_DEVICES"] = str(cfg.gpu)
+    if machine.off_limits_gpus:
+        env["OFF_LIMITS_GPUS"] = ",".join(map(str, machine.off_limits_gpus))
     env["WANDB_MODE"] = "offline"
     existing_pp = env.get("PYTHONPATH", "")
     env["PYTHONPATH"] = f"{REPO_ROOT}{os.pathsep}{existing_pp}" if existing_pp else str(REPO_ROOT)

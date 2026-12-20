@@ -23,7 +23,6 @@ from vpvla.services.visual_prompts import (
     extract_place_target,
     extract_target_from_task,
 )
-from vpvla.training.demos import action_from_label, label_from_action, state_from_ee_pose
 
 from .base import GRIPPER_OPEN, Observation, StepAction
 from .motion import WORKSPACE
@@ -514,6 +513,9 @@ class LiveImitationController:
         return chunk[0], chunk_std
 
     def step(self, obs: Observation) -> StepAction:
+        # The demo module also imports the controller types. Keep either package importable first.
+        from vpvla.training.demos import action_from_label, label_from_action, state_from_ee_pose
+
         step_idx = self._step_count
         if step_idx == 0:
             first_look_stats: dict[str, Any] | None = None

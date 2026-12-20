@@ -9,10 +9,8 @@ import random
 import time
 from pathlib import Path
 
-import numpy as np
 import torch
 import torch.distributed as dist
-import wandb
 from accelerate import Accelerator, DeepSpeedPlugin
 from accelerate.logging import get_logger
 from accelerate.utils import set_seed
@@ -22,6 +20,7 @@ from transformers import get_scheduler
 
 from starVLA.dataloader import build_dataloader
 from starVLA.model.framework import build_framework
+from starVLA.training.action_probe import action_errors, probe_digest, validation_batch
 from starVLA.training.trainer_utils.trainer_tools import (
     TrainerUtils,
     build_param_lr_groups,
@@ -87,6 +86,12 @@ class VisualPromptTrainer(TrainerUtils):
         self.accelerator = accelerator
         self.inline_vp = inline_vp
         self.completed_steps = 0
+        self.probes = {}
+        self.probe_hashes = {}
+        validation = validation_batch(cfg, vla_train_dataloader.dataset, inline_vp=inline_vp)
+        if validation is not None:
+            self.probes["validation"] = (validation, [])
+            self.probe_hashes["validation"] = probe_digest(validation)
         self.vp_loss_scale = getattr(cfg.trainer.loss_scale, "visual_prompt", 0.1)
         self.vp_max_samples_per_batch = int(getattr(cfg.datasets.vla_data, "vp_max_samples_per_batch", 8))
         self.total_batch_size = (
@@ -104,7 +109,9 @@ class VisualPromptTrainer(TrainerUtils):
             self.model = self.load_pretrained_backbones(
                 self.model, pretrained, reload_modules=getattr(self.config.trainer, "reload_modules", None)
             )
-        self.model = self.freeze_backbones(self.model, freeze_modules=getattr(self.config.trainer, "freeze_modules", None))
+        self.model = self.freeze_backbones(
+            self.model, freeze_modules=getattr(self.config.trainer, "freeze_modules", None)
+        )
         self.print_trainable_parameters(self.model)
 
         if self.vp_train_dataloader is not None:
@@ -119,7 +126,9 @@ class VisualPromptTrainer(TrainerUtils):
             )
 
         if self.accelerator.is_main_process:
-            wandb.init(
+            import wandb
+
+            self.tracker = wandb.init(
                 name=self.config.run_id,
                 dir=os.path.join(self.config.output_dir, "wandb"),
                 project=self.config.wandb_project,
@@ -146,7 +155,7 @@ class VisualPromptTrainer(TrainerUtils):
                 OmegaConf.save(self.config, Path(self.config.output_dir) / "config.yaml")
                 self.accelerator.print(f"Checkpoint saved at {ckpt_prefix}")
         except Exception as exc:
-            logger.error(f"Checkpoint saving failed on rank {dist.get_rank()}: {exc}")
+            raise RuntimeError(f"Checkpoint saving failed at step {self.completed_steps}") from exc
         finally:
             self.accelerator.wait_for_everyone()
 
@@ -168,12 +177,12 @@ class VisualPromptTrainer(TrainerUtils):
         )
         return batch_vla, batch_vp
 
-    def _select_vp_samples(self, batch_vla, batch_vp):
+    def _select_vp_samples(self, batch_vla, batch_vp, *, fixed=False):
         if not self.inline_vp:
             return batch_vp, len(batch_vp)
         vp = [s for s in batch_vla if s.get("has_vp", False)]
         if len(vp) > self.vp_max_samples_per_batch:
-            vp = random.sample(vp, self.vp_max_samples_per_batch)
+            vp = vp[: self.vp_max_samples_per_batch] if fixed else random.sample(vp, self.vp_max_samples_per_batch)
         cnt = torch.tensor([len(vp)], dtype=torch.int64, device=self.accelerator.device)
         if dist.is_initialized():
             dist.all_reduce(cnt, op=dist.ReduceOp.MIN)
@@ -219,38 +228,33 @@ class VisualPromptTrainer(TrainerUtils):
                 "min_vp_across_ranks": min_vp,
             }
 
+    @torch.no_grad()
     def eval_action_model(self, step_metrics: dict | None = None) -> dict:
+        """Probe fixed examples in evaluation mode. A failed probe never becomes a low loss."""
         step_metrics = {} if step_metrics is None else step_metrics
+        metrics = {}
+        was_training = self.model.training
+        self.model.eval()
         try:
-            batch_vla, batch_vp = self._get_next_batch()
-            try:
-                norm_actions = self.model.predict_action(examples=batch_vla)["normalized_actions"]
-                if self.accelerator.is_main_process:
-                    actions = np.array([e["action"] for e in batch_vla])
-                    step_metrics["eval_vla_mse"] = TrainerUtils.euclidean_distance(norm_actions, actions) / np.prod(
-                        actions.shape
-                    )
-            except Exception as exc:
-                logger.warning(f"VLA eval failed on rank {dist.get_rank()}: {exc}")
-                if self.accelerator.is_main_process:
-                    step_metrics["eval_vla_mse"] = -1.0
-
-            vp_samples, min_vp = self._select_vp_samples(batch_vla, batch_vp)
-            if min_vp > 0:
-                try:
-                    with torch.no_grad(), torch.autocast("cuda", dtype=torch.bfloat16):
+            model = self.accelerator.unwrap_model(self.model)
+            horizon = self.config.framework.action_model.future_action_window_size + 1
+            for split, (batch_vla, batch_vp) in self.probes.items():
+                pred = model.predict_action(examples=batch_vla)["normalized_actions"]
+                stats = action_errors(pred, batch_vla, horizon)
+                vp_samples, min_vp = self._select_vp_samples(batch_vla, batch_vp, fixed=True)
+                if min_vp > 0:
+                    with torch.autocast("cuda", dtype=torch.bfloat16):
                         loss = self._vp_forward_loss(vp_samples)
-                    if self.accelerator.is_main_process:
-                        step_metrics["eval_vp_loss"] = loss.item() if loss is not None else -1.0
-                        step_metrics["eval_vp_samples"] = len(vp_samples)
-                except Exception as exc:
-                    logger.warning(f"VP eval failed on rank {dist.get_rank()}: {exc}")
-                    if self.accelerator.is_main_process:
-                        step_metrics.update(eval_vp_loss=-1.0, eval_vp_samples=0)
-            elif self.accelerator.is_main_process:
-                step_metrics.update(eval_vp_loss=-1.0, eval_vp_samples=0)
+                    if loss is not None:
+                        stats.update(vp_loss=loss.item(), vp_samples=len(vp_samples))
+                metrics.update({f"{split}_{k}": v for k, v in stats.items()})
+            if self.accelerator.is_main_process:
+                record = {"step": self.completed_steps, "probe_sha256": self.probe_hashes, **metrics}
+                with (Path(self.config.output_dir) / "action_probes.jsonl").open("a") as f:
+                    f.write(json.dumps(record, allow_nan=False) + "\n")
+                step_metrics.update(metrics)
         finally:
-            self.accelerator.wait_for_everyone()
+            self.model.train(was_training)
         return step_metrics
 
     def train(self):
@@ -266,6 +270,11 @@ class VisualPromptTrainer(TrainerUtils):
         while self.completed_steps < self.config.trainer.max_train_steps:
             t0 = time.perf_counter()
             batch_vla, batch_vp = self._get_next_batch()
+            data_time = time.perf_counter() - t0
+            if "train_probe" not in self.probes:
+                self.probes["train_probe"] = (batch_vla, batch_vp)
+                self.probe_hashes["train_probe"] = probe_digest(batch_vla)
+                self.eval_action_model()
             t1 = time.perf_counter()
             metrics = self._train_step(batch_vla, batch_vp)
             t2 = time.perf_counter()
@@ -274,15 +283,19 @@ class VisualPromptTrainer(TrainerUtils):
                 pbar.update(1)
                 self.completed_steps += 1
             if self.accelerator.is_local_main_process:
-                pbar.set_postfix({"data_times": f"{t1 - t0:.3f}", "model_times": f"{t2 - t1:.3f}"})
-            if self.completed_steps > 0 and self.completed_steps % self.config.trainer.eval_interval == 0:
+                pbar.set_postfix({"data_times": f"{data_time:.3f}", "model_times": f"{t2 - t1:.3f}"})
+            if not self.accelerator.sync_gradients:
+                continue
+            if self.completed_steps == self.config.trainer.max_train_steps or (
+                self.completed_steps % self.config.trainer.eval_interval == 0
+            ):
                 metrics = self.eval_action_model(metrics)
 
-            metrics["data_time"], metrics["model_time"] = t1 - t0, t2 - t1
-            if self.completed_steps % self.config.trainer.logging_frequency == 0 and dist.get_rank() == 0:
+            metrics["data_time"], metrics["model_time"] = data_time, t2 - t1
+            if self.completed_steps % self.config.trainer.logging_frequency == 0 and self.accelerator.is_main_process:
                 metrics["learning_rate"] = self.lr_scheduler.get_last_lr()[0]
                 metrics["epoch"] = round(self.completed_steps / len(self.vla_train_dataloader), 2)
-                wandb.log(metrics, step=self.completed_steps)
+                self.tracker.log(metrics, step=self.completed_steps)
                 logger.info(f"Step {self.completed_steps}, Metrics: {metrics}")
             if self.completed_steps > 0 and self.completed_steps % self.config.trainer.save_interval == 0:
                 self._save_checkpoint()
@@ -292,7 +305,7 @@ class VisualPromptTrainer(TrainerUtils):
             final_dir = Path(self.config.output_dir) / "final_model"
             final_dir.mkdir(parents=True, exist_ok=True)
             torch.save(state_dict, final_dir / "pytorch_model.pt")
-            wandb.finish()
+            self.tracker.finish()
         self.accelerator.wait_for_everyone()
 
 
@@ -307,6 +320,7 @@ def main(cfg) -> None:
     accelerator = Accelerator(deepspeed_plugin=DeepSpeedPlugin())
     accelerator.print(accelerator.state)
     setup_directories(cfg=cfg)
+    set_seed(cfg.get("seed", 3047))
     vla = build_framework(cfg)
     vla_train_dataloader = build_dataloader(cfg=cfg, dataset_py=cfg.datasets.vla_data.dataset_py)
     accelerator.dataloader_config.dispatch_batches = False

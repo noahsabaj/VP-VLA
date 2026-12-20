@@ -149,12 +149,16 @@ class VisualPromptMixtureDataset(LeRobotMixtureDataset):
                     vkey = ds.modality_keys["video"][0].replace("video.", "")
                     if os.path.exists(ds.get_video_path(tid, vkey)):
                         break
+                    if self.mode == "validation":
+                        raise FileNotFoundError(ds.get_video_path(tid, vkey))
                     index = random.randint(0, len(self) - 1)
                 else:
                     raise RuntimeError("Could not find valid video file after 100 attempts")
 
                 data = ds.transforms(ds.get_step_data(tid, step))
                 vp_data = load_visual_prompt_data(self.visual_prompt_dir, ds.dataset_name, tid)
+                if self.mode == "validation" and (vp_data is None or vp_data["episode_index"] != tid):
+                    raise ValueError(f"Missing or mismatched validation prompts for {ds.dataset_name}, episode {tid}")
                 vlm_entry = self._find_closest_subtask_frame(vp_data.get("subtask_frames", {}), step) if vp_data else None
 
                 orig_lang = data[ds.modality_keys["language"][0]][0]
@@ -233,7 +237,7 @@ class VisualPromptMixtureDataset(LeRobotMixtureDataset):
                     result["has_vp"] = has_vp
                 return result
             except Exception as exc:
-                if attempt == 9:
+                if attempt == 9 or self.mode == "validation":
                     raise
                 print(f"Attempt {attempt + 1}/10 failed for index {index}: {exc}; retrying...")
                 index = random.randint(0, len(self) - 1)

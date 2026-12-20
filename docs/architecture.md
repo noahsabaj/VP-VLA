@@ -38,3 +38,25 @@ This document summarizes the architectural boundaries introduced in the v2 clean
    - `DemoRecorder` records RGB frames, Bridge 8D states, VP-VLA 7D action labels, measured 2-finger joint positions (`fingers`), object maps, and 3D object trajectories.
    - `discover_demos` + `filter_demos` feed both `export_lerobot` (VP-VLA LeRobot v2.0 + visual prompt `.npz` + `rewordings.py`) and `export_mimic` (mimic-video `.safetensors` + cached T5 embeddings).
    - `vpvla finetune` replaces `run_finetune_1gpu.sh` with validated 1-GPU DeepSpeed launching.
+
+### Measuring learning on fixed examples
+
+The fine-tuning launcher records `action_probes.jsonl` at initialization, every
+`--eval-interval` optimizer updates and the final update. The training probe
+reuses the first batch. No probe advances the training iterator. Each row includes
+hashes of the actual images, text and normalized actions. MSE and MAE average
+over all future action coordinates, including the current step, just as in the
+Qwen-OFT loss. Missing visual-prompt targets leave the corresponding loss absent.
+The older `eval_vla_mse` was a vector norm divided by the number of coordinates
+on another training batch. Its values are incomparable with the new curves.
+
+For a validation probe, export demonstrations on independent layout seeds to
+**separate** LeRobot and visual-prompt trees with the same dataset names. Pass
+`--validation-root /path/to/validation/data --validation-vp-dir /path/to/validation/vp`.
+The launcher checks every training and validation `meta/sources.jsonl` against
+`meta/episodes.jsonl` and rejects shared (layout label, index) groups even across
+different task names or rewordings. Data from earlier pretraining need a separate
+overlap audit. The trainer takes one fixed minibatch from the validation tree,
+uses training normalization and disables stochastic transforms for it. Without
+these flags only the training probe is measured. Compare curves only if each
+probe hash is constant. Use independent rollouts for claims about task success.

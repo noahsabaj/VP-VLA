@@ -103,6 +103,7 @@ class InterventionMonitor:
         *,
         task_name: str = "",
         first_look_stats: dict[str, Any] | None = None,
+        instruction: str | None = None,
     ) -> bool:
         """Initialize per-episode tracking and evaluate optional ASM feasibility gate."""
         idx = self._episode_index
@@ -112,7 +113,7 @@ class InterventionMonitor:
             self._can_intervene = False
             return False
         if self.asm is not None and first_look_stats is not None:
-            dec = self.asm.decide(first_look_stats, task_name)
+            dec = self.asm.decide(first_look_stats, task_name, instruction=instruction)
             p_plan = float(dec.get("p_planner", 0.0))
             if "reason" in dec or p_plan < self.cfg.asm_min_p_plan:
                 self._can_intervene = False
@@ -523,7 +524,12 @@ class LiveImitationController:
                 if self.run_first_look:
                     first_look_stats = self.planner.first_look(obs)
                     self._first_look_done = True
-            self.monitor.start_episode(self.episode_key, task_name=self._task_name(), first_look_stats=first_look_stats)
+            self.monitor.start_episode(
+                self.episode_key,
+                task_name=self._task_name(),
+                first_look_stats=first_look_stats,
+                instruction=self.instruction,
+            )
 
         frame_chw = self._encode_obs_frame(obs)
         if self.obs_frame_transform is not None:

@@ -1,0 +1,117 @@
+"""Prospective study controls, including checks against outcome and task-ID leakage."""
+
+from __future__ import annotations
+
+from dataclasses import replace
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from experiments.transfer.prepare import configs
+from vpvla.analysis import Run, offline_asm_eval
+from vpvla.controllers.selector import SuccessModel, TwoModelASM
+from vpvla.controllers.support import TrainingSupport, geometric_choice
+from vpvla.runner import plan_work_items
+from vpvla.schema import EpisodeRecord
+
+
+def _record() -> EpisodeRecord:
+    return EpisodeRecord(
+        "toy/e11/0",
+        "toy",
+        0,
+        11,
+        True,
+        "place spoon on towel",
+        False,
+        5,
+        0.1,
+        controller={
+            "task_source": "vlm",
+            "vlm_plan_feasible": True,
+            "vlm_plan": {"feasible": True, "steps": [{"object": "spoon", "target": "towel"}]},
+            "plans": [{"success": True, "ee_path_length": 0.2, "ee_straight_length": 0.18}],
+            "features": {"grasp_sam3_count": 1, "place_sam3_count": 1, "place_valid_depth_frac": 0.90},
+        },
+    )
+
+
+def _model() -> TwoModelASM:
+    def success(intercept):
+        model = SuccessModel(["plan_ok"], tasks=[])
+        model.model.mean, model.model.std, model.model.w = np.zeros(1), np.ones(1), np.zeros(1)
+        model.model.b = intercept
+        return model
+
+    rec = _record()
+    return TwoModelASM(success(-1), success(1), support=TrainingSupport.build([rec.instruction], [rec]))
+
+
+def test_support_is_training_only_and_no_task_id(tmp_path):
+    record = _record()
+    data = record.controller
+    invalid = replace(record, controller={})
+    assert TrainingSupport.build(["a"], [record, invalid]).pairs == {("spoon", "towel")}
+    with pytest.raises(ValueError, match="single-step"):
+        TrainingSupport.build(["a"], [record, invalid, invalid])
+    model = _model()
+    loaded = TwoModelASM.load(model.save(tmp_path / "model.json"))
+    assert loaded.to_json() == model.to_json()
+    exact = loaded.decide(data, "unknown-id", instruction="PLACE, spoon  on towel!")
+    assert (exact["choice"], exact["support"]) == ("vla", "wording")
+    paraphrase = loaded.decide(data, "another-id", instruction="leave the utensil on the fabric")
+    assert (paraphrase["choice"], paraphrase["support"]) == ("vla", "move")
+    ambiguous = {**data, "features": {**data["features"], "grasp_sam3_count": 2}}
+    longer = {**data, "vlm_plan": {**data["vlm_plan"], "steps": data["vlm_plan"]["steps"] * 2}}
+    for other in (ambiguous, longer):
+        decision = loaded.decide(other, "toy", instruction="new")
+        assert decision == {"support": "none", "choice": "planner", "reason": "geometry"}
+        changed = {
+            **other,
+            "target_depth_missing": True,
+            "success": True,
+            "failure": "grasp missed",
+            "plans": [*other["plans"], {"success": False}],
+        }
+        assert loaded.decide(changed, "unseen", instruction="new") == decision
+    with pytest.raises(ValueError, match="task-free"):
+        TwoModelASM(SuccessModel(["plan_ok"]), loaded.vla, support=loaded.support)
+    with pytest.raises(ValueError, match="instruction"):
+        loaded.decide(data, "toy")
+
+
+def test_geometric_fallback_uses_measured_depth_and_first_plan():
+    data = _record().controller
+    assert geometric_choice({**data, "features": {"place_valid_depth_frac": 0.30}}) == "planner"
+    assert geometric_choice({**data, "features": {"place_valid_depth_frac": 0.29}}) == "vla"
+    assert geometric_choice({**data, "features": {}}) == "vla"
+    assert geometric_choice({**data, "vlm_plan_feasible": False}) == "vla"
+    assert geometric_choice({**data, "plans": [{"success": False}, {"success": True}]}) == "vla"
+
+
+def test_offline_support_uses_instruction_without_config_leakage(tmp_path):
+    a = _record()
+    a.controller["features"]["place_sam3_count"] = 2
+    b = replace(a, episode_key="toy/e11/1", episode_id=1, instruction="new")
+    model = _model()
+    summary = offline_asm_eval(
+        Run(tmp_path, None, [a, b]), Run(tmp_path, None, [replace(x, success=True) for x in (a, b)]), model
+    )
+    assert summary["choices"] == {("toy", 0): "vla", ("toy", 1): "planner"}
+
+
+def test_frozen_config_schedule():
+    schedule = {c.name: c for c in configs(Path("vlapl"), Path("guarded"), Path("rich"))}
+    assert len(schedule) == 13
+    for name, cfg in schedule.items():
+        assert cfg.layouts.seed == 27 and cfg.gpu == 0 and cfg.planner.planning_time == 0.75
+        expected = 256 if name.startswith("t5") and cfg.controller != "selector" else 128
+        assert len(plan_work_items(cfg)) == expected
+        assert not cfg.measure_energy and not cfg.record_demos and not cfg.save_videos
+        assert cfg.policy.action_stride == cfg.policy.sam_refresh_every == 1
+    assert schedule["t2_vla"].instruction_set == "synonyms"
+    assert not schedule["t5_guarded"].policy.handoff_first_look
+    full, atomic = schedule["t5_prompt_episode"], schedule["t5_prompt_atomic"]
+    assert full.per_subtask_routing and full.escalate_on_failure
+    assert replace(full, name=atomic.name, subtask_prompt="atomic") == atomic

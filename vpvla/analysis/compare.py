@@ -235,6 +235,7 @@ def offline_asm_eval(
         decision = asm.decide(
             pr.controller,
             k[0],
+            instruction=pr.instruction,
             energy_lambda=energy_lambda,
             energy_planner_kj=energy_planner_kj,
             energy_vla_kj=energy_vla_kj,

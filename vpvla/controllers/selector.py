@@ -14,6 +14,7 @@ from vpvla.schema import EpisodeRecord, load_episodes, matched_keys
 
 from .base import Controller, Observation, StepAction
 from .planner import PickAndPlaceController
+from .support import TrainingSupport, geometric_choice
 
 PLANNER_FEATURES = ["plan_ok", "plan_path_ratio"]
 VLA_FEATURES = ["grasp_turn_rad", "grasp_reach_m"]
@@ -141,7 +142,17 @@ class SuccessModel:
 class TwoModelASM:
     """Chooses planner when `P(plan) - lambda*E_plan >= P(vla) - lambda*E_vla`, else policy."""
 
-    def __init__(self, planner: SuccessModel, vla: SuccessModel, trained_on: dict[str, Any] | None = None) -> None:
+    def __init__(
+        self,
+        planner: SuccessModel,
+        vla: SuccessModel,
+        trained_on: dict[str, Any] | None = None,
+        *,
+        support: TrainingSupport | None = None,
+    ) -> None:
+        if support is not None and (planner.tasks or vla.tasks):
+            raise ValueError("Transfer routing requires task-free success models")
+        self.support = support
         self.planner, self.vla, self.trained_on = planner, vla, dict(trained_on or {})
 
     def probs(self, controller_records: list[dict[str, Any]], tasks: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -153,16 +164,26 @@ class TwoModelASM:
         controller_data: dict[str, Any],
         task: str,
         *,
+        instruction: str | None = None,
         energy_lambda: float = 0.0,
         energy_planner_kj: float = 0.58,
         energy_vla_kj: float = 9.5,
     ) -> dict[str, Any]:
+        support = None
+        if self.support is not None:
+            if instruction is None:
+                raise ValueError("Transfer routing needs the episode instruction")
+            support = self.support.match(instruction, controller_data)
+            if support == "none":
+                return {"choice": geometric_choice(controller_data), "support": support, "reason": "geometry"}
         if (gate := vlm_plan_gate(controller_data)) is not None:
-            return gate
+            return {**gate, "support": support} if support else gate
         p_plan, p_vla = (float(p[0]) for p in self.probs([controller_data], np.array([task])))
         lam = float(energy_lambda)
         u_plan, u_vla = p_plan - lam * float(energy_planner_kj), p_vla - lam * float(energy_vla_kj)
         out: dict[str, Any] = {"p_planner": p_plan, "p_vla": p_vla, "choice": "planner" if u_plan >= u_vla else "vla"}
+        if support:
+            out["support"] = support
         if lam != 0.0:
             out.update(energy_lambda=lam, utility_planner=u_plan, utility_vla=u_vla)
         return out
@@ -178,7 +199,8 @@ class TwoModelASM:
 
     def to_json(self) -> dict[str, Any]:
         return {
-            "rule": "two-model",
+            "rule": "supported-two-model" if self.support else "two-model",
+            **({"support": self.support.to_json()} if self.support else {}),
             "planner": self.planner.to_json(),
             "vla": self.vla.to_json(),
             "trained_on": self.trained_on,
@@ -193,9 +215,15 @@ class TwoModelASM:
     @classmethod
     def load(cls, path: str | Path) -> TwoModelASM:
         data = json.loads(Path(path).read_text(encoding="utf-8"))
-        if data.get("rule") != "two-model":
-            raise ValueError(f"{path}: expected rule='two-model', got {data.get('rule')!r}")
-        return cls(SuccessModel.from_json(data["planner"]), SuccessModel.from_json(data["vla"]), data.get("trained_on"))
+        if data.get("rule") not in ("two-model", "supported-two-model"):
+            raise ValueError(f"{path}: unknown selector rule {data.get('rule')!r}")
+        support = TrainingSupport.from_json(data["support"]) if data["rule"] == "supported-two-model" else None
+        return cls(
+            SuccessModel.from_json(data["planner"]),
+            SuccessModel.from_json(data["vla"]),
+            data.get("trained_on"),
+            support=support,
+        )
 
 
 @dataclass(frozen=True)
@@ -393,6 +421,7 @@ class SelectorController:
         dec = self.asm.decide(
             stats,
             self._task_name(),
+            instruction=self._instruction,
             energy_lambda=self.energy_lambda,
             energy_planner_kj=self.energy_planner_kj,
             energy_vla_kj=self.energy_vla_kj,

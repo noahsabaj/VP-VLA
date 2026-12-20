@@ -115,3 +115,62 @@ def test_frozen_config_schedule():
     full, atomic = schedule["t5_prompt_episode"], schedule["t5_prompt_atomic"]
     assert full.per_subtask_routing and full.escalate_on_failure
     assert replace(full, name=atomic.name, subtask_prompt="atomic") == atomic
+
+
+def test_compact_replay_uses_only_frame_zero(tmp_path):
+    from experiments.transfer.export import paired
+    from experiments.transfer.score import summarize
+
+    record = _record()
+    policy = replace(record, success=True)
+    rows = paired(_model(), Run(tmp_path, None, [record]), Run(tmp_path, None, [policy]), "toy")
+    assert rows[0].outcome("A") == rows[0].outcome("G") == 1
+    assert rows[0].outcome("F") == 0
+    summary = summarize(rows, clustered=False)
+    assert summary["routes"]["G"] == {"to_policy": 1, "rescues": 1, "losses": 0}
+
+
+def test_score_fails_closed_on_partial_or_misaligned_transfer_trials(tmp_path):
+    from experiments.transfer.export import _csv
+    from experiments.transfer.score import CELLS, Trial, load_csv, score
+    from vpvla.scenes import suite_tasks
+
+    rows = []
+    for condition in CELLS:
+        tasks = suite_tasks("novel" if condition.startswith("t5") else "simpler")
+        for task in tasks:
+            for index in range(32):
+                # Synthetic fixtures for analysis logic only. Use the same RGB outcome across conditions.
+                novel = condition.startswith("t5")
+                rows.append(
+                    Trial(
+                        condition,
+                        task,
+                        index,
+                        int(novel),
+                        int(not novel),
+                        1,
+                        1,
+                        0.9,
+                        0.1,
+                        0.8,
+                        "none" if novel else "move",
+                    )
+                )
+    _csv(tmp_path / "trial.csv", rows)
+    assert rows == load_csv(tmp_path / "trial.csv", Trial)
+    with pytest.raises(ValueError, match="Missing"):
+        score(rows[:-1])
+    with pytest.raises(ValueError, match="duplicated"):
+        score([*rows, rows[0]])
+    with pytest.raises(ValueError, match="Inconsistent"):
+        score([replace(rows[0], policy=0), *rows[1:]])
+    partial = score([row for row in rows if row.condition == "t1_harsh"])
+    assert not partial["primary"] and "t5_harsh" in partial["missing"]
+    report = score(rows)
+    assert len(report["primary"]) == 4
+    assert report["primary"]["t1_harsh_G_vs_F"]["units"] == 32
+    assert report["primary"]["t5_harsh_G_vs_A"]["units"] == 256
+    assert report["primary"]["t5_harsh_G_vs_A"]["pass"]
+    assert not report["primary"]["t5_miss_G_vs_planner"]["pass"]
+    assert report["primary"]["t5_miss_G_vs_planner"]["holm_p"] == 1.0

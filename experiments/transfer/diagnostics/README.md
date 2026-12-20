@@ -1,0 +1,24 @@
+# Is one depth threshold sufficient?
+
+This is an exploratory check motivated by the original missing-depth result. Switch to the RGB policy if the estimated destination has less than 30% valid depth. As in the original feature extractor, a missing measurement is coded as zero. Read no language gate, model score or planner feasibility flag for this decision. The threshold was already used in the depth-completion protocol. We added this comparison after seeing the original results and the first iid27 planner cell. It is outside the four planned tests.
+
+## Historical paired replay
+
+| Suite and condition | Trials | Plan | One threshold | Learned | Different choices |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Standard, clean | 400 | 351 | 351 | 377 | 99 |
+| Standard, noisy | 400 | 197 | 198 | 330 | 320 |
+| Standard, missing | 400 | 211 | 318 | 343 | 99 |
+| Unfamiliar, clean | 384 | 308 | 308 | 311 | 3 |
+| Unfamiliar, noisy | 384 | 200 | 200 | 126 | 340 |
+| Unfamiliar, missing | 384 | 193 | 233 | 234 | 1 |
+
+Controller columns count successes. The last column compares the threshold and learned choices. The earlier selector uses task intercepts for the standard tasks and omits them for unfamiliar tasks. Both policies and the simulator rollouts are fixed. These comparisons cannot isolate the causal effect of including task features.
+
+In the last row the simulator assigned a hole on 146 trials. The threshold picked all 146 and no others. The planner completed one of those 146. The policy completed 41, all on layouts where planning failed. The learned router switched once more on an intact trial and rescued it. That explains the difference between 40 and 41 net successes. On the other 238 trials planner-only success changed in 16 cases compared with a separately executed clean run. Identical layout indices cannot ensure identical execution.
+
+## Reproduction
+
+Run `python -m experiments.transfer.depth_check` to refit the original predictors, reconstruct the seeded assignments and verify [these counts](depth_historical.json). The paired intervals resample standard layout indices and stratify unfamiliar trials by task. With access to the original raw folders, add `--raw "$SNAPSHOT"` to verify each assignment, observed validity fraction and planner outcome against the trial logs. The historical [training and evaluation rows](../../../paper/data/routing/) carry the same zero coding for missing features.
+
+For the new layouts, add `--fresh paper/data/transfer` and use the matching transfer folder with `--raw` during export. The new learned comparator A uses one task-free model throughout. The [partial-depth protocol](../PARTIAL.md) asks a separate question about the spatial distribution of missing pixels.

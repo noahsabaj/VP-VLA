@@ -189,3 +189,24 @@ def test_calibration_uses_each_command_prefix_and_never_the_test_label():
     assert not choose_planner(replace(trial, valid_depth=0), probes, 16)
     with pytest.raises(ValueError, match="probe history"):
         choose_planner(trial, probes, 32)
+
+
+def test_complete_holes_can_be_a_much_simpler_problem():
+    from experiments.transfer.depth_check import assigned, check_draws, evaluate
+    from experiments.transfer.score import Trial
+
+    summary = evaluate()
+    novel = summary["t5"]["miss"]
+    assert novel["assigned"]["n"] == novel["simple_switches"] == 146
+    assert novel["unassigned"]["simple_switches"] == 0
+    assert novel["learned_ok"] - novel["simple_ok"] == 1 and novel["actions_differ"] == 1
+    # A sensor-only rule and a task-aware selector are very different on the historical familiar suite.
+    familiar = summary["t1"]["harsh"]
+    assert familiar["learned_ok"] - familiar["simple_ok"] == 132
+    r = replace(_record(), layout_seed=18)
+    key = (r.task, r.episode_id)
+    trial = Trial("t5_miss", *key, 0, 1, 1, 1, 0.9, 0.2, 0.8, "none")
+    r.controller.update(missing_depth="target", target_depth_missing=assigned(key, 18))
+    check_draws(Run(Path("."), None, [r]), 18, [trial])
+    with pytest.raises(ValueError, match="assignment"):
+        check_draws(Run(Path("."), None, [r]), 18, [replace(trial, valid_depth=0.6)])

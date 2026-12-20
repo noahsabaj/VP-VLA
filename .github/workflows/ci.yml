@@ -51,6 +51,7 @@ jobs:
           python experiments/paper/score_paper.py --check-verified
           python -m experiments.paper.audit
           python -m experiments.paper.replay
+          python -m experiments.transfer.depth_check
           python -m experiments.paper.frontier
           python -m experiments.paper.demonstrations
           python paper/scripts/make_tables.py --check

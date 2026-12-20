@@ -1,36 +1,100 @@
 {
   "checkpoint": "min_012_ep127.pt",
-  "decoder_sha256": "cdee618857a7dab3c756a05c63d23907db2e822ad5fba4c4332814764dfc1170",
+  "decoder_sha256": "0aad98d8ba4d9d9688e13d65cee6a326ec9b7f5b34f5019cda7eb472558047ca",
   "grad_steps": 10734,
   "grad_steps_at_probe_start": 10733,
   "policy_type": "markov",
   "results": {
     "early_12": {
       "candidates_mm": 0.0,
+      "candidates_projection_mm": {
+        "ci": [
+          0.0,
+          0.0
+        ],
+        "mean": 0.0,
+        "positive": 0
+      },
       "ranking_pct": 50.0,
       "redraw_mm": 2.5072812,
-      "selected_mm": 0.0
+      "selected_mm": 0.0,
+      "selected_projection_mm": {
+        "ci": [
+          0.0,
+          0.0
+        ],
+        "mean": 0.0,
+        "positive": 0
+      }
     },
     "early_30": {
       "candidates_mm": 0.0,
+      "candidates_projection_mm": {
+        "ci": [
+          0.0,
+          0.0
+        ],
+        "mean": 0.0,
+        "positive": 0
+      },
       "ranking_pct": 50.0,
       "redraw_mm": 2.1527376,
-      "selected_mm": 0.0
+      "selected_mm": 0.0,
+      "selected_projection_mm": {
+        "ci": [
+          0.0,
+          0.0
+        ],
+        "mean": 0.0,
+        "positive": 0
+      }
     },
     "early_4": {
       "candidates_mm": 4.5958272,
+      "candidates_projection_mm": {
+        "ci": [
+          -1.4216152,
+          0.7258544
+        ],
+        "mean": -0.3587955,
+        "positive": 21
+      },
       "ranking_pct": 100.0,
       "redraw_mm": 1.5889255,
-      "selected_mm": 4.5586911
+      "selected_mm": 4.5586911,
+      "selected_projection_mm": {
+        "ci": [
+          -1.3908019,
+          0.7546247
+        ],
+        "mean": -0.3241691,
+        "positive": 21
+      }
     },
     "visible_30": {
       "candidates_mm": 4.2484423,
+      "candidates_projection_mm": {
+        "ci": [
+          0.5216162,
+          3.5606013
+        ],
+        "mean": 1.9950916,
+        "positive": 29
+      },
       "ranking_pct": 97.92,
       "redraw_mm": 2.4908019,
-      "selected_mm": 4.3743879
+      "selected_mm": 4.3743879,
+      "selected_projection_mm": {
+        "ci": [
+          0.4670577,
+          3.626037
+        ],
+        "mean": 1.9985741,
+        "positive": 27
+      }
     }
   },
   "sha256": "62e79b2d4f7d486c27143c7feaaa7825f61dedfe3f60f47d1b1aa5cb0c09424e",
   "torch": "2.6.0+cu124",
-  "traces_sha256": "0904a6223f325b2ebca4c0c9b7d922103ecd44b225c89fea41d274f921189124"
+  "traces_sha256": "51d8ba1cce71daae8577b33b3e61b255e04818dec635e8f358d3e03eb75303d2"
 }

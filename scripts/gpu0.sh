@@ -29,9 +29,10 @@ case "${1:-}" in
     live) command=("$SIMPLER_PYTHON" -m experiments.live_imitation.run_live) ;;
     ark) command=("$SIMPLER_PYTHON" -m experiments.ark_memory.run_ark_live) ;;
     ark-frozen) command=("${guard[@]}" "$SIMPLER_PYTHON" -m experiments.ark_memory.frozen) ;;
+    placement) command=("${guard[@]}" "$SIMPLER_PYTHON" -m experiments.ark_memory.placement) ;;
     live-benchmark) command=("${guard[@]}" "$STARVLA_PYTHON" -m vpvla.services.live_learner --benchmark) ;;
     ark-benchmark) command=("${guard[@]}" "$STARVLA_PYTHON" -m experiments.ark_memory.eval_ark_diagnostics) ;;
-    *) echo 'Usage: scripts/gpu0.sh {eval|finetune|sweep|live|ark|ark-frozen|live-benchmark|ark-benchmark} [arguments]' >&2; exit 2 ;;
+    *) echo 'Usage: scripts/gpu0.sh {eval|finetune|sweep|live|ark|ark-frozen|placement|live-benchmark|ark-benchmark} [arguments]' >&2; exit 2 ;;
 esac
 shift
 

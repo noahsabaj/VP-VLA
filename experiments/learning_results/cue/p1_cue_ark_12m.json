@@ -1,36 +1,100 @@
 {
   "checkpoint": "min_012_ep128.pt",
-  "decoder_sha256": "cdee618857a7dab3c756a05c63d23907db2e822ad5fba4c4332814764dfc1170",
+  "decoder_sha256": "0aad98d8ba4d9d9688e13d65cee6a326ec9b7f5b34f5019cda7eb472558047ca",
   "grad_steps": 8241,
   "grad_steps_at_probe_start": 8240,
   "policy_type": "ark",
   "results": {
     "early_12": {
       "candidates_mm": 0.5737245,
+      "candidates_projection_mm": {
+        "ci": [
+          -0.4395746,
+          -0.0137443
+        ],
+        "mean": -0.1858616,
+        "positive": 14
+      },
       "ranking_pct": 91.67,
       "redraw_mm": 1.4560128,
-      "selected_mm": 0.7065522
+      "selected_mm": 0.7065522,
+      "selected_projection_mm": {
+        "ci": [
+          -0.4756557,
+          -0.0011932
+        ],
+        "mean": -0.196047,
+        "positive": 16
+      }
     },
     "early_30": {
       "candidates_mm": 0.3340331,
+      "candidates_projection_mm": {
+        "ci": [
+          0.117157,
+          0.3245344
+        ],
+        "mean": 0.2175165,
+        "positive": 29
+      },
       "ranking_pct": 85.42,
       "redraw_mm": 0.9901495,
-      "selected_mm": 0.3342731
+      "selected_mm": 0.3342731,
+      "selected_projection_mm": {
+        "ci": [
+          0.1313626,
+          0.3485091
+        ],
+        "mean": 0.2372851,
+        "positive": 30
+      }
     },
     "early_4": {
       "candidates_mm": 4.4899203,
+      "candidates_projection_mm": {
+        "ci": [
+          -1.2678132,
+          0.7400092
+        ],
+        "mean": -0.2451457,
+        "positive": 25
+      },
       "ranking_pct": 100.0,
       "redraw_mm": 2.0002103,
-      "selected_mm": 4.3886994
+      "selected_mm": 4.3886994,
+      "selected_projection_mm": {
+        "ci": [
+          -1.1869141,
+          0.7460684
+        ],
+        "mean": -0.2038528,
+        "positive": 24
+      }
     },
     "visible_30": {
       "candidates_mm": 2.2707888,
+      "candidates_projection_mm": {
+        "ci": [
+          0.8918832,
+          1.7466104
+        ],
+        "mean": 1.3076738,
+        "positive": 40
+      },
       "ranking_pct": 100.0,
       "redraw_mm": 1.0871293,
-      "selected_mm": 2.1164213
+      "selected_mm": 2.1164213,
+      "selected_projection_mm": {
+        "ci": [
+          0.8996357,
+          1.7294237
+        ],
+        "mean": 1.3024241,
+        "positive": 40
+      }
     }
   },
   "sha256": "a333c2710f76684c4f719632b5b7f478de10ffa583d120416c2889b093aef899",
   "torch": "2.6.0+cu124",
-  "traces_sha256": "0904a6223f325b2ebca4c0c9b7d922103ecd44b225c89fea41d274f921189124"
+  "traces_sha256": "51d8ba1cce71daae8577b33b3e61b255e04818dec635e8f358d3e03eb75303d2"
 }

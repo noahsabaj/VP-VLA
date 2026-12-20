@@ -929,3 +929,66 @@ def test_probe_audit_reports_drift_and_rejects_assistance(tmp_path):
     append_episode(tmp_path / "mixed", row)
     with pytest.raises(ValueError, match="assisted"):
         probe(tmp_path / "mixed", cfg, score, 8)
+
+
+def test_assisted_placement_replays_prefix_and_refreshes_marker_only_after_handoff():
+    from types import SimpleNamespace
+
+    from experiments.ark_memory.placement import TASK, AfterPickup, Playback, Prefix
+
+    recorded = np.zeros((9, 7), dtype=np.float32)
+    recorded[:, 0] = 0.002
+    prefix = Prefix(171, np.zeros((3, 3)), recorded, 7, {"near": (0.25, 0.5), "far": (0.75, 0.5)}, Path("demo.npz"))
+    frames = []
+
+    class Engine:
+        cfg = SimpleNamespace(policy_type="ark")
+
+        def reset_episode(self, session):
+            frames.clear()
+
+        def status(self):
+            return {"policy_version": 1}
+
+        def observe_step(self, img, state, **kw):
+            assert kw["task_id"] == 0
+            frames.append(img)
+            return {}
+
+        def infer(self, img, state, **kw):
+            self.observe_step(img, state, **kw)
+            assert kw["sample_seed"] is not None
+            return {"action_chunk": np.zeros((2, 7)), "policy_version": 1}
+
+    image = np.full((160, 160, 3), 99, dtype=np.uint8)
+    obs = Observation(
+        rgb=image,
+        instruction="recorded",
+        camera=CameraObservation(rgb=image, depth=np.ones((160, 160)), intrinsic=np.eye(3), base_from_cam=np.eye(4)),
+        robot=RobotState(
+            qpos=np.zeros(8),
+            ee_pose=np.array([0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0]),
+            target_pose=np.zeros(7),
+            finger_mean=0.02,
+        ),
+    )
+    ref = Playback(prefix)
+    ref.reset("key", "recorded")
+    assert [ref.step(obs).terminate for _ in range(9)] == [False] * 8 + [True]
+    for timing in ("refresh", "early"):
+        xyz = np.zeros((3, 3))
+        ctrl = AfterPickup(Engine(), prefix, "near", timing, lambda xyz=xyz: xyz)
+        ctrl.reset(TASK + "/e100/171", "recorded")
+        for i in range(14):
+            if i == 7:
+                xyz[0, 2] = 0.05
+            act = ctrl.step(obs)
+            assert act.world_vector[0] == pytest.approx(0.002 if i < 7 else 0.0)
+        assert len(frames) == 14
+        assert all(
+            bool((frame != 99).any()) == (i < 5 or (timing == "refresh" and 7 <= i < 12))
+            for i, frame in enumerate(frames)
+        )
+        info = ctrl.finish_episode(False, {"steps": 14})
+        assert info["intervened_steps"] == 7 and info["policy_steps"] == 7
+        assert info["lift_mm"] == 50 and info["autonomy_frac"] == 0.5

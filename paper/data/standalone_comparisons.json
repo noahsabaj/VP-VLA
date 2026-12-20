@@ -154,5 +154,57 @@
       "rescues": 204,
       "units": 384
     }
+  },
+  "T5_harsh": {
+    "planner": {
+      "ci_pp": [
+        -24.74,
+        -13.802
+      ],
+      "diff_pp": -19.271,
+      "episodes": 384,
+      "losses": 111,
+      "p": 8.746613299159049e-10,
+      "rescues": 37,
+      "units": 384
+    },
+    "policy": {
+      "ci_pp": [
+        3.125,
+        7.031
+      ],
+      "diff_pp": 4.948,
+      "episodes": 384,
+      "losses": 0,
+      "p": 3.814697265625e-06,
+      "rescues": 19,
+      "units": 384
+    }
+  },
+  "T5_miss": {
+    "planner": {
+      "ci_pp": [
+        7.812,
+        13.542
+      ],
+      "diff_pp": 10.677,
+      "episodes": 384,
+      "losses": 1,
+      "p": 1.000444171950221e-11,
+      "rescues": 42,
+      "units": 384
+    },
+    "policy": {
+      "ci_pp": [
+        28.646,
+        37.5
+      ],
+      "diff_pp": 33.073,
+      "episodes": 384,
+      "losses": 0,
+      "p": 1.1754943508222875e-38,
+      "rescues": 127,
+      "units": 384
+    }
   }
 }

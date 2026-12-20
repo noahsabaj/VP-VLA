@@ -1,0 +1,230 @@
+{
+  "T1_clean": {
+    "gain_pp": 6.5,
+    "gated": 4,
+    "losses": 1,
+    "per_task_net": {
+      "PutCarrotOnPlateInScene-v0": 0,
+      "PutEggplantInBasketScene-v0": 25,
+      "PutSpoonOnTableClothInScene-v0": 1,
+      "StackGreenCubeOnYellowCubeBakedTexInScene-v0": 0
+    },
+    "planner_estimate_pct": 83.7,
+    "planner_success_pct": 71.7,
+    "policy_estimate_pct": 96.7,
+    "policy_success_pct": 98.0,
+    "rescues": 27,
+    "score_selected_policy": 99,
+    "shuffled_pp": 6.19,
+    "trials": 400,
+    "within_task_pp": 0.31
+  },
+  "T1_harsh": {
+    "gain_pp": 33.25,
+    "gated": 5,
+    "losses": 12,
+    "per_task_net": {
+      "PutCarrotOnPlateInScene-v0": 35,
+      "PutEggplantInBasketScene-v0": 52,
+      "PutSpoonOnTableClothInScene-v0": 35,
+      "StackGreenCubeOnYellowCubeBakedTexInScene-v0": 11
+    },
+    "planner_estimate_pct": 47.2,
+    "planner_success_pct": 47.2,
+    "policy_estimate_pct": 88.0,
+    "policy_success_pct": 88.4,
+    "rescues": 145,
+    "score_selected_policy": 320,
+    "shuffled_pp": 30.812,
+    "trials": 400,
+    "within_task_pp": 2.438
+  },
+  "T1_miss": {
+    "gain_pp": 33.0,
+    "gated": 4,
+    "losses": 1,
+    "per_task_net": {
+      "PutCarrotOnPlateInScene-v0": 49,
+      "PutEggplantInBasketScene-v0": 24,
+      "PutSpoonOnTableClothInScene-v0": 30,
+      "StackGreenCubeOnYellowCubeBakedTexInScene-v0": 29
+    },
+    "planner_estimate_pct": 34.9,
+    "planner_success_pct": 29.1,
+    "policy_estimate_pct": 83.1,
+    "policy_success_pct": 82.6,
+    "rescues": 133,
+    "score_selected_policy": 247,
+    "shuffled_pp": 17.3,
+    "trials": 400,
+    "within_task_pp": 15.7
+  },
+  "T2": {
+    "gain_pp": -0.521,
+    "gated": 0,
+    "losses": 4,
+    "per_task_net": {
+      "PutCarrotOnPlateInScene-v0/T2_attributes": 0,
+      "PutCarrotOnPlateInScene-v0/T2_order": 0,
+      "PutCarrotOnPlateInScene-v0/T2_reasoning": 0,
+      "PutCarrotOnPlateInScene-v0/T2_synonyms": 0,
+      "PutEggplantInBasketScene-v0/T2_attributes": 0,
+      "PutEggplantInBasketScene-v0/T2_order": -2,
+      "PutEggplantInBasketScene-v0/T2_reasoning": -1,
+      "PutEggplantInBasketScene-v0/T2_synonyms": 1,
+      "PutSpoonOnTableClothInScene-v0/T2_attributes": 0,
+      "PutSpoonOnTableClothInScene-v0/T2_order": 0,
+      "PutSpoonOnTableClothInScene-v0/T2_reasoning": 0,
+      "PutSpoonOnTableClothInScene-v0/T2_synonyms": 0,
+      "StackGreenCubeOnYellowCubeBakedTexInScene-v0/T2_attributes": 0,
+      "StackGreenCubeOnYellowCubeBakedTexInScene-v0/T2_order": 0,
+      "StackGreenCubeOnYellowCubeBakedTexInScene-v0/T2_reasoning": 0,
+      "StackGreenCubeOnYellowCubeBakedTexInScene-v0/T2_synonyms": 0
+    },
+    "planner_estimate_pct": 92.2,
+    "planner_success_pct": 96.9,
+    "policy_estimate_pct": 96.9,
+    "policy_success_pct": 94.8,
+    "rescues": 2,
+    "score_selected_policy": 96,
+    "shuffled_pp": -0.521,
+    "trials": 384,
+    "within_task_pp": 0.0
+  },
+  "T3_clean": {
+    "gain_pp": -1.25,
+    "gated": 2,
+    "losses": 5,
+    "per_task_net": {
+      "CarrotOnFarPlate-v0": 0,
+      "CarrotOnNearPlate-v0": 0,
+      "ClutteredCarrotOnPlate-v0": 0,
+      "ClutteredSpoonOnTowel-v0": -3,
+      "TwoStepSpoonAndCarrot-v0": 0
+    },
+    "planner_estimate_pct": 96.1,
+    "planner_success_pct": 93.9,
+    "policy_estimate_pct": 96.9,
+    "policy_success_pct": 81.8,
+    "rescues": 2,
+    "score_selected_policy": 33,
+    "shuffled_pp": -1.215,
+    "trials": 240,
+    "within_task_pp": -0.035
+  },
+  "T3_harsh": {
+    "gain_pp": 20.417,
+    "gated": 1,
+    "losses": 14,
+    "per_task_net": {
+      "CarrotOnFarPlate-v0": 16,
+      "CarrotOnNearPlate-v0": 5,
+      "ClutteredCarrotOnPlate-v0": 18,
+      "ClutteredSpoonOnTowel-v0": 11,
+      "TwoStepSpoonAndCarrot-v0": -1
+    },
+    "planner_estimate_pct": 50.5,
+    "planner_success_pct": 42.4,
+    "policy_estimate_pct": 76.8,
+    "policy_success_pct": 71.5,
+    "rescues": 63,
+    "score_selected_policy": 165,
+    "shuffled_pp": 17.873,
+    "trials": 240,
+    "within_task_pp": 2.543
+  },
+  "T5_clean": {
+    "gain_pp": 0.781,
+    "gated": 0,
+    "losses": 0,
+    "per_task_net": {
+      "NovelCanOnTowel-v0": 0,
+      "NovelCarrotByTowelOnPlate-v0": 0,
+      "NovelCarrotInBasket-v0": 0,
+      "NovelEggplantOnPlate-v0": 3,
+      "NovelNotOrangeOnTowel-v0": 0,
+      "NovelSpongeOnPlate-v0": 0,
+      "NovelStackOnPlate-v0": 0,
+      "NovelThreeStep-v0": 0
+    },
+    "planner_estimate_pct": 0.0,
+    "planner_success_pct": 0,
+    "policy_estimate_pct": 92.6,
+    "policy_success_pct": 100,
+    "rescues": 3,
+    "score_selected_policy": 3,
+    "shuffled_pp": 0.0,
+    "trials": 384,
+    "within_task_pp": 0.781
+  },
+  "T5_harsh": {
+    "gain_pp": -19.271,
+    "gated": 0,
+    "losses": 111,
+    "per_task_net": {
+      "NovelCanOnTowel-v0": -4,
+      "NovelCarrotByTowelOnPlate-v0": -18,
+      "NovelCarrotInBasket-v0": -10,
+      "NovelEggplantOnPlate-v0": 12,
+      "NovelNotOrangeOnTowel-v0": -22,
+      "NovelSpongeOnPlate-v0": -1,
+      "NovelStackOnPlate-v0": -22,
+      "NovelThreeStep-v0": -9
+    },
+    "planner_estimate_pct": 55.5,
+    "planner_success_pct": 51.8,
+    "policy_estimate_pct": 75.8,
+    "policy_success_pct": 30.0,
+    "rescues": 37,
+    "score_selected_policy": 340,
+    "shuffled_pp": -21.826,
+    "trials": 384,
+    "within_task_pp": 2.555
+  },
+  "T5_miss": {
+    "gain_pp": 10.677,
+    "gated": 0,
+    "losses": 1,
+    "per_task_net": {
+      "NovelCanOnTowel-v0": 0,
+      "NovelCarrotByTowelOnPlate-v0": 7,
+      "NovelCarrotInBasket-v0": 0,
+      "NovelEggplantOnPlate-v0": 21,
+      "NovelNotOrangeOnTowel-v0": 6,
+      "NovelSpongeOnPlate-v0": 6,
+      "NovelStackOnPlate-v0": 1,
+      "NovelThreeStep-v0": 0
+    },
+    "planner_estimate_pct": 1.6,
+    "planner_success_pct": 0.7,
+    "policy_estimate_pct": 73.4,
+    "policy_success_pct": 28.6,
+    "rescues": 42,
+    "score_selected_policy": 147,
+    "shuffled_pp": -7.14,
+    "trials": 384,
+    "within_task_pp": 17.817
+  },
+  "T5_miss_minus_harsh": {
+    "ci_pp": [
+      24.74,
+      35.417
+    ],
+    "diff_pp": 29.948,
+    "leave_one_task_out_pp": [
+      25.893,
+      33.036
+    ],
+    "n": 384,
+    "per_task_pp": {
+      "NovelCanOnTowel-v0": 8.333,
+      "NovelCarrotByTowelOnPlate-v0": 52.083,
+      "NovelCarrotInBasket-v0": 20.833,
+      "NovelEggplantOnPlate-v0": 18.75,
+      "NovelNotOrangeOnTowel-v0": 58.333,
+      "NovelSpongeOnPlate-v0": 14.583,
+      "NovelStackOnPlate-v0": 47.917,
+      "NovelThreeStep-v0": 18.75
+    }
+  }
+}

@@ -158,6 +158,11 @@ def verified_runs(root: Path) -> tuple[dict[str, Run], dict[str, Any]]:
                 raise ValueError(f"Unknown policy inputs in {cfg.name}")
         if cfg.controller == "selector":
             cfg.selector_path = data["selector_path"]
+            if (
+                cfg.per_subtask_routing
+                and inputs["selector"]["sha256"] != "082758be7c847ae883ed0f9af84e855bdd672e57247cc8b69e0acaa34e23e3b5"
+            ):
+                raise ValueError("Wrong per-move selector")
             if not cfg.per_subtask_routing and inputs["selector"]["sha256"] != file_digest(root / "models/guarded.json"):
                 raise ValueError("Wrong support selector")
         check_config(cfg.to_dict(), data, ignore=set())

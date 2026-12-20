@@ -113,12 +113,19 @@ def _score_energy_run(run: Any, null_run: Any | None, idle_watts: float | None) 
 
 
 def _energy_test(new_run: Any, base_run: Any, sim_per_step: dict[str, float], label: str) -> dict[str, Any]:
-    _, _, _, compare_arms, *_ = _vpvla_analysis()
     from vpvla.schema import matched_keys
 
     matched_keys(new_run.by_key, base_run.by_key)
     new_j = {k: float(round(v)) for k, v in _controller_joules(new_run, sim_per_step).items()}
     base_j = {k: float(round(v)) for k, v in _controller_joules(base_run, sim_per_step).items()}
+    return energy_contrast(new_j, base_j, label)
+
+
+def energy_contrast(new_j: dict, base_j: dict, label: str) -> dict:
+    """Compare integer Joules on identical task and layout keys."""
+    _, _, _, compare_arms, *_ = _vpvla_analysis()
+    if new_j.keys() != base_j.keys():
+        raise ValueError("Unmatched energy trials")
     c = compare_arms(new_j, base_j, label=label, unit_mode="index")
     if c.n_episodes != len(new_j):
         raise ValueError(f"{label}: incomplete energy index clusters")
@@ -156,40 +163,10 @@ def _cell_row(
     }
 
 
-def score_gap1(runs_dir: Path, models_dir: Path) -> dict[str, Any]:
-    """Score Gap #1 (Unified Qwen3-VL vlmplan + VLA-PL + depth-aware ASM + NVML energy)."""
-    _, _, cluster_bootstrap_interval, compare_arms, _, _, offline_asm_eval, TwoModelASM = _vpvla_analysis()
-    out: dict[str, Any] = {"status": "incomplete", "cells": {}, "tests": {}, "secondary": {}, "energy": {}}
-    seen_p, t5_p = models_dir / "asm_unified_seen.json", models_dir / "asm_unified_t5.json"
-    if not seen_p.is_file() or not t5_p.is_file():
-        out["missing"] = [p.name for p in (seen_p, t5_p) if not p.is_file()]
-        return out
-
-    asm_seen, asm_t5 = TwoModelASM.load(seen_p), TwoModelASM.load(t5_p)
-    cells = [
-        ("T1_clean", "vlmplan_iid16_none", "vlapl_iid16", asm_seen),
-        ("T1_harsh", "g1_vlmplan_t1_harsh", "vlapl_iid16", asm_seen),
-        ("T1_miss", "g1_vlmplan_t1_miss", "vlapl_iid16", asm_seen),
-        ("T3_clean", "vlmplan_harder_iid17_none", "vlapl_harder_iid17", asm_seen),
-        ("T3_harsh", "g1_vlmplan_t3_harsh", "vlapl_harder_iid17", asm_seen),
-        ("T5_clean", "vlmplan_novel_iid18_none", "vlapl_novel_iid18", asm_t5),
-        *((f"T2_{s}", f"vlmplan_words_{s}_paper_none", f"vlapl_words_{s}_paper", asm_seen) for s in T2_SETS),
-    ]
-
-    scored: dict[str, dict[str, Any]] = {}
-    missing: list[str] = []
-    for label, p_name, v_name, asm in cells:
-        pr, vr = _try_load(runs_dir, p_name), _try_load(runs_dir, v_name)
-        if pr is None or vr is None:
-            missing.extend(n for n, r in ((p_name, pr), (v_name, vr)) if r is None)
-            continue
-        expected = {"T1": 400, "T2": 96, "T3": 240, "T5": 384}[label[:2]]
-        if len(pr.records) != expected or len(vr.records) != expected:
-            missing.append(f"{label}: expected {expected} paired trials")
-            continue
-        scored[label] = offline_asm_eval(pr, vr, asm)
-        out["cells"][label] = _cell_row(scored[label])
-
+def routing_tests(scored: dict) -> tuple[list, dict]:
+    """Reproduce U1 through U3 on either the original rollout logs or the compact public table."""
+    _, _, cluster_bootstrap_interval, compare_arms, *_ = _vpvla_analysis()
+    secondary = {}
     planned = []
     if "T1_harsh" in scored and "T1_miss" in scored:
         asm_u1 = _merge_outcomes(
@@ -226,7 +203,7 @@ def score_gap1(runs_dir: Path, models_dir: Path) -> dict[str, Any]:
         u3_units = np.array([f"t1:{k[1]}" if not k[0].startswith("t5:") else f"t5:{k[0]}:{k[1]}" for k in u3_keys])
         u3_lo, u3_hi = cluster_bootstrap_interval(u3_d, u3_units, draws=10000, seed=0)
         u3_per = unit_sums(u3_d, u3_units)
-        out["secondary"]["U3_clustered_484_units"] = {
+        secondary["U3_clustered_484_units"] = {
             "diff_pp": round(100.0 * float(u3_d.mean()), 1),
             "ci_pp": [round(100.0 * u3_lo, 1), round(100.0 * u3_hi, 1)],
             "episodes": len(u3_keys),
@@ -236,6 +213,70 @@ def score_gap1(runs_dir: Path, models_dir: Path) -> dict[str, Any]:
             "p_value": sign_flip(u3_per, scale=1),
         }
 
+    return planned, secondary
+
+
+def planned_family(planned: list, u4_parts: dict) -> dict:
+    tests = {}
+    p_values = [c.p_value for c in planned] + (
+        [max(p["p_value"] for p in u4_parts.values())] if len(u4_parts) == 2 else []
+    )
+    if p_values:
+        from vpvla.analysis.stats import holm
+
+        # Never shrink the family just because another arm is missing.
+        flags = holm(p_values, alpha=0.05) if len(p_values) == 4 else [None] * len(p_values)
+        for cmp_obj, sig in zip(planned, flags, strict=False):
+            tests[cmp_obj.label] = {
+                "diff_pp": round(100.0 * cmp_obj.diff, 1),
+                "ci_pp": [round(100.0 * cmp_obj.ci_low, 1), round(100.0 * cmp_obj.ci_high, 1)],
+                "up": cmp_obj.units_up,
+                "down": cmp_obj.units_down,
+                "p_value": cmp_obj.p_value,
+                "significant": sig,
+            }
+        if len(u4_parts) == 2:
+            tests["U4_married_vs_vlapl_energy"] = {**u4_parts, "p_value": p_values[-1], "significant": flags[-1]}
+
+    return tests
+
+
+def score_gap1(runs_dir: Path, models_dir: Path) -> dict[str, Any]:
+    """Score Gap #1 (Unified Qwen3-VL vlmplan + VLA-PL + depth-aware ASM + NVML energy)."""
+    *_, offline_asm_eval, TwoModelASM = _vpvla_analysis()
+    out: dict[str, Any] = {"status": "incomplete", "cells": {}, "tests": {}, "secondary": {}, "energy": {}}
+    seen_p, t5_p = models_dir / "asm_unified_seen.json", models_dir / "asm_unified_t5.json"
+    if not seen_p.is_file() or not t5_p.is_file():
+        out["missing"] = [p.name for p in (seen_p, t5_p) if not p.is_file()]
+        return out
+
+    asm_seen, asm_t5 = TwoModelASM.load(seen_p), TwoModelASM.load(t5_p)
+    cells = [
+        ("T1_clean", "vlmplan_iid16_none", "vlapl_iid16", asm_seen),
+        ("T1_harsh", "g1_vlmplan_t1_harsh", "vlapl_iid16", asm_seen),
+        ("T1_miss", "g1_vlmplan_t1_miss", "vlapl_iid16", asm_seen),
+        ("T3_clean", "vlmplan_harder_iid17_none", "vlapl_harder_iid17", asm_seen),
+        ("T3_harsh", "g1_vlmplan_t3_harsh", "vlapl_harder_iid17", asm_seen),
+        ("T5_clean", "vlmplan_novel_iid18_none", "vlapl_novel_iid18", asm_t5),
+        *((f"T2_{s}", f"vlmplan_words_{s}_paper_none", f"vlapl_words_{s}_paper", asm_seen) for s in T2_SETS),
+    ]
+
+    scored: dict[str, dict[str, Any]] = {}
+    missing: list[str] = []
+    for label, p_name, v_name, asm in cells:
+        pr, vr = _try_load(runs_dir, p_name), _try_load(runs_dir, v_name)
+        if pr is None or vr is None:
+            missing.extend(n for n, r in ((p_name, pr), (v_name, vr)) if r is None)
+            continue
+        expected = {"T1": 400, "T2": 96, "T3": 240, "T5": 384}[label[:2]]
+        if len(pr.records) != expected or len(vr.records) != expected:
+            missing.append(f"{label}: expected {expected} paired trials")
+            continue
+        scored[label] = offline_asm_eval(pr, vr, asm)
+        out["cells"][label] = _cell_row(scored[label])
+
+    planned, secondary = routing_tests(scored)
+    out["secondary"].update(secondary)
     t2_cells = [scored.get(f"T2_{s}") for s in T2_SETS]
     if all(c is not None for c in t2_cells):
         n_t2 = sum(c["n_episodes"] for c in t2_cells)
@@ -294,26 +335,7 @@ def score_gap1(runs_dir: Path, models_dir: Path) -> dict[str, Any]:
         if (married := energy_runs.get(f"g1_energy_married_t1_{depth}")) is not None and vlapl_energy is not None:
             u4_parts[depth] = _energy_test(married, vlapl_energy, sim_j, f"U4_married_{depth}_vs_vlapl_energy")
 
-    p_values = [c.p_value for c in planned] + (
-        [max(p["p_value"] for p in u4_parts.values())] if len(u4_parts) == 2 else []
-    )
-    if p_values:
-        from vpvla.analysis.stats import holm
-
-        # Never shrink the family just because another arm is missing.
-        flags = holm(p_values, alpha=0.05) if len(p_values) == 4 else [None] * len(p_values)
-        for cmp_obj, sig in zip(planned, flags, strict=False):
-            out["tests"][cmp_obj.label] = {
-                "diff_pp": round(100.0 * cmp_obj.diff, 1),
-                "ci_pp": [round(100.0 * cmp_obj.ci_low, 1), round(100.0 * cmp_obj.ci_high, 1)],
-                "up": cmp_obj.units_up,
-                "down": cmp_obj.units_down,
-                "p_value": cmp_obj.p_value,
-                "significant": sig,
-            }
-        if len(u4_parts) == 2:
-            out["tests"]["U4_married_vs_vlapl_energy"] = {**u4_parts, "p_value": p_values[-1], "significant": flags[-1]}
-
+    out["tests"] = planned_family(planned, u4_parts)
     out["missing"], out["status"] = missing, ("complete" if not missing else "partial")
     return out
 

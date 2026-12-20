@@ -1,0 +1,207 @@
+{
+  "models": {
+    "seen": {
+      "planner": {
+        "b": 0.6302752710773568,
+        "features": [
+          "plan_ok",
+          "plan_path_ratio",
+          "grasp_valid_depth_frac",
+          "place_valid_depth_frac"
+        ],
+        "mean": [
+          0.9566395663956639,
+          1.278964074891889,
+          0.9294803862460773,
+          0.888867049255342,
+          0.034688346883468835,
+          0.034688346883468835,
+          0.1040650406504065,
+          0.0910569105691057,
+          0.16260162601626016,
+          0.15934959349593497,
+          0.15772357723577235,
+          0.16260162601626016,
+          0.09322493224932249
+        ],
+        "std": [
+          0.20366814610358572,
+          0.9919449049773694,
+          0.16211424941187078,
+          0.2599196589167703,
+          0.18299024961308857,
+          0.18299024961308874,
+          0.305345900014452,
+          0.28769102347442616,
+          0.36900281196456597,
+          0.3660027767014428,
+          0.36448261876797305,
+          0.3690028119645645,
+          0.29074838907930134
+        ],
+        "tasks": [
+          "CarrotOnFarPlate-v0",
+          "CarrotOnNearPlate-v0",
+          "ClutteredCarrotOnPlate-v0",
+          "ClutteredSpoonOnTowel-v0",
+          "PutCarrotOnPlateInScene-v0",
+          "PutEggplantInBasketScene-v0",
+          "PutSpoonOnTableClothInScene-v0",
+          "StackGreenCubeOnYellowCubeBakedTexInScene-v0",
+          "TwoStepSpoonAndCarrot-v0"
+        ],
+        "w": [
+          1.0771680287523098,
+          -0.954649685853047,
+          1.862193534888126,
+          1.762803509673159,
+          -0.1111685414033483,
+          -0.14799152451314054,
+          0.06852801182195653,
+          0.15324680633285234,
+          0.021145194214460702,
+          0.03354395065738746,
+          -0.061178432059716986,
+          0.00501728631281248,
+          -0.05923143974149408
+        ]
+      },
+      "policy": {
+        "b": 1.6542951597720266,
+        "features": [
+          "grasp_turn_rad",
+          "grasp_reach_m"
+        ],
+        "mean": [
+          0.7963831629524923,
+          0.1006098576042706,
+          0.034688346883468835,
+          0.034688346883468835,
+          0.1040650406504065,
+          0.0910569105691057,
+          0.16260162601626016,
+          0.15934959349593497,
+          0.15772357723577235,
+          0.16260162601626016,
+          0.09322493224932249
+        ],
+        "std": [
+          0.571818025790075,
+          0.03834089220807035,
+          0.18299024961308857,
+          0.18299024961308874,
+          0.305345900014452,
+          0.28769102347442616,
+          0.36900281196456597,
+          0.3660027767014428,
+          0.36448261876797305,
+          0.3690028119645645,
+          0.29074838907930134
+        ],
+        "tasks": [
+          "CarrotOnFarPlate-v0",
+          "CarrotOnNearPlate-v0",
+          "ClutteredCarrotOnPlate-v0",
+          "ClutteredSpoonOnTowel-v0",
+          "PutCarrotOnPlateInScene-v0",
+          "PutEggplantInBasketScene-v0",
+          "PutSpoonOnTableClothInScene-v0",
+          "StackGreenCubeOnYellowCubeBakedTexInScene-v0",
+          "TwoStepSpoonAndCarrot-v0"
+        ],
+        "w": [
+          -0.18794827125067454,
+          -0.16359332472413132,
+          -0.13355128197887753,
+          -0.5931752445404532,
+          0.07651972239049194,
+          0.5146523969698013,
+          0.18677236509203085,
+          0.6274675594040986,
+          0.05558606190551955,
+          -0.5797130547702843,
+          -0.4930751062850834
+        ]
+      }
+    },
+    "t5": {
+      "planner": {
+        "b": 0.6185007027535243,
+        "features": [
+          "plan_ok",
+          "plan_path_ratio",
+          "grasp_valid_depth_frac",
+          "place_valid_depth_frac"
+        ],
+        "mean": [
+          0.9566395663956639,
+          1.278964074891889,
+          0.9294803862460773,
+          0.888867049255342
+        ],
+        "std": [
+          0.20366814610358572,
+          0.9919449049773694,
+          0.16211424941187078,
+          0.2599196589167703
+        ],
+        "tasks": [],
+        "w": [
+          1.0708614320033325,
+          -0.9527921508027476,
+          1.8493360015276965,
+          1.7510797517974603
+        ]
+      },
+      "policy": {
+        "b": 1.2531297077784873,
+        "features": [
+          "grasp_turn_rad",
+          "grasp_reach_m"
+        ],
+        "mean": [
+          0.7963831629524923,
+          0.1006098576042706
+        ],
+        "std": [
+          0.571818025790075,
+          0.03834089220807035
+        ],
+        "tasks": [],
+        "w": [
+          -0.1570966753991673,
+          -0.40385871328928336
+        ]
+      }
+    }
+  },
+  "sources": {
+    "ablation_vlmplan_t5_harsh": "80a90dbc3182122696f3e81773fc3c8fc807104fd5630cbdda7b7429678ac4cc",
+    "ablation_vlmplan_t5_miss": "196a7383c1f39a598fd9b007346ef8c39dd248786b08dced874085d0b23425f9",
+    "g1_vlmplan_harder_paper_none": "d987288e886dd9e83c2bc4b52c758ceb6ae8c3d5f32e427a3d310b922ea2e833",
+    "g1_vlmplan_t1_harsh": "aca950b17ad0cba1a08589518e6f880b8046d2bd8b4cd2b1e07718c11a96eb4c",
+    "g1_vlmplan_t1_miss": "160df31f7af37fc3e0eee6a2a92b884556fd39ac9a719d01641550e3226b1097",
+    "g1_vlmplan_t3_harsh": "ec3b1454744ece18442421d3c068c8a8143441bcf43f784cfa01b7cfcd8cab97",
+    "miss_iid11_none": "a92d8392ed41553baab9ef6150d828d86e3c356195b356f56ef9f07848c9b3aa",
+    "vlapl_harder_iid17": "eed0fbbb8de9a75fc41f7d5c21915b1e191cf21b754502b30e4685697611d481",
+    "vlapl_harder_paper": "efc7851d3c0667aa3bd9fa676d8df9c33198251c9eefa88dacbe5481bf07729d",
+    "vlapl_iid11": "a882ef4727396e284c037ccd9ee62ce5c5abd741af182a7c3b7f6deaf69349dc",
+    "vlapl_iid16": "80a2cd40fc95157835b22ac1e74e7678a324e0fa736148af7852243b520d53d6",
+    "vlapl_novel_iid18": "ee2de90a2823a0b41d1091f2eaffc1b0f39a1088b179cf55a02096dca5db3628",
+    "vlapl_words_attributes_paper": "5e7c03e4888b1a987d248fe78e61423e9a6923bad15f696e8f989c020d1b53ae",
+    "vlapl_words_order_paper": "5a0b2f9aa2dc3947846584c226e0d2bbdba905406711577db4e297b03287cee7",
+    "vlapl_words_reasoning_paper": "f073e131f8061225918accc40b6738950f0c6c59b2375d44d935f22871454800",
+    "vlapl_words_synonyms_paper": "101cd7adc097a15bb5bcd22fbe33a7ed718d822313795f227752527cd75085ab",
+    "vlmplan_harder_iid17_none": "73ed4a3fe7972aff7914507bff36004950ebbedc13880d1afdceabe17cdbecf7",
+    "vlmplan_harder_paper_harsh": "6fd090cfa2e94276d6bda92ba53e34615d14b2aef6f04bc57cb841ff0c7093e7",
+    "vlmplan_iid11_harsh": "a8f4110fe2024a0837d6ba98f13e15e9b37e30fd0b1887bfcccc85fae5610b35",
+    "vlmplan_iid11_none": "f0d16058fb91b4a7068fcc7fbd69f34922db0a326d9e13be4dbd66b24f7d17bc",
+    "vlmplan_iid16_none": "4b75933cf9464296bc02cc7bfc417ded3474210fb8e72358f2bd7edd16a01ff2",
+    "vlmplan_novel_iid18_none": "6bc6c8ea2552f56cca7e9b40e9a8c58e6dab32df2a6ff5e9751ea1416fd53b21",
+    "vlmplan_words_attributes_paper_none": "e7b3f637576c412ff8c1ba4d998d5848afe6fd7121b1fa3a5cf48af89f4030df",
+    "vlmplan_words_order_paper_none": "ba2225f8df315d832e4ca93ce6786b9015d7ead7a8cf62a4fbc765a4054751bf",
+    "vlmplan_words_reasoning_paper_none": "7eeead51553c005befce19d6901e33e6be60b37a03c669c355301d7c5018639b",
+    "vlmplan_words_synonyms_paper_none": "2487eeb48a4b599e797c901d58c8bfb63444900d996972c34c942e54cc02d5b0"
+  },
+  "trials_sha256": "0ce90e0f018e4a39d2032e0569f976adfe1a98f1f4f8c573c3dd5df5432a6c37"
+}

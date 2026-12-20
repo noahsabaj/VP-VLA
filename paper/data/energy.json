@@ -49,6 +49,36 @@
       "married_t1_harsh": 8.1502,
       "vlapl_t1_clean": 8.7949,
       "vlmplan_t1_clean": 0.5799
+    },
+    "tests": {
+      "clean": {
+        "base_kj": 8.79,
+        "ci_kj": [
+          -6.1,
+          -5.89
+        ],
+        "diff_kj": -5.98,
+        "episodes": 64,
+        "higher": 0,
+        "lower": 16,
+        "new_kj": 2.81,
+        "p_value": 3.0517578125e-05,
+        "units": 16
+      },
+      "harsh": {
+        "base_kj": 8.79,
+        "ci_kj": [
+          -1.18,
+          -0.1
+        ],
+        "diff_kj": -0.64,
+        "episodes": 64,
+        "higher": 7,
+        "lower": 9,
+        "new_kj": 8.15,
+        "p_value": 0.038818359375,
+        "units": 16
+      }
     }
   }
 }

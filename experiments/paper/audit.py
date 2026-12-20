@@ -15,7 +15,7 @@ from vpvla.controllers.selector import TwoModelASM
 from vpvla.scenes import suite_tasks
 from vpvla.schema import matched_keys
 
-from .score_paper import DEFAULT_VERIFIED_JSON, score_final_tests, score_gap1, score_gap2
+from .score_paper import DEFAULT_VERIFIED_JSON, energy_contrast, score_final_tests, score_gap1, score_gap2
 
 ENERGY = ("null_t1", "vlmplan_t1_clean", "vlapl_t1_clean", "married_t1_clean", "married_t1_harsh")
 ALIASES = {
@@ -141,6 +141,10 @@ def energy_sensitivity(table: Path) -> dict:
             diff = compare_arms(
                 {k: round(v) for k, v in raw.items()}, {k: round(v) for k, v in hybrid.items()}, unit_mode="index"
             )
+            if not adjust:
+                summary.setdefault("tests", {})[depth] = energy_contrast(
+                    {k: round(v) for k, v in hybrid.items()}, {k: round(v) for k, v in raw.items()}, depth
+                )
             summary[depth] = {
                 "saving_kj": round(diff.diff / 1000, 3),
                 "ci_kj": [round(diff.ci_low / 1000, 3), round(diff.ci_high / 1000, 3)],
@@ -151,7 +155,7 @@ def energy_sensitivity(table: Path) -> dict:
     return result
 
 
-def relative_to_bases(base: Path) -> dict:
+def relative_to_bases(base: Path, final: Path) -> dict:
     """Exploratory checks of the gain versus both standalone agents, using the original selector."""
     result = {}
     for condition, pr, vr in (
@@ -161,11 +165,15 @@ def relative_to_bases(base: Path) -> dict:
         ("T3_clean", "vlmplan_harder_iid17_none", "vlapl_harder_iid17"),
         ("T3_harsh", "g1_vlmplan_t3_harsh", "vlapl_harder_iid17"),
         ("T5_clean", "vlmplan_novel_iid18_none", "vlapl_novel_iid18"),
+        ("T5_harsh", final / "ablation_vlmplan_t5_harsh", "vlapl_novel_iid18"),
+        ("T5_miss", final / "ablation_vlmplan_t5_miss", "vlapl_novel_iid18"),
     ):
         novel = condition.startswith("T5")
         variant = "t5" if novel else "seen"
         model = TwoModelASM.load(base / f"models/asm_unified_{variant}.json")
-        arms = offline_asm_eval(Run.load(base / pr), Run.load(base / vr), model)["outcomes"]
+        arms = offline_asm_eval(Run.load(pr if isinstance(pr, Path) else base / pr), Run.load(base / vr), model)[
+            "outcomes"
+        ]
         result[condition] = {}
         for name in ("planner", "policy"):
             comparison = compare_arms(arms["asm"], arms[name], unit_mode="episode" if novel else "index")
@@ -195,7 +203,7 @@ def main():
         n = audit(base, args.data / "paper_runs_final", args.ledger)
         print(f"Matched {n} named ledger fields to rescored episode records.")
         comparisons = args.energy.with_name("standalone_comparisons.json")
-        recalculated = relative_to_bases(base)
+        recalculated = relative_to_bases(base, args.data / "paper_runs_final")
         if args.export:
             comparisons.write_text(json.dumps(recalculated, indent=2, sort_keys=True) + "\n")
         compare_tree(json.loads(comparisons.read_text()), recalculated)

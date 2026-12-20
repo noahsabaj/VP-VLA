@@ -104,3 +104,12 @@ These results stay in the manuscript. They are in one subsection ("Exploratory A
 
 ### Where the Numbers Are
 `paper/data/verified_results.json` (`pending_gap1`, `pending_gap2`, `final_tests`), written by `experiments/paper/score_paper.py`. The work of the `refactor/vpvla-v2` branch has been on `main` since 2026-12-04.
+
+## 6. Reproduction notes from December 20, 2026
+
+This addendum records differences found during the audit. The original protocol and its dated decisions above remain unchanged.
+
+- The two fixed harder training sets each contained 352 trials (96 each for three kitchen tasks and 32 each for the two plate tasks). The November outline had anticipated 480 trials for the clean set. Together with three sets of 400 standard trials this gives 1,904 training rows. The feasibility gate excluded 59 rows. Refitting the selected features on the remaining 1,845 rows reproduced the archived parameters within numerical precision.
+- U1 tests the pooled harsh and missing-depth comparison. U2's recorded test is against VLA-PL on clean T5. The clean T2 recovery is descriptive. U3 reuses the standard RGB trials. The separately reported 484-unit analysis groups both conditions and the four standard tasks by index. The energy scorer subtracts a matched stationary simulation cost per step. The [energy sensitivity table](../../paper/data/energy.json) additionally subtracts idle watts times wall time from both measured and stationary runs. Sparse utilization samples cannot exclude other work between samples.
+- Historical per-subtask runs bundled several changes. An instruction mismatch could reset the active VLA to the whole request. The final policy record showed no handoff in 99 of the 163 harsh-depth policy episodes and 100 of 156 missing-depth policy episodes. This flag describes the last activation, not every step. The budget applied before advancing to another move. These outcomes cannot estimate the effect of atomic wording in isolation. The archived task-free selectors named `asm_rich_t5` and `asm_unified_t5` are identical. A distinct richer fit was selected for seen tasks.
+- The [compact routing table](../../paper/data/routing/) reproduces the four original U decisions and adds comparisons to both controllers. The paired difference in switching gains and the within-task shuffle are exploratory. The [new transfer experiment](../transfer/PROTOCOL.md) uses a separate fixed family on new layouts. None of its conclusions change the November tests or reopen the failed mimic-P gate.

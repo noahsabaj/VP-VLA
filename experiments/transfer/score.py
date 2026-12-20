@@ -13,6 +13,7 @@ from vpvla.analysis import compare_arms, holm
 from vpvla.scenes import suite_tasks
 
 from .prepare import COUNT, ONLINE_COUNT, SUITES
+from .switching import Switch, contrast, describe
 
 PRIMARY = (
     ("t5_harsh", "A"),
@@ -225,6 +226,16 @@ def score(trials: list[Trial], online: list[OnlineTrial] | None = None) -> dict:
                 "holm_p": adjust,
                 "pass": bool(holm(ps)[i] and parts[i]["diff_pp"] > 0),
             }
+    if "t5_harsh" in groups and "t5_miss" in groups:
+        a = {
+            name: [
+                Switch(t.task, t.index, t.planner, t.policy, not t.feasible, t.p_planner, t.p_policy)
+                for t in groups[name]
+            ]
+            for name in ("t5_harsh", "t5_miss")
+        }
+        result["switching"] = {name: describe(rows) for name, rows in a.items()}
+        result["switching"]["t5_miss_minus_harsh"] = contrast(a["t5_harsh"], a["t5_miss"])
     if online is not None:
         result["online"] = online_checks(online, groups["t5_harsh"])
     return result

@@ -43,6 +43,7 @@ def paired(guard: TwoModelASM, planner: Run, policy: Run, label: str) -> list[Tr
             a.get("p_planner", 0.0),
             a.get("p_vla", 0.0),
             support,
+            p.instruction,
         )
         for rule, choice in (("A", a["choice"]), ("F", geometric_choice(data)), ("G", g["choice"])):
             if row.uses_planner(rule) != (choice == "planner"):

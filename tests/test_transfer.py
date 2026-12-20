@@ -174,3 +174,18 @@ def test_score_fails_closed_on_partial_or_misaligned_transfer_trials(tmp_path):
     assert report["primary"]["t5_harsh_G_vs_A"]["pass"]
     assert not report["primary"]["t5_miss_G_vs_planner"]["pass"]
     assert report["primary"]["t5_miss_G_vs_planner"]["holm_p"] == 1.0
+
+
+def test_calibration_uses_each_command_prefix_and_never_the_test_label():
+    from experiments.transfer.calibration import choose_planner
+    from experiments.transfer.score import Trial
+
+    trial = Trial("t5_harsh", "redacted", 0, 1, 0, 1, 1, 0.95, 0.7, 0.8, "none", "Place Spoon!")
+    probes = {"place spoon": [1] * 8 + [0] * 8}
+    assert not choose_planner(trial, probes, 8)
+    assert choose_planner(trial, probes, 16)
+    assert not choose_planner(replace(trial, task="other", index=30, planner=0, policy=1), probes, 8)
+    assert choose_planner(replace(trial, instruction="unknown"), probes, 8)
+    assert not choose_planner(replace(trial, valid_depth=0), probes, 16)
+    with pytest.raises(ValueError, match="probe history"):
+        choose_planner(trial, probes, 32)

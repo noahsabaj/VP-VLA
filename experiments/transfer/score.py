@@ -39,6 +39,7 @@ class Trial:
     p_planner: float
     p_policy: float
     support: str
+    instruction: str = ""
 
     @property
     def key(self) -> tuple[str, int]:
@@ -103,7 +104,7 @@ def load_csv(path: Path, record_type: type) -> list:
 
 
 def _parse(name: str, value: str):
-    if name in ("condition", "task", "support"):
+    if name in ("condition", "task", "support", "instruction"):
         return value
     return float(value) if name in ("p_planner", "p_policy", "valid_depth") else int(value)
 

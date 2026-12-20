@@ -23,7 +23,7 @@ jobs:
         run: ruff check . --select E9,F63,F7,F82 --output-format github
       - name: Check runtime, experiments and tools
         run: |
-          paths=(vpvla tests experiments/{live_imitation,ark_memory,transfer,dynamics} scripts/snapshot.py experiments/paper/{score_paper,audit,replay,sweep_optimizations}.py starVLA/training/{action_probe,train_starvla_visual_prompt}.py)
+          paths=(vpvla tests experiments/{live_imitation,ark_memory,transfer,dynamics} scripts/snapshot.py experiments/paper/{score_paper,audit,demonstrations,replay,sweep_optimizations}.py starVLA/training/{action_probe,train_starvla_visual_prompt}.py)
           ruff check "${paths[@]}" --output-format github
           ruff format --check "${paths[@]}"
           shellcheck scripts/{yilab,gpu0}.sh experiments/{ark_memory,live_imitation}/run_yilab.sh experiments/paper/replay_legacy.sh
@@ -51,4 +51,5 @@ jobs:
           python experiments/paper/score_paper.py --check-verified
           python -m experiments.paper.audit
           python -m experiments.paper.replay
+          python -m experiments.paper.demonstrations
           python paper/scripts/check_numbers.py

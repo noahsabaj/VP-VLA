@@ -1,0 +1,134 @@
+{
+  "all": {
+    "matched": 918,
+    "planner": {
+      "demonstrations": 2006,
+      "frames_with_rewordings": 585550
+    },
+    "same_text": 918,
+    "self": {
+      "demonstrations": 2006,
+      "frames_with_rewordings": 1252200
+    },
+    "shared_ids": 918
+  },
+  "tasks": {
+    "CarrotOnFarPlate-v0": {
+      "matched": 1,
+      "planner": {
+        "demonstrations": 250,
+        "frames_with_rewordings": 63455
+      },
+      "same_text": 1,
+      "self": {
+        "demonstrations": 2,
+        "frames_with_rewordings": 1200
+      },
+      "shared_ids": 1
+    },
+    "CarrotOnNearPlate-v0": {
+      "matched": 0,
+      "planner": {
+        "demonstrations": 6,
+        "frames_with_rewordings": 1510
+      },
+      "same_text": 0,
+      "self": {
+        "demonstrations": 6,
+        "frames_with_rewordings": 3600
+      },
+      "shared_ids": 0
+    },
+    "ClutteredCarrotOnPlate-v0": {
+      "matched": 153,
+      "planner": {
+        "demonstrations": 250,
+        "frames_with_rewordings": 64375
+      },
+      "same_text": 153,
+      "self": {
+        "demonstrations": 250,
+        "frames_with_rewordings": 150000
+      },
+      "shared_ids": 153
+    },
+    "ClutteredSpoonOnTowel-v0": {
+      "matched": 174,
+      "planner": {
+        "demonstrations": 250,
+        "frames_with_rewordings": 69135
+      },
+      "same_text": 174,
+      "self": {
+        "demonstrations": 250,
+        "frames_with_rewordings": 150000
+      },
+      "shared_ids": 174
+    },
+    "PutCarrotOnPlateInScene-v0": {
+      "matched": 131,
+      "planner": {
+        "demonstrations": 250,
+        "frames_with_rewordings": 59130
+      },
+      "same_text": 131,
+      "self": {
+        "demonstrations": 354,
+        "frames_with_rewordings": 212400
+      },
+      "shared_ids": 131
+    },
+    "PutEggplantInBasketScene-v0": {
+      "matched": 167,
+      "planner": {
+        "demonstrations": 250,
+        "frames_with_rewordings": 62855
+      },
+      "same_text": 167,
+      "self": {
+        "demonstrations": 354,
+        "frames_with_rewordings": 212400
+      },
+      "shared_ids": 167
+    },
+    "PutSpoonOnTableClothInScene-v0": {
+      "matched": 195,
+      "planner": {
+        "demonstrations": 250,
+        "frames_with_rewordings": 62990
+      },
+      "same_text": 195,
+      "self": {
+        "demonstrations": 355,
+        "frames_with_rewordings": 213000
+      },
+      "shared_ids": 195
+    },
+    "StackGreenCubeOnYellowCubeBakedTexInScene-v0": {
+      "matched": 57,
+      "planner": {
+        "demonstrations": 250,
+        "frames_with_rewordings": 61245
+      },
+      "same_text": 57,
+      "self": {
+        "demonstrations": 354,
+        "frames_with_rewordings": 212400
+      },
+      "shared_ids": 57
+    },
+    "TwoStepSpoonAndCarrot-v0": {
+      "matched": 40,
+      "planner": {
+        "demonstrations": 250,
+        "frames_with_rewordings": 140855
+      },
+      "same_text": 40,
+      "self": {
+        "demonstrations": 81,
+        "frames_with_rewordings": 97200
+      },
+      "shared_ids": 40
+    }
+  }
+}

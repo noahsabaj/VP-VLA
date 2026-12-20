@@ -992,3 +992,29 @@ def test_assisted_placement_replays_prefix_and_refreshes_marker_only_after_hando
         info = ctrl.finish_episode(False, {"steps": 14})
         assert info["intervened_steps"] == 7 and info["policy_steps"] == 7
         assert info["lift_mm"] == 50 and info["autonomy_frac"] == 0.5
+
+
+def test_retargeted_carry_preserves_pickup_and_lands_at_the_other_center(tmp_path):
+    from experiments.ark_memory.placement import Prefix
+    from experiments.ark_memory.retarget import commands
+
+    labels = np.zeros((10, 7))
+    labels[:2, 0] = 0.01
+    labels[2:7, 0] = 0.01
+    labels[2:7, 2] = 0.001
+    labels[2:7, 3] = 0.002
+    labels[7:, 6] = 1
+    initial = np.array([[0.0, 0.0, 0.0], [-0.05, 0.0, 0.0], [0.0, -0.12, 0.0]])
+    p = Prefix(170, initial, labels, 2, {}, tmp_path / "sample.npz")
+    original = commands(p, "far")
+    near = commands(p, "near")
+    for first, second in zip(original[:2], near[:2], strict=True):
+        np.testing.assert_array_equal(first.to_env_vector(), second.to_env_vector())
+    assert all(a.gripper > 0 for a in near[-3:])
+    assert all(a.gripper < 0 and np.linalg.norm(a.world_vector) <= 0.0200001 for a in near[2:-3])
+    assert not any(a.terminate for a in near[:-1]) and near[-1].terminate
+    np.testing.assert_allclose(sum(a.world_vector for a in near[2:-3]), [0, 0.12, 0.005], atol=1e-8)
+    np.testing.assert_allclose(sum(a.rot_axangle for a in near[2:-3]), [0.01, 0, 0], atol=1e-8)
+    labels[:, 6] = 0
+    with pytest.raises(ValueError, match="release"):
+        commands(p, "near")

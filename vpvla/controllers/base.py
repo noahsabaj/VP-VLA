@@ -55,6 +55,7 @@ class Observation:
     instruction: str
     step_info: dict[str, Any] | None = None  # simulator info from previous step (None at step 0)
     sim_truth: SimTruth | None = None
+    acquire_side_view: Callable[[], CameraObservation] | None = None
 
 
 @dataclass

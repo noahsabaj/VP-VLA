@@ -414,3 +414,73 @@ def test_oblique_plane_uses_world_height_and_rejects_impossible_depth():
     expected = [0.2 + 0.5 * np.tan(angle), 0]
     np.testing.assert_allclose(view.horizontal_center(mask, points), expected, atol=1e-6)
     assert view.horizontal_center(mask, points - 10) is None
+
+
+def test_one_extra_view_is_calibrated_and_depth_only():
+    from experiments.transfer.view_config import view_runs
+    from vpvla.controllers.geometry import pose_to_mat
+    from vpvla.sim.adapter import side_pose
+
+    cams = view_runs()
+    assert len(cams) == 4 and all(not c.needs_depth_server() for c in cams)
+    assert {c.planner.depth_completion for c in cams} == {"none", "second_view", "second_shared", "target_plane"}
+    first = _make_obs()
+    second = _make_obs()
+    transform = np.eye(4)
+    transform[:3, :3] = [[0, 0, 1], [1, 0, 0], [0, 1, 0]]
+    cv, pose = side_pose(transform)
+    # Optical forward maps to SAPIEN +x. SAPIEN +y is the opposite of CV right.
+    body = pose_to_mat(pose)
+    np.testing.assert_allclose(cv[:3, 3], [0, 0.07, 0])
+    np.testing.assert_allclose(body[:3, 0], cv[:3, 2], atol=1e-7)
+    np.testing.assert_allclose(body[:3, 1], -cv[:3, 0], atol=1e-7)
+    first.camera.depth[10:20, :] = 0
+    second.camera.base_from_cam[0, 3] += 0.07
+    primary = CameraView(first.camera)
+    original = primary.obstacle_cloud()
+    fused = primary.supplement(CameraView(second.camera))
+    np.testing.assert_equal(fused.depth[10:20, :7], 0)
+    np.testing.assert_allclose(fused.depth[10:20, 7:], 0.5)
+    np.testing.assert_equal(fused.depth[:10, :], 0.5)
+    assert primary.obstacle_cloud() is original
+    np.testing.assert_equal(primary.depth[10:20, :], 0)
+    # Two projected rays land on the same pixel, with a nearer point at half depth.
+    second.camera.depth[:] = 0
+    second.camera.depth[14, 5] = 0.5
+    second.camera.depth[14, 1] = 0.5 * 7 / 11
+    fused = primary.supplement(CameraView(second.camera))
+    assert fused.depth[14, 12] == pytest.approx(0.5 * 7 / 11, abs=1e-6)
+    assert np.count_nonzero(fused.depth[10:20, :]) == 1
+
+
+def test_spend_one_observation_only_during_the_first_move():
+    seg = np.zeros((32, 32), dtype=np.int32)
+    seg[16:28, 16:28] = 42
+    obs = _make_obs(actor_seg=seg, sim_truth=SimTruth(target_actor_ids=(42,)))
+    calls = []
+    obs.acquire_side_view = lambda: calls.append(1) or obs.camera
+    for mode in ("none", "second_view", "second_shared"):
+        ctrl = PickAndPlaceController(
+            MotionExecutor(_FakePlanner(), robot_spheres=lambda _q: np.zeros((0, 4)), planner_seed=0),
+            ObjectLocalizer(_FakeSAM(), measure_shift=True),
+            missing_depth=MissingDepth("target_mixed_80", seed=0),
+            second_view=mode,
+        )
+        for i in (0, 1):
+            calls.clear()
+            ctrl.reset(f"PutSpoonOnTableClothInScene-v0/e27/{i}", obs.instruction)
+            ctrl.first_look(obs)
+            assert not calls
+            pattern = ctrl.stats["first_target_dropout"]["pattern"]
+            assert (pattern == "scatter") == (i % 2 == 0)
+            view = ctrl._view(obs)
+            new = ctrl._destination_view(obs, view)
+            assert len(calls) == int(mode != "none")
+            if mode == "second_view":
+                assert (new.depth == 0).sum() == 0
+            else:
+                np.testing.assert_allclose(new.depth, view.depth)
+            assert ctrl._destination_view(obs, view) is view
+            ctrl.step_index = 1
+            assert ctrl._destination_view(obs, view) is view
+            assert len(calls) == int(mode != "none")

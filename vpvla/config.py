@@ -211,7 +211,7 @@ class PlannerConfig:
     fast: bool = True
     retry_perturb_m: float = 0.015
     retry_lower_z_m: float = 0.005
-    depth_completion: Literal["none", "monocular", "target_plane"] = "none"
+    depth_completion: Literal["none", "monocular", "target_plane", "second_view", "second_shared"] = "none"
     depth_completion_threshold: float = 0.3
     depth_model: str = "depth-anything/Depth-Anything-V2-Small-hf"
     sam_extra_args: list[str] = field(default_factory=list)
@@ -225,7 +225,11 @@ class PlannerConfig:
             raise ValueError("vlm_plan_min_score is only valid with task_source='vlm'")
         _check_pos(self.planning_time, "planning_time")
         _check_pos(self.cloud_voxel, "cloud_voxel")
-        _check_in(self.depth_completion, ("none", "monocular", "target_plane"), "depth_completion")
+        _check_in(
+            self.depth_completion,
+            ("none", "monocular", "target_plane", "second_view", "second_shared"),
+            "depth_completion",
+        )
         if not 0.0 < self.depth_completion_threshold <= 1.0:
             raise ValueError(f"depth_completion_threshold must be in (0, 1], got {self.depth_completion_threshold}")
 
@@ -334,6 +338,13 @@ class EvalConfig:
         self.noise.validate()
         if self.controller in ("planner", "selector", "takeover"):
             self.planner.validate(self.controller)
+            if self.planner.depth_completion.startswith("second_") and (
+                self.noise.missing_depth != "target_mixed_80"
+                or self.noise.depth != "none"
+                or self.controller != "planner"
+                or self.planner.target_source != "camera"
+            ):
+                raise ValueError("Paired second views require the camera planner and target_mixed_80 only")
         if self.needs_policy_server():
             self.policy.validate()
         _check_in(self.subtask_prompt, ("atomic", "episode"), "subtask_prompt")

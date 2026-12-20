@@ -238,6 +238,25 @@ class CameraView:
             valid &= mask.astype(bool)
         return self.pixel_points()[valid]
 
+    def supplement(self, second: CameraView) -> CameraView:
+        """Reproject a second depth image into holes. Preserve the primary view and its obstacle cloud."""
+        import copy
+
+        inv = np.linalg.inv(self.base_from_cam)
+        pts = second.points() @ inv[:3, :3].T + inv[:3, 3]
+        pts = pts[(pts[:, 2] > 1e-3) & (pts[:, 2] < 2.0)]
+        pixels = pts @ self.intrinsic.T
+        x, y = np.rint(pixels[:, :2] / pixels[:, 2:]).astype(np.int64).T
+        h, w = self.depth.shape
+        visible = (x >= 0) & (x < w) & (y >= 0) & (y < h)
+        buffers = np.full(self.depth.shape, np.inf)
+        np.minimum.at(buffers, (y[visible], x[visible]), pts[visible, 2])
+        result = copy.copy(self)
+        result._obstacle_cloud_cache = {}
+        holes = (self.depth <= 1e-3) & np.isfinite(buffers)
+        result.fill_missing_depth(np.where(holes, buffers, self.depth))
+        return result
+
     def inside_spheres(self, spheres: np.ndarray) -> np.ndarray:
         return _points_in_spheres(self.pixel_points(), spheres, valid_mask=self.depth > 1e-3)
 

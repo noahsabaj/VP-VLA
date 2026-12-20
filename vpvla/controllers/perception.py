@@ -63,6 +63,7 @@ class ObjectLocalizer:
         depth_client: Any | None = None,
         depth_completion_threshold: float = 0.3,
         target_plane: bool = False,
+        measure_shift: bool = False,
     ) -> None:
         self.sam = sam_client
         self.target_source = target_source
@@ -70,6 +71,7 @@ class ObjectLocalizer:
         self.depth_client = depth_client
         self.depth_completion_threshold = float(depth_completion_threshold)
         self.target_plane = target_plane
+        self.measure_shift = measure_shift
 
     @property
     def sam_model(self) -> str | None:
@@ -156,13 +158,13 @@ class ObjectLocalizer:
             return None
 
         center = np.median(pts[:, :2], axis=0)
-        if self.target_plane and which == "place":
+        if which == "place" and (self.target_plane or (self.measure_shift and features_out is not None)):
             corrected = view.horizontal_center(mask, pts)
             if features_out is not None:
-                features_out["place_plane_used"] = corrected is not None
+                features_out["place_plane_used"] = self.target_plane and corrected is not None
                 if corrected is not None:
                     features_out["place_plane_shift_m"] = float(np.linalg.norm(center - corrected))
-            if corrected is not None:
+            if corrected is not None and self.target_plane:
                 center = corrected
         top = float(np.percentile(pts[:, 2], 95))
         bottom = float(np.percentile(pts[:, 2], 5))

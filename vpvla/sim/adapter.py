@@ -93,7 +93,42 @@ def extract_observation(
         instruction=instruction,
         step_info=step_info,
         sim_truth=sim_truth,
+        acquire_side_view=lambda: side_view(unwrapped._scene, camera, world_from_cam, base_from_world),
     )
+
+
+def side_pose(world_from_cv: np.ndarray, offset_m: float = 0.07):
+    """Parallel optical axes. SAPIEN uses forward/left/up and the RGB-D camera uses right/down/forward."""
+    cv = np.array(world_from_cv, dtype=float, copy=True)
+    cv[:3, 3] += cv[:3, 0] * offset_m
+    cv_from_sapien = np.array([[0, -1, 0, 0], [0, 0, -1, 0], [1, 0, 0, 0], [0, 0, 0, 1]], dtype=float)
+    return cv, mat_to_pose(cv @ cv_from_sapien)
+
+
+def side_view(scene, reference: CameraObservation, world_from_cam, base_from_world) -> CameraObservation:
+    """Render one calibrated depth observation without advancing physics or moving the arm."""
+    import sapien.core as sapien
+
+    h, w = reference.depth.shape
+    expected, pose = side_pose(world_from_cam)
+    k = reference.intrinsic
+    camera = scene.add_camera("vpvla_second_depth", w, h, 1.5, 0.01, 10)
+    try:
+        camera.set_focal_lengths(float(k[0, 0]), float(k[1, 1]))
+        camera.set_principal_point(float(k[0, 2]), float(k[1, 2]))
+        camera.set_local_pose(sapien.Pose(pose[:3], pose[3:]))
+        scene.update_render()
+        camera.take_picture()
+        extrinsic = np.linalg.inv(camera.get_extrinsic_matrix().astype(float))
+        intrinsic = camera.get_intrinsic_matrix().astype(float)
+        if not np.allclose(extrinsic, expected, rtol=0, atol=2e-5) or not np.allclose(intrinsic, k, rtol=0, atol=1e-3):
+            raise ValueError("Unexpected second camera calibration")
+        points = camera.get_float_texture("Position")
+        depth = np.where(points[:, :, 3] < 1, -points[:, :, 2], 0.0).astype(float)
+        seg = camera.get_uint32_texture("Segmentation")[:, :, 1].copy()
+        return CameraObservation(np.empty((0, 0, 3), dtype=np.uint8), depth, intrinsic, base_from_world @ extrinsic, seg)
+    finally:
+        scene.remove_camera(camera)
 
 
 def _sim_actor_box(unwrapped: Any, base_from_world: np.ndarray, which: str) -> dict[str, Any] | None:

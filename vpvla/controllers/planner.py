@@ -28,6 +28,7 @@ class PickAndPlaceController:
         *,
         depth_noise: DepthNoise | None = None,
         missing_depth: MissingDepth | None = None,
+        second_view: str = "none",
         pregrasp_height: float = 0.06,
         place_height: float = 0.05,
         min_grip: float = 0.0165,
@@ -41,6 +42,7 @@ class PickAndPlaceController:
         self.task_planner: TaskPlanner = task_planner if task_planner is not None else RuleTaskPlanner()
         self.depth_noise = depth_noise if depth_noise is not None else DepthNoise("none")
         self.missing_depth = missing_depth if missing_depth is not None else MissingDepth("none")
+        self.second_view = second_view
         self.pregrasp_height, self.place_height, self.min_grip = pregrasp_height, place_height, min_grip
         self.grasp_retries = grasp_retries
         self.retry_perturb_m, self.retry_lower_z_m = float(retry_perturb_m), float(retry_lower_z_m)
@@ -101,6 +103,27 @@ class PickAndPlaceController:
                 "first_target_dropout", {"visible": int(target.sum()), "removed": int(removed.sum()), "pattern": side}
             )
         return view
+
+    def _destination_view(self, obs: Observation, view: CameraView) -> CameraView:
+        if self.second_view == "none" or self.step_index != 0 or "side_view" in self.stats:
+            return view
+        if obs.acquire_side_view is None:
+            raise RuntimeError("No second depth camera")
+        start = time.perf_counter()
+        camera = obs.acquire_side_view()
+        extra = CameraView(camera)
+        audit = {}
+        if self.second_view == "second_shared" and self.target_depth_missing:
+            if not obs.sim_truth or camera.actor_seg is None or not obs.sim_truth.target_actor_ids:
+                raise ValueError("Missing auxiliary segmentation for shared dropout")
+            target = np.isin(camera.actor_seg, obs.sim_truth.target_actor_ids)
+            removed, pattern = self.missing_depth.partial_mask(target)
+            extra.depth[removed] = 0.0
+            audit.update(visible=int(target.sum()), removed=int(removed.sum()), pattern=pattern)
+        fused = view.supplement(extra)
+        audit.update(seconds=time.perf_counter() - start, filled=int(np.count_nonzero(fused.depth != view.depth)))
+        self.stats["side_view"] = audit
+        return fused
 
     @property
     def runtime_failure(self) -> str | None:
@@ -412,7 +435,7 @@ class PickAndPlaceController:
             view = self._view(obs, ignore_held=True)
             place = self.localizer.locate(
                 obs,
-                view,
+                self._destination_view(obs, view),
                 move.target_name,
                 "place",
                 point=move.target_point,

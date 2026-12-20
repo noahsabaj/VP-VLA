@@ -189,6 +189,7 @@ class MissingDepth:
     PARTIAL: ClassVar[dict[str, tuple[str, float]]] = {
         f"target_{pattern}_{pct}": (pattern, pct / 100) for pattern in ("scatter", "side") for pct in (50, 80)
     }
+    PARTIAL["target_mixed_80"] = ("mixed", 0.8)
     MODES: ClassVar[tuple[str, ...]] = ("none", "target", *PARTIAL)
     STREAM: ClassVar[int] = MISSING_DEPTH_STREAM
     SCENE_TARGETS: ClassVar[tuple[str, ...]] = ("PutEggplantInBasketScene-v0", "NovelCarrotInBasket-v0")
@@ -214,6 +215,9 @@ class MissingDepth:
         draw = self.rng.random() < self.p
         task_name = (key or "").split("/")[0]
         if self.mode in self.PARTIAL:
+            if self.mode == "target_mixed_80":
+                index = int((key or "").split("/")[-1])
+                self.mixed_pattern = "side" if index % 2 else "scatter"
             self.pattern_seed = int(self.rng.integers(0, 2**32))
             draw = True
         self.missing = bool(draw) and task_name not in self.SCENE_TARGETS
@@ -224,6 +228,8 @@ class MissingDepth:
         if self.pattern_seed is None or not self.missing:
             raise ValueError("No active partial target dropout")
         pattern, fraction = self.PARTIAL[self.mode]
+        if pattern == "mixed":
+            pattern = self.mixed_pattern
         y, x = np.nonzero(target)
         rng = np.random.default_rng(self.pattern_seed)
         if pattern == "scatter":

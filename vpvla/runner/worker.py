@@ -132,6 +132,7 @@ def build_controller(
             min_score=cfg.planner.vlm_plan_min_score,
             depth_client=depth_client,
             target_plane=cfg.planner.depth_completion == "target_plane",
+            measure_shift=cfg.noise.missing_depth == "target_mixed_80",
             depth_completion_threshold=cfg.planner.depth_completion_threshold,
         )
         if cfg.planner.task_source == "rule":
@@ -163,6 +164,7 @@ def build_controller(
             task_planner=task_planner,
             depth_noise=DepthNoise(cfg.noise.depth, cfg.noise.seed),
             missing_depth=MissingDepth(cfg.noise.missing_depth, cfg.noise.seed),
+            second_view=cfg.planner.depth_completion if cfg.planner.depth_completion.startswith("second_") else "none",
             pregrasp_height=cfg.planner.pregrasp_height,
             place_height=cfg.planner.place_height,
             retry_perturb_m=cfg.planner.retry_perturb_m,

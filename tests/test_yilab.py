@@ -62,3 +62,33 @@ def test_pin_and_fast_forward_never_replace_edits(tmp_path):
     launch("sync")
     launch("status")
     assert (lab / "source").read_text() == "v2"
+
+
+def test_result_snapshot_round_trip_and_tamper_detection(tmp_path):
+    import io
+    import sys
+
+    from scripts.snapshot import collect, verify
+
+    base = tmp_path / "root"
+    root = base / "study"
+    root.mkdir(parents=True)
+    (root / "video.mp4").write_bytes(b"not for transfer")
+    (root / "weights.pt").write_bytes(b"not for transfer")
+    (root / "episodes.jsonl").write_bytes(b"{}\n")
+    (root / "run.json").write_bytes(b"{}")
+    (root / "logs").mkdir()
+    (root / "logs" / "config.json").write_text("ignored")
+    script = Path(__file__).resolve().parents[1] / "scripts/snapshot.py"
+    result = subprocess.run(
+        [sys.executable, str(script), "pack", "--root", str(base), "study"], check=True, capture_output=True
+    )
+    dest = tmp_path / "collected"
+    digest = collect(io.BytesIO(result.stdout), dest)
+    assert digest == verify(dest)
+    assert {x.name for x in (dest / "study").iterdir()} == {"run.json", "episodes.jsonl"}
+    (dest / "study" / "episodes.jsonl").write_bytes(b"corrupt")
+    with pytest.raises(ValueError, match=r"episodes\.jsonl"):
+        verify(dest)
+    with pytest.raises(subprocess.CalledProcessError):
+        _command([sys.executable, str(script), "pack", "--root", str(base), "../"], tmp_path, check=True)

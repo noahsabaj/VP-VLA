@@ -66,3 +66,70 @@ def test_far_plate_projection_in_robot_base_frame():
     assert projected_mm(far, near, axis) == pytest.approx(-3)
     with pytest.raises(ValueError, match="coordinate"):
         plate_axis(objects, -wrist)
+
+
+def test_placement_controls_are_paired_with_clashing_goals():
+    from experiments.ark_memory.placement import ARMS, GOALS, TIMINGS, score_placement
+
+    rows = []
+    for i in range(160, 176):
+        rows.append(dict(arm="reference", timing="reference", goal="far", index=i, on_far=1, on_near=0))
+        for arm in ARMS:
+            for timing in TIMINGS:
+                for goal in GOALS:
+                    far = int(goal == "far" or timing == "early")
+                    rows.append(
+                        dict(
+                            arm=arm,
+                            timing=timing,
+                            goal=goal,
+                            index=i,
+                            on_far=far,
+                            on_near=1 - far,
+                            handoff=25,
+                            rise_mm=20 if i == 160 else 45,
+                            initial_error_m=0,
+                        )
+                    )
+    result = score_placement(rows)
+    assert result["reference_successes"] == 16
+    assert result["markov_early"]["lift_at_least_30mm"] == 30
+    assert result["markov_early"]["other"] == 16 and result["ark_early"]["both_goals"] == 0
+    assert result["ark_refresh"]["both_goals"] == 16 and result["ark_change"]["diff_pp"] == 50
+    with pytest.raises(ValueError, match="Incomplete"):
+        score_placement(rows[1:])
+    with pytest.raises(ValueError, match="Ambiguous"):
+        score_placement([*rows[:-1], {**rows[-1], "on_far": 1, "on_near": 1}])
+    with pytest.raises(ValueError, match="Mismatched"):
+        score_placement([*rows[:-1], {**rows[-1], "handoff": 21}])
+
+
+def test_rechecks_pair_an_override_to_its_own_native_checkpoint():
+    from experiments.ark_memory.rechecks import BLACKOUT, design, summarize
+
+    rows = [
+        dict(
+            arm=arm,
+            layout_seed=seed,
+            routing=mode,
+            index=i,
+            success=int(i == 0 and (mode == "all_linear" or arm == BLACKOUT[0])),
+            mean_kv="",
+            consecutive_grasp=1,
+            src_on_target=0,
+            spoon_on_towel=0,
+            carrot_on_plate=0,
+        )
+        for arm, seed, mode in design()
+        for i in range(16 if arm in BLACKOUT else 8)
+    ]
+    result = summarize(rows)
+    assert len(rows) == 288 and len(result) == 22
+    a = next(r for r in result if r["arm"] == BLACKOUT[1] and r["routing"] == "all_linear")
+    assert a["reference"] == BLACKOUT[1] and a["paired"]["rescues"] == 1 and a["paired"]["diff_pp"] == 6.25
+    b = next(r for r in result if r["arm"] == BLACKOUT[1] and r["routing"] == "native")
+    assert b["reference"] == BLACKOUT[0] and b["paired"]["losses"] == 1
+    with pytest.raises(ValueError, match="Incomplete"):
+        summarize(rows[:-1])
+    with pytest.raises(ValueError, match="Duplicate"):
+        summarize([*rows, rows[-1]])

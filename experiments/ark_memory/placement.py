@@ -228,79 +228,128 @@ def run(data: Path, out: Path):
         adapter.close()
 
 
+def score_placement(rows):
+    """Reconstruct the two conflicting requests on each layout, including all failed pickups."""
+    trials = {}
+    labels = {("reference", "reference", "far")} | {(a, t, g) for a in ARMS for t in TIMINGS for g in GOALS}
+    pickup = {}
+    rises = {}
+    errors = []
+    for row in rows:
+        label = row["arm"], row["timing"], row["goal"]
+        index = int(row["index"])
+        key = (*label, index)
+        if label not in labels or key in trials or not 160 <= index < 300:
+            raise ValueError("Unexpected or repeated placement trial")
+        far, near = row["on_far"], row["on_near"]
+        if (str(far), str(near)) not in {("0", "0"), ("1", "0"), ("0", "1")}:
+            raise ValueError("Ambiguous plate predicates")
+        trials[key] = (int(far), int(near))
+        if label[0] != "reference":
+            count = int(row["handoff"])
+            if not 0 < count < 120 or pickup.setdefault(index, count) != count:
+                raise ValueError("Mismatched recorded pickup")
+            rise, error = float(row["rise_mm"]), float(row["initial_error_m"])
+            if not np.isfinite([rise, error]).all() or error < 0:
+                raise ValueError("Invalid handoff measurement")
+            rises.setdefault(index, []).append(rise)
+            errors.append(error)
+    if len(pickup) != COUNT or trials.keys() != {(*label, i) for label in labels for i in pickup}:
+        raise ValueError("Incomplete placement study")
+    report = {
+        "layout_count": COUNT,
+        "reference_successes": sum(trials["reference", "reference", "far", i][0] for i in pickup),
+        "max_initial_error_m": max(errors),
+        "handoff_range": [min(pickup.values()), max(pickup.values())],
+        "max_within_layout_rise_difference_mm": round(max(max(v) - min(v) for v in rises.values()), 5),
+    }
+    for arm in ARMS:
+        conditions = {}
+        for timing in TIMINGS:
+            scores = {}
+            wrong = 0
+            for g in GOALS:
+                for i in pickup:
+                    far, near = trials[arm, timing, g, i]
+                    scores[g, i] = far if g == "far" else near
+                    wrong += near if g == "far" else far
+            conditions[timing] = scores
+            report[f"{arm}_{timing}"] = {
+                "correct": sum(scores.values()),
+                "other": wrong,
+                "neither": len(scores) - sum(scores.values()) - wrong,
+                "lift_at_least_30mm": sum(
+                    float(r["rise_mm"]) >= 30 for r in rows if (r["arm"], r["timing"]) == (arm, timing)
+                ),
+                "both_goals": sum(scores["near", i] * scores["far", i] for i in pickup),
+                "near_correct": sum(scores["near", i] for i in pickup),
+                "far_correct": sum(scores["far", i] for i in pickup),
+            }
+        comp = compare_arms(conditions["refresh"], conditions["early"], unit_mode="index")
+        report[f"{arm}_change"] = {"diff_pp": 100 * comp.diff, "ci_pp": [100 * comp.ci_low, 100 * comp.ci_high]}
+    return report
+
+
 def results(root: Path):
     run = read_manifest(root)
     selected = run.config["indices"]
-    if len(selected) != COUNT or len(set(selected)) != COUNT or not all(160 <= v < 300 for v in selected):
+    if (
+        run.config.get("experiment") != "assisted_placement"
+        or run.config.get("noise_seed") != 0
+        or len(selected) != COUNT
+        or len(set(selected)) != COUNT
+    ):
         raise ValueError("Unexpected placement trials")
-
-    def load(name, timing, goal):
-        group = load_episodes(root / name / timing / goal)
-        if {r.episode_id for r in group} != set(selected) or any(
-            r.task != TASK
-            or r.layout_seed != 100
-            or not r.layout_per_episode
-            or r.success != r.episode_stats["carrot_on_plate"]
-            for r in group
-        ):
-            raise ValueError("Missing or invalid placement trials")
-        return {(r.task, r.episode_id): r for r in group}
-
-    reference = load("reference", "reference", "far")
-    report = {"layout_count": COUNT, "reference_successes": sum(r.success for r in reference.values())}
     rows = []
-    for name in ARMS:
-        cells = {}
+    reference = None
+    for name in ("reference", *ARMS):
         versions = set()
-        for timing in TIMINGS:
-            scores = {}
-            wrong = lift = 0
-            for goal in GOALS:
-                current = load(name, timing, goal)
-                for key in matched_keys(reference, current, same_instruction=True):
-                    r = current[key]
-                    c = r.controller
+        variants = [("reference", "far")] if name == "reference" else [(t, g) for t in TIMINGS for g in GOALS]
+        for timing, goal in variants:
+            group = load_episodes(root / name / timing / goal)
+            if {r.episode_id for r in group} != set(selected) or any(
+                r.task != TASK
+                or r.layout_seed != 100
+                or not r.layout_per_episode
+                or not r.layout_truth
+                or r.success != r.episode_stats["carrot_on_plate"]
+                for r in group
+            ):
+                raise ValueError("Missing or invalid placement trials")
+            current = {(r.task, r.episode_id): r for r in group}
+            if reference is None:
+                reference = current
+            for key in matched_keys(reference, current, same_instruction=True):
+                r = current[key]
+                c = r.controller
+                if name != "reference":
                     versions.update([c["policy_version_start"], c["policy_version_end"]])
                     if (
                         c["goal"] != goal
                         or c["timing"] != timing
                         or c["policy_steps"] <= 0
-                        or c["intervened_steps"] <= 0
+                        or c["intervened_steps"] + c["policy_steps"] != r.steps
+                        or c.get("commit")
                     ):
                         raise ValueError("Invalid handoff")
-                    far, near = (int(r.episode_stats[k]) for k in ("carrot_on_plate", "carrot_on_other_plate"))
-                    if far and near:
-                        raise ValueError("Ambiguous plate predicates")
-                    scores[goal, r.episode_id] = far if goal == "far" else near
-                    wrong += near if goal == "far" else far
-                    lift += c["lift_mm"] >= 30
-                    rows.append(
-                        {
-                            "arm": name,
-                            "timing": timing,
-                            "goal": goal,
-                            "index": r.episode_id,
-                            "handoff": c["intervened_steps"],
-                            "rise_mm": round(c["lift_mm"], 3),
-                            "initial_error_m": c["initial_error_m"],
-                            "on_far": far,
-                            "on_near": near,
-                        }
-                    )
-            cells[timing] = scores
-            report[f"{name}_{timing}"] = {
-                "correct": sum(scores.values()),
-                "other": wrong,
-                "neither": len(scores) - sum(scores.values()) - wrong,
-                "lift_at_least_30mm": lift,
-                "both_goals": sum(scores["near", k] * scores["far", k] for k in selected),
-            }
-        if len(versions) != 1 or None in versions:
+                elif c["mode"] != "recorded_reference":
+                    raise ValueError("Missing reference")
+                rows.append(
+                    {
+                        "arm": name,
+                        "timing": timing,
+                        "goal": goal,
+                        "index": r.episode_id,
+                        "handoff": c.get("intervened_steps", ""),
+                        "rise_mm": c.get("lift_mm", ""),
+                        "initial_error_m": c.get("initial_error_m", ""),
+                        "on_far": int(r.episode_stats["carrot_on_plate"]),
+                        "on_near": int(r.episode_stats["carrot_on_other_plate"]),
+                    }
+                )
+        if name != "reference" and (len(versions) != 1 or None in versions):
             raise ValueError("Changing model weights")
-        comp = compare_arms(cells["refresh"], cells["early"], unit_mode="index")
-        report[f"{name}_change"] = {"diff_pp": 100 * comp.diff, "ci_pp": [100 * comp.ci_low, 100 * comp.ci_high]}
-    report["max_initial_error_m"] = max(r["initial_error_m"] for r in rows)
-    return report, rows
+    return score_placement(rows), rows
 
 
 def main():

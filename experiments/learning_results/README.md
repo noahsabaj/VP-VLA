@@ -23,3 +23,14 @@ scripts/gpu0.sh ark-frozen p2_5way_ark_15pct --from-root "$ARCHIVE" --out "$NEW_
 The [cue replay protocol](../ark_memory/CUE_REPLAY.md) compares two versions of an identical history. In both historical 12-minute checkpoints, the gradient step in the saved weights is one higher than the step recorded at the beginning of the evaluation. The replay freezes the actual saved weights and records their fingerprints. It measures command sensitivity and external decoding of the target. The [per-layout files](cue/) contain no video or model weights.
 
 For the original 12-minute Markov control, changing the first five frames had zero effect at frames 12 and 30, as required. At frame 30, a held-out linear decoder could rank the earlier cue correctly for 41 of 48 paired Ark states (85.4%). Its commands changed by a median 0.33 mm against 0.99 mm when changing the diffusion seed, or 2.12 mm when flashing the cue at the end. Projected toward the requested plate, the mean command difference was +0.24 mm [0.13, 0.35] with the early cue and +1.30 mm [0.90, 1.73] with the late cue. At frame 12 the earlier cue instead produced a negative mean projection (−0.20 mm). These are common-history measurements on successful far-plate videos. A positive late projection is insufficient to establish that the robot can reach that plate.
+
+## Rechecking frozen evaluations
+
+With the [snapshot tool](../../docs/yilab.md), collect the completed `iros27/frozen`, `iros27/placement` and archived `ark_memory_runs` folders. Provide the three local folder paths as follows.
+
+```bash
+python -m experiments.ark_memory.rechecks frozen --root "$FROZEN" --archive "$ARCHIVE"
+python -m experiments.ark_memory.rechecks placement --root "$PLACEMENT"
+```
+
+The export checks task, layout, model, simulator and per-trial control records. Rerun either command with only the study name to reproduce the outcome summaries from the released tables. The [placement protocol](../ark_memory/PLACEMENT.md) supplies successful recorded pickups in a separate study. The complete planner replay is a positive control.

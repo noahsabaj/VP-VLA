@@ -76,19 +76,14 @@ def load_table(path):
             yield PartialTrial(**row)
 
 
-def extract(root: Path, transfer: Path, levels):
+def verified_arms(root: Path, transfer: Path, settings):
     actor = Run.load(transfer / "t5_vla")
-    guard_path = transfer / "models/guarded.json"
-    guard = TwoModelASM.load(guard_path)
     actor_cfg = next(
         r for r in configs(Path(actor.manifest.config["policy"]["ckpt_path"]), Path(), Path()) if r.name == actor.name
     )
     jobs = [(actor_cfg, actor)]
-    for cfg in partial_runs():
-        if MissingDepth.PARTIAL[cfg.noise.missing_depth][1] * 100 in levels:
-            jobs.append((cfg, Run.load(root / cfg.name)))
-    meta = {"guard": file_digest(guard_path), "runs": {}}
-    rows = []
+    jobs.extend((cfg, Run.load(root / cfg.name)) for cfg in settings)
+    meta = {"runs": {}}
     reference = None
     for cfg, run in jobs:
         stamp = run.manifest
@@ -120,8 +115,20 @@ def extract(root: Path, transfer: Path, levels):
             if reference is not None:
                 check_identity(reference, p)
             reference = p
-            for t in paired(guard, run, actor, cfg.name):
-                rows.append(measured(t, run.by_key[t.key].controller, cfg.noise.missing_depth))
+    return {cfg.name: run for cfg, run in jobs}, meta
+
+
+def extract(root: Path, transfer: Path, levels):
+    settings = [c for c in partial_runs() if MissingDepth.PARTIAL[c.noise.missing_depth][1] * 100 in levels]
+    runs, meta = verified_arms(root, transfer, settings)
+    guard_path = transfer / "models/guarded.json"
+    guard = TwoModelASM.load(guard_path)
+    meta["guard"] = file_digest(guard_path)
+    rows = []
+    for cfg in settings:
+        run = runs[cfg.name]
+        for t in paired(guard, run, runs["t5_vla"], cfg.name):
+            rows.append(measured(t, run.by_key[t.key].controller, cfg.noise.missing_depth))
     return rows, meta
 
 

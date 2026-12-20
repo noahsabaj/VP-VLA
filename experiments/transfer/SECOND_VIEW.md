@@ -30,3 +30,15 @@ Replay the paired outcomes for the following policies. Keep the RGB fallback ide
 5. Use the same displacement rule but substitute the plane estimate C for the camera. This tests whether an extra view is worthwhile when a geometric correction is available.
 
 Repeat the comparisons with S. Report the number of reserves, actual acquisitions, rescues and losses versus no look, expected gain versus random assignment, absolute successes, the difference from the geometric correction and the standalone outcomes. Give descriptive paired 95% intervals using 10,000 task-stratified layout resamples with seed zero. Recompute the matched random baseline inside each draw. The first-frame decision is evaluated by replaying independently executed arms on matched resets. This does not establish closed-loop hardware performance or the value of physically moving a gripped part.
+
+## Reproduction
+
+From a [pinned lab checkout](../../docs/yilab.md), use `python -m experiments.transfer.view_config --out "$base/views"`. Run each emitted configuration once with `RUNS_DIR="$base/views" scripts/gpu0.sh eval --config "$base/views/configs/$name.json"`. The raw control stores the distance between measured and projected centers in its pre-motion sensor features. The decision code uses the number of usable points instead of a simulator pose to decide if a center could be measured. At least five are needed by the localizer.
+
+```bash
+snapshot=$(python scripts/snapshot.py fetch iros27/views iros27/transfer/t5_vla) || exit 1
+python -m experiments.transfer.views --raw "$snapshot/iros27"
+python -m experiments.transfer.views --check
+```
+
+Acquisition time includes rendering, sensor corruption if applicable and depth reprojection. It excludes camera motion because the auxiliary camera has a fixed pose. A reservation without an acquisition remains part of the budget.

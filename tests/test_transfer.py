@@ -261,3 +261,48 @@ def test_partial_losses_use_the_same_layout_units_for_both_corrections(tmp_path)
     rows[i] = replace(rows[i], removed=79)
     with pytest.raises(ValueError, match="Mask violates"):
         summarize(rows, (80,))
+
+
+def test_extra_view_value_holds_the_number_of_reservations_fixed_within_tasks():
+    from experiments.transfer.views import KEYS, allocation, summarize
+
+    e = np.array([True, True, False])
+    q = np.array([True, False, False])
+    delta = np.array([1, -1, 1])
+    observed, lottery, all_views = allocation(e, q, delta, np.array([[0, 1, 2], [0, 0, 1], [2, 2, 2]]))
+    assert list(observed) == [1, 2, 0] and list(all_views) == [0, 1, 0]
+    np.testing.assert_allclose(lottery, [0, 2 / 3, 0])
+
+    rows = []
+    for task, i in sorted(KEYS):
+        rows.append(
+            dict(
+                task=task,
+                index=i,
+                raw=0,
+                policy=1,
+                second=i % 2,
+                shared=0,
+                plane=0,
+                feasible=1,
+                pregrasp=1,
+                points=5,
+                shift_m=0.015 if i % 2 else 0.014,
+                second_seconds=0.012 if i < 24 else 0,
+                second_filled=0,
+                shared_seconds=0.025,
+                shared_filled=0,
+            )
+        )
+    summary = summarize(rows)
+    assert summary["reserved"] == 112 and summary["fallback"] == 0
+    assert summary["second"]["targeted"]["acquired"] == 84
+    assert summary["second"]["net_vs_never"]["diff_pp"] == 50
+    assert summary["second"]["net_vs_random"]["diff_pp"] == 25
+    assert summary["second"]["net_vs_all"]["diff_pp"] == 0
+    assert summary["shared"]["net_vs_random"]["diff_pp"] == 0
+    # Failure to measure a center must choose the RGB-only outcome independent of the oracle label.
+    summary = summarize([{**r, "points": 4} for r in rows])
+    assert summary["no_look"] == summary["fallback"] == 224 and summary["reserved"] == 0
+    with pytest.raises(ValueError, match="complete"):
+        summarize(rows[:-1])

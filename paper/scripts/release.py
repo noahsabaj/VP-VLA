@@ -31,6 +31,13 @@ def sources():
 def fingerprint():
     files = [*sources(), ROOT / "main.pdf", *ROOT.glob("scripts/make_*.py")]
     files.extend(p for p in ROOT.joinpath("data").rglob("*") if p.suffix in {".json", ".csv", ".gz", ".png"})
+    files.extend(
+        [
+            ROOT / "../experiments/transfer/diagnostics/depth_historical.json",
+            ROOT / "../experiments/depth_audit/results/summary.json",
+            ROOT / "../experiments/depth_audit/results/support.csv",
+        ]
+    )
     return {p.relative_to(ROOT).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(files)}
 
 

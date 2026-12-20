@@ -25,9 +25,17 @@ Condition & $n$ & Pred. & Obs. & Pred. & Obs. & task (pp)\\
 
 On clean $T_5$ the policy predictor rarely affects execution. Harsh noise lowers the planner score, causing $340$ switches in $384$ trials. On these layouts the mean predicted success of VLA-PL is $75.8\%$ and its observed success is $30.0\%$ (Table~\ref{tab:conditional}). The planner would have solved $51.8\%$. The selector loses $111$ successes while rescuing $37$.
 
-When target depth is missing, the policy predictor is nearly as overconfident. Yet the planner succeeds on only $0.7\%$ of the $147$ delegated trials. Even a policy solving $28.6\%$ of them rescues $42$ successes at the cost of one. Randomly assigning the same number of switches within each task would cost $7.1\pp$. The selector instead gains $10.7\pp$.
+In the missing-depth condition the policy predictor is nearly as overconfident. Yet the planner succeeds on only $0.7\%$ of the $147$ delegated trials. Even a policy solving $28.6\%$ of them rescues $42$ successes at the cost of one. Randomly assigning the same number of switches within each task would cost $7.1\pp$. The selector instead gains $10.7\pp$.
 
 Holding the underlying layout and RGB policy rollout fixed, the gain from routing is $29.9\pp$ larger with missing depth than with harsh noise ($95\%$ paired interval $[24.7,35.4]$). The difference is positive for all eight tasks. Omitting any one task gives estimates between $25.9$ and $33.0\pp$. This exploratory result motivated a separate evaluation on new layouts.
+
+\subsection{How much does one sensor check explain?}
+We tried an even simpler rule after inspecting these results. Switch to VLA-PL if less than $30\%$ of the detected destination has valid depth, coding a missing detection as zero. This threshold was already used for monocular depth completion. On $T_5$ it identifies all $146$ episodes assigned a hole by the simulator and none of the other $238$. It solves $233$ trials against $193$ for the planner and $234$ for the learned selector. A single sensor check thus recovers $40$ of the $41$ net gains. With harsh noise it matches the planner's $200$ successes. On familiar $T_1$ under harsh noise, however, the learned selector solves $330$ trials against $198$ for the threshold.
+
+\subsection{Does valid depth imply accurate depth?}
+Real sensors can return a plausible depth behind a transparent surface~\cite{adhikari2026diagnosing}. We applied only the $30\%$ validity check to real ClearGrasp frames~\cite{sajjan2020cleargrasp}. For each annotated foreground region we compared the raw depth with a separate capture of opaque replicas. We asked whether at least $30\%$ of the region agreed to within $20$\,mm. Counting every return without a usable reference as accurate gives a lower bound on failures. Counting none as accurate gives an upper bound.
+
+Among $113$ test frames, $82$ pass the validity check. Of those, $51$--$61$ fail the agreement criterion ($43$--$52$ on D415 and $8$--$9$ on D435). Even at $50$\,mm, at least $20$ accepted frames fall short. All test backgrounds pass at $20$\,mm. Masks may pool objects, and paired captures can be misaligned. This check measures regional depth agreement, with no actions or robot outcomes.
 
 \subsection{Limits of demonstration selection}
 Targeting layouts by the original policy's weaknesses reduces success by $3.6\pp$ across $T_1$ and $T_2$ ($H_6$). A round of takeover corrections recovers $3.3\pp$ relative to VLA-PLT. With canonical wording, $406$, $1{,}006$ and $2{,}006$ planner demonstrations yield $77.5\%$, $79.2\%$ and $77.2\%$ on $T_1$. These three fits at fixed update count show no monotone advantage from additional demonstrations. They cannot separate optimization variability from coverage.

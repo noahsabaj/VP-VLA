@@ -37,7 +37,8 @@ STRUCTURAL = {
     "240": "step limit for two moves; episodes of T3",
     "360": "step limit for three moves",
     "21": "tasks in the evaluation",
-    "20": "fine-tuning steps in thousands",
+    "20": "fine-tuning steps in thousands and camera agreement tolerance in mm",
+    "30": "percentage of valid or accurate depth required by the sensor rule",
     "1000": "DAgger corrections",
     "40": "last policy step before a DAgger takeover",
     "95": "confidence level; percentile of the object's top surface",
@@ -51,7 +52,7 @@ STRUCTURAL = {
     "1600": "episodes of the feature ablation (four cells of 400)",
     "2800": "episodes of the depth sweep (seven levels of 400)",
     "250": "demonstration cap for a training task",
-    "50": "learning-curve demonstration cap per task",
+    "50": "learning-curve demonstration cap and camera sensitivity tolerance in mm",
     "125": "learning-curve demonstration cap per task",
     "12": "unfrozen upper VLM layers",
     "36": "total VLM layers in Qwen3-VL-4B",
@@ -84,6 +85,7 @@ NAME_PATTERNS = [
     r"\d-DOF",
     r"\d-D\b",
     r"RealSense",
+    r"D4(?:15|35)",
     r"\$\\pi_0\$",
 ]
 
@@ -192,6 +194,20 @@ def main() -> int:
 
     def count(label, number):
         derived[label] = (number, number)
+
+    experiments = PAPER_DIR.parent / "experiments"
+    holes = json.loads((experiments / "transfer/diagnostics/depth_historical.json").read_text())
+    _ledger_numbers(holes, values)
+    miss = holes["t5"]["miss"]
+    count("Threshold gain in missing-depth trials", miss["simple_ok"] - miss["planner_ok"])
+    camera = json.loads((experiments / "depth_audit/results/summary.json").read_text())["groups"]
+    _ledger_numbers(camera, values)
+    real = [camera[f"{d}_real-test"]["foreground"] for d in ("d415", "d435")]
+    for key in ("n", "accepted"):
+        count(f"ClearGrasp test {key}", sum(record[key] for record in real))
+    for mm in (20, 50):
+        for side in (0, 1):
+            count(f"Real test failures {mm} mm bound {side}", sum(r[f"unsupported_{mm}mm"][side] for r in real))
 
     for name in ("planner", "self"):
         count(f"{name} steps, millions", demonstrations["all"][name]["frames_with_rewordings"] / 1_000_000)

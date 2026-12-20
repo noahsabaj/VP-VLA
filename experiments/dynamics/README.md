@@ -18,3 +18,25 @@ The concepts follow [Power et al. on grokking](https://arxiv.org/abs/2201.02177)
 The iid16 width curves motivated two additional checks. First, clip each standardized input to three training standard deviations in both splits and repeat the full ten-seed sweep. The original raw test features include an extreme planned-path ratio. Second, keep the iid11 fits fixed and use the new iid27 T1 harsh layouts as a separate evaluation after those runs finish. For that check compare widths 32, 350 and 2,792, each with and without the same ridge penalty. Report all widths and fit ranks. No changes will be made to the simulator study, the primary router or its hypotheses as a result of this diagnostic.
 
 Legacy policy records have layout seed and index but no logged geometry. Matching them to the planner relies on the common deterministic generator. The nonoverlap check uses the planner's recorded physical geometry. Treat related index draws across tasks as paired when estimating uncertainty. The ten seeds only vary the fitted models, and the two decay settings share seeds.
+
+## Initial findings
+
+At 349 training rows, the median unregularized clipped MSE across ten feature draws fell from 0.209 (8 features) to 0.180 (32), spiked to 0.494 (350) and then fell to 0.277 (2,792). The corresponding controller choices succeeded on 80.9%, 81.6%, 68.5% and 73.6% of test trials. Always choosing the RGB policy solved 81.0% of these pregrasp-feasible trials. The rebound at the widest setting still left a substantial deficit.
+
+The peak coincides with severe numerical ill-conditioning. Six of ten matrices had full row rank at width 349, nine at 350 and ten at 354. At width 350 the median ratio of the largest to smallest retained singular value exceeded one million. The median raw squared error was over 10,000. With ridge the clipped error at that width was 0.194 and selected-controller success rose to 79.7%. After bounding standardized inputs to ±3, clipped errors followed the same pattern (0.176, 0.482 and 0.269 at widths 32, 350 and 2,792). Extreme input values amplified the raw error but do not account for the peak in decision errors.
+
+All ten neural fits first reached 99% training-label accuracy at a recorded step between 122 and 146. Median held-out label accuracy was 70.5% at that measurement and 69.4% at step 16,384. None met the delayed-gain criterion. Longer training, other optimizers, architectures or split sizes may give different results. These are observations about routing on a particular simulation cohort. Interpolation provides no reason on its own to extend VLA training.
+
+## Reproduce
+
+The small numeric archive contains the original pre-motion features, four task indicators, layout indices and paired planner and policy labels. Source digests in `cohort.json` identify the logs used to create it. Test inputs are transformed with the training means and standard deviations. We scale random features by one over the square root of their count and use an SVD to solve both readouts. Clipping is applied only for the clipped error metric. For routing we use raw output scores with ties going to the planner. The percentiles in the width tables are across feature draws. They do not quantify layout uncertainty.
+
+Run from the repository root with the NumPy and CPU PyTorch versions from CI.
+
+```bash
+export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 MKL_NUM_THREADS=1
+python -m experiments.dynamics.run experiments/dynamics/iid16/trials.npz --out output/learning
+python -m experiments.dynamics.report output/learning --out output/learning/summary
+```
+
+To recreate the numeric archive from the original logs, replace the first argument with the snapshot's `paper_runs` directory. For the separate layout check, also pass `--fresh /path/to/iros27/transfer` and use a new output directory. The new-layout run repeats just the two width sweeps. Near-singular matrices and long neural trajectories can vary numerically between hardware and library versions.

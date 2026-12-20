@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -337,6 +337,7 @@ class SelectorController:
         escalate_on_failure: bool = False,
         escalate_margin: float = 0.25,
         per_subtask_routing: bool = False,
+        subtask_prompt: str = "atomic",
         subtask_vla_max_steps: int = 55,
         vla_confidence_probe: bool = False,
     ) -> None:
@@ -346,7 +347,10 @@ class SelectorController:
         self.energy_planner_kj, self.energy_vla_kj = float(energy_planner_kj), float(energy_vla_kj)
         self.escalate_on_failure, self.escalate_margin = bool(escalate_on_failure), float(escalate_margin)
         self.per_subtask_routing = bool(per_subtask_routing)
-        self.subtask_vla_max_steps = max(5, int(subtask_vla_max_steps))
+        if subtask_prompt not in ("atomic", "episode") or subtask_vla_max_steps < 1:
+            raise ValueError("Invalid subtask prompt or step limit")
+        self.subtask_prompt = subtask_prompt
+        self.subtask_vla_max_steps = int(subtask_vla_max_steps)
         self.vla_confidence_probe = bool(vla_confidence_probe)
         if self.per_subtask_routing:
             self.planner.pause_between_steps = True
@@ -361,6 +365,9 @@ class SelectorController:
         self.escalation_events: list[dict[str, Any]] = []
         self.subtask_decisions: list[dict[str, Any]] = []
         self._escalated_steps: set[int] = set()
+        self._next_subtask: int | None = None
+        self._policy_instruction = instruction
+        self.policy_segments: list[dict[str, Any]] = []
 
     def reset(self, episode_key: str, instruction: str) -> None:
         self._reset_state(episode_key, instruction)
@@ -418,24 +425,37 @@ class SelectorController:
             0,
         )
         steps, idx = getattr(self.planner, "steps", None) or [], int(getattr(self.planner, "step_index", 0))
-        if (
-            (self.per_subtask_routing or holding or len(steps) > 1)
-            and idx < len(steps)
-            and hasattr(self.policy, "reset_for_subtask")
-        ):
+        self._policy_instruction = self._instruction
+        if (self.per_subtask_routing or holding) and idx < len(steps) and hasattr(self.policy, "reset_for_subtask"):
             mv = steps[idx]
             atomic = (
                 f"put the {mv.object_name} on the {mv.target_name}"
                 if mv.target_name
                 else f"pick up the {mv.object_name}"
             )
+            if self.per_subtask_routing and self.subtask_prompt == "atomic":
+                self._policy_instruction = atomic
             self.policy.reset_for_subtask(
-                self.episode_key, atomic, mv.object_name, mv.target_name or None, obs.rgb, holding=holding
+                self.episode_key,
+                self._policy_instruction,
+                mv.object_name,
+                mv.target_name or None,
+                obs.rgb,
+                holding=holding,
             )
-        elif self.handoff_first_look and hasattr(self.policy, "reset_with_first_look"):
+        elif self.handoff_first_look and len(steps) <= 1 and hasattr(self.policy, "reset_with_first_look"):
             self.policy.reset_with_first_look(self.episode_key, self._instruction, stats, obs.rgb)
         else:
             self.policy.reset(self.episode_key, self._instruction)
+        self.policy_segments.append(
+            {
+                "step_idx": idx,
+                "start_step": self._step_count,
+                "holding": holding,
+                "instruction": self._policy_instruction,
+                "steps": 0,
+            }
+        )
         self._policy_initialized = True
 
     def _escalate_to_vla(self, obs: Observation, reason: str) -> StepAction:
@@ -453,7 +473,13 @@ class SelectorController:
     def _step_vla(self, obs: Observation) -> StepAction:
         if not self._policy_initialized:
             self._activate_policy(obs, getattr(self.planner, "stats", {}))
-        action = self.policy.step(obs)
+        # VP-VLA treats a changed instruction as a new task. Preserve the active prompt
+        # without mutating the observation seen by the simulator or the planner.
+        current = (
+            obs if self._policy_instruction == obs.instruction else replace(obs, instruction=self._policy_instruction)
+        )
+        action = self.policy.step(current)
+        self.policy_segments[-1]["steps"] += 1
         self._vla_step_count += 1
         steps, idx = getattr(self.planner, "steps", None) or [], int(getattr(self.planner, "step_index", 0))
         if self.per_subtask_routing and idx + 1 < len(steps):
@@ -464,11 +490,16 @@ class SelectorController:
             else:
                 self._vla_open_streak = 0
             if (self._vla_grasped and self._vla_open_streak >= 3) or self._vla_step_count >= self.subtask_vla_max_steps:
-                self._route_next_subtask(obs, idx + 1)
+                # Wait for the simulator to apply this action before planning the next move.
+                self._next_subtask = idx + 1
+                self.policy_segments[-1]["end"] = "release" if self._vla_open_streak >= 3 else "step_limit"
         return action
 
     def step(self, obs: Observation) -> StepAction:
         self._step_count += 1
+        if self._next_subtask is not None:
+            next_idx, self._next_subtask = self._next_subtask, None
+            self._route_next_subtask(obs, next_idx)
         if self.choice is None:
             stats = self.planner.first_look(obs)
             self._maybe_probe_vla(obs, stats)
@@ -497,5 +528,6 @@ class SelectorController:
             "escalated": self.escalated,
             "escalation_events": list(self.escalation_events),
             "subtask_decisions": list(self.subtask_decisions),
+            "policy_segments": list(self.policy_segments),
             "policy_data": self.policy.finish_episode(success, info) if self._policy_ever_used else {},
         }

@@ -112,6 +112,12 @@ class PickAndPlaceController:
 
     def inspect_step(self, obs: Observation, step_index: int) -> dict[str, Any]:
         """Inspect and pre-plan MoveStep `step_index` on live frame `obs`, returning step-local ASM stats."""
+        # Discard any unexecuted motion from the last decision. Keep the episode's
+        # reference orientation, even when the preceding action came from the VLA.
+        home = self.motion.ensure_home(obs).copy()
+        self.motion.reset_state()
+        self.motion.home_orientation = home
+        self.grasp = self.place = None
         self.step_index, self.retries_left, self.retry_attempt = int(step_index), self.grasp_retries, 0
         self.stats["failure"] = None
         step_features: dict[str, Any] = {}

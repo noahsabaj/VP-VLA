@@ -185,6 +185,8 @@ def build_controller(
             escalate_on_failure=cfg.escalate_on_failure,
             escalate_margin=cfg.escalate_margin,
             per_subtask_routing=cfg.per_subtask_routing,
+            subtask_prompt=cfg.subtask_prompt,
+            subtask_vla_max_steps=cfg.subtask_vla_max_steps,
             vla_confidence_probe=cfg.vla_confidence_probe,
         )
     if cfg.controller == "takeover":

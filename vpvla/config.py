@@ -277,6 +277,8 @@ class EvalConfig:
     escalate_on_failure: bool = False
     escalate_margin: float = 0.25
     per_subtask_routing: bool = False
+    subtask_prompt: Literal["atomic", "episode"] = "atomic"
+    subtask_vla_max_steps: int = 55
     vla_confidence_probe: bool = False
     takeover_steps: tuple[int, int] | None = None
     gpu: int = 0
@@ -334,6 +336,13 @@ class EvalConfig:
             self.planner.validate(self.controller)
         if self.needs_policy_server():
             self.policy.validate()
+        _check_in(self.subtask_prompt, ("atomic", "episode"), "subtask_prompt")
+        if self.subtask_prompt != "atomic" and not self.per_subtask_routing:
+            raise ValueError("subtask_prompt requires per_subtask_routing")
+        if self.per_subtask_routing and (self.controller != "selector" or self.policy.kind != "vpvla"):
+            raise ValueError("per_subtask_routing requires a VP-VLA selector")
+        if self.subtask_vla_max_steps < 1:
+            raise ValueError("subtask_vla_max_steps must be positive")
         if self.controller == "selector":
             if not self.selector_path:
                 raise ValueError("controller='selector' requires selector_path")

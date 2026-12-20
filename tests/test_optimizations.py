@@ -1013,6 +1013,7 @@ def test_online_planner_to_vla_escalation_and_per_subtask_mixed_execution() -> N
             return self.stats
 
         def inspect_step(self, obs: Observation, step_index: int) -> dict[str, Any]:
+            assert obs.instruction == "post-release observation"
             self.step_index = step_index
             self.phase = "transit_pregrasp"
             # Step 1 has clean depth (plan_ok=True) -> routes back to Planner!
@@ -1033,8 +1034,57 @@ def test_online_planner_to_vla_escalation_and_per_subtask_mixed_execution() -> N
     # 4 VLA steps: 1 closed grasp (finger_mean >= min_grip) + 3 open ticks -> hands off to Step 1!
     for _ in range(4):
         sel2.step(obs)
+    assert sel2.choice == "vla"
+    sel2.step(_dummy_obs("post-release observation"))
     assert sel2.choice == "planner"
     assert [d["choice"] for d in sel2.subtask_decisions] == ["vla", "planner"]
     assert pol2.subtask_resets[0][:3] == ("put the spoon on the towel", "spoon", "towel")
-    sel2.step(obs)
     assert p2.planner_steps == 1
+
+
+@pytest.mark.parametrize("mode", ["atomic", "episode"])
+def test_selector_preserves_handoff_through_real_policy_rpc(mode: str) -> None:
+    from vpvla.controllers.task_planners import MoveStep
+
+    instruction = "put the yellow cube on the plate, then stack the green cube on it"
+    obs = _dummy_obs(instruction)
+    messages = []
+
+    def predict(payload):
+        messages.append(payload["examples"][0]["lang"])
+        return {"data": {"normalized_actions": np.ones((1, 7, 7), dtype=np.float32)}}
+
+    policy = VpvlaPolicyController(
+        "unused.pt",
+        policy_rpc=SimpleNamespace(call=predict),
+        action_norm_stats={"q01": -np.ones(7), "q99": np.ones(7)},
+    )
+    planner = SimpleNamespace(
+        steps=[MoveStep("yellow cube", "plate"), MoveStep("green cube", "yellow cube")],
+        step_index=0,
+        reset=lambda *_: None,
+        first_look=lambda *_: {"plans": [{"success": False}]},
+        finish_episode=lambda *_: {},
+    )
+    selector = SelectorController(
+        planner,
+        policy,
+        SimpleNamespace(decide=lambda *_, **kw: {"choice": "vla"}),
+        per_subtask_routing=True,
+        subtask_prompt=mode,
+    )
+    selector.reset("task/e27/0", instruction)
+    for _ in range(3):
+        selector.step(obs)
+    expected = "put the yellow cube on the plate" if mode == "atomic" else instruction
+    assert len(messages) == 3 and all(text.endswith(expected) for text in messages)
+    stats = selector.finish_episode(False, {})
+    assert stats["policy_data"]["handoff_used"]
+    assert stats["policy_segments"][0]["instruction"] == expected
+    assert stats["policy_segments"][0]["steps"] == 3
+    assert obs.instruction == instruction
+    # Whole-episode selectors must not turn a multi-move command into just its first move.
+    whole = SelectorController(planner, policy, selector.asm, handoff_first_look=False)
+    whole.reset("task/e27/1", instruction)
+    whole.step(obs)
+    assert messages[-1].endswith(instruction) and not policy._handoff_used

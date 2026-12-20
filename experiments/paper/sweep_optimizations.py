@@ -11,7 +11,7 @@ from typing import Any
 from vpvla.config import EvalConfig, LayoutConfig, MachineConfig, NoiseConfig, PlannerConfig, PolicyConfig
 from vpvla.provenance import check_config
 from vpvla.runner import run_eval
-from vpvla.schema import load_episodes, read_manifest
+from vpvla.schema import load_episodes, matched_keys, read_manifest
 
 
 @dataclass(frozen=True)
@@ -258,7 +258,7 @@ def generate_optimized_configs(
     workers: int = 4,
     mimic_workers: int = 1,
 ) -> list[Path]:
-    """Stamp winning sweep knobs onto ALL full Gap #1 (train + T1/T2/T3/T5 + energy) + mimic configs."""
+    """Stamp the winning settings onto eligible templates. Keep the failed mimic-P gate closed."""
     out_configs_dir.mkdir(parents=True, exist_ok=True)
     vlapl_win = profile["vlapl"]["winner"]["params"]
     plan_win = profile["planner"]["winner"]["params"]
@@ -284,6 +284,8 @@ def generate_optimized_configs(
     written: list[Path] = []
 
     def write_cfg(filename: str, data: dict[str, Any]) -> None:
+        if filename.startswith(("g2_mimicp_", "ablation_mimicp_", "g2_closed_loop_mimic_asm_")):
+            return
         dst = out_configs_dir / filename
         dst.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
         written.append(dst)
@@ -301,6 +303,7 @@ def generate_optimized_configs(
             pol = data.setdefault("policy", {})
             if pol.get("kind", "vpvla") == "vpvla":
                 pol.update(
+                    ckpt_path=vlapl_ckpt,
                     fast=True,
                     action_stride=int(vlapl_win["action_stride"]),
                     sam_refresh_every=int(vlapl_win["sam_refresh_every"]),
@@ -386,19 +389,6 @@ def generate_optimized_configs(
 
     iid17 = {"mode": "iid", "seed": 17, "episodes": 48}
     iid18 = {"mode": "iid", "seed": 18, "episodes": 48}
-    mimicp_src = base_configs_dir / "g2_mimicp_t1.json"
-    mimicp_extra = (
-        list(json.loads(mimicp_src.read_text(encoding="utf-8")).get("policy", {}).get("policy_extra_args", []))
-        if mimicp_src.is_file()
-        else []
-    )
-    mimic_pol = {
-        "kind": "mimic",
-        "fast": True,
-        "mimic_execute": int(mimic_win["mimic_execute"]),
-        "mimic_action_steps": int(mimic_win["mimic_action_steps"]),
-        "policy_extra_args": mimicp_extra,
-    }
 
     extra_specs: list[dict[str, Any]] = [
         planner_cfg("vlmplan_iid11_none", "simpler", "iid11"),
@@ -428,26 +418,6 @@ def generate_optimized_configs(
             missing_depth="target",
             depth_completion="monocular",
             depth_completion_threshold=0.3,
-        ),
-        *(
-            _base(
-                f"ablation_mimicp_ctrl_{cn}",
-                "vla",
-                "simpler",
-                "paper",
-                w=mimic_workers,
-                instruction_set=iset,
-                policy=dict(mimic_pol),
-            )
-            for cn, iset in (("own", "default"), ("blank", "blank"), ("wrong", "wrong"))
-        ),
-        _base(
-            "ablation_mimicp_vp_choice",
-            "vla",
-            "choice",
-            {"mode": "iid", "seed": 19, "episodes": 48},
-            w=mimic_workers,
-            policy={**mimic_pol, "sam_refresh_every": int(vlapl_win["sam_refresh_every"]), "mimic_visual_prompts": True},
         ),
         selector_cfg("ablation_escalate_t1_harsh", "simpler", "iid16", depth="harsh", escalate=True),
         selector_cfg("ablation_escalate_t3_harsh", "harder", iid17, depth="harsh", escalate=True),
@@ -488,7 +458,7 @@ def generate_optimized_configs(
 def main(argv: list[str] | None = None) -> None:
     p = argparse.ArgumentParser(description="Run 64-ep Pareto optimization sweep and emit winning configs")
     p.add_argument("--out-profile", type=Path, required=True)
-    p.add_argument("--out-configs-dir", type=Path, required=True)
+    p.add_argument("--out-configs-dir", type=Path, help="Optional destination for unvalidated historical templates")
     p.add_argument("--base-configs-dir", type=Path, default=Path("experiments/paper/configs"))
     p.add_argument("--models-dir", type=Path, default=Path("/data2/noah/paper_runs_fast/models"))
     p.add_argument(
@@ -539,25 +509,43 @@ def main(argv: list[str] | None = None) -> None:
         if series == "planner":
             rows = [row[key] for row in rows for key in ("clean", "harsh")]
         seen = None
+        reference = None
         for row in rows:
-            stamp = read_manifest(machine.run_dir(row["name"])).provenance
+            root = machine.run_dir(row["name"])
+            manifest = read_manifest(root)
+            stamp = manifest.provenance
             identity = {key: stamp.get(key) for key in ("source_sha256", "inputs", "mimic_checkpoints", "simulator")}
-            if stamp.get("dirty") or not identity["source_sha256"] or (seen is not None and seen != identity):
+            if (
+                stamp.get("dirty") is not False
+                or manifest.git_commit != stamp.get("commit")
+                or not identity["source_sha256"]
+                or not identity["simulator"]
+                or identity["simulator"].get("dirty") is not False
+                or (seen is not None and seen != identity)
+            ):
                 raise ValueError(f"Incompatible source or model in {series} sweep")
+            current = {(r.task, r.episode_id): r for r in load_episodes(root)}
+            if not all(r.instruction and r.layout_truth for r in current.values()):
+                raise ValueError(f"Incomplete layout or prompt in {root}")
+            if reference is None:
+                reference = current
+            else:
+                matched_keys(reference, current, same_instruction=True)
             seen = identity
         provenance[series] = seen["source_sha256"]
     profile["runtime_sha256"] = provenance
     args.out_profile.parent.mkdir(parents=True, exist_ok=True)
     args.out_profile.write_text(json.dumps(profile, indent=2) + "\n", encoding="utf-8")
-    generate_optimized_configs(
-        args.base_configs_dir,
-        args.out_configs_dir,
-        profile,
-        models_dir=args.models_dir,
-        vlapl_ckpt=args.vlapl_ckpt,
-        workers=args.workers,
-        mimic_workers=args.mimic_workers,
-    )
+    if args.out_configs_dir is not None:
+        generate_optimized_configs(
+            args.base_configs_dir,
+            args.out_configs_dir,
+            profile,
+            models_dir=args.models_dir,
+            vlapl_ckpt=args.vlapl_ckpt,
+            workers=args.workers,
+            mimic_workers=args.mimic_workers,
+        )
     print(f"Saved winning profile -> {args.out_profile}")
     print(json.dumps({k: profile[k]["winner"] for k in ("vlapl", "planner", "handoff", "mimic")}, indent=2))
 

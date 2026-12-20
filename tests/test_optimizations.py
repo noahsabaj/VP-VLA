@@ -1139,7 +1139,15 @@ def test_complete_optimization_sweep_can_be_rescored_without_a_gpu(tmp_path, mon
         write_manifest(
             root,
             RunManifest(
-                cfg.name, cfg.to_dict(), git_commit="abc1234", provenance={"source_sha256": "fixed", "dirty": False}
+                cfg.name,
+                cfg.to_dict(),
+                git_commit="abc1234",
+                provenance={
+                    "source_sha256": "fixed",
+                    "dirty": False,
+                    "commit": "abc1234",
+                    "simulator": {"dirty": False, "source_sha256": "same"},
+                },
             ),
         )
         if cfg.policy.kind == "mimic":
@@ -1158,6 +1166,7 @@ def test_complete_optimization_sweep_can_be_rescored_without_a_gpu(tmp_path, mon
                         i < 10,
                         120,
                         wall_seconds=5.0 / cfg.policy.action_stride,
+                        layout_truth={"source_xy": [0, i]},
                     ),
                 )
         return root

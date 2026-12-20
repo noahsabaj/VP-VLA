@@ -37,6 +37,7 @@ from vpvla.controllers import (
 )
 from vpvla.runner.gpu_guard import SETTING as OFF_LIMITS_ENV
 from vpvla.runner.gpu_guard import wrap_command
+from vpvla.runner.live_runs import fresh_probe, live_run, publish_probe, restore_progress, validate_live
 from vpvla.runner.servers import allocate_ports, wait_port
 from vpvla.scenes import DepthNoise, MissingDepth, suite_tasks
 from vpvla.services.sam31 import SAMClient
@@ -101,12 +102,6 @@ def _append_jsonl(path: Path, row: dict[str, Any]) -> None:
         fh.write(json.dumps(row) + "\n")
 
 
-def _read_jsonl(path: Path) -> list[dict[str, Any]]:
-    if not path.is_file():
-        return []
-    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
-
-
 def _build_planner(
     cfg: LiveRunConfig,
     endpoints: dict[str, Any],
@@ -147,47 +142,44 @@ def _run_eval_probe(
     """Run pure-autonomous held-out evaluation on disjoint `iid16` layouts (zero interventions)."""
     policy_client.pause()
     t0 = time.perf_counter()
-    try:
-        st = policy_client.status()
-        per_task: dict[str, float] = {}
-        total_ok = 0
-        total_eps = 0
-        eval_dir = run_dir / "eval_probes" / probe_tag
-        for task_idx, task_name in enumerate(cfg.tasks):
-            ctrl = LiveImitationController(
-                policy_client=policy_client,
-                planner=None,
-                monitor=InterventionMonitor(InterventionConfig(mode="always_policy")),
-                image_size=cfg.image_size,
-                execute_steps=cfg.execute_steps,
-                task_id=task_idx,
-                commit_to_learner=False,
-                run_first_look=False,
-                use_visual_prompts=cfg.use_visual_prompts,
-                sam_client=sam_client,
-                eval_ddim_eta=0.0,  # deterministic DDIM at eval time
+    st = policy_client.status()
+    per_task: dict[str, float] = {}
+    total_ok = 0
+    total_eps = 0
+    eval_dir = fresh_probe(run_dir / "eval_probes" / probe_tag)
+    for task_idx, task_name in enumerate(cfg.tasks):
+        ctrl = LiveImitationController(
+            policy_client=policy_client,
+            planner=None,
+            monitor=InterventionMonitor(InterventionConfig(mode="always_policy")),
+            image_size=cfg.image_size,
+            execute_steps=cfg.execute_steps,
+            task_id=task_idx,
+            commit_to_learner=False,
+            run_first_look=False,
+            use_visual_prompts=cfg.use_visual_prompts,
+            sam_client=sam_client,
+            eval_ddim_eta=0.0,
+            eval_seed=cfg.seed,
+        )
+        ok = 0
+        for ep_id in range(cfg.eval_episodes):
+            rec = evaluate_episode(
+                adapter=adapters[task_name],
+                controller=ctrl,
+                task_name=task_name,
+                episode_id=ep_id,
+                run_dir=eval_dir,
+                layout_seed=cfg.eval_layout_seed,
+                layout_per_episode=True,
+                save_video=cfg.save_videos,
             )
-            ok = 0
-            for ep_id in range(cfg.eval_episodes):
-                rec = evaluate_episode(
-                    adapter=adapters[task_name],
-                    controller=ctrl,
-                    task_name=task_name,
-                    episode_id=ep_id,
-                    run_dir=eval_dir,
-                    layout_seed=cfg.eval_layout_seed,
-                    layout_per_episode=True,
-                    save_video=cfg.save_videos,
-                )
-                ok += int(rec.success)
-            per_task[task_name] = ok / max(1, cfg.eval_episodes)
-            total_ok += ok
-            total_eps += cfg.eval_episodes
-        ckpt_path = run_dir / "checkpoints" / f"{probe_tag}.pt"
-        policy_client.save_checkpoint(str(ckpt_path), include_buffer=False)
-        policy_client.save_checkpoint(str(run_dir / "checkpoints" / "latest.pt"), include_buffer=True)
-    finally:
-        policy_client.resume()
+            ok += int(rec.success)
+        per_task[task_name] = ok / max(1, cfg.eval_episodes)
+        total_ok += ok
+        total_eps += cfg.eval_episodes
+    ckpt_path = run_dir / "checkpoints" / f"{probe_tag}.pt"
+    policy_client.save_checkpoint(str(ckpt_path), include_buffer=False)
 
     return {
         "probe_tag": probe_tag,
@@ -207,7 +199,6 @@ def run_worker(job: dict[str, Any]) -> None:
     machine = MachineConfig(**job["machine"])
     endpoints = dict(job["endpoints"])
     run_dir = Path(job["run_dir"])
-    curve_path = run_dir / "live_curve.jsonl"
     train_log_path = run_dir / "train_episodes.jsonl"
 
     policy_client = LivePolicyClient(
@@ -222,6 +213,8 @@ def run_worker(job: dict[str, Any]) -> None:
     )
     asm = TwoModelASM.load(cfg.selector_path) if cfg.selector_path else None
     planner = _build_planner(cfg, endpoints)
+    offline = cfg.update_mode == "offline"
+    existing_curve, existing_train = restore_progress(run_dir, policy_client, offline=offline)
     monitor = InterventionMonitor(
         InterventionConfig(
             mode=cfg.trigger_mode,  # type: ignore[arg-type]
@@ -232,11 +225,10 @@ def run_worker(job: dict[str, Any]) -> None:
             seed=cfg.seed,
         ),
         asm=asm,
+        episodes_seen=len(existing_train),
     )
 
     adapters = {t: SimplerAdapter(t, machine.simplerenv_path) for t in cfg.tasks}
-    existing_curve = _read_jsonl(curve_path) if cfg.resume else []
-    existing_train = _read_jsonl(train_log_path) if cfg.resume else []
     prior_active_s = float(existing_curve[-1]["active_wall_seconds"]) if existing_curve else 0.0
     ep_counter = len(existing_train)
 
@@ -245,7 +237,10 @@ def run_worker(job: dict[str, Any]) -> None:
         active_s = prior_active_s
         next_eval_s = (int(active_s // (cfg.eval_every_minutes * 60.0)) + 1) * (cfg.eval_every_minutes * 60.0)
 
-        if cfg.update_mode == "offline":
+        if offline:
+            if existing_curve:
+                return
+            policy_client.resume()
             # Offline baseline: collect offline_episodes planner demos, then train offline_train_steps
             t_demo0 = time.perf_counter()
             for idx in range(ep_counter, cfg.offline_episodes):
@@ -284,6 +279,8 @@ def run_worker(job: dict[str, Any]) -> None:
 
             t_tr0 = time.perf_counter()
             train_res = policy_client.train_steps(cfg.offline_train_steps)
+            if train_res["steps_run"] != cfg.offline_train_steps:
+                raise RuntimeError(f"Offline training stopped early: {train_res}")
             train_s = time.perf_counter() - t_tr0
             active_s += demo_s + train_s
 
@@ -297,7 +294,7 @@ def run_worker(job: dict[str, Any]) -> None:
                 "offline_train_res": train_res,
                 **probe,
             }
-            _append_jsonl(curve_path, row)
+            publish_probe(run_dir, policy_client, row)
             print(
                 f"[offline] demos={demo_s / 60:.1f}m train={train_s / 60:.1f}m "
                 f"total={active_s / 60:.1f}m eval={100 * probe['eval_success']:.1f}%",
@@ -308,8 +305,9 @@ def run_worker(job: dict[str, Any]) -> None:
         # Live or Batch-Online loop
         if not existing_curve:
             probe0 = _run_eval_probe(cfg, adapters, policy_client, sam_client, run_dir, "min_000")
-            _append_jsonl(
-                curve_path,
+            publish_probe(
+                run_dir,
+                policy_client,
                 {
                     "active_wall_seconds": 0.0,
                     "active_minutes": 0.0,
@@ -320,7 +318,9 @@ def run_worker(job: dict[str, Any]) -> None:
             )
 
         budget_s = cfg.minutes * 60.0
-        recent_autonomy: list[float] = []
+        recent_autonomy = [float(row["autonomy_frac"]) for row in existing_train[-10:]]
+        if active_s < budget_s and ep_counter < cfg.max_episodes:
+            policy_client.resume()
         while active_s < budget_s and ep_counter < cfg.max_episodes:
             task_idx = ep_counter % len(cfg.tasks)
             task_name = cfg.tasks[task_idx]
@@ -384,7 +384,9 @@ def run_worker(job: dict[str, Any]) -> None:
                     "recent_autonomy_frac": float(np.mean(recent_autonomy[-10:])) if recent_autonomy else 0.0,
                     **probe,
                 }
-                _append_jsonl(curve_path, row)
+                publish_probe(run_dir, policy_client, row)
+                if active_s < budget_s and ep_counter < cfg.max_episodes:
+                    policy_client.resume()
                 print(
                     f"=== EVAL [{tag}] active={active_s / 60:.1f}m | eval_success={100 * probe['eval_success']:.1f}% "
                     f"| grad_steps={probe['learner_status'].get('grad_steps')} "
@@ -404,8 +406,7 @@ def run_worker(job: dict[str, Any]) -> None:
 def launch_live_run(cfg: LiveRunConfig, machine: MachineConfig, *, dry_run: bool = False) -> Path:
     """Orchestrator: start learner + SAM/VLM servers, run SimplerEnv worker, and clean up."""
     run_dir = Path(cfg.out_root) / cfg.name
-    if run_dir.exists() and not cfg.resume:
-        raise FileExistsError(f"Run directory {run_dir} already exists; pass --resume or pick a new name")
+    validate_live(cfg, machine)
 
     need_sam = cfg.target_source == "camera" or cfg.use_visual_prompts
     need_vlm = cfg.task_source == "vlm"
@@ -416,11 +417,15 @@ def launch_live_run(cfg: LiveRunConfig, machine: MachineConfig, *, dry_run: bool
         print(f"  servers: learner=True sam={need_sam} vlm={need_vlm} gpu={cfg.gpu}")
         return run_dir
 
-    run_dir.mkdir(parents=True, exist_ok=True)
+    with live_run(cfg, machine, "live_imitation") as run_dir:
+        return _launch(cfg, machine, run_dir)
+
+
+def _launch(cfg: LiveRunConfig, machine: MachineConfig, run_dir: Path) -> Path:
+    need_sam = cfg.target_source == "camera" or cfg.use_visual_prompts
+    need_vlm = cfg.task_source == "vlm"
     log_dir = run_dir / "logs"
     log_dir.mkdir(parents=True, exist_ok=True)
-    (run_dir / "config.json").write_text(json.dumps(cfg.to_dict(), indent=2) + "\n", encoding="utf-8")
-
     sock_root = "/tmp" if os.path.isdir("/tmp") else tempfile.gettempdir()
     sock_dir = Path(tempfile.mkdtemp(prefix="vpvla_li_", dir=sock_root))
     ports = allocate_ports(1 + int(need_sam) + int(need_vlm))
@@ -474,6 +479,9 @@ def launch_live_run(cfg: LiveRunConfig, machine: MachineConfig, *, dry_run: bool
         str(cfg.batch_collect_episodes),
         "--batch-train-steps",
         str(cfg.batch_train_steps),
+        "--start-paused",
+        "--checkpoint-every-steps",
+        "0",
         "--checkpoint-dir",
         str(run_dir / "checkpoints"),
         "--seed",
@@ -596,6 +604,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--max-episodes", type=int, default=500)
     p.add_argument("--eval-every-minutes", type=float, default=5.0)
     p.add_argument("--eval-episodes", type=int, default=24)
+    p.add_argument("--train-layout-seed", type=int, default=100)
+    p.add_argument("--eval-layout-seed", type=int, default=16)
     p.add_argument("--seed-episodes", type=int, default=2)
     p.add_argument("--rescue-step", type=int, default=55)
     p.add_argument("--batch-size", type=int, default=256)
@@ -643,6 +653,8 @@ def main(argv: list[str] | None = None) -> None:
         max_episodes=args.max_episodes,
         eval_every_minutes=args.eval_every_minutes,
         eval_episodes=args.eval_episodes,
+        train_layout_seed=args.train_layout_seed,
+        eval_layout_seed=args.eval_layout_seed,
         seed_episodes=args.seed_episodes,
         rescue_step=args.rescue_step,
         batch_size=args.batch_size,

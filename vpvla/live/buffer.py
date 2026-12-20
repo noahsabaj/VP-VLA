@@ -447,6 +447,7 @@ class LiveReplayBuffer:
             n = self._size
             return {
                 "capacity": self.capacity,
+                "rng_state": self._rng.bit_generator.state,
                 "write_pos": self._write_pos,
                 "size": n,
                 "total_episodes": self._total_episodes,
@@ -493,6 +494,8 @@ class LiveReplayBuffer:
             self._success[:n] = state["success"]
             self._is_offline[:n] = state["is_offline"]
             self._imitation_valid[:n] = state["imitation_valid"]
+            if "rng_state" in state:
+                self._rng.bit_generator.state = state["rng_state"]
             self._write_pos = int(state["write_pos"]) % self.capacity
             self._size = n
             self._total_episodes = int(state["total_episodes"])

@@ -563,3 +563,53 @@ def test_plot_live_summary_and_cli_dry_run(tmp_path: Path, capsys: pytest.Captur
     )
     pdf, png = plot_live_summary([rdir], tmp_path / "summary")
     assert pdf.is_file() and png.is_file()
+
+
+def test_pause_drains_update_publishes_and_holds_weights(monkeypatch) -> None:
+    cfg = LiveLearnerConfig(
+        model=LiveDiffusionConfig(
+            image_size=32,
+            backbone="tiny",
+            base_channels=16,
+            embed_dim=32,
+            denoiser_width=64,
+            denoiser_blocks=1,
+            fourier_dim=16,
+            noise_levels=4,
+        ),
+        device="cpu",
+        batch_size=2,
+        min_imitation_steps=0,
+        steps_per_block=25,
+        buffer_capacity=32,
+    )
+    engine = LiveLearnerEngine(cfg)
+    entered, release, paused = threading.Event(), threading.Event(), threading.Event()
+
+    def step():
+        entered.set()
+        assert release.wait(5)
+        engine._grad_steps += 1
+        return 1.0
+
+    def freeze():
+        engine.pause()
+        paused.set()
+
+    monkeypatch.setattr(engine, "_train_one_step", step)
+    engine.start()
+    try:
+        assert entered.wait(5)
+        t = threading.Thread(target=freeze)
+        t.start()
+        assert engine._pause_training.wait(5) and not paused.is_set()
+        release.set()
+        t.join(timeout=5)
+        assert paused.is_set()
+        assert engine.status()["policy_version"] == engine.status()["grad_steps"] == 1
+        with pytest.raises(RuntimeError, match="frozen"):
+            engine.train_steps(1)
+        assert engine.status()["grad_steps"] == 1
+    finally:
+        release.set()
+        engine.stop()

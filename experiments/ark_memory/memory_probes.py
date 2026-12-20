@@ -1,7 +1,7 @@
 """Memory-critical policy observation probes and hardware-real Two-Plates task planner.
 
 All observation transforms operate strictly on the policy's RGB input (never on the planner's
-observations and never modifying SimplerEnv), enabling provably non-Markovian live imitation
+observations and never modifying SimplerEnv), enabling controlled partial-observation
 benchmarks and zero-retraining Ark causal keyframe-rerouting diagnostics.
 """
 
@@ -28,48 +28,42 @@ def _select_plate_by_depth(
     """Locate the closer or farther plate pixel centroid `(cx, cy)` using SAM 3.1 + RGB-D depth."""
     if sam_client is None:
         return None
-    best_masks: list[np.ndarray] = []
-    best_scores: np.ndarray = np.array([])
     for thr in SAM_THRESHOLDS:
         seg = sam_client.segment(rgb, "plate", threshold=thr)
         masks = seg.get("masks", [])
         scores = np.asarray(seg.get("scores", []), dtype=np.float64)
-        if len(masks) >= 2:
-            best_masks = [np.asarray(m, dtype=np.bool_) for m in masks]
-            best_scores = scores
-            break
-        if len(masks) > len(best_masks):
-            best_masks = [np.asarray(m, dtype=np.bool_) for m in masks]
-            best_scores = scores
-    if not best_masks:
-        return None
-
-    # Deduplicate overlapping plate masks by keeping highest-scoring spatially separated masks
-    order = np.argsort(-best_scores)
-    kept: list[tuple[float, float, float]] = []  # (cx, cy, depth_or_neg_y)
-    for idx in order:
-        m = best_masks[int(idx)]
-        ys, xs = np.nonzero(m)
-        if len(xs) < 15:
+        if len(masks) < 2 or len(scores) != len(masks):
             continue
-        cx, cy = float(xs.mean()), float(ys.mean())
-        if any(np.hypot(cx - ox, cy - oy) < 25.0 for ox, oy, _ in kept):
-            continue
-        if depth is not None and depth.shape[:2] == m.shape[:2]:
-            dvals = depth[m]
-            valid = dvals[np.isfinite(dvals) & (dvals > 0.05) & (dvals < 5.0)]
-            dist_metric = float(np.median(valid)) if len(valid) > 0 else -cy
-        else:
-            # Fallback if depth absent: larger y is closer to the camera in Bridge table scenes
-            dist_metric = -cy
-        kept.append((cx, cy, dist_metric))
-        if len(kept) >= 2:
-            break
+        kept: list[tuple[float, float, float | None]] = []
+        for idx in np.argsort(-scores):
+            mask = np.asarray(masks[int(idx)], dtype=np.bool_)
+            ys, xs = np.nonzero(mask)
+            if len(xs) < 15:
+                continue
+            cx, cy = float(xs.mean()), float(ys.mean())
+            if any(np.hypot(cx - ox, cy - oy) < 25.0 for ox, oy, _ in kept):
+                continue
+            distance = None
+            if depth is not None and depth.shape == mask.shape:
+                dvals = depth[mask]
+                valid = dvals[np.isfinite(dvals) & (dvals > 0.05) & (dvals < 5.0)]
+                if len(valid):
+                    distance = float(np.median(valid))
+            kept.append((cx, cy, distance))
+            if len(kept) == 2:
+                # Compare in a common unit even if only one mask has usable depth.
+                use_depth = all(x[2] is not None for x in kept) and kept[0][2] != kept[1][2]
+                kept.sort(key=lambda x: x[2] if use_depth else -x[1], reverse=want_farther)
+                return kept[0][0], kept[0][1]
+    return None
 
-    if not kept:
-        return None
-    kept.sort(key=lambda item: item[2], reverse=want_farther)
-    return (kept[0][0], kept[0][1])
+
+def _two_plates(instruction: str) -> bool:
+    return (
+        "plate" in instruction
+        and "camera" in instruction
+        and any(word in instruction for word in ("closer", "farther", "further"))
+    )
 
 
 def _locate_target_pixel(
@@ -78,11 +72,9 @@ def _locate_target_pixel(
 ) -> tuple[float, float] | None:
     """Hardware-real target location pixel `(cx, cy)` on frame 0 for CueFlash overlays."""
     instr = obs.instruction.lower()
-    if "plate" in instr and ("closer" in instr or "farther" in instr or "further" in instr):
+    if _two_plates(instr):
         want_farther = ("farther" in instr) or ("further" in instr)
-        pt = _select_plate_by_depth(sam_client, obs.rgb, obs.camera.depth, want_farther=want_farther)
-        if pt is not None:
-            return pt
+        return _select_plate_by_depth(sam_client, obs.rgb, obs.camera.depth, want_farther=want_farther)
 
     tgt_phrase = extract_place_target(obs.instruction)
     if sam_client is not None and tgt_phrase:
@@ -134,7 +126,7 @@ class TwoPlatesRuleTaskPlanner:
 
     def plan(self, episode_key: str, instruction: str, image: np.ndarray) -> TaskPlan:
         instr = instruction.lower()
-        if "plate" in instr and ("closer" in instr or "farther" in instr or "further" in instr):
+        if _two_plates(instr):
             want_farther = ("farther" in instr) or ("further" in instr)
             pt = _select_plate_by_depth(self.sam, image, self._latest_depth, want_farther=want_farther)
             self.last_target_point = pt
@@ -151,10 +143,9 @@ class TwoPlatesRuleTaskPlanner:
 class CueFlashTransform:
     """Probe B: Flash the target-destination cue ONLY on frames `0 <= t < cue_steps`.
 
-    After `cue_steps`, returns unmodified RGB frames. On `CarrotOnNearPlate-v0` +
-    `CarrotOnFarPlate-v0` mixed under shared `task_id=0`, a 1-frame Markovian policy is
-    information-theoretically capped at ~50%, whereas an Ark memory policy can retain the
-    cue-flash keyframes in its KV cache and compress all subsequent transit steps.
+    A shared task ID removes the explicit near/far label. A policy without an internal
+    recurrent state can still carry the cue through early motion and proprioception,
+    so chance performance is not a bound on closed-loop success.
     """
 
     def __init__(
@@ -168,6 +159,9 @@ class CueFlashTransform:
         self.sam = sam_client
         self.task_planner = task_planner
         self._target_uv: tuple[float, float] | None = None
+
+    def metadata(self) -> dict[str, bool]:
+        return {"cue_detected": self._target_uv is not None}
 
     def reset(self, episode_key: str, instruction: str) -> None:
         self._target_uv = None

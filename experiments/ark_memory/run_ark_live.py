@@ -39,6 +39,7 @@ from vpvla.controllers import (
 from vpvla.live.vision import ALL_BACKBONES, get_frozen_backbone_spec, is_frozen_backbone
 from vpvla.runner.gpu_guard import SETTING as OFF_LIMITS_ENV
 from vpvla.runner.gpu_guard import wrap_command
+from vpvla.runner.live_runs import fresh_probe, live_run, publish_probe, restore_progress, validate_live
 from vpvla.runner.servers import allocate_ports, wait_port
 from vpvla.scenes import DepthNoise, MissingDepth, get_task
 from vpvla.services.sam31 import SAMClient
@@ -145,12 +146,6 @@ def _append_jsonl(path: Path, row: dict[str, Any]) -> None:
         fh.write(json.dumps(row) + "\n")
 
 
-def _read_jsonl(path: Path) -> list[dict[str, Any]]:
-    if not path.is_file():
-        return []
-    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
-
-
 def _make_probe_transform(
     cfg: ArkLiveRunConfig,
     *,
@@ -218,70 +213,67 @@ def _run_eval_probe(
     use_ep_sync = use_mem or need_temporal_vision
     keyframe_window = (0, cfg.cue_steps) if cfg.probe == "cue_flash" else (0, max(1, cfg.blackout_start))
     override_fn = make_routing_override_fn(causal_mode, keyframe_steps=keyframe_window) if use_mem else None
-    try:
-        st = policy_client.status()
-        per_task: dict[str, float] = {}
-        total_ok = 0
-        total_eps = 0
-        kv_fracs: list[float] = []
-        sample_timelines: list[dict[str, Any]] = []
-        eval_dir = run_dir / "eval_probes" / f"{probe_tag}_{causal_mode}"
+    st = policy_client.status()
+    per_task: dict[str, float] = {}
+    total_ok = 0
+    total_eps = 0
+    kv_fracs: list[float] = []
+    sample_timelines: list[dict[str, Any]] = []
+    eval_dir = fresh_probe(run_dir / "eval_probes" / f"{probe_tag}_{causal_mode}")
 
-        for task_idx, task_name in enumerate(cfg.tasks):
-            eff_task_id = 0 if cfg.shared_task_id else task_idx
-            probe_xform = _make_probe_transform(cfg, sam_client=sam_client, task_planner=None)
-            ctrl = LiveImitationController(
-                policy_client=policy_client,
-                planner=None,
-                monitor=InterventionMonitor(InterventionConfig(mode="always_policy")),
-                image_size=cfg.image_size,
-                execute_steps=cfg.execute_steps,
-                task_id=eff_task_id,
-                commit_to_learner=False,
-                run_first_look=False,
-                eval_ddim_eta=0.0,
-                use_episode_memory=use_ep_sync,
-                session_id=f"eval_{probe_tag}_{causal_mode}_{task_idx}",
-                obs_frame_transform=probe_xform,
-                routing_override_fn=override_fn,
+    for task_idx, task_name in enumerate(cfg.tasks):
+        eff_task_id = 0 if cfg.shared_task_id else task_idx
+        probe_xform = _make_probe_transform(cfg, sam_client=sam_client, task_planner=None)
+        ctrl = LiveImitationController(
+            policy_client=policy_client,
+            planner=None,
+            monitor=InterventionMonitor(InterventionConfig(mode="always_policy")),
+            image_size=cfg.image_size,
+            execute_steps=cfg.execute_steps,
+            task_id=eff_task_id,
+            commit_to_learner=False,
+            run_first_look=False,
+            eval_ddim_eta=0.0,
+            eval_seed=cfg.seed,
+            use_episode_memory=use_ep_sync,
+            session_id=f"eval_{probe_tag}_{causal_mode}_{task_idx}",
+            obs_frame_transform=probe_xform,
+            routing_override_fn=override_fn,
+        )
+        ok = 0
+        for ep_id in range(cfg.eval_episodes):
+            rec = evaluate_episode(
+                adapter=adapters[task_name],
+                controller=ctrl,
+                task_name=task_name,
+                episode_id=ep_id,
+                run_dir=eval_dir,
+                layout_seed=cfg.eval_layout_seed,
+                layout_per_episode=True,
+                save_video=cfg.save_videos,
             )
-            ok = 0
-            for ep_id in range(cfg.eval_episodes):
-                rec = evaluate_episode(
-                    adapter=adapters[task_name],
-                    controller=ctrl,
-                    task_name=task_name,
-                    episode_id=ep_id,
-                    run_dir=eval_dir,
-                    layout_seed=cfg.eval_layout_seed,
-                    layout_per_episode=True,
-                    save_video=cfg.save_videos,
+            ok += int(rec.success)
+            mean_kv = rec.controller.get("mean_kv_retained_frac")
+            if mean_kv is not None:
+                kv_fracs.append(float(mean_kv))
+            if len(sample_timelines) < 4 and rec.controller.get("router_timeline"):
+                sample_timelines.append(
+                    {
+                        "task": task_name,
+                        "episode_id": ep_id,
+                        "success": bool(rec.success),
+                        "steps": int(rec.steps),
+                        "grasp_contact_steps": rec.controller.get("grasp_contact_steps", []),
+                        "router_timeline": rec.controller["router_timeline"],
+                    }
                 )
-                ok += int(rec.success)
-                mean_kv = rec.controller.get("mean_kv_retained_frac")
-                if mean_kv is not None:
-                    kv_fracs.append(float(mean_kv))
-                if len(sample_timelines) < 4 and rec.controller.get("router_timeline"):
-                    sample_timelines.append(
-                        {
-                            "task": task_name,
-                            "episode_id": ep_id,
-                            "success": bool(rec.success),
-                            "steps": int(rec.steps),
-                            "grasp_contact_steps": rec.controller.get("grasp_contact_steps", []),
-                            "router_timeline": rec.controller["router_timeline"],
-                        }
-                    )
-            per_task[task_name] = ok / max(1, cfg.eval_episodes)
-            total_ok += ok
-            total_eps += cfg.eval_episodes
+        per_task[task_name] = ok / max(1, cfg.eval_episodes)
+        total_ok += ok
+        total_eps += cfg.eval_episodes
 
-        if save_checkpoint:
-            ckpt_path = run_dir / "checkpoints" / f"{probe_tag}.pt"
-            policy_client.save_checkpoint(str(ckpt_path), include_buffer=False)
-            policy_client.save_checkpoint(str(run_dir / "checkpoints" / "latest.pt"), include_buffer=True)
-    finally:
-        policy_client.resume()
+    if save_checkpoint:
+        ckpt_path = run_dir / "checkpoints" / f"{probe_tag}.pt"
+        policy_client.save_checkpoint(str(ckpt_path), include_buffer=False)
 
     if sample_timelines:
         tl_path = run_dir / f"timelines_{probe_tag}_{causal_mode}.json"
@@ -307,7 +299,6 @@ def run_worker(job: dict[str, Any]) -> None:
     machine = MachineConfig(**job["machine"])
     endpoints = dict(job["endpoints"])
     run_dir = Path(job["run_dir"])
-    curve_path = run_dir / "live_curve.jsonl"
     train_log_path = run_dir / "train_episodes.jsonl"
 
     policy_client = LivePolicyClient(
@@ -317,6 +308,8 @@ def run_worker(job: dict[str, Any]) -> None:
     )
     planner, sam_client, two_plates_planner = _build_planner(cfg, endpoints)
     asm = TwoModelASM.load(cfg.selector_path) if cfg.selector_path else None
+    offline = cfg.update_mode == "offline"
+    existing_curve, existing_train = restore_progress(run_dir, policy_client, offline=offline)
     monitor = InterventionMonitor(
         InterventionConfig(
             mode=cfg.trigger_mode,  # type: ignore[arg-type]
@@ -327,10 +320,9 @@ def run_worker(job: dict[str, Any]) -> None:
             seed=cfg.seed,
         ),
         asm=asm,
+        episodes_seen=len(existing_train),
     )
     adapters = {t: SimplerAdapter(t, machine.simplerenv_path) for t in cfg.tasks}
-    existing_curve = _read_jsonl(curve_path) if cfg.resume else []
-    existing_train = _read_jsonl(train_log_path) if cfg.resume else []
     prior_active_s = float(existing_curve[-1]["active_wall_seconds"]) if existing_curve else 0.0
     ep_counter = len(existing_train)
     need_temporal_vision = (
@@ -342,9 +334,19 @@ def run_worker(job: dict[str, Any]) -> None:
         active_s = prior_active_s
         next_eval_s = (int(active_s // (cfg.eval_every_minutes * 60.0)) + 1) * (cfg.eval_every_minutes * 60.0)
         budget_s = cfg.minutes * 60.0
+        if offline:
+            # Collect demonstrations without learning between episodes, then train exactly once.
+            monitor = InterventionMonitor(InterventionConfig(seed_episodes=cfg.offline_episodes))
+        if not existing_curve or (not offline and active_s < budget_s and ep_counter < cfg.max_episodes):
+            policy_client.resume()
         probe_xform = _make_probe_transform(cfg, sam_client=sam_client, task_planner=two_plates_planner)
 
-        while active_s < budget_s and ep_counter < cfg.max_episodes:
+        def needs_episode() -> bool:
+            if offline:
+                return ep_counter < cfg.offline_episodes
+            return active_s < budget_s and ep_counter < cfg.max_episodes
+
+        while needs_episode():
             task_idx = ep_counter % len(cfg.tasks)
             task_name = cfg.tasks[task_idx]
             eff_task_id = 0 if cfg.shared_task_id else task_idx
@@ -367,7 +369,7 @@ def run_worker(job: dict[str, Any]) -> None:
                 controller=ctrl,
                 task_name=task_name,
                 episode_id=ep_counter,
-                run_dir=run_dir / "train_rollouts",
+                run_dir=run_dir / ("offline_demos" if offline else "train_rollouts"),
                 layout_seed=cfg.train_layout_seed,
                 layout_per_episode=True,
                 save_video=False,
@@ -406,12 +408,23 @@ def run_worker(job: dict[str, Any]) -> None:
                 flush=True,
             )
 
-            if active_s >= next_eval_s or active_s >= budget_s or ep_counter >= cfg.max_episodes:
+            if offline:
+                if needs_episode():
+                    continue
+                start_training = time.perf_counter()
+                result = policy_client.train_steps(cfg.offline_train_steps)
+                if result["steps_run"] != cfg.offline_train_steps:
+                    raise RuntimeError(f"Offline training stopped early: {result}")
+                active_s += time.perf_counter() - start_training
+
+            if active_s >= next_eval_s or not needs_episode():
                 tag = f"min_{round(active_s / 60.0):03d}_ep{ep_counter:03d}"
                 probe_res = _run_eval_probe(cfg, adapters, policy_client, sam_client, run_dir, tag)
                 probe_res["active_wall_seconds"] = active_s
                 probe_res["train_episodes"] = ep_counter
-                _append_jsonl(curve_path, probe_res)
+                publish_probe(run_dir, policy_client, probe_res)
+                if needs_episode():
+                    policy_client.resume()
                 st = probe_res["learner_status"]
                 ark_st = st.get("ark", {})
                 ark_str = (
@@ -428,10 +441,14 @@ def run_worker(job: dict[str, Any]) -> None:
                     f"grad_steps={st.get('grad_steps')} | lag={st.get('median_weight_age_ms', 0.0):.1f}ms{ark_str} ===",
                     flush=True,
                 )
-                next_eval_s += cfg.eval_every_minutes * 60.0
+                while next_eval_s <= active_s:
+                    next_eval_s += cfg.eval_every_minutes * 60.0
 
         # End-of-run zero-retraining Ark causal rerouting diagnostics (Ark Tables 12-13 analog)
         if cfg.run_causal_eval and cfg.policy_type == "ark" and cfg.ark_routing_mode == "learned":
+            frozen = policy_client.status()
+            if not frozen["paused"]:
+                raise RuntimeError("Causal comparisons require a paused learner")
             causal_modes = ["learned", "all_kv", "all_linear"]
             if cfg.probe in ("cue_flash", "blackout"):
                 causal_modes.extend(["drop_keyframes", "keep_only_keyframes"])
@@ -448,7 +465,13 @@ def run_worker(job: dict[str, Any]) -> None:
                     causal_mode=cmode,
                     save_checkpoint=False,
                 )
+                after = policy_client.status()
+                if not after["paused"] or any(after[k] != frozen[k] for k in ("grad_steps", "policy_version")):
+                    raise RuntimeError("Policy changed during causal rerouting")
                 causal_results[cmode] = {
+                    "grad_steps": frozen["grad_steps"],
+                    "policy_version": frozen["policy_version"],
+                    "eval_seed": cfg.seed,
                     "eval_success": cres["eval_success"],
                     "eval_ok": cres["eval_ok"],
                     "eval_total": cres["eval_total"],
@@ -474,20 +497,27 @@ def run_worker(job: dict[str, Any]) -> None:
             sam_client.close()
 
 
-def run_orchestrator(cfg: ArkLiveRunConfig) -> None:
+def run_orchestrator(cfg: ArkLiveRunConfig, *, dry_run: bool = False) -> None:
     """Launch learner + SAM 3.1 (+ optional VLM) services and dispatch the SimplerEnv worker."""
     machine = MachineConfig.resolve()
-    run_dir = Path(cfg.out_root) / cfg.name
-    run_dir.mkdir(parents=True, exist_ok=True)
-    log_dir = run_dir / "logs"
-    log_dir.mkdir(parents=True, exist_ok=True)
-
-    # Auto-scale rescue_step for multi-step tasks if left at single-step default
+    validate_live(cfg, machine)
     max_task_steps = max(get_task(t).default_steps for t in cfg.tasks)
     if max_task_steps > 120 and cfg.rescue_step == 55:
         cfg.rescue_step = int(max_task_steps * 0.6)
-    (run_dir / "config.json").write_text(json.dumps(cfg.to_dict(), indent=2) + "\n", encoding="utf-8")
+    if cfg.probe == "blackout" and not (0 <= cfg.blackout_start < cfg.blackout_end):
+        raise ValueError("Invalid blackout window")
+    if cfg.probe == "cue_flash" and (not cfg.shared_task_id or cfg.cue_steps <= 0):
+        raise ValueError("Cue-flash requires a shared task ID and positive cue duration")
+    if dry_run:
+        print(f"DRY RUN ark_memory {cfg.name}: {cfg.policy_type} {cfg.update_mode} {cfg.probe} {cfg.tasks}")
+        return
+    with live_run(cfg, machine, "ark_memory") as run_dir:
+        _launch(cfg, machine, run_dir)
 
+
+def _launch(cfg: ArkLiveRunConfig, machine: MachineConfig, run_dir: Path) -> None:
+    log_dir = run_dir / "logs"
+    log_dir.mkdir(parents=True, exist_ok=True)
     env = dict(os.environ)
     existing_pp = env.get("PYTHONPATH", "")
     env["PYTHONPATH"] = f"{REPO_ROOT}{os.pathsep}{existing_pp}" if existing_pp else str(REPO_ROOT)
@@ -596,6 +626,9 @@ def run_orchestrator(cfg: ArkLiveRunConfig) -> None:
         str(cfg.steps_per_block),
         "--update-mode",
         cfg.update_mode,
+        "--start-paused",
+        "--checkpoint-every-steps",
+        "0",
         "--checkpoint-dir",
         str(run_dir / "checkpoints"),
         "--seed",
@@ -773,12 +806,18 @@ def build_argparser() -> argparse.ArgumentParser:
     p.add_argument("--max-episodes", type=int, default=400)
     p.add_argument("--eval-every-minutes", type=float, default=4.0)
     p.add_argument("--eval-episodes", type=int, default=8)
+    p.add_argument("--train-layout-seed", type=int, default=100)
+    p.add_argument("--eval-layout-seed", type=int, default=16)
     p.add_argument("--seed-episodes", type=int, default=4)
     p.add_argument("--rescue-step", type=int, default=55)
     p.add_argument("--batch-size", type=int, default=16)
     p.add_argument("--lr", type=float, default=3e-4)
     p.add_argument("--weight-decay", type=float, default=1e-2)
     p.add_argument("--steps-per-block", type=int, default=5)
+    p.add_argument("--offline-episodes", type=int, default=40)
+    p.add_argument("--offline-train-steps", type=int, default=2000)
+    p.add_argument("--selector", default=None)
+    p.add_argument("--dry-run", action="store_true")
     p.add_argument("--no-causal-eval", action="store_true")
     p.add_argument("--gpu", type=int, default=0)
     p.add_argument("--no-bf16", action="store_true")
@@ -849,12 +888,17 @@ def main(argv: list[str] | None = None) -> None:
         max_episodes=args.max_episodes,
         eval_every_minutes=args.eval_every_minutes,
         eval_episodes=args.eval_episodes,
+        train_layout_seed=args.train_layout_seed,
+        eval_layout_seed=args.eval_layout_seed,
         seed_episodes=args.seed_episodes,
         rescue_step=args.rescue_step,
         batch_size=args.batch_size,
         lr=args.lr,
         weight_decay=args.weight_decay,
         steps_per_block=args.steps_per_block,
+        offline_episodes=args.offline_episodes,
+        offline_train_steps=args.offline_train_steps,
+        selector_path=args.selector,
         run_causal_eval=not args.no_causal_eval,
         gpu=args.gpu,
         use_bf16=not args.no_bf16,
@@ -863,7 +907,7 @@ def main(argv: list[str] | None = None) -> None:
         resume=args.resume,
         seed=args.seed,
     )
-    run_orchestrator(cfg)
+    run_orchestrator(cfg, dry_run=args.dry_run)
 
 
 if __name__ == "__main__":

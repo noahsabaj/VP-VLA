@@ -74,10 +74,12 @@ class InterventionConfig:
 class InterventionMonitor:
     """Hardware-real intervention policy deciding when the planner should take over (h_t: 0 -> 1)."""
 
-    def __init__(self, cfg: InterventionConfig | None = None, *, asm: TwoModelASM | None = None) -> None:
+    def __init__(
+        self, cfg: InterventionConfig | None = None, *, asm: TwoModelASM | None = None, episodes_seen: int = 0
+    ) -> None:
         self.cfg = cfg or InterventionConfig()
         self.asm = asm
-        self._episode_index = 0
+        self._episode_index = episodes_seen
         self._reset_episode_state("", 0)
 
     def _reset_episode_state(self, episode_key: str, episode_index: int) -> None:
@@ -265,6 +267,7 @@ class LivePolicyClient(ServiceClient):
         task_id: int = 0,
         num_candidates: int | None = None,
         eta: float | None = None,
+        sample_seed: int | None = None,
         session_id: str = "default",
         prev_action: np.ndarray | None = None,
         routing_override: Any = None,
@@ -278,6 +281,8 @@ class LivePolicyClient(ServiceClient):
         }
         if num_candidates is not None:
             payload["num_candidates"] = int(num_candidates)
+        if sample_seed is not None:
+            payload["sample_seed"] = int(sample_seed)
         if eta is not None:
             payload["eta"] = float(eta)
         if prev_action is not None:
@@ -348,6 +353,7 @@ class LiveImitationController:
         sam_refresh_every: int = 4,
         chunk_blend_alpha: float = 0.0,
         eval_ddim_eta: float | None = None,
+        eval_seed: int | None = None,
         use_episode_memory: bool = False,
         session_id: str = "default",
         obs_frame_transform: Callable[[Observation, np.ndarray, int], np.ndarray] | None = None,
@@ -368,6 +374,7 @@ class LiveImitationController:
         self.sam_refresh_every = max(1, int(sam_refresh_every))
         self.chunk_blend_alpha = float(chunk_blend_alpha)
         self.eval_ddim_eta = eval_ddim_eta
+        self.eval_seed = eval_seed
         self.use_episode_memory = bool(use_episode_memory)
         self.session_id = str(session_id)
         self.obs_frame_transform = obs_frame_transform
@@ -470,11 +477,18 @@ class LiveImitationController:
         step_idx: int,
     ) -> tuple[np.ndarray, float]:
         override = self.routing_override_fn(step_idx) if self.routing_override_fn is not None else None
+        # Pair the DDIM initial noise across rerouting arms. Do not leak the near/far task
+        # label into the noise stream for two cue-flash trials with the same layout.
+        sample_seed = None
+        if self.eval_seed is not None:
+            layout = self.episode_key.split("/", 1)[-1]
+            sample_seed = zlib.crc32(f"eval/{self.eval_seed}/{layout}/{step_idx}".encode())
         reply = self.policy.infer(
             frame_chw,
             state_8d,
             task_id=self.task_id,
             eta=self.eval_ddim_eta,
+            sample_seed=sample_seed,
             session_id=self.session_id,
             prev_action=prev_action if self.use_episode_memory else None,
             routing_override=override,
@@ -616,6 +630,7 @@ class LiveImitationController:
         policy_steps = max(0, total_steps - intervened_steps)
         return {
             **planner_data,
+            **(self.obs_frame_transform.metadata() if hasattr(self.obs_frame_transform, "metadata") else {}),
             "mode": "live_imitation",
             "trigger_mode": self.monitor.cfg.mode,
             "handback_mode": self.monitor.cfg.handback_mode,

@@ -369,6 +369,7 @@ class LiveDiffusionPolicy(nn.Module):
         num_candidates: int = 8,
         eta: float = 1.0,
         max_step_pos: float = 0.035,
+        generator: torch.Generator | None = None,
     ) -> tuple[np.ndarray, float, np.ndarray]:
         """Encode one observation once and sample K DDIM action chunks.
 
@@ -394,7 +395,10 @@ class LiveDiffusionPolicy(nn.Module):
         )
 
         x = torch.randn(
-            (num_candidates, self.cfg.chunk_horizon, self.cfg.action_dim), device=device, dtype=torch.float32
+            (num_candidates, self.cfg.chunk_horizon, self.cfg.action_dim),
+            device=device,
+            dtype=torch.float32,
+            generator=generator,
         )
         for i in range(self.cfg.noise_levels - 1, -1, -1):
             t_val = self.schedule.t_grid[i].expand(num_candidates)
@@ -407,7 +411,9 @@ class LiveDiffusionPolicy(nn.Module):
             else:
                 sigma = eta * torch.sqrt(((1.0 - ab_prev) / (1.0 - ab)) * (1.0 - ab / ab_prev)).clamp_min(0.0)
                 dir_xt = torch.sqrt((1.0 - ab_prev - sigma**2).clamp_min(0.0)) * eps
-                x = torch.sqrt(ab_prev) * x0_pred + dir_xt + sigma * torch.randn_like(x)
+                x = torch.sqrt(ab_prev) * x0_pred + dir_xt
+                if eta != 0:
+                    x = x + sigma * torch.randn(x.shape, device=x.device, dtype=x.dtype, generator=generator)
 
         candidates = self.normalizer.unnormalize_action(x).detach().cpu().numpy().astype(np.float64)
         # Translational epistemic spread (meters) across the K candidates

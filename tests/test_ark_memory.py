@@ -691,3 +691,133 @@ def test_frozen_vision_cached_features_learner_and_resume(
     res2 = engine2.train_steps(2)
     assert res2["steps_run"] == 2
     assert np.isfinite(engine2.status()["train_loss"])
+
+
+@pytest.mark.parametrize("policy_type", ["ark", "markov"])
+def test_eval_ddim_pairs_noise_without_changing_training_rng(policy_type: str) -> None:
+    cfg = LiveLearnerConfig(
+        policy_type=policy_type,
+        model=_tiny_policy_cfg().vision,
+        ark=_tiny_ark_cfg(),
+        device="cpu",
+        buffer_capacity=16,
+        num_candidates=3,
+    )
+    engine = LiveLearnerEngine(cfg)
+    rpc = make_live_learner_handler(engine)
+    rpc({"type": "pause"})
+    request = {
+        "type": "infer",
+        "obs_rgb": np.zeros((3, 32, 32), dtype=np.uint8),
+        "obs_state": np.zeros(8, dtype=np.float32),
+        "eta": 0.0,
+    }
+    rng = torch.get_rng_state()
+    chunks = []
+    for seed in (123, 456, 123):
+        rpc({"type": "reset_episode"})
+        chunks.append(rpc({**request, "sample_seed": seed})["action_chunk"])
+    np.testing.assert_array_equal(chunks[0], chunks[2])
+    assert not np.array_equal(chunks[0], chunks[1])
+    assert torch.equal(rng, torch.get_rng_state())
+
+
+def test_offline_ark_runner_trains_and_keeps_identical_snapshot(tmp_path, monkeypatch) -> None:
+    """Exercise both sides of the learner RPC boundary with a tiny CPU model and a fake environment."""
+    import json
+    from dataclasses import asdict
+    from types import SimpleNamespace
+
+    from experiments.ark_memory import run_ark_live as runner
+    from vpvla.config import MachineConfig
+    from vpvla.runner.live_runs import live_run
+    from vpvla.schema import EpisodeRecord, append_episode
+
+    cfg = runner.ArkLiveRunConfig(
+        name="cpu",
+        tasks=["PutCarrotOnPlateInScene-v0"],
+        out_root=str(tmp_path),
+        backbone="tiny",
+        update_mode="offline",
+        offline_episodes=2,
+        offline_train_steps=3,
+        image_size=32,
+        eval_episodes=1,
+        probe="blackout",
+        target_source="sim",
+    )
+    machine = MachineConfig()
+    engine = LiveLearnerEngine(
+        LiveLearnerConfig(
+            policy_type="ark",
+            model=_tiny_policy_cfg().vision,
+            ark=_tiny_ark_cfg(),
+            seq_len=4,
+            device="cpu",
+            buffer_capacity=32,
+            batch_size=2,
+            iid_batch_size=0,
+            update_mode="offline",
+        )
+    )
+    engine.pause()
+    handle = make_live_learner_handler(engine)
+    client = LivePolicyClient(rpc=SimpleNamespace(call=handle, server_metadata={}, close=lambda: None))
+    snapshots = []
+
+    def episode(**kwargs):
+        task, idx, ctrl = kwargs["task_name"], kwargs["episode_id"], kwargs["controller"]
+        if ctrl.commit_to_learner:
+            assert not engine.status()["paused"]
+            client.commit_episode(
+                frames=np.full((5, 3, 32, 32), idx, dtype=np.uint8),
+                states=np.zeros((5, 8), dtype=np.float32),
+                actions=np.zeros((5, 7), dtype=np.float32),
+                success=True,
+                intervened=np.ones(5, dtype=np.bool_),
+            )
+        else:
+            st = client.status()
+            assert st["paused"] and ctrl.eval_seed == cfg.seed
+            snapshots.append((st["grad_steps"], st["policy_version"]))
+        rec = EpisodeRecord(
+            f"{task}/e{kwargs['layout_seed']}/{idx}", task, idx, kwargs["layout_seed"], True, "test", True, 5, 1.0
+        )
+        append_episode(kwargs["run_dir"], rec)
+        return rec
+
+    monkeypatch.setattr(runner, "LivePolicyClient", lambda *args, **kwargs: client)
+    monkeypatch.setattr(runner, "_build_planner", lambda *args: (None, None, None))
+    monkeypatch.setattr(runner, "SimplerAdapter", lambda *args: SimpleNamespace(close=lambda: None))
+    monkeypatch.setattr(runner, "ensure_headless_env", lambda: None)
+    monkeypatch.setattr(runner, "evaluate_episode", episode)
+    with live_run(cfg, machine, "ark_memory") as root:
+        job = {
+            "config": cfg.to_dict(),
+            "machine": asdict(machine),
+            "endpoints": {"host": "localhost", "learner_port": 0},
+            "run_dir": str(root),
+        }
+        runner.run_worker(job)
+    assert len(snapshots) == 6 and set(snapshots) == {(3, 1)}
+    assert (root / "checkpoints/latest.pt").exists()
+    curve = root / "live_curve.jsonl"
+    assert json.loads(curve.read_text())["train_episodes"] == 2
+    with pytest.raises(FileExistsError), live_run(cfg, machine, "ark_memory"):
+        pytest.fail("silent overwrite")
+    cfg.resume = True
+    cfg.seed += 1
+    with pytest.raises(ValueError, match="seed"), live_run(cfg, machine, "ark_memory"):
+        pytest.fail("seed drift")
+    cfg.seed -= 1
+    # Simulate interruption after a third episode journal entry, before checkpoint publication.
+    with (root / "train_episodes.jsonl").open("a") as f:
+        f.write('{"partial"')
+    snapshots.clear()
+    with live_run(cfg, machine, "ark_memory"):
+        runner.run_worker({**job, "config": cfg.to_dict()})
+    assert len(snapshots) == 5 and set(snapshots) == {(3, 1)}
+    assert (
+        len(curve.read_text().splitlines()) == 1 and len((root / "train_episodes.jsonl").read_text().splitlines()) == 2
+    )
+    assert next(root.glob("interrupted-*/train_episodes.jsonl")).read_text().endswith('{"partial"')

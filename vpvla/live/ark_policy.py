@@ -431,6 +431,7 @@ class ArkTemporalDiffusionPolicy(nn.Module):
         num_candidates: int = 8,
         eta: float = 1.0,
         max_step_pos: float = 0.035,
+        generator: torch.Generator | None = None,
         routing_override: RoutingOverride = None,
     ) -> tuple[np.ndarray, float, np.ndarray, dict[str, Any]]:
         """Advance Ark episode memory by 1 step and sample K DDIM action chunks.
@@ -456,7 +457,12 @@ class ArkTemporalDiffusionPolicy(nn.Module):
             tid = torch.full((num_candidates,), int(task_id), dtype=torch.long, device=device)
             task_emb_k = self.task_embed(tid.clamp(0, vcfg.num_tasks - 1))
 
-        x = torch.randn((num_candidates, vcfg.chunk_horizon, vcfg.action_dim), device=device, dtype=torch.float32)
+        x = torch.randn(
+            (num_candidates, vcfg.chunk_horizon, vcfg.action_dim),
+            device=device,
+            dtype=torch.float32,
+            generator=generator,
+        )
         for i in range(vcfg.noise_levels - 1, -1, -1):
             t_val = self.schedule.t_grid[i].expand(num_candidates)
             eps = self._predict_noise(mem_k, vis_k, state_k, x, t_val, task_emb_k)
@@ -468,7 +474,9 @@ class ArkTemporalDiffusionPolicy(nn.Module):
             else:
                 sigma = eta * torch.sqrt(((1.0 - ab_prev) / (1.0 - ab)) * (1.0 - ab / ab_prev)).clamp_min(0.0)
                 dir_xt = torch.sqrt((1.0 - ab_prev - sigma**2).clamp_min(0.0)) * eps
-                x = torch.sqrt(ab_prev) * x0_pred + dir_xt + sigma * torch.randn_like(x)
+                x = torch.sqrt(ab_prev) * x0_pred + dir_xt
+                if eta != 0:
+                    x = x + sigma * torch.randn(x.shape, device=x.device, dtype=x.dtype, generator=generator)
 
         candidates = self.normalizer.unnormalize_action(x).detach().cpu().numpy().astype(np.float64)
         chunk_std = float(np.std(candidates[:, :, :3], axis=0).mean()) if num_candidates > 1 else 0.0

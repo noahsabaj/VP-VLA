@@ -11,8 +11,10 @@ export CUDA_VISIBLE_DEVICES=0
 export OFF_LIMITS_GPUS=1
 export SIMPLER_PYTHON=/data2/noah/envs/simpler_env/bin/python
 export STARVLA_PYTHON=/data2/noah/envs/starVLA/bin/python
-export PYTHONPATH=/home/noah/VP-VLA
-OUT_ROOT="/data2/noah/ark_memory_runs"
+REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+cd "$REPO_DIR"
+export PYTHONPATH="$REPO_DIR"
+OUT_ROOT="${ARK_OUT_ROOT:-/data2/noah/ark_memory_runs}"
 mkdir -p "$OUT_ROOT"
 
 case "$MODE" in
@@ -29,7 +31,7 @@ case "$MODE" in
     ;;
 
   cue_flash_ab)
-    # P1: CueFlashTwoPlates (frames 0..4 flashed, shared task_id=0 -> Markovian ceiling ~50%)
+    # P1: CueFlashTwoPlates (frames 0..4 flashed, shared task_id=0, no explicit near/far label)
     MINUTES="${MINUTES:-8}"
     EVAL_EVERY="${EVAL_EVERY:-4}"
     EVAL_EPS="${EVAL_EPS:-8}"

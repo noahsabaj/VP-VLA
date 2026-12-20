@@ -173,6 +173,9 @@ class LiveLearnerEngine:
         self._infer_requested = threading.Event()
         self._stop_event = threading.Event()
         self._pause_training = threading.Event()
+        self._update_lock = threading.RLock()
+        self._training_error: Exception | None = None
+        self._published_step = 0
         self._thread: threading.Thread | None = None
         self._infer_stream = torch.cuda.Stream(device=self.device, priority=-1) if self.device.type == "cuda" else None
         self._caches: collections.OrderedDict[str, ArkStackCache] = collections.OrderedDict()
@@ -258,7 +261,10 @@ class LiveLearnerEngine:
         """Copy latest trained weights into the inference model and bump version."""
         with self._gpu_lock:
             self.infer_model.load_state_dict(self.train_model.state_dict())
+            if self._infer_stream is not None:
+                self._infer_stream.wait_stream(torch.cuda.current_stream(self.device))
             self._policy_version += 1
+            self._published_step = self._grad_steps
             self._last_publish_monotonic = time.monotonic()
 
     def _train_one_step(self) -> float | None:
@@ -326,7 +332,12 @@ class LiveLearnerEngine:
 
     def train_steps(self, num_steps: int, *, publish_every: int | None = None) -> dict[str, Any]:
         """Run `num_steps` synchronous gradient steps (used by batch/offline modes and unit tests)."""
-        every = publish_every or self.cfg.steps_per_block
+        with self._update_lock:
+            if self._pause_training.is_set():
+                raise RuntimeError("Cannot train during frozen evaluation")
+            return self._train_steps(num_steps, publish_every or self.cfg.steps_per_block)
+
+    def _train_steps(self, num_steps: int, every: int) -> dict[str, Any]:
         done = 0
         for _ in range(int(num_steps)):
             if self._stop_event.is_set():
@@ -344,27 +355,45 @@ class LiveLearnerEngine:
             self._publish_weights()
         return {"steps_run": done, "grad_steps": self._grad_steps, "policy_version": self._policy_version}
 
-    def _train_loop(self) -> None:
-        block_steps = 0
-        while not self._stop_event.is_set():
-            if self._pause_training.is_set() or self.buffer.imitation_size < self.cfg.min_imitation_steps:
-                time.sleep(0.01)
-                continue
-            # Yield cleanly whenever an inference call is waiting so inference latency stays low
-            if self._infer_requested.is_set():
-                time.sleep(0.001)
-                continue
-            loss = self._train_one_step()
-            if loss is None:
-                time.sleep(0.01)
-                continue
-            block_steps += 1
-            if block_steps >= self.cfg.steps_per_block:
+    def pause(self) -> None:
+        """Drain any in-flight update and publish its weights before acknowledging a probe."""
+        self._pause_training.set()
+        with self._update_lock:
+            self._check_training()
+            if self._published_step != self._grad_steps:
                 self._publish_weights()
-                block_steps = 0
-                if self._ckpt_dir is not None and self.cfg.checkpoint_every_steps > 0:
-                    if self._grad_steps % self.cfg.checkpoint_every_steps == 0:
-                        self.save_checkpoint(self._ckpt_dir / "latest.pt")
+
+    def resume(self) -> None:
+        self._check_training()
+        self._pause_training.clear()
+
+    def _check_training(self) -> None:
+        if self._training_error is not None:
+            raise RuntimeError(f"Live learner failed: {self._training_error}") from self._training_error
+
+    def _train_loop(self) -> None:
+        try:
+            while not self._stop_event.is_set():
+                if self._pause_training.is_set() or self.buffer.imitation_size < self.cfg.min_imitation_steps:
+                    self._stop_event.wait(0.01)
+                    continue
+                if self._infer_requested.is_set():
+                    self._stop_event.wait(0.001)
+                    continue
+                with self._update_lock:
+                    if self._pause_training.is_set():
+                        continue
+                    loss = self._train_one_step()
+                    if loss is not None and self._grad_steps - self._published_step >= self.cfg.steps_per_block:
+                        self._publish_weights()
+                        if self._ckpt_dir and self.cfg.checkpoint_every_steps > 0:
+                            if self._grad_steps % self.cfg.checkpoint_every_steps == 0:
+                                self.save_checkpoint(self._ckpt_dir / "latest.pt")
+                if loss is None:
+                    self._stop_event.wait(0.01)
+        except Exception as exc:
+            self._training_error = exc
+            logging.exception("Live learner failed")
 
     def observe_step(
         self,
@@ -441,6 +470,7 @@ class LiveLearnerEngine:
         task_id: int = 0,
         num_candidates: int | None = None,
         eta: float | None = None,
+        sample_seed: int | None = None,
         session_id: str = "default",
         prev_action: np.ndarray | None = None,
         routing_override: Any = None,
@@ -460,6 +490,9 @@ class LiveLearnerEngine:
             override = _decode_routing_override(routing_override)
             k_cand = num_candidates or self.cfg.num_candidates
             ddim_eta = self.cfg.ddim_eta if eta is None else float(eta)
+            generator = None
+            if sample_seed is not None:
+                generator = torch.Generator(device=self.device).manual_seed(int(sample_seed))
             with self._gpu_lock:
                 ver = self._policy_version
                 age_ms = (time.monotonic() - self._last_publish_monotonic) * 1000.0
@@ -476,6 +509,7 @@ class LiveLearnerEngine:
                                 task_id=task_id,
                                 num_candidates=k_cand,
                                 eta=ddim_eta,
+                                generator=generator,
                                 routing_override=override,
                             )
                         self._infer_stream.synchronize()
@@ -489,6 +523,7 @@ class LiveLearnerEngine:
                             task_id=task_id,
                             num_candidates=k_cand,
                             eta=ddim_eta,
+                            generator=generator,
                             routing_override=override,
                         )
                     carried = cache.carried_scalars()
@@ -502,6 +537,7 @@ class LiveLearnerEngine:
                                 task_id=task_id,
                                 num_candidates=k_cand,
                                 eta=ddim_eta,
+                                generator=generator,
                             )
                         self._infer_stream.synchronize()
                     else:
@@ -512,6 +548,7 @@ class LiveLearnerEngine:
                             task_id=task_id,
                             num_candidates=k_cand,
                             eta=ddim_eta,
+                            generator=generator,
                         )
         finally:
             self._infer_requested.clear()
@@ -543,7 +580,7 @@ class LiveLearnerEngine:
             intervened=np.asarray(req["intervened"], dtype=np.bool_),
             success=bool(req["success"]),
             task_id=int(req.get("task_id", 0)),
-            is_offline=bool(req.get("is_offline", False)),
+            is_offline=self.cfg.update_mode == "offline" or bool(req.get("is_offline", False)),
         )
         ep_feats: torch.Tensor | None = None
         if self.vision_extractor is not None:
@@ -567,6 +604,7 @@ class LiveLearnerEngine:
         return {**added, "batch_steps_trained": batch_trained, "policy_version": self._policy_version}
 
     def status(self) -> dict[str, Any]:
+        self._check_training()
         buf = self.buffer.stats()
         med_step_s = float(np.median(self._step_times)) if self._step_times else 0.0
         out: dict[str, Any] = {
@@ -604,7 +642,10 @@ class LiveLearnerEngine:
             payload: dict[str, Any] = {
                 "policy_type": self.cfg.policy_type,
                 "model_cfg": self.cfg.model.to_dict(),
-                "model_state": {k: v.detach().cpu() for k, v in self.train_model.state_dict().items()},
+                "model_state": {k: v.detach().to("cpu", copy=True) for k, v in self.train_model.state_dict().items()},
+                "torch_rng": torch.get_rng_state(),
+                "cuda_rng": torch.cuda.get_rng_state(self.device) if self.device.type == "cuda" else None,
+                "episodes_since_batch_train": self._episodes_since_batch_train,
                 "optimizer_state": copy.deepcopy(self.optimizer.state_dict()),
                 "grad_steps": self._grad_steps,
                 "policy_version": self._policy_version,
@@ -629,6 +670,12 @@ class LiveLearnerEngine:
             if "optimizer_state" in ckpt:
                 self.optimizer.load_state_dict(ckpt["optimizer_state"])
             self._grad_steps = int(ckpt.get("grad_steps", 0))
+            self._published_step = self._grad_steps
+            self._episodes_since_batch_train = int(ckpt.get("episodes_since_batch_train", 0))
+            if "torch_rng" in ckpt:
+                torch.set_rng_state(ckpt["torch_rng"])
+            if self.device.type == "cuda" and ckpt.get("cuda_rng") is not None:
+                torch.cuda.set_rng_state(ckpt["cuda_rng"], self.device)
             self._policy_version = int(ckpt.get("policy_version", 0))
             self._last_loss = float(ckpt.get("last_loss", float("nan")))
             if "last_ark_metrics" in ckpt:
@@ -677,6 +724,7 @@ def make_live_learner_handler(engine: LiveLearnerEngine):
                 task_id=int(req.get("task_id", 0)),
                 num_candidates=req.get("num_candidates"),
                 eta=req.get("eta"),
+                sample_seed=req.get("sample_seed"),
                 session_id=str(req.get("session_id", "default")),
                 prev_action=req.get("prev_action"),
                 routing_override=req.get("routing_override"),
@@ -689,10 +737,10 @@ def make_live_learner_handler(engine: LiveLearnerEngine):
         if mtype == "status":
             return {"ok": True, "type": "status", **engine.status()}
         if mtype == "pause":
-            engine._pause_training.set()
+            engine.pause()
             return {"ok": True, "type": "pause", "paused": True}
         if mtype == "resume":
-            engine._pause_training.clear()
+            engine.resume()
             return {"ok": True, "type": "resume", "paused": False}
         if mtype == "checkpoint":
             saved = engine.save_checkpoint(req["path"], include_buffer=bool(req.get("include_buffer", True)))
@@ -805,6 +853,7 @@ def build_argparser() -> argparse.ArgumentParser:
     p.add_argument("--checkpoint-dir", default=None)
     p.add_argument("--checkpoint-every-steps", type=int, default=2000)
     p.add_argument("--resume-from", default=None)
+    p.add_argument("--start-paused", action="store_true")
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--benchmark", action="store_true")
     return p
@@ -888,6 +937,8 @@ def main(argv: list[str] | None = None) -> None:
     if args.resume_from:
         info = engine.load_checkpoint(args.resume_from)
         logging.info("Resumed LiveLearnerEngine from %s (%s)", args.resume_from, info)
+    if args.start_paused:
+        engine.pause()
     engine.start()
     try:
         RpcServer(

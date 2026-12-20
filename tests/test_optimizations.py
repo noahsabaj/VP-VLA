@@ -1088,3 +1088,66 @@ def test_selector_preserves_handoff_through_real_policy_rpc(mode: str) -> None:
     whole.reset("task/e27/1", instruction)
     whole.step(obs)
     assert messages[-1].endswith(instruction) and not policy._handoff_used
+
+
+def test_complete_optimization_sweep_can_be_rescored_without_a_gpu(tmp_path, monkeypatch) -> None:
+    import json
+
+    from experiments.paper import sweep_optimizations as sweep
+    from vpvla.schema import EpisodeRecord, RunManifest, append_episode, write_manifest
+
+    launched = []
+
+    def simulate(cfg, machine):
+        cfg.validate()
+        launched.append(cfg.name)
+        root = machine.run_dir(cfg.name)
+        write_manifest(
+            root,
+            RunManifest(
+                cfg.name, cfg.to_dict(), git_commit="abc1234", provenance={"source_sha256": "fixed", "dirty": False}
+            ),
+        )
+        if cfg.policy.kind == "mimic":
+            assert cfg.workers == 1
+        for task in cfg.resolved_tasks():
+            for i in range(16):
+                append_episode(
+                    root,
+                    EpisodeRecord(
+                        f"{task}/e16/{i}",
+                        task,
+                        i,
+                        16,
+                        True,
+                        "lift",
+                        i < 10,
+                        120,
+                        wall_seconds=5.0 / cfg.policy.action_stride,
+                    ),
+                )
+        return root
+
+    args = [
+        "--out-profile",
+        str(tmp_path / "profile.json"),
+        "--out-configs-dir",
+        str(tmp_path / "configs"),
+        "--runs-dir",
+        str(tmp_path / "runs"),
+    ]
+    monkeypatch.setattr(sweep, "run_eval", simulate)
+    sweep.main(args)
+    assert len(set(launched)) == 22
+    expected = (tmp_path / "profile.json").read_bytes()
+    assert json.loads(expected)["vlapl"]["winner"]["params"]["action_stride"] == 4
+    monkeypatch.setattr(sweep, "run_eval", lambda *args: pytest.fail("launched a worker while rescoring"))
+    sweep.main([*args, "--score-only"])
+    assert (tmp_path / "profile.json").read_bytes() == expected
+    trial = tmp_path / "runs" / launched[0]
+    with pytest.raises(ValueError, match="policy"):
+        sweep.main([*args, "--score-only", "--vlapl-ckpt", "different.pt"])
+    records = trial / "episodes.jsonl"
+    records.write_text("\n".join(records.read_text().splitlines()[:-1]))
+    with pytest.raises(ValueError, match="64 timed"):
+        sweep.main([*args, "--score-only"])

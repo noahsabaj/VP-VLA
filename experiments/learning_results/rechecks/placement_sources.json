@@ -1,0 +1,37 @@
+{
+  "commit": "7526d0d1761685f1fd2b4085342f9c97c62f6dda",
+  "inputs": {
+    "ark": "a333c2710f76684c4f719632b5b7f478de10ffa583d120416c2889b093aef899",
+    "markov": "62e79b2d4f7d486c27143c7feaaa7825f61dedfe3f60f47d1b1aa5cb0c09424e",
+    "prefix_161": "e3ed9bde6f70afc19bfe6db81c8c2d45081a49719f50da7ae3e2acc5fcabefa9",
+    "prefix_162": "0aa942aae502d60481b121316764b4eb7ba3d15705ae3a1f9652d1ebc710324e",
+    "prefix_163": "c589780f03b6661bd46d743428006a119d9c80793ce2996ead180b6b9818f366",
+    "prefix_165": "47570b826f3942b478c2dee9b87004fbc83988c134b75a9277ea44f9ab8f8997",
+    "prefix_166": "7b7880ca8ea947a1926ab0cbc8d798995a0dc931459bc27b6cfab2b2e8a82111",
+    "prefix_167": "2b19e68be71244790100200a71348d3e783cd80df3a99a8716008a1ef7e0223c",
+    "prefix_168": "4fb82889407fd0ffe4691dda267180524dfc4c0e04f4ddfaee4ec22ed4b2511a",
+    "prefix_169": "f5bf8970ce8e12dd703ce400d703c7dd3fd49895d59063ba5d69e1ca192ee610",
+    "prefix_170": "7587de646073f38504f46f1c6d18b9c7f2a5bf333b5af03f773904d679419713",
+    "prefix_172": "5d785affb1dde53c4a46f8b2d1951f0b4473199d545b419e70227b6c45bfeb94",
+    "prefix_174": "1127233e0870fcf7013a3bfe781520c3cbf7e8383510339e3d5268c9966051bc",
+    "prefix_175": "76afd0a1cde3f47200950eb3a6fd0fdb8dbd5efa5126007a800a2ce0dea29d86",
+    "prefix_176": "33ef94e2162feb433a30a0116b9bee7c094ae8dded41b058eed8e74a383743df",
+    "prefix_178": "353107107bcd732fa9718ae5c666144164f3689967701a10c31b3540bcc9f584",
+    "prefix_181": "596fd61d74370ff6db78e38a002466936ef2f5736bc2030a0ce48ea2c4f9b6d0",
+    "prefix_183": "94a3a61b7eb453aa4f094ff6ae6debe95eaf37b6072be718aeb76df15ad0596f"
+  },
+  "logs": {
+    "ark/early/far/episodes.jsonl": "573bb9ce4f7c06077725119e642e0fd0c185739b560b27e525929ac8ea6ba2fd",
+    "ark/early/near/episodes.jsonl": "63304e0e90998e204f8efe41dc3b76a5d2a7a68d4361f59c4296b14ae02b34c1",
+    "ark/refresh/far/episodes.jsonl": "ecae3166a6cc6bd70b1365f85a977a03cfe99b898fa77e51ad6be051e61281b9",
+    "ark/refresh/near/episodes.jsonl": "eaed244579b1e902b28f18edd8642971977dc84ff99b7c74e32e727e8aa1cee0",
+    "markov/early/far/episodes.jsonl": "d09f13dace434c69850a1c3224e5201f5754921fb115815ad95ec89adb244353",
+    "markov/early/near/episodes.jsonl": "241bf0abc37a35e49d09c00f01b3195617c96f344b8a84b7c9f666ed162299a5",
+    "markov/refresh/far/episodes.jsonl": "b518ee5d372e31d537b7af80f8888c837e5a4fc472b3c61a9421025d6c3a7716",
+    "markov/refresh/near/episodes.jsonl": "499194162b4c42f10f97500090fc9bcbe0a564aeb539c4f1e27cd87530f09d5d",
+    "reference/reference/far/episodes.jsonl": "03efccb6be3c8cada410eb8aca21e17f816590a2b425d79caa89b0036b6ff532"
+  },
+  "manifest": "6afcf7604d331862e914120c052d2447ba45254ecb37f7d4415679a38c252928",
+  "simulator": "2bddbc90f82461c76ddb7c062a242706cf270e4aeeb6ca70f3b780364e90e4f7",
+  "source": "59b70ac87a103458f485b0d66eaf872308a0bdddaf6e78c66898037ad38f1168"
+}

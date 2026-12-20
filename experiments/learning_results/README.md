@@ -24,6 +24,21 @@ The [cue replay protocol](../ark_memory/CUE_REPLAY.md) compares two versions of 
 
 For the original 12-minute Markov control, changing the first five frames had zero effect at frames 12 and 30, as required. At frame 30, a held-out linear decoder could rank the earlier cue correctly for 41 of 48 paired Ark states (85.4%). Its commands changed by a median 0.33 mm against 0.99 mm when changing the diffusion seed, or 2.12 mm when flashing the cue at the end. Projected toward the requested plate, the mean command difference was +0.24 mm [0.13, 0.35] with the early cue and +1.30 mm [0.90, 1.73] with the late cue. At frame 12 the earlier cue instead produced a negative mean projection (−0.20 mm). These are common-history measurements on successful far-plate videos. A positive late projection is insufficient to establish that the robot can reach that plate.
 
+## A shared pickup and two conflicting goals
+
+All 16 recorded far-plate plans succeeded on replay. The initial recorded and simulated object positions matched. At handoff, all 128 assisted trials had raised the carrot more than 40 mm. The largest difference in lift height across conditions on any one layout was 0.011 mm after rounding up. Both models used the historical 12-minute checkpoints. No planner intervention was allowed after handoff.
+
+| Policy | Marker | Near correct | Far correct | Wrong plate | Neither plate | Both requests solved |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Markov | Early | 6/16 | 5/16 | 11/32 | 10/32 | 0/16 |
+| Markov | Refreshed | 6/16 | 6/16 | 14/32 | 6/32 | 0/16 |
+| Ark | Early | 4/16 | 1/16 | 4/32 | 23/32 | 0/16 |
+| Ark | Refreshed | 8/16 | 1/16 | 4/32 | 19/32 | 0/16 |
+
+With just the early marker, the Markov policy finished in the same destination category on both requests in all 16 layouts. Its 11 individual successes therefore provide no evidence of goal selection. Ark's gain with a reminder was 12.5 percentage points, with a paired interval of −3.1 to +28.1. The Markov gain was 3.1 points, with an interval of −9.4 to +15.6. All four extra Ark successes were on the near goal. The [144 trial records](rechecks/placement.csv) include all pickups and reference replays. The [summary](rechecks/placement.json) counts a success only when the requested physical plate held the carrot.
+
+The original eight- and twelve-minute training procedures alternated the two requests while advancing the layout index. The same model never trained on both requests at a single index within one run. Success with planner help and a readable memory state left an important gap between retaining a signal and executing both corresponding actions.
+
 ## Rechecking frozen evaluations
 
 With the [snapshot tool](../../docs/yilab.md), collect the completed `iros27/frozen`, `iros27/placement` and archived `ark_memory_runs` folders. Provide the three local folder paths as follows.

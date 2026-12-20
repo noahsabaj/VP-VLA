@@ -1,0 +1,68 @@
+{
+  "ark_change": {
+    "ci_pp": [
+      -3.125,
+      28.125
+    ],
+    "diff_pp": 12.5
+  },
+  "ark_early": {
+    "both_goals": 0,
+    "both_wrong": 0,
+    "correct": 5,
+    "far_correct": 1,
+    "lift_at_least_30mm": 32,
+    "near_correct": 4,
+    "neither": 23,
+    "other": 4,
+    "same_destination_class": 11
+  },
+  "ark_refresh": {
+    "both_goals": 0,
+    "both_wrong": 0,
+    "correct": 9,
+    "far_correct": 1,
+    "lift_at_least_30mm": 32,
+    "near_correct": 8,
+    "neither": 19,
+    "other": 4,
+    "same_destination_class": 7
+  },
+  "handoff_range": [
+    19,
+    27
+  ],
+  "layout_count": 16,
+  "markov_change": {
+    "ci_pp": [
+      -9.375,
+      15.625
+    ],
+    "diff_pp": 3.125
+  },
+  "markov_early": {
+    "both_goals": 0,
+    "both_wrong": 0,
+    "correct": 11,
+    "far_correct": 5,
+    "lift_at_least_30mm": 32,
+    "near_correct": 6,
+    "neither": 10,
+    "other": 11,
+    "same_destination_class": 16
+  },
+  "markov_refresh": {
+    "both_goals": 0,
+    "both_wrong": 2,
+    "correct": 12,
+    "far_correct": 6,
+    "lift_at_least_30mm": 32,
+    "near_correct": 6,
+    "neither": 6,
+    "other": 14,
+    "same_destination_class": 10
+  },
+  "max_initial_error_m": 0.0,
+  "max_within_layout_rise_difference_mm": 0.01007,
+  "reference_successes": 16
+}

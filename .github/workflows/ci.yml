@@ -53,6 +53,7 @@ jobs:
           python -m experiments.paper.replay
           python -m experiments.transfer.depth_check
           python -m experiments.depth_audit.cleargrasp
+          python -m experiments.ark_memory.rechecks placement
           python -m experiments.paper.frontier
           python -m experiments.paper.demonstrations
           python paper/scripts/make_tables.py --check

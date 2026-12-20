@@ -136,7 +136,7 @@ def test_rechecks_pair_an_override_to_its_own_native_checkpoint():
 
 
 def test_compact_learners_reject_changes_to_evaluation_or_training(tmp_path):
-    from experiments.learning_audit import CUE, LIVE, OVERRIDES, compact_analysis
+    from experiments.learning_audit import CUE, FAR, LIVE, NEAR, OVERRIDES, compact_analysis
 
     def save(path, rows):
         with (tmp_path / path).open("w", newline="") as f:
@@ -148,8 +148,8 @@ def test_compact_learners_reject_changes_to_evaluation_or_training(tmp_path):
     train = []
     tests = []
     for name in (*LIVE, *CUE):
-        probe = dict(probe="ordinary", policy_version=6, train_n=1, successes=1, total=2)
-        tasks = ["cue" if name in CUE else "spoon" if "spoon" in name else "carrot"]
+        tasks = [NEAR, FAR] if name in CUE else ["spoon" if "spoon" in name else "carrot"]
+        probe = dict(probe="ordinary", policy_version=6, train_n=1, successes=len(tasks), total=len(tasks) * 2)
         arms.append(
             dict(
                 name=name,
@@ -172,10 +172,17 @@ def test_compact_learners_reject_changes_to_evaluation_or_training(tmp_path):
         if name == CUE[1]:
             tags.extend("final_" + m for m in OVERRIDES)
         for t in tags:
-            for i in range(2):
+            for i in range(len(tasks) * 2):
                 tests.append(
                     dict(
-                        run=name, task=tasks[0], index=i, probe=t, success=i, policy_version=6, other_plate=0, cue_seen=1
+                        run=name,
+                        task=tasks[i // 2],
+                        index=i % 2,
+                        probe=t,
+                        success=i % 2,
+                        policy_version=6,
+                        other_plate=0,
+                        cue_seen=1,
                     )
                 )
     (tmp_path / "runs.json").write_text(json.dumps(arms))
@@ -193,3 +200,25 @@ def test_compact_learners_reject_changes_to_evaluation_or_training(tmp_path):
     save("training.csv", train)
     with pytest.raises(ValueError, match="training record"):
         compact_analysis(tmp_path)
+
+
+def test_conflicting_requests_must_swap_destinations_on_the_same_layout():
+    from types import SimpleNamespace
+
+    from experiments.learning_audit import FAR, NEAR, check_plate_pairs, plate_outcomes
+
+    a, b, c = [0.0, 1.0], [0.2, 0.0], [0.4, 0.0]
+
+    def record(goal, other):
+        return SimpleNamespace(layout_truth=dict(source_xy=a, source_yaw=0, target_xy=goal, objects_xy=[a, goal, other]))
+
+    records = {(NEAR, 1): record(b, c), (FAR, 1): record(c, b)}
+    check_plate_pairs(records)
+    records[FAR, 1].layout_truth["source_yaw"] = 0.05
+    with pytest.raises(ValueError, match="different physical"):
+        check_plate_pairs(records)
+    one = dict(cue_seen=1, success=1, other_plate=0)
+    other = dict(cue_seen=1, success=0, other_plate=1)
+    assert plate_outcomes({(NEAR, 1): one, (FAR, 1): one})["both_goals"] == 1
+    assert plate_outcomes({(NEAR, 1): one, (FAR, 1): other})["same_destination_class"] == 1
+    assert plate_outcomes({(NEAR, 1): other, (FAR, 1): other})["both_wrong"] == 1

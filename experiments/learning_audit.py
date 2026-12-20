@@ -15,6 +15,51 @@ from vpvla.schema import load_episodes, matched_keys, read_manifest
 LIVE = ("live_carrot", "live_spoon", "batch_online_carrot", "offline_matched_carrot")
 CUE = ("p1_cue_markov", "p1_cue_ark_15pct", "p1_cue_linear_0pct", "p1_cue_allkv_100pct")
 OVERRIDES = ("learned", "all_linear", "all_kv", "drop_keyframes", "keep_only_keyframes")
+NEAR, FAR = "CarrotOnNearPlate-v0", "CarrotOnFarPlate-v0"
+
+
+def check_plate_pairs(records: dict):
+    """In these two tasks the simulator swaps destination IDs while preserving the scene."""
+    for index in {key[1] for key in records}:
+        if (NEAR, index) not in records or (FAR, index) not in records:
+            raise ValueError("Incomplete goal pair")
+        a, b = (records[task, index].layout_truth for task in (NEAR, FAR))
+        if not a or not b or len(a["objects_xy"]) != 3 or len(b["objects_xy"]) != 3:
+            raise ValueError("Missing two-plate geometry")
+        carrot, near, far = a["objects_xy"]
+        if (
+            b["objects_xy"] != [carrot, far, near]
+            or a["source_yaw"] != b["source_yaw"]
+            or a["source_xy"] != b["source_xy"]
+            or a["target_xy"] != near
+            or b["target_xy"] != far
+            or near == far
+        ):
+            raise ValueError("Conflicting requests have different physical layouts")
+
+
+def plate_outcomes(cell):
+    def destination(task, row):
+        cue = int(row["cue_seen"])
+        hit, miss = int(row["success"]), int(row["other_plate"])
+        if cue not in (0, 1) or (hit, miss) not in ((1, 0), (0, 1), (0, 0)):
+            raise ValueError("Invalid cue or ambiguous plate outcome")
+        if hit:
+            return task
+        return (NEAR if task == FAR else FAR) if miss else None
+
+    indices = {i for _, i in cell}
+    if cell.keys() != {(task, i) for task in (NEAR, FAR) for i in indices}:
+        raise ValueError("Missing one of the conflicting requests")
+    pairs = [(destination(NEAR, cell[NEAR, i]), destination(FAR, cell[FAR, i])) for i in sorted(indices)]
+    return dict(
+        layouts=len(pairs),
+        both_goals=pairs.count((NEAR, FAR)),
+        both_wrong=pairs.count((FAR, NEAR)),
+        same_destination_class=sum(a == b for a, b in pairs),
+        near_correct=sum(a == NEAR for a, b in pairs),
+        far_correct=sum(b == FAR for a, b in pairs),
+    )
 
 
 def lines(path: Path):
@@ -126,6 +171,8 @@ def summarize(root: Path, *, memory: bool, legacy: bool = False):
         else:
             matched_keys(base, current, same_instruction=True)
         if not legacy:
+            if memory:
+                check_plate_pairs(current)
             for (task, i), r in sorted(current.items()):
                 cue = r.controller.get("cue_detected")
                 if memory and cue is None:
@@ -332,6 +379,7 @@ def compact_analysis(folder: Path):
                     report[label].update(
                         other_plate=sum(int(x["other_plate"]) for x in cell.values()),
                         cue_seen=sum(int(x["cue_seen"]) for x in cell.values()),
+                        **plate_outcomes(cell),
                     )
     if probes:
         raise ValueError("Unexpected evaluation probes")

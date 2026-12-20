@@ -282,6 +282,10 @@ def score_placement(rows):
                     float(r["rise_mm"]) >= 30 for r in rows if (r["arm"], r["timing"]) == (arm, timing)
                 ),
                 "both_goals": sum(scores["near", i] * scores["far", i] for i in pickup),
+                "same_destination_class": sum(
+                    trials[arm, timing, "near", i] == trials[arm, timing, "far", i] for i in pickup
+                ),
+                "both_wrong": sum(trials[arm, timing, "near", i][0] * trials[arm, timing, "far", i][1] for i in pickup),
                 "near_correct": sum(scores["near", i] for i in pickup),
                 "far_correct": sum(scores["far", i] for i in pickup),
             }

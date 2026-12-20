@@ -186,7 +186,10 @@ class MissingDepth:
     so DepthNoise and RGBNoise RNG streams remain identical.
     """
 
-    MODES: ClassVar[tuple[str, ...]] = ("none", "target")
+    PARTIAL: ClassVar[dict[str, tuple[str, float]]] = {
+        f"target_{pattern}_{pct}": (pattern, pct / 100) for pattern in ("scatter", "side") for pct in (50, 80)
+    }
+    MODES: ClassVar[tuple[str, ...]] = ("none", "target", *PARTIAL)
     STREAM: ClassVar[int] = MISSING_DEPTH_STREAM
     SCENE_TARGETS: ClassVar[tuple[str, ...]] = ("PutEggplantInBasketScene-v0", "NovelCarrotInBasket-v0")
 
@@ -198,15 +201,37 @@ class MissingDepth:
         self.p = float(p)
         self.rng = np.random.default_rng(seed)
         self.missing = False
+        self.pattern_seed = None
 
     def new_episode(self, key: str | None = None) -> bool:
-        """Draw whether this episode's place target has no valid depth."""
+        """Draw full holes as before. Partial stress conditions affect every eligible episode."""
         self.missing = False
+        self.pattern_seed = None
         if self.mode == "none":
             return False
         if self.seed is not None and key is not None:
             self.rng = np.random.default_rng([self.seed, zlib.crc32(key.encode()), self.STREAM])
         draw = self.rng.random() < self.p
         task_name = (key or "").split("/")[0]
+        if self.mode in self.PARTIAL:
+            self.pattern_seed = int(self.rng.integers(0, 2**32))
+            draw = True
         self.missing = bool(draw) and task_name not in self.SCENE_TARGETS
         return self.missing
+
+    def partial_mask(self, target: np.ndarray) -> tuple[np.ndarray, str]:
+        """Order the visible actor pixels once per silhouette. Both patterns remove the same count."""
+        if self.pattern_seed is None or not self.missing:
+            raise ValueError("No active partial target dropout")
+        pattern, fraction = self.PARTIAL[self.mode]
+        y, x = np.nonzero(target)
+        rng = np.random.default_rng(self.pattern_seed)
+        if pattern == "scatter":
+            order = rng.permutation(len(y))
+        else:
+            pattern = "left" if rng.integers(2) == 0 else "right"
+            order = np.lexsort((y, x if pattern == "left" else -x))
+        drop = order[: round(fraction * len(y))]
+        removed = np.zeros(target.shape, dtype=bool)
+        removed[y[drop], x[drop]] = True
+        return removed, pattern

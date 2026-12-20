@@ -271,17 +271,47 @@ class CameraView:
         self._obstacle_cloud_cache[cache_key] = cloud
         return cloud
 
-    def object_points(self, mask: np.ndarray, erode_px: int = 2) -> np.ndarray:
+    @staticmethod
+    def object_mask(mask: np.ndarray, erode_px: int = 2) -> np.ndarray:
         mask_u8 = mask.astype(np.uint8)
         if erode_px > 0 and mask_u8.sum() > 50:
             import cv2
 
             mask_u8 = cv2.erode(mask_u8, np.ones((2 * erode_px + 1,) * 2, np.uint8))
-        pts = self.points(mask_u8)
+        return mask_u8
+
+    def object_points(self, mask: np.ndarray, erode_px: int = 2) -> np.ndarray:
+        pts = self.points(self.object_mask(mask, erode_px))
         if len(pts) < 5:
             return pts
         dist = np.linalg.norm(pts - np.median(pts, axis=0), axis=1)
         return pts[dist < max(0.05, 3.0 * float(np.median(dist)))]
+
+    def horizontal_center(self, mask: np.ndarray, points: np.ndarray) -> np.ndarray | None:
+        """Intersect detected mask rays with the horizontal plane at the measured median height.
+
+        Only the estimated XY destination changes. No simulated masks, object poses or
+        inferred obstacles enter this calculation.
+        """
+        if len(points) < 5:
+            return None
+        m = np.asarray(mask, dtype=bool)
+        valid = m & (self.depth > 1e-3) & (self.depth < 2.0)
+        if not 0.10 <= valid.sum() / max(int(m.sum()), 1) < 1.0:
+            return None
+        v, u = np.nonzero(self.object_mask(m))
+        if len(u) < 5:
+            return None
+        k = self.intrinsic
+        cam_rays = np.column_stack(((u - k[0, 2]) / k[0, 0], (v - k[1, 2]) / k[1, 1], np.ones(len(u))))
+        rays = cam_rays @ self.base_from_cam[:3, :3].T
+        origin = self.base_from_cam[:3, 3]
+        if np.any(np.abs(rays[:, 2]) < 1e-6):
+            return None
+        distance = (np.median(points[:, 2]) - origin[2]) / rays[:, 2]
+        if not ((distance > 1e-3) & (distance < 2.0)).all():
+            return None
+        return origin[:2] + np.median(distance[:, None] * rays[:, :2], axis=0)
 
 
 def depth_roughness(depth: np.ndarray, mask: np.ndarray) -> float:

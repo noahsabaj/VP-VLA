@@ -17,6 +17,7 @@ from vpvla.config import (
 )
 from vpvla.controllers.selector import TrainingPair, TwoModelASM, train_two_model_from_runs
 from vpvla.runner import run_eval
+from vpvla.scenes import MissingDepth
 from vpvla.training import (
     FinetuneConfig,
     discover_demos,
@@ -200,7 +201,7 @@ def build_parser() -> argparse.ArgumentParser:
             ("--instruction-set", {"default": None}),
             ("--depth-noise", {"default": None}),
             ("--rgb-noise", {"default": None}),
-            ("--missing-depth", {"default": None, "choices": ["none", "target"]}),
+            ("--missing-depth", {"default": None, "choices": MissingDepth.MODES}),
             ("--noise-seed", {"type": int, "default": None}),
             ("--task-source", {"default": None, "choices": ["rule", "vlm", "vp"]}),
             ("--target-source", {"default": None, "choices": ["camera", "sim"]}),

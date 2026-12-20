@@ -84,8 +84,23 @@ class PickAndPlaceController:
         self.target_depth_missing = self.missing_depth.new_episode(episode_key)
         self.stats["target_depth_missing"] = self.target_depth_missing
 
-    def _no_depth_ids(self, obs: Observation) -> tuple[int, ...]:
-        return obs.sim_truth.target_actor_ids if (self.target_depth_missing and obs.sim_truth is not None) else ()
+    def _view(self, obs: Observation, *, ignore_held: bool = False) -> CameraView:
+        ids = obs.sim_truth.target_actor_ids if (self.target_depth_missing and obs.sim_truth is not None) else ()
+        partial = self.target_depth_missing and self.missing_depth.mode in MissingDepth.PARTIAL
+        view = self.motion.obstacle_view(
+            obs, self.depth_noise, no_depth_ids=() if partial else ids, ignore_held=ignore_held
+        )
+        if partial:
+            if not ids or obs.camera.actor_seg is None:
+                raise ValueError("Partial dropout requires target segmentation for fault injection")
+            target = np.isin(obs.camera.actor_seg, ids)
+            removed, side = self.missing_depth.partial_mask(target)
+            # No consumer has projected the freshly constructed view yet.
+            view.depth[removed] = 0.0
+            self.stats.setdefault(
+                "first_target_dropout", {"visible": int(target.sum()), "removed": int(removed.sum()), "pattern": side}
+            )
+        return view
 
     @property
     def runtime_failure(self) -> str | None:
@@ -149,7 +164,7 @@ class PickAndPlaceController:
         """Hardware-real multi-step takeover check: skip subtasks whose object is already on its target."""
         if len(self.steps) <= 1 or self.step_index >= len(self.steps) - 1:
             return self.step_index
-        view = self.motion.obstacle_view(obs, self.depth_noise, no_depth_ids=self._no_depth_ids(obs))
+        view = self._view(obs)
         while self.step_index < len(self.steps) - 1:
             move = self.steps[self.step_index]
             obj = self.localizer.locate(obs, view, move.object_name, "grasp", point=move.object_point)
@@ -197,7 +212,7 @@ class PickAndPlaceController:
                 self._fail("takeover: no feasible plan")
                 return info
             self.steps, self.step_index = plan.steps, 0
-        view = self.motion.obstacle_view(obs, self.depth_noise, no_depth_ids=self._no_depth_ids(obs))
+        view = self._view(obs)
         held = self.localizer.locate(
             obs,
             view,
@@ -285,7 +300,7 @@ class PickAndPlaceController:
             self.steps, self.step_index = plan.steps, 0
 
         move = self.steps[self.step_index]
-        view = self.motion.obstacle_view(obs, self.depth_noise, no_depth_ids=self._no_depth_ids(obs))
+        view = self._view(obs)
         feat_out = (
             features_override if features_override is not None else (self.stats["features"] if is_first_look else None)
         )
@@ -318,6 +333,8 @@ class PickAndPlaceController:
             if place is not None:
                 self.place = place
                 self._record_loc_stats("place", place)
+                if is_first_look and place.error_xy is not None:
+                    self.stats["initial_place_error_xy"] = place.error_xy
             if is_first_look and sam_log and any(entry["rejected"] for entry in sam_log):
                 self._fail("VLM plan: SAM score below the minimum")
                 return
@@ -392,9 +409,7 @@ class PickAndPlaceController:
                 return
 
             move = self.steps[self.step_index]
-            view = self.motion.obstacle_view(
-                obs, self.depth_noise, ignore_held=True, no_depth_ids=self._no_depth_ids(obs)
-            )
+            view = self._view(obs, ignore_held=True)
             place = self.localizer.locate(
                 obs,
                 view,

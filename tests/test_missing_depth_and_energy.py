@@ -330,3 +330,87 @@ def test_simpler_adapter_apply_layout_does_not_drift_across_episodes() -> None:
     adapter.apply_layout(layout_seed=None, layout_per_episode=False, episode_id=0)
     assert len(fake_unwrapped._xy_configs) == 2
     np.testing.assert_allclose(fake_unwrapped._xy_configs[1], orig_xy[1], atol=1e-12)
+
+
+def test_fixed_count_partial_depth_and_exempt_static_basket():
+    from experiments.transfer.partial_config import partial_runs
+
+    configs = partial_runs()
+    assert len({c.name for c in configs}) == 8
+    assert all(c.layouts.seed == 27 and c.layouts.episodes == 32 and not c.needs_depth_server() for c in configs)
+    target = np.zeros((30, 40), bool)
+    target[8:20, 7:32] = True
+    key = "NovelSpongeOnPlate-v0/e27/6"
+    dropped = {}
+    for cfg in configs:
+        assert cfg.controller == "planner"
+        mode = cfg.noise.missing_depth
+        pattern, fraction = MissingDepth.PARTIAL[mode]
+        fault = MissingDepth(mode, seed=0)
+        assert not fault.new_episode("NovelCarrotInBasket-v0/e27/6")
+        assert fault.new_episode(key)
+        mask, side = fault.partial_mask(target)
+        np.testing.assert_array_equal(mask, fault.partial_mask(target)[0])
+        assert not (mask & ~target).any()
+        assert mask.sum() == round(fraction * target.sum())
+        if pattern == "side":
+            x = np.nonzero(mask)[1]
+            keep = np.nonzero(target & ~mask)[1]
+            assert (x.max() <= keep.min()) if side == "left" else (x.min() >= keep.max())
+        dropped[pattern, fraction] = mask
+    for pattern in ("scatter", "side"):
+        assert not (dropped[pattern, 0.5] & ~dropped[pattern, 0.8]).any()
+    assert np.any(dropped["scatter", 0.8] != dropped["side", 0.8])
+
+
+def test_destination_plane_preserves_obstacles_and_partial_pixels():
+    seg = np.zeros((32, 32), dtype=np.int32)
+    seg[16:28, 16:28] = 42
+    # Deliberately wrong truth verifies that the correction only uses the detected mask and calibration.
+    obs = _make_obs(
+        actor_seg=seg, sim_truth=SimTruth(target_actor_ids=(42,), place_target={"center": [8, 9], "center3": [8, 9, 10]})
+    )
+    ctrl = PickAndPlaceController(
+        MotionExecutor(_FakePlanner(), robot_spheres=lambda _q: np.zeros((0, 4)), planner_seed=0),
+        ObjectLocalizer(_FakeSAM(), target_plane=True),
+        missing_depth=MissingDepth("target_side_50", seed=0),
+    )
+    ctrl.reset("PutSpoonOnTableClothInScene-v0/e27/7", obs.instruction)
+    stats = ctrl.first_look(obs)
+    assert stats["first_target_dropout"]["removed"] == 72 and stats["initial_place_error_xy"] > 1
+    assert stats["features"]["place_plane_used"] and stats["features"]["place_valid_depth_frac"] == 0.5
+    assert stats["features"]["place_plane_shift_m"] == pytest.approx(0.02, abs=1e-6)
+    assert "grasp_plane_used" not in stats["features"]
+    np.testing.assert_allclose(ctrl.place.center, [0.255, 0.055], atol=1e-6)
+    view = ctrl._view(obs)
+    assert (view.depth == 0).sum() == 72
+    np.testing.assert_equal(obs.camera.depth, 0.5)
+    before = view.obstacle_cloud().copy()
+    original = ObjectLocalizer(_FakeSAM()).locate(obs, view, "towel", "place")
+    assert original is not None and abs(original.center[0] - 0.255) == pytest.approx(0.02, abs=1e-6)
+    corrected = ctrl.localizer.locate(obs, view, "towel", "place")
+    np.testing.assert_array_equal(view.obstacle_cloud(), before)
+    np.testing.assert_array_equal(original.points_xy, corrected.points_xy)
+    assert original.top == corrected.top and original.bottom == corrected.bottom
+    assert CameraView(obs.camera).horizontal_center(seg > 0, view.object_points(seg > 0)) is None
+    assert view.horizontal_center(seg > 0, np.zeros((4, 3))) is None
+
+
+def test_oblique_plane_uses_world_height_and_rejects_impossible_depth():
+    obs = _make_obs()
+    angle = 0.3
+    c, s = np.cos(angle), np.sin(angle)
+    rotation = np.array([[c, 0, s], [0, 1, 0], [-s, 0, c]])
+    obs.camera.base_from_cam[:3, :3] = rotation
+    obs.camera.base_from_cam[:3, 3] = [0.2, 0, -0.25]
+    v, u = np.mgrid[0:32, 0:32]
+    depth = 0.5 / (c - (u - 16) / 50 * s)
+    mask = (u >= 6) & (u < 27) & (v >= 6) & (v < 27)
+    obs.camera.depth = depth
+    view = CameraView(obs.camera)
+    view.depth[mask & (u < 17)] = 0
+    points = view.object_points(mask)
+    assert np.ptp(points[:, 2]) < 1e-6
+    expected = [0.2 + 0.5 * np.tan(angle), 0]
+    np.testing.assert_allclose(view.horizontal_center(mask, points), expected, atol=1e-6)
+    assert view.horizontal_center(mask, points - 10) is None

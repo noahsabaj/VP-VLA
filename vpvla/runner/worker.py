@@ -131,6 +131,7 @@ def build_controller(
             target_source=cfg.planner.target_source,
             min_score=cfg.planner.vlm_plan_min_score,
             depth_client=depth_client,
+            target_plane=cfg.planner.depth_completion == "target_plane",
             depth_completion_threshold=cfg.planner.depth_completion_threshold,
         )
         if cfg.planner.task_source == "rule":

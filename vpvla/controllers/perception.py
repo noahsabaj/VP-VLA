@@ -62,12 +62,14 @@ class ObjectLocalizer:
         min_score: float = 0.0,
         depth_client: Any | None = None,
         depth_completion_threshold: float = 0.3,
+        target_plane: bool = False,
     ) -> None:
         self.sam = sam_client
         self.target_source = target_source
         self.min_score = min_score
         self.depth_client = depth_client
         self.depth_completion_threshold = float(depth_completion_threshold)
+        self.target_plane = target_plane
 
     @property
     def sam_model(self) -> str | None:
@@ -154,6 +156,14 @@ class ObjectLocalizer:
             return None
 
         center = np.median(pts[:, :2], axis=0)
+        if self.target_plane and which == "place":
+            corrected = view.horizontal_center(mask, pts)
+            if features_out is not None:
+                features_out["place_plane_used"] = corrected is not None
+                if corrected is not None:
+                    features_out["place_plane_shift_m"] = float(np.linalg.norm(center - corrected))
+            if corrected is not None:
+                center = corrected
         top = float(np.percentile(pts[:, 2], 95))
         bottom = float(np.percentile(pts[:, 2], 5))
         err_xy, err_3d = None, None

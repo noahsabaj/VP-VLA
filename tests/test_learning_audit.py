@@ -247,3 +247,66 @@ def test_retarget_control_counts_the_requested_plate_and_keeps_all_layouts():
     rows[-1]["handoff"] = 21
     with pytest.raises(ValueError, match="Incomplete"):
         score_retarget(rows)
+
+
+def test_action_probe_anchor_eligibility_and_identity():
+    import numpy as np
+
+    from experiments.live_imitation.fixed_actions import COUNT, aggregate, anchors
+
+    starts = np.array([3, 5, 7, 10, 14, 17, 21, 23])
+    assert anchors(starts).tolist() == [5, 10, 17, 23]
+    with pytest.raises(ValueError, match="complete"):
+        anchors(starts[:2])
+    rows = [
+        dict(
+            probe=label,
+            cohort=cohort,
+            episode=i + base,
+            input_sha256=f"{base + i:064x}",
+            translation_mm=float(i),
+            loss=1,
+            grip_errors=0,
+        )
+        for label in ("a", "b")
+        for cohort, base in (("replay", 0), ("archive", 600))
+        for i in range(COUNT)
+    ]
+    assert aggregate(rows)["a"]["replay"]["median_translation_mm"] == 11.5
+    with pytest.raises(ValueError, match="Incomplete"):
+        aggregate(rows[:-1])
+    rows[-1]["input_sha256"] = "z" * 64
+    with pytest.raises(ValueError, match="changed"):
+        aggregate(rows)
+
+
+def test_action_probe_freezes_inputs_and_noise():
+    import numpy as np
+    import torch
+
+    from experiments.live_imitation.fixed_actions import Sample, measure
+
+    class Model:
+        def compute_loss(self, x, s, y, m):
+            assert x.shape[0] == 32 and m.sum().item() == 160
+            return torch.rand(())
+
+        def sample_chunks(self, *args, generator, **options):
+            chunk = np.zeros((5, 7))
+            chunk[:2, 0] = 0.003
+            chunk[:2, 1] = 0.004
+            chunk[1, 6] = 1
+            return chunk, 0, None
+
+    sample = Sample(
+        6,
+        np.array([1, 4, 8, 12]),
+        np.zeros((4, 3, 160, 160), np.uint8),
+        np.zeros((4, 8), np.float32),
+        np.zeros((4, 5, 7), np.float32),
+    )
+    before = torch.random.get_rng_state().clone()
+    result = measure(Model(), sample)
+    assert result == measure(Model(), sample)
+    assert result["translation_mm"] == pytest.approx(5) and result["grip_errors"] == 4
+    assert torch.equal(torch.random.get_rng_state(), before)

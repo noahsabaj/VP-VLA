@@ -335,3 +335,24 @@ def test_equal_wording_rates_can_hide_changes_on_individual_layouts():
     assert paired["gains"] == paired["losses"] == 1
     with pytest.raises(ValueError, match="matched"):
         word_pairs(first, {})
+
+
+def test_uniform_calibration_counts_are_exact_and_shared_across_test_layouts():
+    from collections import Counter
+    from itertools import combinations, product
+
+    from experiments.transfer.calibration import allocation_counts, choose_planner
+    from experiments.transfer.score import Trial
+
+    history = {"left": [0, 0, 1, 1], "right": [1, 0, 1, 1]}
+    rows = [
+        Trial("t5_harsh", "t", i, 1, 0, 1, 1, 0.95, 0.6, 0.8, "none", word)
+        for i, word in enumerate(("left", "left", "right"))
+    ]
+    brute = Counter()
+    for left, right in product(combinations(history["left"], 2), combinations(history["right"], 2)):
+        h = {"left": left, "right": right}
+        brute[sum(choose_planner(r, h, 2) for r in rows)] += 1
+    assert sum(brute.values()) == 36 and len(brute) > 1
+    assert allocation_counts(rows, history, 2) == brute
+    assert allocation_counts(rows[:2], history, 2) == {0: 1, 2: 5}

@@ -1,0 +1,136 @@
+{
+  "p2_5way_all_kv": {
+    "commit": "4717657eb94c57a6f39469ef10dfa4ad76081f92",
+    "grad_steps": 9510,
+    "inputs": {
+      "config": "e437676805316497b5a0003910d0df44e5eda2355d474b62606890bc3c0e7d55",
+      "policy": "4e60d06b831630260941f19273c1d771d196d3176c8e6d2025cf4d4bd51879cf"
+    },
+    "logs": {
+      "iid16_learned": "5b07917289c59afb7eddce17ff9ade15239315ec9a321caf37fcee50a9c0163e",
+      "iid31_learned": "54fc7b11bdd9638ad019209e7cb39d5c85dfdb484bfaca526f3a12ab935e44d6"
+    },
+    "manifest": "dee3e93ebfd69a1bfcdb98cb777562b4e10ae6d9150aa58323b089c0ee25b9fb",
+    "simulator": "2bddbc90f82461c76ddb7c062a242706cf270e4aeeb6ca70f3b780364e90e4f7",
+    "source": "422074381bc3ac39174995fa8734cf45fd8778f1d240a1c9ffad00e8ebb0e8e1",
+    "version": 1902
+  },
+  "p2_5way_all_linear": {
+    "commit": "4717657eb94c57a6f39469ef10dfa4ad76081f92",
+    "grad_steps": 9541,
+    "inputs": {
+      "config": "b09824229d6e7c2ef59bbe5592d300897abad00a79629dd4faee10051201e1f6",
+      "policy": "3397ceeed6b3492f5cc0f4c7132ff7854645c71c5b86e670d3708d0a3b0a132e"
+    },
+    "logs": {
+      "iid16_learned": "34a6a2a769678a0c8736826039babcc1674eb81cb4a5959b8f534121a529d31f",
+      "iid31_learned": "00b4e5411b4ea5db9f6596e5afa90104360ec301703f66dad9d4219aae1a4593"
+    },
+    "manifest": "ad0f1a4d343869aa8cfda74e563d338780b1c760137b12db8ae617a612c19458",
+    "simulator": "2bddbc90f82461c76ddb7c062a242706cf270e4aeeb6ca70f3b780364e90e4f7",
+    "source": "422074381bc3ac39174995fa8734cf45fd8778f1d240a1c9ffad00e8ebb0e8e1",
+    "version": 1908
+  },
+  "p2_5way_ark_15pct": {
+    "commit": "4717657eb94c57a6f39469ef10dfa4ad76081f92",
+    "grad_steps": 9044,
+    "inputs": {
+      "config": "8741528afe2fbba631ba48ed23523d5d7f0a44bf531bc7f2e99051a77ba388ec",
+      "policy": "50af5b7e6161fe4186685839fdc6ba187a99fbc2ba2197c35ac51a415be46c96"
+    },
+    "logs": {
+      "iid16_learned": "492b60cde533fbd6582e40d60f65fe17d25ba88fd6763df83a38b3a9b48d5b54",
+      "iid31_all_kv": "ff2092edc9dd9bc9078f71d6d3beba122541f6af447abb354060431168695918",
+      "iid31_all_linear": "454536e69b5c28a55b31033e70336b41ef29486b18dc3f489d7e429fb8487ada",
+      "iid31_drop_keyframes": "ffc876e364c638028c0499b6cd8d7bb7d9250b008338e89f222d3380758d61fe",
+      "iid31_keep_only_keyframes": "2d3fd369558486f4898caeef018ce9076b7f426a6770845becb72158fc49b1e7",
+      "iid31_learned": "7176b458cf5f63bd8c19a6669f0904c35abe73f7b4b94907e7c59ae52985eb37"
+    },
+    "manifest": "6ac6926dc153aa879db6f49cc084fb503066296147df2ef7faf174fef1191b69",
+    "simulator": "2bddbc90f82461c76ddb7c062a242706cf270e4aeeb6ca70f3b780364e90e4f7",
+    "source": "422074381bc3ac39174995fa8734cf45fd8778f1d240a1c9ffad00e8ebb0e8e1",
+    "version": 1808
+  },
+  "p2_5way_markov": {
+    "commit": "4717657eb94c57a6f39469ef10dfa4ad76081f92",
+    "grad_steps": 19844,
+    "inputs": {
+      "config": "00e0a8b586a69c6aa42591886bc4531ae5f464f6e0375578cfb49b462c516d65",
+      "policy": "e65f579448c0353177a924db5a46d63bfb055c4022f43eb2059c5069c19ee249"
+    },
+    "logs": {
+      "iid16_learned": "3f72da19557b3aa05a75f267bffb12ebae5e2c45697a851af8310ac6d945baf9",
+      "iid31_learned": "f52036d71239eb5143471231e4a583ef987d5b1e28a041df0f8935e315def5a2"
+    },
+    "manifest": "d0230e6b550d73fc6a0c714fce8d7f7de5095f8623cb7ac2e04273ed16b36370",
+    "simulator": "2bddbc90f82461c76ddb7c062a242706cf270e4aeeb6ca70f3b780364e90e4f7",
+    "source": "422074381bc3ac39174995fa8734cf45fd8778f1d240a1c9ffad00e8ebb0e8e1",
+    "version": 3968
+  },
+  "p2_5way_periodic_15pct": {
+    "commit": "4717657eb94c57a6f39469ef10dfa4ad76081f92",
+    "grad_steps": 9484,
+    "inputs": {
+      "config": "9aec35b46dce4d8559851a4b1ddbfcc6552d1a5391e30c95330196fdcc5a7734",
+      "policy": "ae12dd4bdf30a0a7b600e612b2c5d6e332756fa13e917f0f6a9aefd63019a47d"
+    },
+    "logs": {
+      "iid16_learned": "70de656bb09ebd76547d3e6cb172206ec785bb43184e9f5340d1722e28edcd1d",
+      "iid31_learned": "e2d7de60f61104b3f1e9add1003d610bf6e18d08f1da4a00cfc61dbc0e637223"
+    },
+    "manifest": "db546258eec8273ae6bf84c65f123f8af321f481f47674e9ef789667c534e62e",
+    "simulator": "2bddbc90f82461c76ddb7c062a242706cf270e4aeeb6ca70f3b780364e90e4f7",
+    "source": "422074381bc3ac39174995fa8734cf45fd8778f1d240a1c9ffad00e8ebb0e8e1",
+    "version": 1896
+  },
+  "p3_twostep_all_linear": {
+    "commit": "4717657eb94c57a6f39469ef10dfa4ad76081f92",
+    "grad_steps": 9585,
+    "inputs": {
+      "config": "a42e217e0c8676bcea509119746c61d1e72e4a3f7a50697e1ad52a984aa27238",
+      "policy": "005fcfc84708c2d908616580fc9ff13b0308f41b5ed038d9cd0055352fe6954f"
+    },
+    "logs": {
+      "iid16_learned": "1357f620aef2342b117f834f837f3c112398abb7ac325fdaa09a75e801b57ef9",
+      "iid31_learned": "9b98b884e9b3ffbda1095507f105db226e2b1058245a9741d5ff3888e49bd977"
+    },
+    "manifest": "2c734826a1a84dd994c522d3b74c503fd7d3deb000e7f25581810790dfa0584c",
+    "simulator": "2bddbc90f82461c76ddb7c062a242706cf270e4aeeb6ca70f3b780364e90e4f7",
+    "source": "422074381bc3ac39174995fa8734cf45fd8778f1d240a1c9ffad00e8ebb0e8e1",
+    "version": 1917
+  },
+  "p3_twostep_ark_15pct": {
+    "commit": "4717657eb94c57a6f39469ef10dfa4ad76081f92",
+    "grad_steps": 9195,
+    "inputs": {
+      "config": "c8357cecd13890d5c47f8274cba3ef1f60ccfa82191a7dad189b6a89a61fa08f",
+      "policy": "11b300bda908526980f41377c0896272e6842908ee407e0e87bee2ace7a9f43d"
+    },
+    "logs": {
+      "iid16_learned": "5b7a7bb406e2901600d2f6e989a1312f0a8d608fd43cc6bac8d171399cb454cb",
+      "iid31_all_kv": "f584405334afe3f1d51be6ee3b89b0dc66fb57f13b9ae0f8bc10252b384ee8d9",
+      "iid31_all_linear": "9c1f840fc32d9f4a88f3e5d00c012be2452c143f496cf080e20e7091ca00c3b5",
+      "iid31_learned": "b2c0c57d428d647d89e1e9ff520eb9490a7d8045b18e0f8e525489e45a3dd57a"
+    },
+    "manifest": "8dd685e719b195bcf7912fc6b7c5ce3782a387ca7ef621ff44e3ceb1d62e65ad",
+    "simulator": "2bddbc90f82461c76ddb7c062a242706cf270e4aeeb6ca70f3b780364e90e4f7",
+    "source": "422074381bc3ac39174995fa8734cf45fd8778f1d240a1c9ffad00e8ebb0e8e1",
+    "version": 1839
+  },
+  "p3_twostep_markov": {
+    "commit": "4717657eb94c57a6f39469ef10dfa4ad76081f92",
+    "grad_steps": 24000,
+    "inputs": {
+      "config": "888ce5e5fcc1bbd17e57308fd9916afb6ab73f67cd5b76b8dca72cea5f02e035",
+      "policy": "cb54430c5eb1797e270d8fbe0aaf42ac792f8f0a01ebb7e1c39529555f22662f"
+    },
+    "logs": {
+      "iid16_learned": "7624e0034f981e082a9e3705b07009a054d7beb8d65271cee30e8a349ce36316",
+      "iid31_learned": "a8691e735c1bb67f26eab3092bb12ad695bdc5423f6e20d0e56f4aeb47d16a29"
+    },
+    "manifest": "d246c63b83e3b0e7aa3e508a0fbb0b118f85193fa0b4aecf4f7c1e401a4397a9",
+    "simulator": "2bddbc90f82461c76ddb7c062a242706cf270e4aeeb6ca70f3b780364e90e4f7",
+    "source": "422074381bc3ac39174995fa8734cf45fd8778f1d240a1c9ffad00e8ebb0e8e1",
+    "version": 4800
+  }
+}

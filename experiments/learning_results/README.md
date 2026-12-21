@@ -18,6 +18,22 @@ The lab launcher accepts each archived study name separately, for example
 scripts/gpu0.sh ark-frozen p2_5way_ark_15pct --from-root "$ARCHIVE" --out "$NEW_RESULTS"
 ```
 
+### Results of the frozen rechecks
+
+We verified [288 executions](rechecks/frozen.csv), comprising 224 blackout and 64 two-step attempts. Each row of the table below tests the model with its native routing on the same 16 blackout layouts per seed. The number of gradient updates differed substantially.
+
+| Model | Updates | Blackout solved on iid16 | Blackout solved on iid31 |
+| --- | ---: | ---: | ---: |
+| Markov | 19,844 | 6 | 4 |
+| Learned Ark | 9,044 | 0 | 1 |
+| All linear | 9,541 | 2 | 1 |
+| All key/value | 9,510 | 0 | 1 |
+| Periodic | 9,484 | 0 | 2 |
+
+For the same learned checkpoint on iid31, forcing every step through linear memory solved 0/16. Using key/value memory on every step solved 2/16. Forcing the first six frames to linear memory and retaining learned routing elsewhere solved 1/16. Storing only the first six frames in key/value memory and using linear recurrence thereafter solved 3/16. That last intervention gained two trials and lost none relative to the learned route, a paired difference of 12.5 points [0.0, 31.25]. This small result suggests a timing question and cannot establish a general benefit from early memory.
+
+None of the 64 two-step executions completed both goals. This count includes repeated interventions on the same 16 layouts. Some attempts achieved one goal. In particular the learned two-step model reached each goal once on iid16, on different layouts. The low completion rate prevents a meaningful comparison of how well the models chain moves. The [per-arm summaries](rechecks/frozen.json) and [checkpoint fingerprints](rechecks/frozen_sources.json) retain every intervention.
+
 ## Early cue replay
 
 The [cue replay protocol](../ark_memory/CUE_REPLAY.md) compares two versions of an identical history. In both historical 12-minute checkpoints, the gradient step in the saved weights is one higher than the step recorded at the beginning of the evaluation. The replay freezes the actual saved weights and records their fingerprints. It measures command sensitivity and external decoding of the target. The [per-layout files](cue/) contain no video or model weights.

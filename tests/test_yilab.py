@@ -30,6 +30,7 @@ def test_pin_and_fast_forward_never_replace_edits(tmp_path):
         "#!/usr/bin/env bash\n"
         "set -eu\n"
         'if [[ "$1" == environment ]]; then\n'
+        '    if [[ "$2" == --core ]]; then echo core; shift; fi\n'
         '    [[ "$2" == --check && "$3" == docs/yilab-stack.json && -z "${BAD_ENV:-}" ]]\n'
         "    exit\n"
         "fi\n"
@@ -55,6 +56,10 @@ def test_pin_and_fast_forward_never_replace_edits(tmp_path):
         return result.stdout.strip()
 
     launch("status")
+    assert launch("env") == ""
+    assert launch("env", "--core") == "core"
+    launch("env", "--unexpected", ok=False)
+    launch("eval", "--core", ok=False)
     launch("eval", ok=False)
     launch("sync", "unexpected", ok=False)
     (mac / "source").write_text("v2")
@@ -92,6 +97,7 @@ def test_pin_and_fast_forward_never_replace_edits(tmp_path):
     del env["BAD_ENV"]
     sha = _command(["git", "rev-parse", "HEAD"], mac, check=True).stdout.strip()
     assert launch("eval", *argv).splitlines() == [sha, "eval", *argv]
+    assert launch("eval", "--core", *argv).splitlines() == [sha, "eval", "--core", *argv]
     assert (lab / "source").read_text() == "v3"
     assert (target / "source").read_text() == "dirty"
     launch("status")
@@ -154,7 +160,56 @@ def test_guarded_preview_stays_local_without_occupying_gpu(tmp_path):
     args = ["bash", str(script), "eval", "--dry-run", "--name", "preview", "--episodes", "1"]
     result = _command(args, root, env=env, check=True)
     assert "DRY RUN: preview" in result.stdout
+    merged = [*args[:3], "--core", *args[3:]]
+    assert _command(merged, root, env=env).returncode != 0
+    core = root / "iros27/runtime/core-310/bin/python"
+    core.parent.mkdir(parents=True)
+    core.write_text(
+        "#!/usr/bin/env bash\nset -eu\n"
+        '[[ "$SIMPLER_PYTHON" == "$0" && "$STARVLA_PYTHON" == "$0" && "$PYTHONNOUSERSITE" == 1 ]]\n'
+        '[[ -z "$CUDA_VISIBLE_DEVICES" ]]\n'
+        'exec "$TEST_PYTHON" "$@"\n'
+    )
+    core.chmod(0o700)
+    assert "DRY RUN: preview" in _command(merged, root, env=env, check=True).stdout
+    assert _command(["bash", str(script), "finetune", "--core"], root, env=env).returncode != 0
     assert not (root / "gpu0_queue").exists() and not (root / "runs").exists()
     (root / "runs").symlink_to(tmp_path, target_is_directory=True)
     assert _command(args, root, env=env).returncode != 0
     assert not (tmp_path / "preview").exists()
+
+
+def test_combined_evaluation_pilot_matches_published_counts():
+    import csv
+    import json
+    from statistics import mean, median
+
+    from vpvla.analysis import compare_arms
+    from vpvla.provenance import file_digest
+    from vpvla.scenes import suite_tasks
+
+    root = Path(__file__).resolve().parents[1] / "docs/runtime"
+    report = json.loads((root / "comparison.json").read_text())
+    for name in ("paired.csv", "core-packages.txt"):
+        assert file_digest(root / name) == report["sha256"][name]
+    with (root / "paired.csv").open() as stream:
+        rows = list(csv.DictReader(stream))
+    assert len(rows) == 32
+    for arm in ("selector", "vla"):
+        records = [r for r in rows if r["kind"] == arm]
+        result = report[arm]
+        assert len(records) == result["n"] == 16
+        counts = {}
+        for label in ("legacy", "core"):
+            counts[label] = {(r["task"], int(r["index"])): int(r[label + "_ok"]) for r in records}
+            assert set(counts[label]) == {(t, i) for t in suite_tasks("simpler") for i in range(4)}
+            assert sum(counts[label].values()) == result[label]["ok"]
+            times = [float(r[label + "_wall_s"]) for r in records]
+            assert round(mean(times), 4) == result[label]["mean_s"]
+            assert round(median(times), 4) == result[label]["median_s"]
+        assert sum(r["legacy_choice"] != r["core_choice"] for r in records) == result["choice_disagreements"]
+        assert sum(r["same_language"] == "0" for r in records) == result["language_disagreements"]
+        stats = compare_arms(counts["core"], counts["legacy"], unit_mode="index")
+        assert result["success_disagreements"] == sum(r["legacy_ok"] != r["core_ok"] for r in records)
+        assert result["change_pp"] == stats.diff * 100
+        assert result["ci_pp"] == [stats.ci_low * 100, stats.ci_high * 100]

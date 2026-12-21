@@ -93,12 +93,19 @@ def difference(expected: dict, actual: dict):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", type=Path, help="Compare with a recorded JSON inventory")
+    parser.add_argument("--core-versions", type=Path, help="Override the simulator and policy roles together")
     args = parser.parse_args()
-    observed = inventory(MachineConfig.resolve())
+    machine = MachineConfig.resolve()
+    if args.core_versions and machine.simpler_python != machine.starvla_python:
+        parser.error("The combined profile needs one shared simulator and policy interpreter")
+    observed = inventory(machine)
     if not args.check:
         print(json.dumps(observed, indent=2, sort_keys=True))
         return
-    changed = list(difference(json.loads(args.check.read_text()), observed))
+    expected = json.loads(args.check.read_text())
+    if args.core_versions:
+        expected["simpler"] = expected["starvla"] = json.loads(args.core_versions.read_text())
+    changed = list(difference(expected, observed))
     if changed:
         raise SystemExit("Python package differences by service\n" + "\n".join(changed))
     print("Matched Python and selected package versions for " + ", ".join(sorted(observed)) + ".")

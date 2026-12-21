@@ -1,0 +1,74 @@
+{
+  "selector": {
+    "change_pp": 6.25,
+    "choice_disagreements": 0,
+    "ci_pp": [
+      0.0,
+      18.75
+    ],
+    "commit": "ce7f340a800f16c19bab7a75b724577e970cca82",
+    "core": {
+      "episodes_sha256": "92bf8e7a4a3978c2c7518ce0bfb68f310ee70f03e289ade1c01570610ec14056",
+      "mean_s": 71.0435,
+      "median_s": 78.2265,
+      "ok": 13,
+      "policy_uses": 13,
+      "run_sha256": "47cd2266f242554784f6bf0fd9555484c770d7c457af00a410a047a59ad19124"
+    },
+    "language_disagreements": 2,
+    "layout_units": 4,
+    "legacy": {
+      "episodes_sha256": "1df3eb1fe7bc6d60fa3727b521c469beec3d045fc1e94893c7fe477470eb81f5",
+      "mean_s": 71.6446,
+      "median_s": 82.0767,
+      "ok": 12,
+      "policy_uses": 13,
+      "run_sha256": "766f82a870ae29dbe9227860e50b8e0caedbebe80cf371cd4fec26086d5df30f"
+    },
+    "n": 16,
+    "sensor_disagreements": 2,
+    "simulator": "2bddbc90f82461c76ddb7c062a242706cf270e4aeeb6ca70f3b780364e90e4f7",
+    "source": "978007800c109a804b114d7fb272336bc18b71c4143ca04887656b2aa002aa0e",
+    "step_disagreements": 0,
+    "success_disagreements": 1,
+    "wall_ratio": 0.99161
+  },
+  "sha256": {
+    "core-packages.txt": "2f562bb0ba02e03d0e9979b52f7feb2f8cafe0d752c9c417bc0e0333692b563a",
+    "paired.csv": "1ae5cbdb3c266c47f4b264fe82c5e436ac6a4dece3cf76b9d63778e96e17ff1e"
+  },
+  "vla": {
+    "change_pp": 12.5,
+    "choice_disagreements": 0,
+    "ci_pp": [
+      0.0,
+      25.0
+    ],
+    "commit": "ce7f340a800f16c19bab7a75b724577e970cca82",
+    "core": {
+      "episodes_sha256": "7d68fa1d604076aa52e4cce0132d14cca7cfa6269c234b27d1b808bb3ffe9656",
+      "mean_s": 100.0727,
+      "median_s": 100.0491,
+      "ok": 12,
+      "policy_uses": 16,
+      "run_sha256": "1538aa7c5b4b4bcb593400c8ab4bd2ca73e54935a32a8341eda7838fb0d194ce"
+    },
+    "language_disagreements": 0,
+    "layout_units": 4,
+    "legacy": {
+      "episodes_sha256": "77648f097731d22a690ec4a0712761db02d594c15d4c3936af501c61662cf1e8",
+      "mean_s": 98.1742,
+      "median_s": 99.2291,
+      "ok": 10,
+      "policy_uses": 16,
+      "run_sha256": "7aeff059f3b6030c2e6cbfd2cee2e87fb1f3b3b50d152e59962c6d042201af4a"
+    },
+    "n": 16,
+    "sensor_disagreements": 3,
+    "simulator": "2bddbc90f82461c76ddb7c062a242706cf270e4aeeb6ca70f3b780364e90e4f7",
+    "source": "978007800c109a804b114d7fb272336bc18b71c4143ca04887656b2aa002aa0e",
+    "step_disagreements": 0,
+    "success_disagreements": 2,
+    "wall_ratio": 1.01934
+  }
+}

@@ -46,7 +46,7 @@ See [docs/architecture.md](docs/architecture.md) for detailed design notes.
 
 ### 1. Configure Host Environments
 
-Because `starVLA`, `sam31` (Meta SAM 3.1), `sam3` (Qwen3-VL), `simpler_env` (ManiSkill2/MPlib), and `mimic_video` require separate Python environments, configure paths via environment variables or a single machine config file (`VPVLA_MACHINE_CONFIG=/path/to/machine.yaml`):
+Configure the five roles using environment variables or a machine config file (`VPVLA_MACHINE_CONFIG=/path/to/machine.yaml`). The simulator and VP-VLA inference roles can share a compatible interpreter. YiLab has a [tested evaluation profile](docs/yilab.md#combine-the-simulator-and-policy-for-new-evaluations) for this. Existing runs and training use the original environments.
 
 | Variable / Key | Default | Role |
 |---|---|---|

@@ -44,6 +44,27 @@ New evaluation and online learning manifests record the versions for the service
 
 To review a deliberate environment change, run `scripts/gpu0.sh environment` on the lab and compare its JSON with the inventory in Git. Keep older environments available for reproducing their jobs. Record a new baseline only after running the relevant validation checks. Neither command installs or upgrades anything.
 
+## Combine the simulator and policy for new evaluations
+
+Use `--core` immediately after `env` or `eval` to select the personal Python 3.10 environment for SimplerEnv and VP-VLA inference. This drops one interpreter from the evaluation stack. The launch still runs each service in a separate process. A standard VP-VLA rollout uses three environments including SAM and the language model. The video policy has its own fourth environment.
+
+```bash
+scripts/yilab.sh env --core
+scripts/yilab.sh eval --core --dry-run --name core_preview --controller vla \
+  --policy vpvla --suite simpler --layouts iid30 --episodes 1
+```
+
+The profile lives at `/data2/noah/iros27/runtime/core-310`. The launcher checks ownership and resolves its interpreter inside the account. It sets both Python variables, disables user site packages, and checks [the shared versions](yilab-core.json) together with the unchanged roles. For a pinned terminal use `scripts/gpu0.sh environment --core --check docs/yilab-stack.json`, then `scripts/gpu0.sh eval --core ...`. Choose a fresh run name. Omitting `--core` leaves all original paths intact. The combined environment is for evaluations only. It still uses the original base Python executable.
+
+The [108-package inventory](runtime/core-packages.txt) records the independent package copies checked against installation records. It includes local packages and CUDA builds and is not a portable installation command. The combination passes `pip check` with NumPy 1.26.4, OpenCV 4.11 and MPlib 0.2.1. Keep the SAM 3.1 interpreter on Python 3.12, the Qwen service on Transformers 5.17 and the video policy on its CUDA 12.6 build. Changing the language model processor changes its input fields.
+
+We ran the historical and combined environments on the same four standard tasks and four iid32 indices per task. The order was original then combined for VP-VLA and the reverse for the hybrid. All 16 hybrid routing choices matched. Two hybrid language outputs differed, and three final outcomes across the two pilots changed. The four layout groups and one pass per profile are too few to establish faster or equivalent performance. See the [paired trials](runtime/paired.csv) and [source fingerprints and comparison](runtime/comparison.json).
+
+| Evaluation | Original solved | Combined solved | Mean seconds, original | Mean seconds, combined |
+| --- | ---: | ---: | ---: | ---: |
+| VP-VLA | 10/16 | 12/16 | 98.17 | 100.07 |
+| Hybrid | 12/16 | 13/16 | 71.64 | 71.04 |
+
 ## Start a run from any pushed branch
 
 ```bash

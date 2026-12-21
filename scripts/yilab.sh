@@ -4,9 +4,10 @@ set -euo pipefail
 mode=${1:-status}
 if (( $# )); then shift; fi
 case "$mode" in
-    status|sync|pin|env) if (( $# )); then echo "Unexpected arguments for $mode." >&2; exit 2; fi ;;
-    eval) if (( ! $# )); then echo 'Pass evaluation arguments after eval.' >&2; exit 2; fi ;;
-    *) echo 'Usage: scripts/yilab.sh [status|sync|pin|env|eval ARGS...]' >&2; exit 2 ;;
+    status|sync|pin) if (( $# )); then echo "Unexpected arguments for $mode." >&2; exit 2; fi ;;
+    env) if [[ $# -gt 1 || ( $# -eq 1 && $1 != --core ) ]]; then echo 'Expected env [--core].' >&2; exit 2; fi ;;
+    eval) if [[ $# -eq 0 || ( $# -eq 1 && $1 == --core ) ]]; then echo 'Pass evaluation arguments after eval.' >&2; exit 2; fi ;;
+    *) echo 'Usage: scripts/yilab.sh [status|sync|pin|env [--core]|eval [--core] ARGS...]' >&2; exit 2 ;;
 esac
 cd "$(dirname "$0")/.."
 host="${YILAB_HOST:-yilab}"
@@ -45,7 +46,7 @@ if [[ "$mode" == status || "$mode" == env ]]; then
     if [[ "$mode" == status ]]; then git worktree list >&2; fi
     [[ "$(git branch --show-current)" == "$branch" && "$(git rev-parse HEAD)" == "$head" &&
        -z "$(git status --porcelain)" ]] || { echo 'YiLab and Mac checkouts differ.' >&2; exit 1; }
-    if [[ "$mode" == env ]]; then exec scripts/gpu0.sh environment --check docs/yilab-stack.json; fi
+    if [[ "$mode" == env ]]; then exec scripts/gpu0.sh environment "$@" --check docs/yilab-stack.json; fi
     exit 0
 fi
 git fetch --no-tags origin "refs/heads/$branch"
@@ -85,7 +86,11 @@ fi
 }
 if [[ "$mode" == eval ]]; then
     printf 'Running from %s\n' "$target" >&2
-    scripts/gpu0.sh environment --check docs/yilab-stack.json >&2
+    if [[ "${1:-}" == --core ]]; then
+        scripts/gpu0.sh environment --core --check docs/yilab-stack.json >&2
+    else
+        scripts/gpu0.sh environment --check docs/yilab-stack.json >&2
+    fi
     exec scripts/gpu0.sh eval "$@" </dev/null
 fi
 printf '%s\n' "$target"

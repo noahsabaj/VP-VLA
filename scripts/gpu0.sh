@@ -23,6 +23,23 @@ export MIMIC_PYTHON="${MIMIC_PYTHON:-$root/mimic-video/model/.venv/bin/python}"
 export MIMIC_CHECKPOINTS="${MIMIC_CHECKPOINTS:-$root/playground/Pretrained_models/mimic-video}"
 export TMPDIR="${TMPDIR:-$root/tmp}"
 export OMP_NUM_THREADS="${OMP_NUM_THREADS:-2}" OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=2
+if [[ "${2:-}" == --core ]]; then
+    mode=$1
+    shift 2
+    case "$mode" in
+        environment) set -- environment --core-versions docs/yilab-core.json "$@" ;;
+        eval) set -- eval "$@" ;;
+        *) echo 'The combined profile is only for evaluation.' >&2; exit 2 ;;
+    esac
+    work="$root/iros27/runtime"
+    core="$work/core-310/bin/python"
+    [[ -x "$core" && -O "$core" && -O "$work/core-310" &&
+       "$(realpath "$work/core-310")" == "$work/core-310" && "$(realpath "$core")" == "$root/"* ]] || {
+        echo 'The verified personal evaluation environment is unavailable.' >&2; exit 1;
+    }
+    export SIMPLER_PYTHON="$core" STARVLA_PYTHON="$core"
+    export PYTHONNOUSERSITE=1 PYTHONDONTWRITEBYTECODE=1 MPLCONFIGDIR="$work/cache/mpl"
+fi
 if [[ "${1:-}" == environment ]]; then
     shift
     export CUDA_VISIBLE_DEVICES=""

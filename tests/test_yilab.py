@@ -44,6 +44,7 @@ def test_pin_and_fast_forward_never_replace_edits(tmp_path):
     _command(["git", "commit", "-m", "v1"], mac, check=True)
     _command(["git", "push", "origin", "main"], mac, check=True)
     _command(["git", "clone", str(origin), str(lab)], tmp_path, check=True)
+    first = _command(["git", "rev-parse", "HEAD"], mac, check=True).stdout.strip()
     (lab / "playground").mkdir()
     shim = tmp_path / "ssh"
     shim.write_text('#!/usr/bin/env bash\nexec bash -c "${!#}"\n')
@@ -83,6 +84,12 @@ def test_pin_and_fast_forward_never_replace_edits(tmp_path):
     launch("sync")
     launch("status")
     assert (lab / "source").read_text() == "v2"
+    old = Path(launch("pin", first[:10]))
+    assert old.name == first and (old / "source").read_text() == "v1"
+    assert old == Path(launch("pin", first))
+    assert (lab / "source").read_text() == "v2"
+    launch("pin", "HEAD~1", ok=False)
+    launch("pin", "--help", ok=False)
 
     (mac / "source").write_text("v3")
     _command(["git", "commit", "-am", "v3"], mac, check=True)
@@ -108,6 +115,8 @@ def test_pin_and_fast_forward_never_replace_edits(tmp_path):
     feature = _command(["git", "rev-parse", "HEAD"], mac, check=True).stdout.strip()
     assert launch("eval", *argv).splitlines() == [feature, "eval", *argv]
     assert (lab / "source").read_text() == "v3"
+    _command(["git", "switch", "main"], mac, check=True)
+    launch("pin", feature, ok=False)
 
 
 def test_result_snapshot_round_trip_and_tamper_detection(tmp_path):
@@ -213,3 +222,35 @@ def test_combined_evaluation_pilot_matches_published_counts():
         assert result["success_disagreements"] == sum(r["legacy_ok"] != r["core_ok"] for r in records)
         assert result["change_pp"] == stats.diff * 100
         assert result["ci_pp"] == [stats.ci_low * 100, stats.ci_high * 100]
+
+
+@pytest.mark.skipif(os.name != "posix", reason="YiLab checks file ownership")
+def test_offline_model_verification_checks_bytes_and_scopes_symlinks(tmp_path):
+    import json
+
+    from vpvla.environment import verify_inputs
+    from vpvla.provenance import file_digest
+
+    root = tmp_path / "private"
+    root.mkdir()
+    target = root / "weights"
+    target.write_bytes(b"orig")
+    link = root / "model"
+    link.symlink_to(target)
+    manifest = root / "inventory.json"
+    spec = {"bytes": 4, "sha256": file_digest(target)}
+    manifest.write_text(json.dumps({"model": spec}))
+    verify_inputs(root, manifest)
+    target.write_bytes(b"edit")
+    with pytest.raises(ValueError, match="changed"):
+        verify_inputs(root, manifest)
+    other = tmp_path / "outside"
+    other.write_bytes(b"orig")
+    link.unlink()
+    link.symlink_to(other)
+    with pytest.raises(ValueError, match="outside the account"):
+        verify_inputs(root, manifest)
+    manifest.write_text(json.dumps({"../outside": spec}))
+    with pytest.raises(ValueError, match="relative"):
+        verify_inputs(root, manifest)
+    assert other.read_bytes() == b"orig"

@@ -11,6 +11,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from vpvla.config import MachineConfig
+from vpvla.provenance import file_digest
 
 ROLES = ("simpler", "starvla", "sam31", "vlm", "mimic")
 PACKAGES = (
@@ -90,11 +91,40 @@ def difference(expected: dict, actual: dict):
                 yield f"{role}.{key}  {left.get(key, 'absent')} -> {right.get(key, 'absent')}"
 
 
+def verify_inputs(root: Path, manifest: Path) -> None:
+    """Check the published files already on disk. Never update caches or download a missing asset."""
+    root = root.resolve(strict=True)
+    files = json.loads(manifest.read_text())
+    if not files or root.stat().st_uid != os.getuid():
+        raise ValueError("Need an owned base directory and a nonempty input list")
+    issues = []
+    for name, expected in files.items():
+        relative = Path(name)
+        if relative.is_absolute() or ".." in relative.parts:
+            raise ValueError(f"Expected a relative asset name: {name}")
+        p = (root / relative).resolve()
+        if not p.is_relative_to(root) or not p.is_file() or p.stat().st_uid != os.getuid():
+            issues.append(f"{name} (missing or outside the account)")
+        elif p.stat().st_size != expected["bytes"] or file_digest(p) != expected["sha256"]:
+            issues.append(f"{name} (changed)")
+    if issues:
+        raise ValueError("Model input differences\n" + "\n".join(issues))
+    print(
+        f"Verified {len(files)} existing model and selector files ({sum(v['bytes'] for v in files.values()):,} bytes)."
+    )
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", type=Path, help="Compare with a recorded JSON inventory")
     parser.add_argument("--core-versions", type=Path, help="Override the simulator and policy roles together")
+    parser.add_argument("--verify-inputs", nargs=2, type=Path, metavar=("ROOT", "MANIFEST"))
     args = parser.parse_args()
+    if args.verify_inputs:
+        if args.check or args.core_versions:
+            parser.error("Check model files and software versions separately")
+        verify_inputs(*args.verify_inputs)
+        return
     machine = MachineConfig.resolve()
     if args.core_versions and machine.simpler_python != machine.starvla_python:
         parser.error("The combined profile needs one shared simulator and policy interpreter")

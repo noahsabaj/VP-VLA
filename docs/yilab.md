@@ -44,6 +44,12 @@ New evaluation and online learning manifests record the versions for the service
 
 To review a deliberate environment change, run `scripts/gpu0.sh environment` on the lab and compare its JSON with the inventory in Git. Keep older environments available for reproducing their jobs. Record a new baseline only after running the relevant validation checks. Neither command installs or upgrades anything.
 
+## Verify model inputs on disk
+
+Run `scripts/yilab.sh inputs` on the Mac when deploying or reproducing a study. It reads the [input inventory](yilab-inputs.json) and checks the size and SHA-256 of 22 existing files under the personal lab directory. This reads about 27 GB on the server, including the SAM checkpoint, Qwen weights and tokenizer, the trained policy and its statistics, the released video model and three routing files. No model data cross the VPN. The check fails for missing files, unexpected ownership and links outside the account. It never downloads replacements.
+
+The inventory records files as checked on December 21. Older manifests cover fewer inputs. In particular, the original video timing runs recorded their model directory without fingerprints of the individual weight files. A current checksum cannot prove what was installed in an earlier run. For new runs the manifest checks the inputs actually selected by that run, which may include a deliberate override.
+
 ## Combine the simulator and policy for new evaluations
 
 Use `--core` immediately after `env` or `eval` to select the personal Python 3.10 environment for SimplerEnv and VP-VLA inference. This drops one interpreter from the evaluation stack. The launch still runs each service in a separate process. A standard VP-VLA rollout uses three environments including SAM and the language model. The video policy has its own fourth environment.
@@ -73,6 +79,8 @@ printf 'YiLab working directory is %s\n' "$revision"
 ```
 
 Pin creates or reuses a clean detached worktree at the complete commit ID. It links the same `playground` assets. The canonical checkout can move while the job is running. Use that printed path as the working directory in your lab terminal. A shell example using the standard lab location follows.
+
+To recover a finished experiment's code after retiring its pin, use `scripts/yilab.sh pin 8f72af9` with the commit from the study's provenance. Both machines verify that the requested revision belongs to the current published branch. Use a full commit ID when an abbreviation is ambiguous. This command leaves the editing checkouts at their current revisions. It recovers source code only, so also check the matching environment, inputs and recorded run configuration.
 
 ```bash
 # On the Mac, after the pin command above

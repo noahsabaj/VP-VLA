@@ -437,3 +437,33 @@ def test_shuffle_exact_counts_and_forced_deferrals():
         targeting([replace(a, support="move")], history, 2)
     with pytest.raises(ValueError, match="distinct"):
         targeting([*rows, a], history, 2)
+
+
+def test_first_look_recomputes_scores_and_support_without_reading_outcomes():
+    from experiments.transfer.first_look import capture, verify_one
+    from experiments.transfer.score import Trial
+
+    record = _record()
+    selector = _model()
+    selector.planner.features = ["plan_path_ratio"]
+    selector.planner.model.w[:] = 0.35
+    a = selector.decide(record.controller, "toy", instruction="Lay down the spoon")
+    row = Trial("t2_harsh", "toy", 0, 0, 1, 1, 1, 0.90, a["p_planner"], a["p_vla"], a["support"], "Lay down the spoon")
+    view = capture(row, record.controller)
+    model = selector.to_json()
+    assert row.support == "move" and view.plan_path_ratio == pytest.approx(10 / 9)
+    verify_one(row, view, model)
+    verify_one(replace(row, planner=1, policy=0), view, model)
+    verify_one(replace(row, instruction=record.instruction, support="wording"), view, model)
+    with pytest.raises(ValueError, match="support"):
+        verify_one(row, replace(view, source_instances=2), model)
+    with pytest.raises(ValueError, match="scores"):
+        verify_one(row, replace(view, plan_path_ratio=1.0), model)
+    with pytest.raises(ValueError, match="Misaligned"):
+        verify_one(row, replace(view, index=4), model)
+    with pytest.raises(ValueError, match="Invalid"):
+        verify_one(row, replace(view, grasp_turn_rad=float("nan")), model)
+    rejected = replace(row, feasible=0, p_planner=0, p_policy=0, support="none")
+    verify_one(rejected, replace(view, steps=0, source="", destination=""), model)
+    with pytest.raises(ValueError, match="language decision"):
+        capture(rejected, record.controller)

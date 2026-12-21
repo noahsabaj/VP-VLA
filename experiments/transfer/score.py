@@ -12,6 +12,7 @@ from pathlib import Path
 from vpvla.analysis import compare_arms, holm
 from vpvla.scenes import suite_tasks
 
+from . import first_look
 from .prepare import COUNT, ONLINE_COUNT, SUITES
 from .switching import Switch, contrast, describe
 
@@ -277,15 +278,15 @@ def main():
     parser.add_argument("--check", action="store_true", help="Require all cells and reproduce the committed summary")
     args = parser.parse_args()
     online = args.directory / "online.csv"
-    report = score(
-        load_csv(args.directory / "paired.csv", Trial), load_csv(online, OnlineTrial) if online.exists() else None
-    )
+    trials = load_csv(args.directory / "paired.csv", Trial)
+    report = score(trials, load_csv(online, OnlineTrial) if online.exists() else None)
     if args.check:
         if report["missing"] or report["online"] is None or not report["primary"]:
             raise SystemExit("Incomplete transfer report")
         if json.loads((args.directory / "summary.json").read_text()) != report:
             raise SystemExit("Summary does not reproduce from the released trials")
-        print("Verified paired transfer results, Holm tests and online checks.")
+        first_look.verify(args.directory, trials)
+        print(f"Verified {len(trials)} first looks, paired results, Holm tests and online checks.")
     else:
         print(json.dumps(report, indent=2, sort_keys=True, allow_nan=False))
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import csv
 import json
+import shutil
 from dataclasses import asdict, fields
 from pathlib import Path
 from typing import Any
@@ -16,6 +17,7 @@ from vpvla.provenance import check_config, file_digest
 from vpvla.scenes import instruction_for
 from vpvla.schema import EpisodeRecord, matched_keys
 
+from . import first_look
 from .prepare import SEED, build_selector, configs
 from .score import CELLS, OnlineTrial, Trial, score, summarize
 
@@ -195,17 +197,24 @@ def export(root: Path, out: Path) -> dict:
     runs, metadata = verified_runs(root)
     guard = TwoModelASM.load(root / "models/guarded.json")
     rows = []
+    observations = []
     for cell in CELLS:
         suite, depth = cell.split("_")
-        rows.extend(paired(guard, runs[f"{suite}_plan_{depth}"], runs[f"{suite}_vla"], cell))
+        planner = runs[f"{suite}_plan_{depth}"]
+        group = paired(guard, planner, runs[f"{suite}_vla"], cell)
+        observations.extend(first_look.capture(r, planner.by_key[r.key].controller) for r in group)
+        rows.extend(group)
     online = online_rows(runs["t5_guarded"], runs["t5_prompt_episode"], runs["t5_prompt_atomic"], runs["t5_plan_harsh"])
     report = score(rows, online)
     out.mkdir(parents=True, exist_ok=True)
     _csv(out / "paired.csv", rows)
+    _csv(out / "first_look.csv", observations)
+    shutil.copyfile(root / "models/guarded.json", out / "guarded.json")
     _csv(out / "online.csv", online)
     _json(out / "summary.json", report)
-    metadata["exports"] = {f: file_digest(out / f) for f in ("paired.csv", "online.csv", "summary.json")}
+    metadata["exports"] = {f: file_digest(out / f) for f in first_look.FILES}
     _json(out / "provenance.json", metadata)
+    first_look.verify(out, rows)
     return report
 
 

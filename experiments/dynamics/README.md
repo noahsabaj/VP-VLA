@@ -27,6 +27,18 @@ The peak coincides with severe numerical ill-conditioning. Six of ten matrices h
 
 All ten neural fits first reached 99% training-label accuracy at a recorded step between 122 and 146. Median held-out label accuracy was 70.5% at that measurement and 69.4% at step 16,384. None met the delayed-gain criterion. Longer training, other optimizers, architectures or split sizes may give different results. These are observations about routing on a particular simulation cohort. Interpolation provides no reason on its own to extend VLA training.
 
+## A second evaluation on new layouts
+
+We kept the same 349 training rows, random features, regularization values and seeds. All 104 training summaries, including ranks and the bounded-input check, match the earlier run. The new test uses 114 of the 128 noisy iid27 standard trials where the first pregrasp was feasible. This restriction means the figures differ from the full [transfer study](../../paper/data/transfer/).
+
+| Random features | Unregularized clipped error | Selected controller success | Ridge clipped error | Ridge controller success |
+| ---: | ---: | ---: | ---: | ---: |
+| 32 | 0.175 | 76.3% | 0.173 | 76.8% |
+| 350 | 0.472 | 69.3% | 0.185 | 76.3% |
+| 2,792 | 0.259 | 72.8% | 0.186 | 75.4% |
+
+The interpolation peak and partial recovery repeat. With bounded inputs the three unregularized errors are 0.174, 0.494 and 0.254. Choosing the RGB policy on every feasible trial would solve 74.6%. The widest unregularized readout still loses to this baseline. This is a width effect in a small random-feature model. The delayed-training experiment above concerns a different neural router. Neither experiment retrains the VLA. See [all widths](iid27/width.csv), [bounded inputs](iid27/width_bounded.csv) and [cohort metadata](iid27/cohort.json).
+
 ## Reproduce
 
 The small numeric archive contains the original pre-motion features, four task indicators, layout indices and paired planner and policy labels. Source digests in `cohort.json` identify the logs used to create it. Test inputs are transformed with the training means and standard deviations. We scale random features by one over the square root of their count and use an SVD to solve both readouts. Clipping is applied only for the clipped error metric. For routing we use raw output scores with ties going to the planner. The percentiles in the width tables are across feature draws. They do not quantify layout uncertainty.
@@ -39,4 +51,4 @@ python -m experiments.dynamics.run experiments/dynamics/iid16/trials.npz --out o
 python -m experiments.dynamics.report output/learning --out output/learning/summary
 ```
 
-To recreate the numeric archive from the original logs, replace the first argument with the snapshot's `paper_runs` directory. For the separate layout check, also pass `--fresh /path/to/iros27/transfer` and use a new output directory. The new-layout run repeats just the two width sweeps. Near-singular matrices and long neural trajectories can vary numerically between hardware and library versions.
+Use `experiments/dynamics/iid27/trials.npz` as the input and a separate output directory for the second evaluation. To recreate the numeric archive from the original logs, replace the first argument with the snapshot's `paper_runs` directory. For the separate layout check, also pass `--fresh /path/to/iros27/transfer` and use a new output directory. The new-layout run repeats just the two width sweeps. Near-singular matrices and long neural trajectories can vary numerically between hardware and library versions.

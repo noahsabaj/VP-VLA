@@ -347,6 +347,83 @@ def camera(_data):
         yield row(label, d["n"], d["accepted"], *bounds)
 
 
+def guards(_data):
+    study = json.loads((PAPER / "data/transfer/summary.json").read_text())
+    for label, name, other in (
+        (r"$T_5$ noisy vs.\ A", "t5_harsh", "A"),
+        (r"$T_1$ noisy vs.\ F", "t1_harsh", "F"),
+        (r"$T_2$ noisy vs.\ L", "t2_harsh", "L"),
+        (r"$T_5$ missing vs.\ plan", "t5_miss", "planner"),
+    ):
+        counts = study["cells"][name]["successes"]
+        test = study["primary"][f"{name}_G_vs_{other}"]
+        yield row(label, counts["G"], counts[other], gap(test["diff_pp"], test["ci_pp"]), probability(test["holm_p"]))
+
+
+def transfer(_data):
+    study = json.loads((PAPER / "data/transfer/summary.json").read_text())
+    for number in (1, 2, 5):
+        if number > 1:
+            yield MID
+        for level, name in (("clean", "clean"), ("harsh", "noisy"), ("miss", "missing")):
+            key = f"t{number}_{level}"
+            if level == "miss" and number != 5:
+                continue
+            cell = study["cells"][key]
+            yield row(
+                rf"$T_{number}$, {name}",
+                cell["n"],
+                *(cell["successes"][k] for k in ("planner", "policy", "A", "F", "L", "G", "union")),
+            )
+
+
+def partial(_data):
+    folder = PAPER.parent / "experiments/transfer/diagnostics/partial/primary"
+    report = json.loads((folder / "summary.json").read_text())
+    for level, item in report.items():
+        for pattern, label in (("scatter", "Scatter"), ("side", "Side")):
+            before, after = (item["cells"][pattern + "_" + m] for m in ("raw", "plane"))
+            change = item["correction_" + pattern]
+            yield row(
+                level + r"\% " + label,
+                before["success"],
+                after["success"],
+                pct(before["median_error_mm"]),
+                pct(after["median_error_mm"]),
+                gap(change["diff_pp"], change["ci_pp"]),
+            )
+
+
+def views(_data):
+    f = PAPER.parent / "experiments/transfer/diagnostics/second_view/summary.json"
+    s = json.loads(f.read_text())
+    yield row("First view", 0, 0, s["no_look"], "---", "---")
+    yield row("Plane repair", 0, 0, s["plane_targeted"], "---", "---")
+    for k, label in (("second", "Clear"), ("shared", "Shared")):
+        yield MID
+        for mode, which in (("all", "all"), ("targeted", "selected")):
+            z = s[k][mode]
+            yield row(f"{label}, {which}", z["reserved"], z["acquired"], z["success"], z["rescues"], z["losses"])
+
+
+def budget(_data):
+    calibration = json.loads((PAPER / "data/transfer/calibration.json").read_text())
+    costs = calibration["results"]["harsh"]["budgets"]
+    for k in sorted(costs, key=int):
+        record = costs[k]
+        values = record["subset_sensitivity"]
+        if int(k) == calibration["reference_budget"]:
+            yield r"\rowcolor{ourrow}"
+        yield row(
+            k,
+            record["successes"],
+            record["rescues"],
+            record["losses"],
+            pct(values["mean_successes"]),
+            "--".join(map(str, values["central_95_counts"])),
+        )
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true")
@@ -364,6 +441,11 @@ def main():
         threshold,
         camera,
         coverage,
+        budget,
+        guards,
+        transfer,
+        partial,
+        views,
     )
     for table in tables:
         path = PAPER / "tables" / (table.__name__ + ".tex")

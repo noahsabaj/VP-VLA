@@ -73,3 +73,36 @@ def test_shipped_cohort_and_sweep_tables():
         rows = list(csv.DictReader(f))
     assert len(rows) == 10 and all(r["delayed_gain"] == "False" for r in rows)
     assert median(int(r["step_at_fit"]) for r in rows) == 134
+
+
+def test_new_layouts_share_training_and_match_the_published_first_looks():
+    from vpvla.scenes import suite_tasks
+
+    fresh = STUDY.with_name("iid27")
+    reference = STUDY.parents[2] / "paper/data/transfer"
+    (x, y, _, _), record = load_data(fresh / "trials.npz")
+    old, _ = load_data(STUDY / "trials.npz")
+    np.testing.assert_array_equal(x, old[0])
+    np.testing.assert_array_equal(y, old[1])
+    assert record["test_n"] == 114 and record["test_seed"] == 27
+    saved = json.loads((fresh / "cohort.json").read_text())
+    assert all(saved[k] == v for k, v in record.items())
+    provenance = json.loads((reference / "provenance.json").read_text())
+    for k in ("t1_plan_harsh", "t1_vla"):
+        assert record["sha256"][k] == provenance["runs"][k]["episodes"]
+    with (reference / "paired.csv").open() as f:
+        rows = {
+            (r["task"], int(r["index"])): (int(r["planner"]), int(r["policy"]))
+            for r in csv.DictReader(f)
+            if r["condition"] == "t1_harsh" and r["pregrasp"] == "1"
+        }
+    tasks = suite_tasks("simpler")
+    with np.load(fresh / "trials.npz", allow_pickle=False) as raw:
+        keys = [(tasks[v[-4:].argmax()], i) for v, i in zip(raw["test_x"], raw["test_index"], strict=True)]
+        assert set(keys) == set(rows)
+        np.testing.assert_array_equal(raw["test_y"], [rows[k] for k in keys])
+    for name in ("width.csv", "width_bounded.csv"):
+        with (STUDY / name).open() as a, (fresh / name).open() as b:
+            pairs = list(zip(csv.DictReader(a), csv.DictReader(b), strict=True))
+        assert len(pairs) == 2 * len(feature_counts())
+        assert all(x[k] == y[k] for x, y in pairs for k in x if not k.startswith("test"))

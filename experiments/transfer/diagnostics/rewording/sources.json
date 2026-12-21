@@ -1,0 +1,30 @@
+{
+  "standard": {
+    "checkpoint": "ab2b637ea577346e9fa37342ed7a6039dde01b7381f6c66ce65d02376fe9463f",
+    "commit": "8f72af9e64fae243ee8c99bbee4142c646ae95e4",
+    "episodes": "6b83485ccaab1d4fb296ef1a7b9c3743dffe1ffbc82aaed9dd280a2b7482ca49",
+    "manifest": "faee8e720554f35d395c9c4c4670d4bc8f32a632f6203ff6242a65e3216e5156",
+    "source": "d81ac71ac666c6640e725ee246e21d239315093a651af542b5bd38037bf7e7ef"
+  },
+  "standard_repeat": {
+    "checkpoint": "ab2b637ea577346e9fa37342ed7a6039dde01b7381f6c66ce65d02376fe9463f",
+    "commit": "8f72af9e64fae243ee8c99bbee4142c646ae95e4",
+    "episodes": "adad5c7b3fde46b1ce1516220280c87a4cbdf966cfa4790238b4738b45ffe940",
+    "manifest": "031942d79ffee055c84e0b76badbc0fb930ea25bdcb91fee226095944b02cb3c",
+    "source": "d81ac71ac666c6640e725ee246e21d239315093a651af542b5bd38037bf7e7ef"
+  },
+  "synonym": {
+    "checkpoint": "ab2b637ea577346e9fa37342ed7a6039dde01b7381f6c66ce65d02376fe9463f",
+    "commit": "8f72af9e64fae243ee8c99bbee4142c646ae95e4",
+    "episodes": "d6904d4c7f3924888a59c75c0d4c955f4a2d30c0a28ba372d914dd8f90d7b030",
+    "manifest": "90c1933731f1aee675bbd6c0981da70f11862ba70266c172b2a6ce30b3407429",
+    "source": "d81ac71ac666c6640e725ee246e21d239315093a651af542b5bd38037bf7e7ef"
+  },
+  "synonym_repeat": {
+    "checkpoint": "ab2b637ea577346e9fa37342ed7a6039dde01b7381f6c66ce65d02376fe9463f",
+    "commit": "8f72af9e64fae243ee8c99bbee4142c646ae95e4",
+    "episodes": "52eb348f5402ef81815ec75f0ce7acc80112152ec7fce4cf0f3689652b6e3961",
+    "manifest": "a01b07641c0ba735cdcc81103e7c0040a1fc1dfa532a38419121d588352fd5f2",
+    "source": "d81ac71ac666c6640e725ee246e21d239315093a651af542b5bd38037bf7e7ef"
+  }
+}

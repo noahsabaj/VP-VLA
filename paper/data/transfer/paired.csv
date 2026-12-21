@@ -1,0 +1,1281 @@
+condition,task,index,planner,policy,feasible,pregrasp,valid_depth,p_planner,p_policy,support,instruction
+t1_clean,PutCarrotOnPlateInScene-v0,0,1,1,1,1,1.0,0.93440958443715,0.8327056149930466,wording,put carrot on plate
+t1_clean,PutCarrotOnPlateInScene-v0,1,1,1,1,1,1.0,0.9347267876912134,0.8663556628810642,wording,put carrot on plate
+t1_clean,PutCarrotOnPlateInScene-v0,2,1,1,1,1,1.0,0.9293968783507046,0.7553013361189092,wording,put carrot on plate
+t1_clean,PutCarrotOnPlateInScene-v0,3,0,1,1,1,1.0,0.9339422825061494,0.8739239439155198,wording,put carrot on plate
+t1_clean,PutCarrotOnPlateInScene-v0,4,1,1,1,1,1.0,0.934567658311971,0.8900584788677449,wording,put carrot on plate
+t1_clean,PutCarrotOnPlateInScene-v0,5,0,1,1,1,1.0,0.9297485245948907,0.5821388666018835,wording,put carrot on plate
+t1_clean,PutCarrotOnPlateInScene-v0,6,1,0,1,1,1.0,0.9342783086656831,0.8563960626359185,wording,put carrot on plate
+t1_clean,PutCarrotOnPlateInScene-v0,7,1,1,1,1,1.0,0.9349651125091513,0.7925009207113087,wording,put carrot on plate
+t1_clean,PutCarrotOnPlateInScene-v0,8,1,1,1,1,1.0,0.9347418677030004,0.8344309692123572,wording,put carrot on plate
+t1_clean,PutCarrotOnPlateInScene-v0,9,1,1,1,1,1.0,0.9294224750719923,0.7772969251515499,wording,put carrot on plate
+t1_clean,PutCarrotOnPlateInScene-v0,10,1,0,1,1,1.0,0.934641449497085,0.8644375802302003,wording,put carrot on plate
+t1_clean,PutCarrotOnPlateInScene-v0,11,1,1,1,1,1.0,0.9300383197477292,0.6992657852360951,wording,put carrot on plate
+t1_clean,PutCarrotOnPlateInScene-v0,12,1,1,1,1,1.0,0.9299065621328212,0.7876002269454447,wording,put carrot on plate
+t1_clean,PutCarrotOnPlateInScene-v0,13,1,1,1,1,1.0,0.9342199198745128,0.8335621901905386,wording,put carrot on plate
+t1_clean,PutCarrotOnPlateInScene-v0,14,1,1,1,1,1.0,0.9348197602581303,0.8037794406576013,wording,put carrot on plate
+t1_clean,PutCarrotOnPlateInScene-v0,15,1,1,1,1,1.0,0.9338715791785448,0.8725774168540393,wording,put carrot on plate
+t1_clean,PutCarrotOnPlateInScene-v0,16,1,1,1,1,1.0,0.934576695133156,0.7938837930955575,wording,put carrot on plate
+t1_clean,PutCarrotOnPlateInScene-v0,17,1,1,1,1,1.0,0.934628310973264,0.7181569399580235,wording,put carrot on plate
+t1_clean,PutCarrotOnPlateInScene-v0,18,1,1,1,1,1.0,0.9309116759115198,0.7083194501058636,wording,put carrot on plate
+t1_clean,PutCarrotOnPlateInScene-v0,19,1,1,1,1,1.0,0.9308878424513536,0.8250893301690911,wording,put carrot on plate
+t1_clean,PutCarrotOnPlateInScene-v0,20,1,1,1,1,1.0,0.9276345010125947,0.8087200733215927,wording,put carrot on plate
+t1_clean,PutCarrotOnPlateInScene-v0,21,1,1,1,1,1.0,0.9336550022112722,0.8261602631847768,wording,put carrot on plate
+t1_clean,PutCarrotOnPlateInScene-v0,22,1,1,1,1,1.0,0.9339254103084885,0.725561027085305,wording,put carrot on plate
+t1_clean,PutCarrotOnPlateInScene-v0,23,1,1,1,1,1.0,0.9287177082614607,0.7807333351576343,wording,put carrot on plate
+t1_clean,PutCarrotOnPlateInScene-v0,24,1,1,1,1,1.0,0.928551740987915,0.6699430076473166,wording,put carrot on plate
+t1_clean,PutCarrotOnPlateInScene-v0,25,0,1,1,1,1.0,0.9300316319977945,0.7722979408052164,wording,put carrot on plate
+t1_clean,PutCarrotOnPlateInScene-v0,26,1,1,1,1,1.0,0.9288989410528136,0.8138644901665274,wording,put carrot on plate
+t1_clean,PutCarrotOnPlateInScene-v0,27,1,1,1,1,1.0,0.9303024690725428,0.7841839682416963,wording,put carrot on plate
+t1_clean,PutCarrotOnPlateInScene-v0,28,1,1,1,1,1.0,0.9333130840446323,0.8016815092919867,wording,put carrot on plate
+t1_clean,PutCarrotOnPlateInScene-v0,29,1,1,1,1,1.0,0.9310788540924554,0.8011456658319283,wording,put carrot on plate
+t1_clean,PutCarrotOnPlateInScene-v0,30,1,0,1,1,1.0,0.9280852511223215,0.7283835252034688,wording,put carrot on plate
+t1_clean,PutCarrotOnPlateInScene-v0,31,1,1,1,1,1.0,0.9343660060220557,0.8693107280153659,wording,put carrot on plate
+t1_clean,PutEggplantInBasketScene-v0,0,1,1,1,1,1.0,0.9342536339580801,0.8362652111052733,wording,put eggplant into yellow basket
+t1_clean,PutEggplantInBasketScene-v0,1,1,1,1,1,1.0,0.9349868852362653,0.8348769880408395,wording,put eggplant into yellow basket
+t1_clean,PutEggplantInBasketScene-v0,2,1,1,1,1,1.0,0.9345294427220322,0.8557342470705885,wording,put eggplant into yellow basket
+t1_clean,PutEggplantInBasketScene-v0,3,0,1,1,1,1.0,0.9292346238189112,0.7557891969320508,wording,put eggplant into yellow basket
+t1_clean,PutEggplantInBasketScene-v0,4,1,1,1,1,1.0,0.9339947801378292,0.8580473029180404,wording,put eggplant into yellow basket
+t1_clean,PutEggplantInBasketScene-v0,5,1,1,1,1,1.0,0.9331574468464493,0.8519933052624508,wording,put eggplant into yellow basket
+t1_clean,PutEggplantInBasketScene-v0,6,1,1,1,1,1.0,0.9347142473363784,0.8285642802556868,wording,put eggplant into yellow basket
+t1_clean,PutEggplantInBasketScene-v0,7,1,1,1,1,1.0,0.9341980826385103,0.8046487566248868,wording,put eggplant into yellow basket
+t1_clean,PutEggplantInBasketScene-v0,8,1,1,1,1,1.0,0.9346626485153575,0.7972578989378694,wording,put eggplant into yellow basket
+t1_clean,PutEggplantInBasketScene-v0,9,1,1,1,1,1.0,0.934582992789509,0.8611062132233822,wording,put eggplant into yellow basket
+t1_clean,PutEggplantInBasketScene-v0,10,0,1,1,1,1.0,0.9300907151740013,0.7509049534154327,wording,put eggplant into yellow basket
+t1_clean,PutEggplantInBasketScene-v0,11,1,1,1,1,1.0,0.9298696629644845,0.7635149702128619,wording,put eggplant into yellow basket
+t1_clean,PutEggplantInBasketScene-v0,12,1,1,1,1,1.0,0.9315631962247192,0.7609325052105554,wording,put eggplant into yellow basket
+t1_clean,PutEggplantInBasketScene-v0,13,1,1,1,1,1.0,0.9294298818317759,0.7961817280944065,wording,put eggplant into yellow basket
+t1_clean,PutEggplantInBasketScene-v0,14,1,1,1,1,1.0,0.9347294296886512,0.8341372519215944,wording,put eggplant into yellow basket
+t1_clean,PutEggplantInBasketScene-v0,15,1,1,1,1,1.0,0.9325720881227935,0.8236275533291272,wording,put eggplant into yellow basket
+t1_clean,PutEggplantInBasketScene-v0,16,1,1,1,1,1.0,0.9344540260635772,0.7732936576495475,wording,put eggplant into yellow basket
+t1_clean,PutEggplantInBasketScene-v0,17,1,1,1,1,1.0,0.9344320349811911,0.8680206423809733,wording,put eggplant into yellow basket
+t1_clean,PutEggplantInBasketScene-v0,18,0,1,1,1,1.0,0.9304256249677759,0.8164673803372008,wording,put eggplant into yellow basket
+t1_clean,PutEggplantInBasketScene-v0,19,1,1,1,1,1.0,0.9311945911554481,0.8359336498612848,wording,put eggplant into yellow basket
+t1_clean,PutEggplantInBasketScene-v0,20,1,1,1,1,1.0,0.9284175218902063,0.7155280537149331,wording,put eggplant into yellow basket
+t1_clean,PutEggplantInBasketScene-v0,21,1,1,1,1,1.0,0.9336788898780616,0.7387166212758504,wording,put eggplant into yellow basket
+t1_clean,PutEggplantInBasketScene-v0,22,1,1,1,1,1.0,0.9349842551742068,0.8765159452392416,wording,put eggplant into yellow basket
+t1_clean,PutEggplantInBasketScene-v0,23,1,1,1,1,1.0,0.9318980420905972,0.75185293622739,wording,put eggplant into yellow basket
+t1_clean,PutEggplantInBasketScene-v0,24,1,1,1,1,1.0,0.9312629445396422,0.8344227123958371,wording,put eggplant into yellow basket
+t1_clean,PutEggplantInBasketScene-v0,25,1,1,1,1,1.0,0.9323603146290009,0.8583697894219465,wording,put eggplant into yellow basket
+t1_clean,PutEggplantInBasketScene-v0,26,1,1,1,1,1.0,0.9272547112971156,0.7382871692514477,wording,put eggplant into yellow basket
+t1_clean,PutEggplantInBasketScene-v0,27,1,1,1,1,1.0,0.9303427487881893,0.7455256046096221,wording,put eggplant into yellow basket
+t1_clean,PutEggplantInBasketScene-v0,28,1,1,1,1,1.0,0.9313182190295591,0.7443840114514234,wording,put eggplant into yellow basket
+t1_clean,PutEggplantInBasketScene-v0,29,1,1,1,1,1.0,0.9328706019129376,0.8330973782016995,wording,put eggplant into yellow basket
+t1_clean,PutEggplantInBasketScene-v0,30,1,1,1,1,1.0,0.9286455310467245,0.7465391489299302,wording,put eggplant into yellow basket
+t1_clean,PutEggplantInBasketScene-v0,31,1,1,1,1,1.0,0.9331328743866703,0.8235201532782535,wording,put eggplant into yellow basket
+t1_clean,PutSpoonOnTableClothInScene-v0,0,1,1,1,1,1.0,0.9341857789139749,0.8304754368911282,wording,put the spoon on the towel
+t1_clean,PutSpoonOnTableClothInScene-v0,1,1,0,1,1,1.0,0.9316118840956186,0.7368541887614198,wording,put the spoon on the towel
+t1_clean,PutSpoonOnTableClothInScene-v0,2,0,0,1,1,1.0,0.9293704280734137,0.7321121840654468,wording,put the spoon on the towel
+t1_clean,PutSpoonOnTableClothInScene-v0,3,0,0,1,1,1.0,0.9345720544615449,0.8797402422949999,wording,put the spoon on the towel
+t1_clean,PutSpoonOnTableClothInScene-v0,4,1,1,1,1,1.0,0.9348209998599865,0.8930726193283793,wording,put the spoon on the towel
+t1_clean,PutSpoonOnTableClothInScene-v0,5,1,1,1,1,1.0,0.93114721218521,0.5954404826315991,wording,put the spoon on the towel
+t1_clean,PutSpoonOnTableClothInScene-v0,6,1,1,1,1,1.0,0.9345606142272569,0.8466404466130308,wording,put the spoon on the towel
+t1_clean,PutSpoonOnTableClothInScene-v0,7,1,0,1,1,1.0,0.9318193393557046,0.7873795790536544,wording,put the spoon on the towel
+t1_clean,PutSpoonOnTableClothInScene-v0,8,0,1,1,1,1.0,0.9332747422092945,0.8234407825436331,wording,put the spoon on the towel
+t1_clean,PutSpoonOnTableClothInScene-v0,9,0,1,1,1,1.0,0.9311563390061295,0.7839505239494216,wording,put the spoon on the towel
+t1_clean,PutSpoonOnTableClothInScene-v0,10,1,0,1,1,1.0,0.9304728868382839,0.8778711267067758,wording,put the spoon on the towel
+t1_clean,PutSpoonOnTableClothInScene-v0,11,1,1,1,1,1.0,0.9280735925002539,0.6933095042689161,wording,put the spoon on the towel
+t1_clean,PutSpoonOnTableClothInScene-v0,12,1,1,1,1,1.0,0.9313575388566624,0.7882381417761389,wording,put the spoon on the towel
+t1_clean,PutSpoonOnTableClothInScene-v0,13,1,0,1,1,1.0,0.9303087103732822,0.8383150710696871,wording,put the spoon on the towel
+t1_clean,PutSpoonOnTableClothInScene-v0,14,0,1,1,0,1.0,8.33290883327773e-07,0.9263332302281013,wording,put the spoon on the towel
+t1_clean,PutSpoonOnTableClothInScene-v0,15,1,1,1,1,1.0,0.9342846585174835,0.8746160460198396,wording,put the spoon on the towel
+t1_clean,PutSpoonOnTableClothInScene-v0,16,1,1,1,1,1.0,0.9345177859064723,0.7982528221050654,wording,put the spoon on the towel
+t1_clean,PutSpoonOnTableClothInScene-v0,17,1,1,1,1,1.0,0.9352045908116933,0.7093540332377908,wording,put the spoon on the towel
+t1_clean,PutSpoonOnTableClothInScene-v0,18,1,1,1,1,1.0,0.931229941523207,0.6983759980190918,wording,put the spoon on the towel
+t1_clean,PutSpoonOnTableClothInScene-v0,19,1,0,1,1,1.0,0.9311689192656821,0.8094187610363051,wording,put the spoon on the towel
+t1_clean,PutSpoonOnTableClothInScene-v0,20,0,0,0,0,0.0,0.0,0.0,wording,put the spoon on the towel
+t1_clean,PutSpoonOnTableClothInScene-v0,21,1,0,1,1,1.0,0.93456158798815,0.8297719280853514,wording,put the spoon on the towel
+t1_clean,PutSpoonOnTableClothInScene-v0,22,1,1,1,1,1.0,0.9334471313947311,0.709468982854917,wording,put the spoon on the towel
+t1_clean,PutSpoonOnTableClothInScene-v0,23,1,1,1,1,1.0,0.9278960024332676,0.7629253765382912,wording,put the spoon on the towel
+t1_clean,PutSpoonOnTableClothInScene-v0,24,1,1,1,1,1.0,0.9276411677137407,0.6644244362532783,wording,put the spoon on the towel
+t1_clean,PutSpoonOnTableClothInScene-v0,25,1,1,1,1,1.0,0.9320049604575295,0.7782433894399653,wording,put the spoon on the towel
+t1_clean,PutSpoonOnTableClothInScene-v0,26,1,1,1,1,1.0,0.9298791157782775,0.8089109082436571,wording,put the spoon on the towel
+t1_clean,PutSpoonOnTableClothInScene-v0,27,1,0,1,1,1.0,0.9299534998709522,0.7673366468488296,wording,put the spoon on the towel
+t1_clean,PutSpoonOnTableClothInScene-v0,28,1,1,1,1,1.0,0.9335710092787544,0.7978019244257244,wording,put the spoon on the towel
+t1_clean,PutSpoonOnTableClothInScene-v0,29,1,1,1,1,1.0,0.9311641326813467,0.7987597571097544,wording,put the spoon on the towel
+t1_clean,PutSpoonOnTableClothInScene-v0,30,1,1,1,1,1.0,0.928490566065529,0.7262107679113423,wording,put the spoon on the towel
+t1_clean,PutSpoonOnTableClothInScene-v0,31,1,1,1,1,1.0,0.934337644379895,0.8535680822528166,wording,put the spoon on the towel
+t1_clean,StackGreenCubeOnYellowCubeBakedTexInScene-v0,0,1,0,1,1,1.0,0.9328823849601372,0.8189477069795146,wording,stack the green block on the yellow block
+t1_clean,StackGreenCubeOnYellowCubeBakedTexInScene-v0,1,0,0,1,1,1.0,0.930915424885924,0.8402760873391171,wording,stack the green block on the yellow block
+t1_clean,StackGreenCubeOnYellowCubeBakedTexInScene-v0,2,1,0,1,1,1.0,0.9338540401569136,0.7681096808913318,wording,stack the green block on the yellow block
+t1_clean,StackGreenCubeOnYellowCubeBakedTexInScene-v0,3,0,0,1,1,1.0,0.9330195709812795,0.8648462804641434,wording,stack the green block on the yellow block
+t1_clean,StackGreenCubeOnYellowCubeBakedTexInScene-v0,4,1,0,1,1,1.0,0.9313315026714246,0.6691626643716927,wording,stack the green block on the yellow block
+t1_clean,StackGreenCubeOnYellowCubeBakedTexInScene-v0,5,1,0,1,1,1.0,0.9308127497620277,0.5169997617077676,wording,stack the green block on the yellow block
+t1_clean,StackGreenCubeOnYellowCubeBakedTexInScene-v0,6,1,0,1,1,1.0,0.9334893502045406,0.8433826312495745,wording,stack the green block on the yellow block
+t1_clean,StackGreenCubeOnYellowCubeBakedTexInScene-v0,7,1,0,1,1,1.0,0.9309723053507619,0.724854590299077,wording,stack the green block on the yellow block
+t1_clean,StackGreenCubeOnYellowCubeBakedTexInScene-v0,8,1,0,1,1,1.0,0.9262634823281753,0.726742215413638,wording,stack the green block on the yellow block
+t1_clean,StackGreenCubeOnYellowCubeBakedTexInScene-v0,9,1,1,1,1,1.0,0.9331894758363496,0.7893392846463485,wording,stack the green block on the yellow block
+t1_clean,StackGreenCubeOnYellowCubeBakedTexInScene-v0,10,1,1,1,1,1.0,0.9286607910904235,0.7816102298747685,wording,stack the green block on the yellow block
+t1_clean,StackGreenCubeOnYellowCubeBakedTexInScene-v0,11,1,1,1,1,1.0,0.9339932367124377,0.8749220037777867,wording,stack the green block on the yellow block
+t1_clean,StackGreenCubeOnYellowCubeBakedTexInScene-v0,12,1,1,1,1,1.0,0.931033486939523,0.7501882460231789,wording,stack the green block on the yellow block
+t1_clean,StackGreenCubeOnYellowCubeBakedTexInScene-v0,13,1,1,1,1,1.0,0.9280997423153272,0.7467845939715221,wording,stack the green block on the yellow block
+t1_clean,StackGreenCubeOnYellowCubeBakedTexInScene-v0,14,0,0,1,1,1.0,0.9326799622185573,0.7130452903640343,wording,stack the green block on the yellow block
+t1_clean,StackGreenCubeOnYellowCubeBakedTexInScene-v0,15,1,0,1,1,1.0,0.9341202018016211,0.8778040497793497,wording,stack the green block on the yellow block
+t1_clean,StackGreenCubeOnYellowCubeBakedTexInScene-v0,16,1,0,1,1,1.0,0.9291645646889564,0.6440813961994286,wording,stack the green block on the yellow block
+t1_clean,StackGreenCubeOnYellowCubeBakedTexInScene-v0,17,1,0,1,1,1.0,0.9300627684417033,0.5994424722520457,wording,stack the green block on the yellow block
+t1_clean,StackGreenCubeOnYellowCubeBakedTexInScene-v0,18,1,1,1,1,1.0,0.9325804466815747,0.7022819295955619,wording,stack the green block on the yellow block
+t1_clean,StackGreenCubeOnYellowCubeBakedTexInScene-v0,19,1,0,1,1,1.0,0.9349015434400662,0.8215144068566784,wording,stack the green block on the yellow block
+t1_clean,StackGreenCubeOnYellowCubeBakedTexInScene-v0,20,1,1,1,1,1.0,0.9281218809814396,0.7848691334641734,wording,stack the green block on the yellow block
+t1_clean,StackGreenCubeOnYellowCubeBakedTexInScene-v0,21,0,1,1,1,1.0,0.9321546200120326,0.7735640938965985,wording,stack the green block on the yellow block
+t1_clean,StackGreenCubeOnYellowCubeBakedTexInScene-v0,22,1,1,1,1,1.0,0.9343038308295458,0.67099943741352,wording,stack the green block on the yellow block
+t1_clean,StackGreenCubeOnYellowCubeBakedTexInScene-v0,23,1,0,1,1,1.0,0.931787354669113,0.7804834256999067,wording,stack the green block on the yellow block
+t1_clean,StackGreenCubeOnYellowCubeBakedTexInScene-v0,24,1,0,1,1,1.0,0.9283247943642411,0.5985761976488234,wording,stack the green block on the yellow block
+t1_clean,StackGreenCubeOnYellowCubeBakedTexInScene-v0,25,0,1,1,1,1.0,0.9316946496451531,0.7339161036569262,wording,stack the green block on the yellow block
+t1_clean,StackGreenCubeOnYellowCubeBakedTexInScene-v0,26,1,1,1,1,1.0,0.9283842528820114,0.7960126977423261,wording,stack the green block on the yellow block
+t1_clean,StackGreenCubeOnYellowCubeBakedTexInScene-v0,27,1,0,1,1,1.0,0.9305823571911276,0.741375470724304,wording,stack the green block on the yellow block
+t1_clean,StackGreenCubeOnYellowCubeBakedTexInScene-v0,28,1,1,1,1,1.0,0.9305644107355975,0.7195568066168561,wording,stack the green block on the yellow block
+t1_clean,StackGreenCubeOnYellowCubeBakedTexInScene-v0,29,1,1,1,1,1.0,0.9330281963702891,0.7773326477995084,wording,stack the green block on the yellow block
+t1_clean,StackGreenCubeOnYellowCubeBakedTexInScene-v0,30,1,0,1,1,1.0,0.9276577847788455,0.6866504683433611,wording,stack the green block on the yellow block
+t1_clean,StackGreenCubeOnYellowCubeBakedTexInScene-v0,31,1,0,1,1,1.0,0.9289361442051156,0.8117936984243398,wording,stack the green block on the yellow block
+t1_harsh,PutCarrotOnPlateInScene-v0,0,1,1,1,1,0.9183673469387755,0.6996989614801329,0.8378237421013777,wording,put carrot on plate
+t1_harsh,PutCarrotOnPlateInScene-v0,1,0,1,1,0,0.9164387308533917,0.01028415986456385,0.8425269428235683,wording,put carrot on plate
+t1_harsh,PutCarrotOnPlateInScene-v0,2,1,1,1,1,0.9178256318229401,0.6936724902846372,0.7348043581330368,wording,put carrot on plate
+t1_harsh,PutCarrotOnPlateInScene-v0,3,0,1,1,1,0.9155227032734953,0.6260440077807269,0.8758947571988753,wording,put carrot on plate
+t1_harsh,PutCarrotOnPlateInScene-v0,4,0,1,1,0,0.9201291711517761,0.012269645157480618,0.8852815539021925,wording,put carrot on plate
+t1_harsh,PutCarrotOnPlateInScene-v0,5,1,1,1,1,0.9113061904041169,0.5992173329037572,0.5566324761416546,wording,put carrot on plate
+t1_harsh,PutCarrotOnPlateInScene-v0,6,0,0,1,1,0.9151467089611419,0.6623191025582704,0.8617879862962461,wording,put carrot on plate
+t1_harsh,PutCarrotOnPlateInScene-v0,7,1,1,1,1,0.9214582495644016,0.7110373363695304,0.7834273195091499,wording,put carrot on plate
+t1_harsh,PutCarrotOnPlateInScene-v0,8,1,1,1,1,0.9136353149273244,0.6845202834877337,0.8427218980449448,wording,put carrot on plate
+t1_harsh,PutCarrotOnPlateInScene-v0,9,1,1,1,1,0.923799932863377,0.7100832979532626,0.786600391406648,wording,put carrot on plate
+t1_harsh,PutCarrotOnPlateInScene-v0,10,1,0,1,1,0.920999219359875,0.6136334166902857,0.871316180763948,wording,put carrot on plate
+t1_harsh,PutCarrotOnPlateInScene-v0,11,0,1,1,1,0.9180366095371342,0.6338822715304626,0.7180741443948487,wording,put carrot on plate
+t1_harsh,PutCarrotOnPlateInScene-v0,12,1,1,1,1,0.9192640177650885,0.6706915093467517,0.7777903338133313,wording,put carrot on plate
+t1_harsh,PutCarrotOnPlateInScene-v0,13,1,1,1,1,0.9166456494325347,0.678397501738736,0.8386493763747088,wording,put carrot on plate
+t1_harsh,PutCarrotOnPlateInScene-v0,14,1,1,1,1,0.9234170351213815,0.6207341145701382,0.8022505557523628,wording,put carrot on plate
+t1_harsh,PutCarrotOnPlateInScene-v0,15,0,1,1,0,0.9210800788040329,0.011773459453117339,0.8577038453407773,wording,put carrot on plate
+t1_harsh,PutCarrotOnPlateInScene-v0,16,1,1,1,1,0.9204425340004228,0.677954090240134,0.8091644343527493,wording,put carrot on plate
+t1_harsh,PutCarrotOnPlateInScene-v0,17,0,1,1,1,0.9213165338133196,0.05078149954334973,0.7211431130709353,wording,put carrot on plate
+t1_harsh,PutCarrotOnPlateInScene-v0,18,0,1,1,1,0.9207295373665481,0.1251265596608814,0.7113762777497004,wording,put carrot on plate
+t1_harsh,PutCarrotOnPlateInScene-v0,19,0,1,1,0,0.9152092630563261,0.011665041751576247,0.8416211008794081,wording,put carrot on plate
+t1_harsh,PutCarrotOnPlateInScene-v0,20,0,1,1,0,0.9157747196738022,0.011567250083157248,0.7967457143707637,wording,put carrot on plate
+t1_harsh,PutCarrotOnPlateInScene-v0,21,1,1,1,1,0.9195232570403966,0.6894428121870881,0.8288276420394547,wording,put carrot on plate
+t1_harsh,PutCarrotOnPlateInScene-v0,22,1,1,1,1,0.9190215570199933,0.6325288026895057,0.71486049757111,wording,put carrot on plate
+t1_harsh,PutCarrotOnPlateInScene-v0,23,1,1,1,1,0.9244844612256753,0.6520496804464846,0.7804148681886488,wording,put carrot on plate
+t1_harsh,PutCarrotOnPlateInScene-v0,24,1,1,1,1,0.91859577715594,0.6291137483606,0.671565573535343,wording,put carrot on plate
+t1_harsh,PutCarrotOnPlateInScene-v0,25,0,1,1,1,0.9182698867512621,0.034515299141979386,0.7550195938240658,wording,put carrot on plate
+t1_harsh,PutCarrotOnPlateInScene-v0,26,1,1,1,1,0.9166613733087722,0.593634996946453,0.8033733790319754,wording,put carrot on plate
+t1_harsh,PutCarrotOnPlateInScene-v0,27,0,1,1,1,0.9188608275120903,0.03573475054430451,0.8039817581720009,wording,put carrot on plate
+t1_harsh,PutCarrotOnPlateInScene-v0,28,1,1,1,1,0.9189322301024428,0.666689264033842,0.8132103339344104,wording,put carrot on plate
+t1_harsh,PutCarrotOnPlateInScene-v0,29,0,1,1,0,0.9194238739044772,0.011483155529149127,0.7767605227455231,wording,put carrot on plate
+t1_harsh,PutCarrotOnPlateInScene-v0,30,1,0,1,1,0.9265336108730255,0.5741910727111956,0.7373672203572929,wording,put carrot on plate
+t1_harsh,PutCarrotOnPlateInScene-v0,31,1,1,1,1,0.9222895512610547,0.6043618438639253,0.8623446768373576,wording,put carrot on plate
+t1_harsh,PutEggplantInBasketScene-v0,0,1,1,1,1,0.9087177010383966,0.6806693046097214,0.8268836687866783,wording,put eggplant into yellow basket
+t1_harsh,PutEggplantInBasketScene-v0,1,1,1,1,1,0.9067141649559232,0.6588338977457442,0.8169174129674718,wording,put eggplant into yellow basket
+t1_harsh,PutEggplantInBasketScene-v0,2,1,1,1,1,0.9095739862926844,0.6873216308823825,0.8761887837165439,wording,put eggplant into yellow basket
+t1_harsh,PutEggplantInBasketScene-v0,3,1,1,1,1,0.9056216412052412,0.6303918141113042,0.7358220052402696,wording,put eggplant into yellow basket
+t1_harsh,PutEggplantInBasketScene-v0,4,0,1,1,1,0.9066396932274525,0.0001448094183630186,0.8633592281901936,wording,put eggplant into yellow basket
+t1_harsh,PutEggplantInBasketScene-v0,5,1,1,1,1,0.9063981400404602,0.6869727090406166,0.8607531923534386,wording,put eggplant into yellow basket
+t1_harsh,PutEggplantInBasketScene-v0,6,0,1,1,0,0.9068699984901102,0.010253038101787262,0.8140672724759307,wording,put eggplant into yellow basket
+t1_harsh,PutEggplantInBasketScene-v0,7,1,1,1,1,0.9073503654043606,0.6931548943397565,0.784458520517456,wording,put eggplant into yellow basket
+t1_harsh,PutEggplantInBasketScene-v0,8,0,1,1,1,0.907579004557665,0.020672484817166187,0.7991735099631019,wording,put eggplant into yellow basket
+t1_harsh,PutEggplantInBasketScene-v0,9,1,1,1,1,0.9075896630841686,0.6705296569363189,0.8669562370357214,wording,put eggplant into yellow basket
+t1_harsh,PutEggplantInBasketScene-v0,10,0,1,1,1,0.9058084772370487,0.667483859149282,0.7499114799362495,wording,put eggplant into yellow basket
+t1_harsh,PutEggplantInBasketScene-v0,11,0,1,1,1,0.9069971021492393,0.025414535516560838,0.7477405133213599,wording,put eggplant into yellow basket
+t1_harsh,PutEggplantInBasketScene-v0,12,1,1,1,1,0.9052304349138321,0.6243702691423163,0.783417607082947,wording,put eggplant into yellow basket
+t1_harsh,PutEggplantInBasketScene-v0,13,0,1,1,1,0.908284023668639,0.5236233509596727,0.7665898372816227,wording,put eggplant into yellow basket
+t1_harsh,PutEggplantInBasketScene-v0,14,0,1,1,1,0.9056461352657005,0.598897165757286,0.8460827226502005,wording,put eggplant into yellow basket
+t1_harsh,PutEggplantInBasketScene-v0,15,0,1,1,0,0.9082566037735849,0.010449599168772706,0.7799661662101753,wording,put eggplant into yellow basket
+t1_harsh,PutEggplantInBasketScene-v0,16,1,1,1,1,0.9063764265442908,0.6660239373361945,0.7711957233574415,wording,put eggplant into yellow basket
+t1_harsh,PutEggplantInBasketScene-v0,17,1,1,1,1,0.9060546580099653,0.6569843678708428,0.8634723649036048,wording,put eggplant into yellow basket
+t1_harsh,PutEggplantInBasketScene-v0,18,1,1,1,1,0.9079328664573775,0.642964173329496,0.8317951454941804,wording,put eggplant into yellow basket
+t1_harsh,PutEggplantInBasketScene-v0,19,1,1,1,1,0.9089509433962264,0.6478179963571008,0.8230014848789724,wording,put eggplant into yellow basket
+t1_harsh,PutEggplantInBasketScene-v0,20,1,1,1,1,0.9060368246302445,0.6441635829118824,0.6800235803855025,wording,put eggplant into yellow basket
+t1_harsh,PutEggplantInBasketScene-v0,21,0,1,1,1,0.9071368192247313,0.028353508818350283,0.7564819279753955,wording,put eggplant into yellow basket
+t1_harsh,PutEggplantInBasketScene-v0,22,0,1,1,0,0.9062528305304791,0.010607858010346874,0.8703627764140093,wording,put eggplant into yellow basket
+t1_harsh,PutEggplantInBasketScene-v0,23,1,1,1,1,0.9073235524965284,0.6613759997253656,0.752941513590237,wording,put eggplant into yellow basket
+t1_harsh,PutEggplantInBasketScene-v0,24,1,1,1,1,0.9059377547016029,0.6556386684770374,0.822756098860843,wording,put eggplant into yellow basket
+t1_harsh,PutEggplantInBasketScene-v0,25,0,1,1,0,0.9062556608900428,0.010832457739267661,0.8359495646610141,wording,put eggplant into yellow basket
+t1_harsh,PutEggplantInBasketScene-v0,26,0,1,1,1,0.907579004557665,0.02140864324113983,0.7426702833972487,wording,put eggplant into yellow basket
+t1_harsh,PutEggplantInBasketScene-v0,27,1,1,1,1,0.9053152636503576,0.690460893716055,0.7416919605294046,wording,put eggplant into yellow basket
+t1_harsh,PutEggplantInBasketScene-v0,28,1,1,1,1,0.9066650567495774,0.6674837923019886,0.7611190549321027,wording,put eggplant into yellow basket
+t1_harsh,PutEggplantInBasketScene-v0,29,0,1,1,1,0.9079686085119227,0.001619263075937735,0.8300678381522796,wording,put eggplant into yellow basket
+t1_harsh,PutEggplantInBasketScene-v0,30,1,1,1,1,0.9065499547238153,0.6708755515004702,0.7825625337291234,wording,put eggplant into yellow basket
+t1_harsh,PutEggplantInBasketScene-v0,31,1,1,1,1,0.9082541119661989,0.4754757752945526,0.8177714830130439,wording,put eggplant into yellow basket
+t1_harsh,PutSpoonOnTableClothInScene-v0,0,1,1,1,1,0.908408207053775,0.676968917528486,0.8182552628162072,wording,put the spoon on the towel
+t1_harsh,PutSpoonOnTableClothInScene-v0,1,0,0,0,0,0.0,0.0,0.0,wording,put the spoon on the towel
+t1_harsh,PutSpoonOnTableClothInScene-v0,2,0,0,1,1,0.916626472817474,0.13608077613135092,0.7121380201860178,wording,put the spoon on the towel
+t1_harsh,PutSpoonOnTableClothInScene-v0,3,1,0,1,1,0.9123055162659123,0.7075050100352845,0.8671220344573408,wording,put the spoon on the towel
+t1_harsh,PutSpoonOnTableClothInScene-v0,4,1,1,1,1,0.9178259141494436,0.6910294984696036,0.8953774637924331,wording,put the spoon on the towel
+t1_harsh,PutSpoonOnTableClothInScene-v0,5,1,1,1,1,0.9147927390950962,0.6331416445573853,0.6191316979048851,wording,put the spoon on the towel
+t1_harsh,PutSpoonOnTableClothInScene-v0,6,1,1,1,1,0.921979270197359,0.6942608053477826,0.8495438255532288,wording,put the spoon on the towel
+t1_harsh,PutSpoonOnTableClothInScene-v0,7,1,0,1,1,0.9172573942801271,0.7006996199176699,0.7774925494905448,wording,put the spoon on the towel
+t1_harsh,PutSpoonOnTableClothInScene-v0,8,1,1,1,1,0.9233394965154317,0.6946130041606144,0.8009092666981886,wording,put the spoon on the towel
+t1_harsh,PutSpoonOnTableClothInScene-v0,9,0,1,1,1,0.9208728459263791,0.7156141387949306,0.7995072342318841,wording,put the spoon on the towel
+t1_harsh,PutSpoonOnTableClothInScene-v0,10,0,0,1,1,0.9137571289470023,0.6387839635160597,0.8645588988258909,wording,put the spoon on the towel
+t1_harsh,PutSpoonOnTableClothInScene-v0,11,0,1,1,1,0.9189507494646681,0.25933629883060183,0.664466302026608,wording,put the spoon on the towel
+t1_harsh,PutSpoonOnTableClothInScene-v0,12,1,1,1,1,0.92234792829856,0.6879609509148773,0.8126755867233467,wording,put the spoon on the towel
+t1_harsh,PutSpoonOnTableClothInScene-v0,13,1,0,1,1,0.9183720132616897,0.7073844392355707,0.8443782977562694,wording,put the spoon on the towel
+t1_harsh,PutSpoonOnTableClothInScene-v0,14,0,1,1,0,0.9202349667645695,4.868742073273698e-07,0.9263332302281013,wording,put the spoon on the towel
+t1_harsh,PutSpoonOnTableClothInScene-v0,15,0,1,1,1,0.9199445688092954,3.016785548636994e-05,0.8934741866641811,wording,put the spoon on the towel
+t1_harsh,PutSpoonOnTableClothInScene-v0,16,1,1,1,1,0.9175657894736842,0.6551137695813235,0.7810205185921046,wording,put the spoon on the towel
+t1_harsh,PutSpoonOnTableClothInScene-v0,17,1,1,1,1,0.9189315838800375,0.7296021357477737,0.7316885932908451,wording,put the spoon on the towel
+t1_harsh,PutSpoonOnTableClothInScene-v0,18,0,1,1,1,0.9189388961892248,0.050840220513943504,0.7254102101910519,wording,put the spoon on the towel
+t1_harsh,PutSpoonOnTableClothInScene-v0,19,0,0,1,1,0.9201666849435245,0.712286249315486,0.7947081014484185,wording,put the spoon on the towel
+t1_harsh,PutSpoonOnTableClothInScene-v0,20,0,0,1,1,0.9208682782437099,0.5010225462576142,0.8265798765729788,wording,put the spoon on the towel
+t1_harsh,PutSpoonOnTableClothInScene-v0,21,0,0,0,0,0.0,0.0,0.0,wording,put the spoon on the towel
+t1_harsh,PutSpoonOnTableClothInScene-v0,22,0,1,1,1,0.9179096800740665,0.6409628518457131,0.712208187258937,wording,put the spoon on the towel
+t1_harsh,PutSpoonOnTableClothInScene-v0,23,1,1,1,1,0.9237677245104658,0.6872519239451665,0.7491639686716354,wording,put the spoon on the towel
+t1_harsh,PutSpoonOnTableClothInScene-v0,24,0,1,1,1,0.9201037002121141,0.540193246871938,0.6142826013163136,wording,put the spoon on the towel
+t1_harsh,PutSpoonOnTableClothInScene-v0,25,0,1,1,1,0.9098522167487685,0.10508013473455395,0.7342412571645296,wording,put the spoon on the towel
+t1_harsh,PutSpoonOnTableClothInScene-v0,26,1,1,1,1,0.9198529847649535,0.6714021309031974,0.7936060219431071,wording,put the spoon on the towel
+t1_harsh,PutSpoonOnTableClothInScene-v0,27,0,0,1,1,0.9195809146255133,0.6793573985203364,0.7872787381599171,wording,put the spoon on the towel
+t1_harsh,PutSpoonOnTableClothInScene-v0,28,1,1,1,1,0.9246308542440439,0.7106004769893901,0.8087848254723744,wording,put the spoon on the towel
+t1_harsh,PutSpoonOnTableClothInScene-v0,29,1,1,1,1,0.9176032327314054,0.7056591090977056,0.7804797312745071,wording,put the spoon on the towel
+t1_harsh,PutSpoonOnTableClothInScene-v0,30,0,1,1,1,0.9220015533118828,0.6408744502259188,0.7623038834761361,wording,put the spoon on the towel
+t1_harsh,PutSpoonOnTableClothInScene-v0,31,1,1,1,1,0.9201740565683847,0.698886696991872,0.8685533648791557,wording,put the spoon on the towel
+t1_harsh,StackGreenCubeOnYellowCubeBakedTexInScene-v0,0,1,0,1,1,0.8802053622361665,0.10335637662629205,0.7853457673436308,wording,stack the green block on the yellow block
+t1_harsh,StackGreenCubeOnYellowCubeBakedTexInScene-v0,1,1,0,1,1,0.8969187675070028,0.6469899834112502,0.8922230409850416,wording,stack the green block on the yellow block
+t1_harsh,StackGreenCubeOnYellowCubeBakedTexInScene-v0,2,1,0,1,1,0.898000815993472,0.6407021603944564,0.741724945534809,wording,stack the green block on the yellow block
+t1_harsh,StackGreenCubeOnYellowCubeBakedTexInScene-v0,3,0,0,1,1,0.8785185185185185,0.661374513027416,0.9076875702761054,wording,stack the green block on the yellow block
+t1_harsh,StackGreenCubeOnYellowCubeBakedTexInScene-v0,4,1,0,1,1,0.89404296875,0.6960773785293332,0.6789168770176652,wording,stack the green block on the yellow block
+t1_harsh,StackGreenCubeOnYellowCubeBakedTexInScene-v0,5,0,0,1,1,0.8218579234972677,0.4794584411102183,0.568241846901647,wording,stack the green block on the yellow block
+t1_harsh,StackGreenCubeOnYellowCubeBakedTexInScene-v0,6,0,0,1,1,0.894375408763898,0.6469335338810953,0.8205126516680156,wording,stack the green block on the yellow block
+t1_harsh,StackGreenCubeOnYellowCubeBakedTexInScene-v0,7,0,0,1,1,0.8861228813559322,0.638913836647106,0.758145129976159,wording,stack the green block on the yellow block
+t1_harsh,StackGreenCubeOnYellowCubeBakedTexInScene-v0,8,1,0,1,1,0.8965167399391275,0.649483262476663,0.8061242125648705,wording,stack the green block on the yellow block
+t1_harsh,StackGreenCubeOnYellowCubeBakedTexInScene-v0,9,1,1,1,1,0.8951501154734411,0.7039227851899503,0.7425234904989925,wording,stack the green block on the yellow block
+t1_harsh,StackGreenCubeOnYellowCubeBakedTexInScene-v0,10,0,1,1,1,0.8879107981220657,0.6181980626154108,0.8384354597539946,wording,stack the green block on the yellow block
+t1_harsh,StackGreenCubeOnYellowCubeBakedTexInScene-v0,11,0,1,1,1,0.8994905048633627,0.682901240395396,0.911696428428342,wording,stack the green block on the yellow block
+t1_harsh,StackGreenCubeOnYellowCubeBakedTexInScene-v0,12,1,1,1,1,0.8986704994610133,0.6030981476167526,0.7700402585849894,wording,stack the green block on the yellow block
+t1_harsh,StackGreenCubeOnYellowCubeBakedTexInScene-v0,13,0,1,1,1,0.8809045226130653,0.02762752166524437,0.7439986263248676,wording,stack the green block on the yellow block
+t1_harsh,StackGreenCubeOnYellowCubeBakedTexInScene-v0,14,1,0,1,1,0.89258114374034,0.5279286514353551,0.7238073002000389,wording,stack the green block on the yellow block
+t1_harsh,StackGreenCubeOnYellowCubeBakedTexInScene-v0,15,0,0,1,0,0.889002557544757,0.009658029966158773,0.8453176466257185,wording,stack the green block on the yellow block
+t1_harsh,StackGreenCubeOnYellowCubeBakedTexInScene-v0,16,0,0,1,1,0.9044520547945205,0.553336317046417,0.7323805824726124,wording,stack the green block on the yellow block
+t1_harsh,StackGreenCubeOnYellowCubeBakedTexInScene-v0,17,0,0,1,1,0.8936058700209644,0.6847713651298944,0.6977061484983142,wording,stack the green block on the yellow block
+t1_harsh,StackGreenCubeOnYellowCubeBakedTexInScene-v0,18,0,1,1,1,0.8979509843310567,0.6626993171007394,0.6168086378309094,wording,stack the green block on the yellow block
+t1_harsh,StackGreenCubeOnYellowCubeBakedTexInScene-v0,19,0,0,1,1,0.8837579617834395,0.6543367401229525,0.8222286124495977,wording,stack the green block on the yellow block
+t1_harsh,StackGreenCubeOnYellowCubeBakedTexInScene-v0,20,0,1,1,1,0.8775110240078393,0.15914204219040487,0.8049430088092975,wording,stack the green block on the yellow block
+t1_harsh,StackGreenCubeOnYellowCubeBakedTexInScene-v0,21,0,1,1,1,0.8901497957330913,0.6932186025152743,0.8290564272195265,wording,stack the green block on the yellow block
+t1_harsh,StackGreenCubeOnYellowCubeBakedTexInScene-v0,22,1,1,1,1,0.8788634097706879,0.548069443924462,0.5763500803474588,wording,stack the green block on the yellow block
+t1_harsh,StackGreenCubeOnYellowCubeBakedTexInScene-v0,23,1,0,1,1,0.907791765906771,0.6202566785610323,0.7624433953673612,wording,stack the green block on the yellow block
+t1_harsh,StackGreenCubeOnYellowCubeBakedTexInScene-v0,24,1,0,1,1,0.8901823826154444,0.542987721301027,0.5783413687074384,wording,stack the green block on the yellow block
+t1_harsh,StackGreenCubeOnYellowCubeBakedTexInScene-v0,25,0,1,1,1,0.8837333333333334,0.6327056935749746,0.7619542274772183,wording,stack the green block on the yellow block
+t1_harsh,StackGreenCubeOnYellowCubeBakedTexInScene-v0,26,1,1,1,1,0.8978543366576005,0.6545209487831619,0.8480636753497229,wording,stack the green block on the yellow block
+t1_harsh,StackGreenCubeOnYellowCubeBakedTexInScene-v0,27,1,0,1,1,0.9087275149900067,0.6818363040928309,0.7783948071607402,wording,stack the green block on the yellow block
+t1_harsh,StackGreenCubeOnYellowCubeBakedTexInScene-v0,28,1,1,1,1,0.8904518329070759,0.6400727819558586,0.7506850871172266,wording,stack the green block on the yellow block
+t1_harsh,StackGreenCubeOnYellowCubeBakedTexInScene-v0,29,1,1,1,1,0.8888888888888888,0.6358353067730226,0.7890922573762306,wording,stack the green block on the yellow block
+t1_harsh,StackGreenCubeOnYellowCubeBakedTexInScene-v0,30,1,0,1,1,0.8951219512195122,0.6521968074152243,0.7449994621437542,wording,stack the green block on the yellow block
+t1_harsh,StackGreenCubeOnYellowCubeBakedTexInScene-v0,31,0,0,1,1,0.89399928135106,0.6127982334952977,0.8501581933690976,wording,stack the green block on the yellow block
+t2_clean,PutCarrotOnPlateInScene-v0,0,1,1,1,1,1.0,0.93440958443715,0.8327056149930466,none,set the carrot on the dish
+t2_clean,PutCarrotOnPlateInScene-v0,1,1,1,1,1,1.0,0.9347267876912134,0.8663556628810642,none,set the carrot on the dish
+t2_clean,PutCarrotOnPlateInScene-v0,2,1,1,1,1,1.0,0.9293968783507046,0.7553013361189092,none,set the carrot on the dish
+t2_clean,PutCarrotOnPlateInScene-v0,3,0,1,1,1,1.0,0.9339422825061494,0.8739239439155198,none,set the carrot on the dish
+t2_clean,PutCarrotOnPlateInScene-v0,4,1,1,1,1,1.0,0.934567658311971,0.8900584788677449,none,set the carrot on the dish
+t2_clean,PutCarrotOnPlateInScene-v0,5,0,1,1,1,1.0,0.9297485247550505,0.5821388607278188,none,set the carrot on the dish
+t2_clean,PutCarrotOnPlateInScene-v0,6,1,1,1,1,1.0,0.9342783086656831,0.8563960626359185,none,set the carrot on the dish
+t2_clean,PutCarrotOnPlateInScene-v0,7,1,1,1,1,1.0,0.9349651125091513,0.7925009207113087,none,set the carrot on the dish
+t2_clean,PutCarrotOnPlateInScene-v0,8,1,1,1,1,1.0,0.9347418677030004,0.8344309692123572,none,set the carrot on the dish
+t2_clean,PutCarrotOnPlateInScene-v0,9,1,1,1,1,1.0,0.9294224750719923,0.7772969251515499,none,set the carrot on the dish
+t2_clean,PutCarrotOnPlateInScene-v0,10,1,0,1,1,1.0,0.934641449497085,0.8644375802302003,none,set the carrot on the dish
+t2_clean,PutCarrotOnPlateInScene-v0,11,1,1,1,1,1.0,0.9300383197477292,0.6992657852360951,none,set the carrot on the dish
+t2_clean,PutCarrotOnPlateInScene-v0,12,1,1,1,1,1.0,0.9299065621328212,0.7876002269454447,none,set the carrot on the dish
+t2_clean,PutCarrotOnPlateInScene-v0,13,1,1,1,1,1.0,0.9342199198745128,0.8335621901905386,none,set the carrot on the dish
+t2_clean,PutCarrotOnPlateInScene-v0,14,1,1,1,1,1.0,0.9348197602581303,0.8037794406576013,none,set the carrot on the dish
+t2_clean,PutCarrotOnPlateInScene-v0,15,1,1,1,1,1.0,0.9338715791785448,0.8725774168540393,none,set the carrot on the dish
+t2_clean,PutCarrotOnPlateInScene-v0,16,1,1,1,1,1.0,0.934576695133156,0.7938837930955575,none,set the carrot on the dish
+t2_clean,PutCarrotOnPlateInScene-v0,17,1,1,1,1,1.0,0.934628310973264,0.7181569399580235,none,set the carrot on the dish
+t2_clean,PutCarrotOnPlateInScene-v0,18,1,0,1,1,1.0,0.9309116759115198,0.7083194501058636,none,set the carrot on the dish
+t2_clean,PutCarrotOnPlateInScene-v0,19,0,1,1,1,1.0,0.9308878424513536,0.8250893301690911,none,set the carrot on the dish
+t2_clean,PutCarrotOnPlateInScene-v0,20,1,1,1,1,1.0,0.92763450134693,0.8087200775483014,none,set the carrot on the dish
+t2_clean,PutCarrotOnPlateInScene-v0,21,1,0,1,1,1.0,0.9336550022112722,0.8261602631847768,none,set the carrot on the dish
+t2_clean,PutCarrotOnPlateInScene-v0,22,1,1,1,1,1.0,0.9339254103084885,0.725561027085305,none,set the carrot on the dish
+t2_clean,PutCarrotOnPlateInScene-v0,23,1,1,1,1,1.0,0.9287177082614607,0.7807333351576343,none,set the carrot on the dish
+t2_clean,PutCarrotOnPlateInScene-v0,24,1,1,1,1,1.0,0.928551740987915,0.6699430076473166,none,set the carrot on the dish
+t2_clean,PutCarrotOnPlateInScene-v0,25,1,1,1,1,1.0,0.9300316319977945,0.7722979408052164,none,set the carrot on the dish
+t2_clean,PutCarrotOnPlateInScene-v0,26,1,1,1,1,1.0,0.9288989410528136,0.8138644901665274,none,set the carrot on the dish
+t2_clean,PutCarrotOnPlateInScene-v0,27,1,1,1,1,1.0,0.9303024690725428,0.7841839682416963,none,set the carrot on the dish
+t2_clean,PutCarrotOnPlateInScene-v0,28,1,1,1,1,1.0,0.9333130840446323,0.8016815092919867,none,set the carrot on the dish
+t2_clean,PutCarrotOnPlateInScene-v0,29,1,1,1,1,1.0,0.9310788540924554,0.8011456658319283,none,set the carrot on the dish
+t2_clean,PutCarrotOnPlateInScene-v0,30,1,0,1,1,1.0,0.9280852511223215,0.7283835252034688,none,set the carrot on the dish
+t2_clean,PutCarrotOnPlateInScene-v0,31,1,1,1,1,1.0,0.9343660060220557,0.8693107280153659,none,set the carrot on the dish
+t2_clean,PutEggplantInBasketScene-v0,0,1,1,1,1,1.0,0.9342536339580801,0.8362652111052733,move,drop the eggplant into the basket
+t2_clean,PutEggplantInBasketScene-v0,1,1,1,1,1,1.0,0.9349868852362653,0.8348769880408395,move,drop the eggplant into the basket
+t2_clean,PutEggplantInBasketScene-v0,2,1,1,1,1,1.0,0.9345294427220322,0.8557342470705885,move,drop the eggplant into the basket
+t2_clean,PutEggplantInBasketScene-v0,3,0,1,1,1,1.0,0.9292346238189112,0.7557891969320508,move,drop the eggplant into the basket
+t2_clean,PutEggplantInBasketScene-v0,4,1,1,1,1,1.0,0.9339947801378292,0.8580473029180404,move,drop the eggplant into the basket
+t2_clean,PutEggplantInBasketScene-v0,5,1,1,1,1,1.0,0.9331574468464493,0.8519933052624508,move,drop the eggplant into the basket
+t2_clean,PutEggplantInBasketScene-v0,6,1,1,1,1,1.0,0.9347142473363784,0.8285642802556868,move,drop the eggplant into the basket
+t2_clean,PutEggplantInBasketScene-v0,7,1,0,1,1,1.0,0.9341980826385103,0.8046487566248868,move,drop the eggplant into the basket
+t2_clean,PutEggplantInBasketScene-v0,8,1,1,1,1,1.0,0.9346626485153575,0.7972578989378694,move,drop the eggplant into the basket
+t2_clean,PutEggplantInBasketScene-v0,9,1,1,1,1,1.0,0.934582992789509,0.8611062132233822,move,drop the eggplant into the basket
+t2_clean,PutEggplantInBasketScene-v0,10,0,1,1,1,1.0,0.9300907151740013,0.7509049534154327,move,drop the eggplant into the basket
+t2_clean,PutEggplantInBasketScene-v0,11,1,1,1,1,1.0,0.9298696629644845,0.7635149702128619,move,drop the eggplant into the basket
+t2_clean,PutEggplantInBasketScene-v0,12,1,1,1,1,1.0,0.9315631962247192,0.7609325052105554,move,drop the eggplant into the basket
+t2_clean,PutEggplantInBasketScene-v0,13,1,1,1,1,1.0,0.9294298818317759,0.7961817280944065,move,drop the eggplant into the basket
+t2_clean,PutEggplantInBasketScene-v0,14,1,1,1,1,1.0,0.9347294296886512,0.8341372519215944,move,drop the eggplant into the basket
+t2_clean,PutEggplantInBasketScene-v0,15,1,1,1,1,1.0,0.9325720881227935,0.8236275533291272,move,drop the eggplant into the basket
+t2_clean,PutEggplantInBasketScene-v0,16,1,1,1,1,1.0,0.9344540260635772,0.7732936576495475,move,drop the eggplant into the basket
+t2_clean,PutEggplantInBasketScene-v0,17,1,1,1,1,1.0,0.9344320349811911,0.8680206423809733,move,drop the eggplant into the basket
+t2_clean,PutEggplantInBasketScene-v0,18,0,1,1,1,1.0,0.9304256249677759,0.8164673803372008,move,drop the eggplant into the basket
+t2_clean,PutEggplantInBasketScene-v0,19,1,1,1,1,1.0,0.9311945911554481,0.8359336498612848,move,drop the eggplant into the basket
+t2_clean,PutEggplantInBasketScene-v0,20,1,1,1,1,1.0,0.9284175218902063,0.7155280537149331,move,drop the eggplant into the basket
+t2_clean,PutEggplantInBasketScene-v0,21,1,1,1,1,1.0,0.9336788898780616,0.7387166212758504,move,drop the eggplant into the basket
+t2_clean,PutEggplantInBasketScene-v0,22,1,1,1,1,1.0,0.9349842551742068,0.8765159452392416,move,drop the eggplant into the basket
+t2_clean,PutEggplantInBasketScene-v0,23,1,1,1,1,1.0,0.9318980420905972,0.75185293622739,move,drop the eggplant into the basket
+t2_clean,PutEggplantInBasketScene-v0,24,1,1,1,1,1.0,0.9312629445396422,0.8344227123958371,move,drop the eggplant into the basket
+t2_clean,PutEggplantInBasketScene-v0,25,1,0,1,1,1.0,0.9323603146290009,0.8583697894219465,move,drop the eggplant into the basket
+t2_clean,PutEggplantInBasketScene-v0,26,1,1,1,1,1.0,0.9272547112971156,0.7382871692514477,move,drop the eggplant into the basket
+t2_clean,PutEggplantInBasketScene-v0,27,1,1,1,1,1.0,0.9303427487881893,0.7455256046096221,move,drop the eggplant into the basket
+t2_clean,PutEggplantInBasketScene-v0,28,1,1,1,1,1.0,0.9313182190295591,0.7443840114514234,move,drop the eggplant into the basket
+t2_clean,PutEggplantInBasketScene-v0,29,1,1,1,1,1.0,0.9328706019129376,0.8330973782016995,move,drop the eggplant into the basket
+t2_clean,PutEggplantInBasketScene-v0,30,1,1,1,1,1.0,0.9286455310467245,0.7465391489299302,move,drop the eggplant into the basket
+t2_clean,PutEggplantInBasketScene-v0,31,1,1,1,1,1.0,0.9331328743866703,0.8235201532782535,move,drop the eggplant into the basket
+t2_clean,PutSpoonOnTableClothInScene-v0,0,1,1,1,1,1.0,0.9341857789139749,0.8304754368911282,none,place the spoon on the cloth
+t2_clean,PutSpoonOnTableClothInScene-v0,1,1,0,1,1,1.0,0.9316118840956186,0.7368541887614198,none,place the spoon on the cloth
+t2_clean,PutSpoonOnTableClothInScene-v0,2,0,0,1,1,1.0,0.9293704280734137,0.7321121840654468,none,place the spoon on the cloth
+t2_clean,PutSpoonOnTableClothInScene-v0,3,0,0,1,1,1.0,0.9345720544615449,0.8797402422949999,none,place the spoon on the cloth
+t2_clean,PutSpoonOnTableClothInScene-v0,4,1,1,1,1,1.0,0.934820055684412,0.8930535368002057,none,place the spoon on the cloth
+t2_clean,PutSpoonOnTableClothInScene-v0,5,1,1,1,1,1.0,0.931144776124637,0.5954401728637393,none,place the spoon on the cloth
+t2_clean,PutSpoonOnTableClothInScene-v0,6,1,1,1,1,1.0,0.9345606142272569,0.8466404466130308,none,place the spoon on the cloth
+t2_clean,PutSpoonOnTableClothInScene-v0,7,1,0,1,1,1.0,0.9318193393557046,0.7873795790536544,none,place the spoon on the cloth
+t2_clean,PutSpoonOnTableClothInScene-v0,8,0,1,1,1,1.0,0.9332747422092945,0.8234407825436331,none,place the spoon on the cloth
+t2_clean,PutSpoonOnTableClothInScene-v0,9,1,1,1,1,1.0,0.9311562097159345,0.7839187137285574,none,place the spoon on the cloth
+t2_clean,PutSpoonOnTableClothInScene-v0,10,1,0,1,1,1.0,0.9303968908792628,0.8780423999187799,none,place the spoon on the cloth
+t2_clean,PutSpoonOnTableClothInScene-v0,11,0,1,1,1,1.0,0.9280747326781679,0.6930729704932337,none,place the spoon on the cloth
+t2_clean,PutSpoonOnTableClothInScene-v0,12,1,1,1,1,1.0,0.9313556483477107,0.7882100139458079,none,place the spoon on the cloth
+t2_clean,PutSpoonOnTableClothInScene-v0,13,1,1,1,1,1.0,0.930417519581756,0.8382997713621946,none,place the spoon on the cloth
+t2_clean,PutSpoonOnTableClothInScene-v0,14,0,1,1,0,1.0,8.33290883327773e-07,0.9263332302281013,none,place the spoon on the cloth
+t2_clean,PutSpoonOnTableClothInScene-v0,15,1,1,1,1,1.0,0.9342821065673453,0.8745132157617144,none,place the spoon on the cloth
+t2_clean,PutSpoonOnTableClothInScene-v0,16,1,1,1,1,1.0,0.9345154483224118,0.7984733623243528,none,place the spoon on the cloth
+t2_clean,PutSpoonOnTableClothInScene-v0,17,0,1,1,1,1.0,0.9352037897337473,0.709336516070161,none,place the spoon on the cloth
+t2_clean,PutSpoonOnTableClothInScene-v0,18,1,1,1,1,1.0,0.931229941523207,0.6983759980190918,none,place the spoon on the cloth
+t2_clean,PutSpoonOnTableClothInScene-v0,19,0,0,1,1,1.0,0.9311801761548908,0.8092947320034916,none,place the spoon on the cloth
+t2_clean,PutSpoonOnTableClothInScene-v0,20,0,0,0,0,0.0,0.0,0.0,none,place the spoon on the cloth
+t2_clean,PutSpoonOnTableClothInScene-v0,21,0,1,0,0,0.0,0.0,0.0,none,place the spoon on the cloth
+t2_clean,PutSpoonOnTableClothInScene-v0,22,1,1,1,1,1.0,0.9334478010057068,0.7094712336384196,none,place the spoon on the cloth
+t2_clean,PutSpoonOnTableClothInScene-v0,23,1,1,1,1,1.0,0.9278958073527942,0.7629298720746988,none,place the spoon on the cloth
+t2_clean,PutSpoonOnTableClothInScene-v0,24,1,1,1,1,1.0,0.9276404803072701,0.6644333569927193,none,place the spoon on the cloth
+t2_clean,PutSpoonOnTableClothInScene-v0,25,1,1,1,1,1.0,0.9320017317760492,0.778299289389944,none,place the spoon on the cloth
+t2_clean,PutSpoonOnTableClothInScene-v0,26,1,1,1,1,1.0,0.9298740987736432,0.8088889757123782,none,place the spoon on the cloth
+t2_clean,PutSpoonOnTableClothInScene-v0,27,1,1,1,1,1.0,0.9299526269343321,0.7672470562463773,none,place the spoon on the cloth
+t2_clean,PutSpoonOnTableClothInScene-v0,28,1,1,1,1,1.0,0.9335688470136001,0.7977598589635684,none,place the spoon on the cloth
+t2_clean,PutSpoonOnTableClothInScene-v0,29,1,1,1,1,1.0,0.9311641326813467,0.7987597571097544,none,place the spoon on the cloth
+t2_clean,PutSpoonOnTableClothInScene-v0,30,1,1,1,1,1.0,0.9285045249721325,0.7262670270642148,none,place the spoon on the cloth
+t2_clean,PutSpoonOnTableClothInScene-v0,31,1,1,1,1,1.0,0.9343378041383967,0.8534936933453289,none,place the spoon on the cloth
+t2_clean,StackGreenCubeOnYellowCubeBakedTexInScene-v0,0,1,0,1,1,1.0,0.9328788408364954,0.8189573735311223,none,put the green cube on top of the yellow cube
+t2_clean,StackGreenCubeOnYellowCubeBakedTexInScene-v0,1,0,0,1,1,1.0,0.9309170623479451,0.840299013221417,none,put the green cube on top of the yellow cube
+t2_clean,StackGreenCubeOnYellowCubeBakedTexInScene-v0,2,1,1,1,1,1.0,0.9338538633233097,0.7680966806971249,none,put the green cube on top of the yellow cube
+t2_clean,StackGreenCubeOnYellowCubeBakedTexInScene-v0,3,0,0,1,1,1.0,0.9330177501445512,0.8648283711455564,none,put the green cube on top of the yellow cube
+t2_clean,StackGreenCubeOnYellowCubeBakedTexInScene-v0,4,1,1,1,1,1.0,0.9313313299888643,0.6691630081394838,none,put the green cube on top of the yellow cube
+t2_clean,StackGreenCubeOnYellowCubeBakedTexInScene-v0,5,1,0,1,1,1.0,0.930812723532128,0.5169510104288599,none,put the green cube on top of the yellow cube
+t2_clean,StackGreenCubeOnYellowCubeBakedTexInScene-v0,6,1,1,1,1,1.0,0.9334893502045406,0.8433826312495745,none,put the green cube on top of the yellow cube
+t2_clean,StackGreenCubeOnYellowCubeBakedTexInScene-v0,7,1,0,1,1,1.0,0.9309722489245974,0.7248334676238695,none,put the green cube on top of the yellow cube
+t2_clean,StackGreenCubeOnYellowCubeBakedTexInScene-v0,8,1,1,1,1,1.0,0.9262986104134037,0.7266854300654695,none,put the green cube on top of the yellow cube
+t2_clean,StackGreenCubeOnYellowCubeBakedTexInScene-v0,9,1,1,1,1,1.0,0.9331849271701795,0.7893717560308193,none,put the green cube on top of the yellow cube
+t2_clean,StackGreenCubeOnYellowCubeBakedTexInScene-v0,10,1,0,1,1,1.0,0.9286607910904235,0.7816102298747685,none,put the green cube on top of the yellow cube
+t2_clean,StackGreenCubeOnYellowCubeBakedTexInScene-v0,11,1,1,1,1,1.0,0.9339915487619653,0.8749032145253091,none,put the green cube on top of the yellow cube
+t2_clean,StackGreenCubeOnYellowCubeBakedTexInScene-v0,12,1,1,1,1,1.0,0.9310334837283909,0.7501944296445138,none,put the green cube on top of the yellow cube
+t2_clean,StackGreenCubeOnYellowCubeBakedTexInScene-v0,13,1,0,1,1,1.0,0.9281046138838625,0.7468201854135608,none,put the green cube on top of the yellow cube
+t2_clean,StackGreenCubeOnYellowCubeBakedTexInScene-v0,14,0,1,1,1,1.0,0.9326725788896956,0.7130649243495586,none,put the green cube on top of the yellow cube
+t2_clean,StackGreenCubeOnYellowCubeBakedTexInScene-v0,15,1,0,1,1,1.0,0.9341203034575045,0.8778061114912749,none,put the green cube on top of the yellow cube
+t2_clean,StackGreenCubeOnYellowCubeBakedTexInScene-v0,16,1,0,1,1,1.0,0.9347457386524266,0.7338780641536377,none,put the green cube on top of the yellow cube
+t2_clean,StackGreenCubeOnYellowCubeBakedTexInScene-v0,17,1,0,1,1,1.0,0.9300627240796713,0.5994143635027134,none,put the green cube on top of the yellow cube
+t2_clean,StackGreenCubeOnYellowCubeBakedTexInScene-v0,18,1,1,1,1,1.0,0.9325685573665721,0.7023419695595912,none,put the green cube on top of the yellow cube
+t2_clean,StackGreenCubeOnYellowCubeBakedTexInScene-v0,19,1,0,1,1,1.0,0.9349015253232721,0.8215177702117851,none,put the green cube on top of the yellow cube
+t2_clean,StackGreenCubeOnYellowCubeBakedTexInScene-v0,20,1,1,1,1,1.0,0.9281218809814396,0.7848691334641734,none,put the green cube on top of the yellow cube
+t2_clean,StackGreenCubeOnYellowCubeBakedTexInScene-v0,21,0,1,1,1,1.0,0.9321609127666831,0.773592401031282,none,put the green cube on top of the yellow cube
+t2_clean,StackGreenCubeOnYellowCubeBakedTexInScene-v0,22,1,0,1,1,1.0,0.9343042304566815,0.6709355526145117,none,put the green cube on top of the yellow cube
+t2_clean,StackGreenCubeOnYellowCubeBakedTexInScene-v0,23,1,0,1,1,1.0,0.9318704850075753,0.7803923885049366,none,put the green cube on top of the yellow cube
+t2_clean,StackGreenCubeOnYellowCubeBakedTexInScene-v0,24,1,0,1,1,1.0,0.9281848143572354,0.5990419378386456,none,put the green cube on top of the yellow cube
+t2_clean,StackGreenCubeOnYellowCubeBakedTexInScene-v0,25,0,0,1,1,1.0,0.9316946479521792,0.7339085764293691,none,put the green cube on top of the yellow cube
+t2_clean,StackGreenCubeOnYellowCubeBakedTexInScene-v0,26,1,0,1,1,1.0,0.9283842528820114,0.7960126977423261,none,put the green cube on top of the yellow cube
+t2_clean,StackGreenCubeOnYellowCubeBakedTexInScene-v0,27,1,1,1,1,1.0,0.9305822361925183,0.7413455447152486,none,put the green cube on top of the yellow cube
+t2_clean,StackGreenCubeOnYellowCubeBakedTexInScene-v0,28,1,1,1,1,1.0,0.9305650925773289,0.7195210418022917,none,put the green cube on top of the yellow cube
+t2_clean,StackGreenCubeOnYellowCubeBakedTexInScene-v0,29,1,0,1,1,1.0,0.9330190936617845,0.777084267263745,none,put the green cube on top of the yellow cube
+t2_clean,StackGreenCubeOnYellowCubeBakedTexInScene-v0,30,1,0,1,1,1.0,0.9276576323928024,0.6866557547975921,none,put the green cube on top of the yellow cube
+t2_clean,StackGreenCubeOnYellowCubeBakedTexInScene-v0,31,1,0,1,1,1.0,0.9289361442051156,0.8117936984243398,none,put the green cube on top of the yellow cube
+t2_harsh,PutCarrotOnPlateInScene-v0,0,1,1,1,1,0.9185259824384626,0.6999234750119805,0.8378237421013777,none,set the carrot on the dish
+t2_harsh,PutCarrotOnPlateInScene-v0,1,0,1,1,0,0.9167465425167739,0.010305288542360402,0.8425269428235683,none,set the carrot on the dish
+t2_harsh,PutCarrotOnPlateInScene-v0,2,1,1,1,1,0.9177272046713579,0.6935315685602784,0.7348043581330368,none,set the carrot on the dish
+t2_harsh,PutCarrotOnPlateInScene-v0,3,0,1,1,1,0.9157846991230723,0.6264571407428037,0.8758947571988753,none,set the carrot on the dish
+t2_harsh,PutCarrotOnPlateInScene-v0,4,0,1,1,0,0.920448420825698,0.012295738115276683,0.8852815539021925,none,set the carrot on the dish
+t2_harsh,PutCarrotOnPlateInScene-v0,5,1,1,1,1,0.9116843702579667,0.5998290469898803,0.5566324761416546,none,set the carrot on the dish
+t2_harsh,PutCarrotOnPlateInScene-v0,6,0,1,1,1,0.9151735537190082,0.6623595496512332,0.8617879862962461,none,set the carrot on the dish
+t2_harsh,PutCarrotOnPlateInScene-v0,7,1,1,1,1,0.9218687072090214,0.7116051628470103,0.7834273195091499,none,set the carrot on the dish
+t2_harsh,PutCarrotOnPlateInScene-v0,8,1,1,1,1,0.9136125654450262,0.6844871849840625,0.8427218980449448,none,set the carrot on the dish
+t2_harsh,PutCarrotOnPlateInScene-v0,9,0,1,1,1,0.9237145737649827,0.7099648979786563,0.786600391406648,none,set the carrot on the dish
+t2_harsh,PutCarrotOnPlateInScene-v0,10,1,0,1,1,0.9217527386541471,0.6148362816534697,0.8713161792597033,none,set the carrot on the dish
+t2_harsh,PutCarrotOnPlateInScene-v0,11,0,1,1,1,0.9179217746643316,0.63370270932961,0.7180741443948487,none,set the carrot on the dish
+t2_harsh,PutCarrotOnPlateInScene-v0,12,1,1,1,1,0.9192344345616265,0.6706474890963976,0.7777903338133313,none,set the carrot on the dish
+t2_harsh,PutCarrotOnPlateInScene-v0,13,1,1,1,1,0.916540404040404,0.6782427881495046,0.8386493763747088,none,set the carrot on the dish
+t2_harsh,PutCarrotOnPlateInScene-v0,14,1,1,1,1,0.9234817475565951,0.6208367461630224,0.8022505557523628,none,set the carrot on the dish
+t2_harsh,PutCarrotOnPlateInScene-v0,15,0,1,1,0,0.9212388354019255,0.011785909929957473,0.8577038453407773,none,set the carrot on the dish
+t2_harsh,PutCarrotOnPlateInScene-v0,16,1,1,1,1,0.9205251270468662,0.6780755648026295,0.8091644343527493,none,set the carrot on the dish
+t2_harsh,PutCarrotOnPlateInScene-v0,17,0,1,1,1,0.9212456569296101,0.050758487776106906,0.7211431130709353,none,set the carrot on the dish
+t2_harsh,PutCarrotOnPlateInScene-v0,18,0,0,1,1,0.9206094627105053,0.12503803155321344,0.7113762777497004,none,set the carrot on the dish
+t2_harsh,PutCarrotOnPlateInScene-v0,19,0,1,1,0,0.9152173913043479,0.011665673095220782,0.8416211008794081,none,set the carrot on the dish
+t2_harsh,PutCarrotOnPlateInScene-v0,20,0,1,1,0,0.9159117009059589,0.011577806119771689,0.7967457143707637,none,set the carrot on the dish
+t2_harsh,PutCarrotOnPlateInScene-v0,21,1,0,1,1,0.9195900253592562,0.6895391152408247,0.8288276420394547,none,set the carrot on the dish
+t2_harsh,PutCarrotOnPlateInScene-v0,22,1,1,1,1,0.9189219414001342,0.6323727984278679,0.71486049757111,none,set the carrot on the dish
+t2_harsh,PutCarrotOnPlateInScene-v0,23,1,1,1,1,0.9246764577577432,0.6523430889132044,0.7804148681886488,none,set the carrot on the dish
+t2_harsh,PutCarrotOnPlateInScene-v0,24,1,1,1,1,0.9184505606523955,0.6288854475196127,0.671565573535343,none,set the carrot on the dish
+t2_harsh,PutCarrotOnPlateInScene-v0,25,0,1,1,1,0.9184871654833424,0.03456411231025816,0.7550195938240658,none,set the carrot on the dish
+t2_harsh,PutCarrotOnPlateInScene-v0,26,1,1,1,1,0.9165818274370069,0.5935057137679235,0.8033733790319754,none,set the carrot on the dish
+t2_harsh,PutCarrotOnPlateInScene-v0,27,0,1,1,1,0.9189791682681221,0.03576223259679369,0.8039817581720009,none,set the carrot on the dish
+t2_harsh,PutCarrotOnPlateInScene-v0,28,1,1,1,1,0.9190335305719921,0.6668408997830293,0.8132103339344104,none,set the carrot on the dish
+t2_harsh,PutCarrotOnPlateInScene-v0,29,0,1,1,0,0.9193713002653603,0.011479135723873827,0.7767605227455231,none,set the carrot on the dish
+t2_harsh,PutCarrotOnPlateInScene-v0,30,1,0,1,1,0.9265841402132614,0.5742743009397786,0.7373672203572929,none,set the carrot on the dish
+t2_harsh,PutCarrotOnPlateInScene-v0,31,1,1,1,1,0.9222823413674373,0.6043502295633141,0.8623446768373576,none,set the carrot on the dish
+t2_harsh,PutEggplantInBasketScene-v0,0,1,1,1,1,0.9087177010383966,0.6806693046097214,0.8268836687866783,move,drop the eggplant into the basket
+t2_harsh,PutEggplantInBasketScene-v0,1,1,1,1,1,0.9067141649559232,0.6588338977457442,0.8169174129674718,move,drop the eggplant into the basket
+t2_harsh,PutEggplantInBasketScene-v0,2,1,1,1,1,0.9095739862926844,0.6873216308823825,0.8761887837165439,move,drop the eggplant into the basket
+t2_harsh,PutEggplantInBasketScene-v0,3,1,1,1,1,0.9056216412052412,0.6303918141113042,0.7358220052402696,move,drop the eggplant into the basket
+t2_harsh,PutEggplantInBasketScene-v0,4,0,1,1,1,0.9066396932274525,0.0001448094183630186,0.8633592281901936,move,drop the eggplant into the basket
+t2_harsh,PutEggplantInBasketScene-v0,5,1,1,1,1,0.9063981400404602,0.6869727090406166,0.8607531923534386,move,drop the eggplant into the basket
+t2_harsh,PutEggplantInBasketScene-v0,6,0,1,1,0,0.9068699984901102,0.010253038101787262,0.8140672724759307,move,drop the eggplant into the basket
+t2_harsh,PutEggplantInBasketScene-v0,7,1,0,1,1,0.9073503654043606,0.6931548943397565,0.784458520517456,move,drop the eggplant into the basket
+t2_harsh,PutEggplantInBasketScene-v0,8,0,1,1,1,0.907579004557665,0.020672484817166187,0.7991735099631019,move,drop the eggplant into the basket
+t2_harsh,PutEggplantInBasketScene-v0,9,1,1,1,1,0.9075896630841686,0.6705296569363189,0.8669562370357214,move,drop the eggplant into the basket
+t2_harsh,PutEggplantInBasketScene-v0,10,0,1,1,1,0.9058084772370487,0.667483859149282,0.7499114799362495,move,drop the eggplant into the basket
+t2_harsh,PutEggplantInBasketScene-v0,11,0,1,1,1,0.9069971021492393,0.025414535516560838,0.7477405133213599,move,drop the eggplant into the basket
+t2_harsh,PutEggplantInBasketScene-v0,12,1,1,1,1,0.9052304349138321,0.6243702691423163,0.783417607082947,move,drop the eggplant into the basket
+t2_harsh,PutEggplantInBasketScene-v0,13,0,1,1,1,0.908284023668639,0.5236233509596727,0.7665898372816227,move,drop the eggplant into the basket
+t2_harsh,PutEggplantInBasketScene-v0,14,0,1,1,1,0.9056461352657005,0.598897165757286,0.8460827226502005,move,drop the eggplant into the basket
+t2_harsh,PutEggplantInBasketScene-v0,15,0,1,1,0,0.9082566037735849,0.010449599168772706,0.7799661662101753,move,drop the eggplant into the basket
+t2_harsh,PutEggplantInBasketScene-v0,16,1,1,1,1,0.9063764265442908,0.6660239373361945,0.7711957233574415,move,drop the eggplant into the basket
+t2_harsh,PutEggplantInBasketScene-v0,17,1,1,1,1,0.9060546580099653,0.6569843678708428,0.8634723649036048,move,drop the eggplant into the basket
+t2_harsh,PutEggplantInBasketScene-v0,18,1,1,1,1,0.9079328664573775,0.642964173329496,0.8317951454941804,move,drop the eggplant into the basket
+t2_harsh,PutEggplantInBasketScene-v0,19,1,1,1,1,0.9089509433962264,0.6478179963571008,0.8230014848789724,move,drop the eggplant into the basket
+t2_harsh,PutEggplantInBasketScene-v0,20,1,1,1,1,0.9060368246302445,0.6441635829118824,0.6800235803855025,move,drop the eggplant into the basket
+t2_harsh,PutEggplantInBasketScene-v0,21,0,1,1,1,0.9071368192247313,0.028353508818350283,0.7564819279753955,move,drop the eggplant into the basket
+t2_harsh,PutEggplantInBasketScene-v0,22,0,1,1,0,0.9062528305304791,0.010607858010346874,0.8703627764140093,move,drop the eggplant into the basket
+t2_harsh,PutEggplantInBasketScene-v0,23,1,1,1,1,0.9073235524965284,0.6613759997253656,0.752941513590237,move,drop the eggplant into the basket
+t2_harsh,PutEggplantInBasketScene-v0,24,1,1,1,1,0.9059377547016029,0.6556386684770374,0.822756098860843,move,drop the eggplant into the basket
+t2_harsh,PutEggplantInBasketScene-v0,25,0,0,1,0,0.9062556608900428,0.010832457739267661,0.8359495646610141,move,drop the eggplant into the basket
+t2_harsh,PutEggplantInBasketScene-v0,26,0,1,1,1,0.907579004557665,0.02140864324113983,0.7426702833972487,move,drop the eggplant into the basket
+t2_harsh,PutEggplantInBasketScene-v0,27,1,1,1,1,0.9053152636503576,0.690460893716055,0.7416919605294046,move,drop the eggplant into the basket
+t2_harsh,PutEggplantInBasketScene-v0,28,1,1,1,1,0.9066650567495774,0.6674837923019886,0.7611190549321027,move,drop the eggplant into the basket
+t2_harsh,PutEggplantInBasketScene-v0,29,0,1,1,1,0.9079686085119227,0.001619263075937735,0.8300678381522796,move,drop the eggplant into the basket
+t2_harsh,PutEggplantInBasketScene-v0,30,1,1,1,1,0.9065499547238153,0.6708755515004702,0.7825625337291234,move,drop the eggplant into the basket
+t2_harsh,PutEggplantInBasketScene-v0,31,1,1,1,1,0.9082541119661989,0.4754757752945526,0.8177714830130439,move,drop the eggplant into the basket
+t2_harsh,PutSpoonOnTableClothInScene-v0,0,1,1,1,1,0.9088957466791896,0.6776867729784276,0.8182552628162072,none,place the spoon on the cloth
+t2_harsh,PutSpoonOnTableClothInScene-v0,1,0,0,0,0,0.0,0.0,0.0,none,place the spoon on the cloth
+t2_harsh,PutSpoonOnTableClothInScene-v0,2,0,0,1,1,0.9166379131874957,0.13608983739915279,0.7121380201860178,none,place the spoon on the cloth
+t2_harsh,PutSpoonOnTableClothInScene-v0,3,0,0,1,1,0.9128343002688553,0.7082416778191606,0.8671220344573408,none,place the spoon on the cloth
+t2_harsh,PutSpoonOnTableClothInScene-v0,4,1,1,1,1,0.9180017912230073,0.691344992224675,0.8953774637924331,none,place the spoon on the cloth
+t2_harsh,PutSpoonOnTableClothInScene-v0,5,1,1,1,1,0.9157166123778502,0.6354651143076848,0.6190993821735916,none,place the spoon on the cloth
+t2_harsh,PutSpoonOnTableClothInScene-v0,6,1,1,1,1,0.9219727117680501,0.697698697691051,0.849741531600384,none,place the spoon on the cloth
+t2_harsh,PutSpoonOnTableClothInScene-v0,7,1,0,1,1,0.917359413202934,0.7008437407499887,0.7774925494905448,none,place the spoon on the cloth
+t2_harsh,PutSpoonOnTableClothInScene-v0,8,1,1,1,1,0.9233285917496444,0.695361269239514,0.8009288270743253,none,place the spoon on the cloth
+t2_harsh,PutSpoonOnTableClothInScene-v0,9,0,1,1,1,0.9207920792079208,0.714214017554405,0.799500224448295,none,place the spoon on the cloth
+t2_harsh,PutSpoonOnTableClothInScene-v0,10,0,0,1,1,0.9142180754769531,0.6384530786718617,0.8645754645377498,none,place the spoon on the cloth
+t2_harsh,PutSpoonOnTableClothInScene-v0,11,0,1,1,1,0.9189884269181312,0.2600724307838951,0.6644091274453585,none,place the spoon on the cloth
+t2_harsh,PutSpoonOnTableClothInScene-v0,12,1,1,1,1,0.9224429727740986,0.6898787984985528,0.8126899669227482,none,place the spoon on the cloth
+t2_harsh,PutSpoonOnTableClothInScene-v0,13,1,1,1,1,0.9189003436426116,0.7114663764217328,0.8445459674123843,none,place the spoon on the cloth
+t2_harsh,PutSpoonOnTableClothInScene-v0,14,0,1,1,0,0.9203218070704726,4.871591331071679e-07,0.9263332302281013,none,place the spoon on the cloth
+t2_harsh,PutSpoonOnTableClothInScene-v0,15,1,1,1,1,0.9199060230670654,1.9940556711264635e-05,0.8934565168190738,none,place the spoon on the cloth
+t2_harsh,PutSpoonOnTableClothInScene-v0,16,1,1,1,1,0.9176548089591567,0.6569899535833688,0.7811077843764519,none,place the spoon on the cloth
+t2_harsh,PutSpoonOnTableClothInScene-v0,17,0,1,1,1,0.9190900562851783,0.7308960387474369,0.7315837060792602,none,place the spoon on the cloth
+t2_harsh,PutSpoonOnTableClothInScene-v0,18,0,1,1,1,0.9187721175211917,0.05395129109355974,0.7254067842947652,none,place the spoon on the cloth
+t2_harsh,PutSpoonOnTableClothInScene-v0,19,0,0,1,1,0.9203510696653867,0.708541881738722,0.7947965984548412,none,place the spoon on the cloth
+t2_harsh,PutSpoonOnTableClothInScene-v0,20,0,0,0,0,0.0,0.0,0.0,none,place the spoon on the cloth
+t2_harsh,PutSpoonOnTableClothInScene-v0,21,0,1,0,0,0.0,0.0,0.0,none,place the spoon on the cloth
+t2_harsh,PutSpoonOnTableClothInScene-v0,22,0,1,1,1,0.917868920032976,0.6408996557184552,0.712208187258937,none,place the spoon on the cloth
+t2_harsh,PutSpoonOnTableClothInScene-v0,23,1,1,1,1,0.9238043771953526,0.6549108780592278,0.7491438626031786,none,place the spoon on the cloth
+t2_harsh,PutSpoonOnTableClothInScene-v0,24,0,1,1,1,0.9200408837172733,0.35353706916908134,0.6143087494709307,none,place the spoon on the cloth
+t2_harsh,PutSpoonOnTableClothInScene-v0,25,1,1,1,1,0.9099531904409953,0.10568100166208617,0.734212321421743,none,place the spoon on the cloth
+t2_harsh,PutSpoonOnTableClothInScene-v0,26,1,1,1,1,0.9199003203987184,0.674559433707423,0.793448351245851,none,place the spoon on the cloth
+t2_harsh,PutSpoonOnTableClothInScene-v0,27,0,1,1,1,0.9196257707846056,0.6790902106119228,0.7873396775082856,none,place the spoon on the cloth
+t2_harsh,PutSpoonOnTableClothInScene-v0,28,1,1,1,1,0.924625850340136,0.7135209766434052,0.8087623344755891,none,place the spoon on the cloth
+t2_harsh,PutSpoonOnTableClothInScene-v0,29,1,1,1,1,0.9175994434958579,0.7057164482391867,0.7803276045912538,none,place the spoon on the cloth
+t2_harsh,PutSpoonOnTableClothInScene-v0,30,0,1,1,1,0.9219149172498056,0.6399895247823316,0.7623240598756743,none,place the spoon on the cloth
+t2_harsh,PutSpoonOnTableClothInScene-v0,31,1,1,1,1,0.9202942059441609,0.6989789512647189,0.8685366244633091,none,place the spoon on the cloth
+t2_harsh,StackGreenCubeOnYellowCubeBakedTexInScene-v0,0,1,0,1,1,0.8802736602052451,0.13012007547733792,0.7853488429652082,none,put the green cube on top of the yellow cube
+t2_harsh,StackGreenCubeOnYellowCubeBakedTexInScene-v0,1,1,0,1,1,0.8958566629339306,0.6465657559185581,0.8922230409850416,none,put the green cube on top of the yellow cube
+t2_harsh,StackGreenCubeOnYellowCubeBakedTexInScene-v0,2,1,1,1,1,0.898000815993472,0.6398311442525552,0.7417203147344796,none,put the green cube on top of the yellow cube
+t2_harsh,StackGreenCubeOnYellowCubeBakedTexInScene-v0,3,0,0,1,1,0.8785185185185185,0.6605384343819442,0.907682360061207,none,put the green cube on top of the yellow cube
+t2_harsh,StackGreenCubeOnYellowCubeBakedTexInScene-v0,4,1,1,1,1,0.8936066373840899,0.6942064363963767,0.6789180401812557,none,put the green cube on top of the yellow cube
+t2_harsh,StackGreenCubeOnYellowCubeBakedTexInScene-v0,5,0,0,1,1,0.8218579234972677,0.48783261872617906,0.565564237378692,none,put the green cube on top of the yellow cube
+t2_harsh,StackGreenCubeOnYellowCubeBakedTexInScene-v0,6,0,1,1,1,0.8946679751390252,0.6473836051490095,0.8205126558917301,none,put the green cube on top of the yellow cube
+t2_harsh,StackGreenCubeOnYellowCubeBakedTexInScene-v0,7,0,0,1,1,0.8865924748277689,0.6397577627594648,0.7581364986083637,none,put the green cube on top of the yellow cube
+t2_harsh,StackGreenCubeOnYellowCubeBakedTexInScene-v0,8,1,1,1,1,0.8962487326799594,0.6476771592761489,0.8061126333905806,none,put the green cube on top of the yellow cube
+t2_harsh,StackGreenCubeOnYellowCubeBakedTexInScene-v0,9,1,1,1,1,0.8951501154734411,0.7019462244186626,0.7426207210630483,none,put the green cube on top of the yellow cube
+t2_harsh,StackGreenCubeOnYellowCubeBakedTexInScene-v0,10,0,0,1,1,0.888042203985932,0.6170659110555525,0.8384354597539946,none,put the green cube on top of the yellow cube
+t2_harsh,StackGreenCubeOnYellowCubeBakedTexInScene-v0,11,0,1,1,1,0.8986580286904211,0.6815557663264222,0.9116933223675886,none,put the green cube on top of the yellow cube
+t2_harsh,StackGreenCubeOnYellowCubeBakedTexInScene-v0,12,1,1,1,1,0.8983842010771993,0.6012643078993658,0.770061924529019,none,put the green cube on top of the yellow cube
+t2_harsh,StackGreenCubeOnYellowCubeBakedTexInScene-v0,13,0,0,1,1,0.8808446455505279,0.029620471433809522,0.7440437509991413,none,put the green cube on top of the yellow cube
+t2_harsh,StackGreenCubeOnYellowCubeBakedTexInScene-v0,14,1,1,1,1,0.8916730917501927,0.5264209784419299,0.7238858201956437,none,put the green cube on top of the yellow cube
+t2_harsh,StackGreenCubeOnYellowCubeBakedTexInScene-v0,15,0,0,1,0,0.889002557544757,0.009619666439694207,0.8453117047482027,none,put the green cube on top of the yellow cube
+t2_harsh,StackGreenCubeOnYellowCubeBakedTexInScene-v0,16,1,0,1,1,0.9038329911019849,0.6608091352091049,0.7494650092474849,none,put the green cube on top of the yellow cube
+t2_harsh,StackGreenCubeOnYellowCubeBakedTexInScene-v0,17,0,0,1,1,0.8936058700209644,0.6863543148668099,0.6976826700399282,none,put the green cube on top of the yellow cube
+t2_harsh,StackGreenCubeOnYellowCubeBakedTexInScene-v0,18,0,1,1,1,0.8979919678714859,0.6615125619786665,0.6168508103832808,none,put the green cube on top of the yellow cube
+t2_harsh,StackGreenCubeOnYellowCubeBakedTexInScene-v0,19,0,0,1,1,0.8838196286472149,0.6537828548660083,0.8222126162167585,none,put the green cube on top of the yellow cube
+t2_harsh,StackGreenCubeOnYellowCubeBakedTexInScene-v0,20,0,1,1,1,0.8766519823788547,0.15836912763159702,0.8049430088092975,none,put the green cube on top of the yellow cube
+t2_harsh,StackGreenCubeOnYellowCubeBakedTexInScene-v0,21,0,1,1,1,0.8900999091734787,0.6932252586114301,0.829056307585076,none,put the green cube on top of the yellow cube
+t2_harsh,StackGreenCubeOnYellowCubeBakedTexInScene-v0,22,1,0,1,1,0.8784255107125062,0.5379792481022799,0.5763401201253504,none,put the green cube on top of the yellow cube
+t2_harsh,StackGreenCubeOnYellowCubeBakedTexInScene-v0,23,1,0,1,1,0.9071744304658279,0.6207171016343707,0.7624150376256371,none,put the green cube on top of the yellow cube
+t2_harsh,StackGreenCubeOnYellowCubeBakedTexInScene-v0,24,1,0,1,1,0.8898370830100854,0.5424507272018934,0.5780343375485373,none,put the green cube on top of the yellow cube
+t2_harsh,StackGreenCubeOnYellowCubeBakedTexInScene-v0,25,0,0,1,1,0.8836712913553896,0.6380244847805893,0.7619601928628058,none,put the green cube on top of the yellow cube
+t2_harsh,StackGreenCubeOnYellowCubeBakedTexInScene-v0,26,1,0,1,1,0.8979160374509212,0.6546149373256168,0.8480636753497229,none,put the green cube on top of the yellow cube
+t2_harsh,StackGreenCubeOnYellowCubeBakedTexInScene-v0,27,1,1,1,1,0.9081225033288948,0.679881117105838,0.7783697443051605,none,put the green cube on top of the yellow cube
+t2_harsh,StackGreenCubeOnYellowCubeBakedTexInScene-v0,28,1,1,1,1,0.8896933560477002,0.6381480659252113,0.7506573378375472,none,put the green cube on top of the yellow cube
+t2_harsh,StackGreenCubeOnYellowCubeBakedTexInScene-v0,29,1,0,1,1,0.8888888888888888,0.6221349055027018,0.7887133836953608,none,put the green cube on top of the yellow cube
+t2_harsh,StackGreenCubeOnYellowCubeBakedTexInScene-v0,30,1,0,1,1,0.8951219512195122,0.6467565231155554,0.7449905566025432,none,put the green cube on top of the yellow cube
+t2_harsh,StackGreenCubeOnYellowCubeBakedTexInScene-v0,31,0,0,1,1,0.8937544867193108,0.6125555914432214,0.8501581933690976,none,put the green cube on top of the yellow cube
+t5_clean,NovelCanOnTowel-v0,0,0,0,1,1,1.0,0.9297807292211729,0.6956648943145747,none,put the soda can on the towel
+t5_clean,NovelCanOnTowel-v0,1,0,0,1,1,1.0,0.9295356450204324,0.7126687329511849,none,put the soda can on the towel
+t5_clean,NovelCanOnTowel-v0,2,0,0,1,1,1.0,0.930073788629079,0.753221289150523,none,put the soda can on the towel
+t5_clean,NovelCanOnTowel-v0,3,0,0,1,1,1.0,0.9351160922991899,0.770256335564013,none,put the soda can on the towel
+t5_clean,NovelCanOnTowel-v0,4,0,0,1,1,1.0,0.9276493540026384,0.6733544230648694,none,put the soda can on the towel
+t5_clean,NovelCanOnTowel-v0,5,0,0,1,1,1.0,0.9303228508304693,0.7482047718907963,none,put the soda can on the towel
+t5_clean,NovelCanOnTowel-v0,6,0,0,1,1,1.0,0.9358642799925924,0.7580576359733681,none,put the soda can on the towel
+t5_clean,NovelCanOnTowel-v0,7,0,0,1,1,1.0,0.9283002024520054,0.7509502430137103,none,put the soda can on the towel
+t5_clean,NovelCanOnTowel-v0,8,0,0,1,1,1.0,0.9282616918944019,0.7698672962947951,none,put the soda can on the towel
+t5_clean,NovelCanOnTowel-v0,9,0,0,1,1,1.0,0.9356156023204169,0.7854108702157147,none,put the soda can on the towel
+t5_clean,NovelCanOnTowel-v0,10,0,0,1,1,1.0,0.9297777081107593,0.6907002369466705,none,put the soda can on the towel
+t5_clean,NovelCanOnTowel-v0,11,0,0,1,1,1.0,0.935770236361303,0.8229673063522934,none,put the soda can on the towel
+t5_clean,NovelCanOnTowel-v0,12,0,0,1,1,1.0,0.9322618062199322,0.8088685071980226,none,put the soda can on the towel
+t5_clean,NovelCanOnTowel-v0,13,0,0,1,1,1.0,0.931622581575443,0.7771757263194651,none,put the soda can on the towel
+t5_clean,NovelCanOnTowel-v0,14,0,0,1,1,1.0,0.928556758700045,0.6705745472747179,none,put the soda can on the towel
+t5_clean,NovelCanOnTowel-v0,15,0,0,1,1,1.0,0.9357636653120177,0.830715400783753,none,put the soda can on the towel
+t5_clean,NovelCanOnTowel-v0,16,0,0,1,1,1.0,0.9296831654893025,0.688746113695767,none,put the soda can on the towel
+t5_clean,NovelCanOnTowel-v0,17,0,0,1,1,1.0,0.9303983201901884,0.7105283624714748,none,put the soda can on the towel
+t5_clean,NovelCanOnTowel-v0,18,0,0,1,1,1.0,0.9295141317491012,0.708157196763399,none,put the soda can on the towel
+t5_clean,NovelCanOnTowel-v0,19,0,0,1,1,1.0,0.9287016723781131,0.6579927201825749,none,put the soda can on the towel
+t5_clean,NovelCanOnTowel-v0,20,0,0,1,1,1.0,0.92739337797368,0.6919822776363479,none,put the soda can on the towel
+t5_clean,NovelCanOnTowel-v0,21,0,0,1,1,1.0,0.9322557532046313,0.6834284263837535,none,put the soda can on the towel
+t5_clean,NovelCanOnTowel-v0,22,0,0,1,1,1.0,0.9316501750600119,0.7707326344862602,none,put the soda can on the towel
+t5_clean,NovelCanOnTowel-v0,23,0,0,1,1,1.0,0.9301860711148912,0.7150131160385071,none,put the soda can on the towel
+t5_clean,NovelCanOnTowel-v0,24,0,0,1,1,1.0,0.9332909108762848,0.6731512500204854,none,put the soda can on the towel
+t5_clean,NovelCanOnTowel-v0,25,0,0,1,1,1.0,0.9361412005023207,0.8153678685652763,none,put the soda can on the towel
+t5_clean,NovelCanOnTowel-v0,26,0,0,1,1,1.0,0.927989002520508,0.7303793384910815,none,put the soda can on the towel
+t5_clean,NovelCanOnTowel-v0,27,0,0,1,1,1.0,0.9265096187424322,0.664959833636159,none,put the soda can on the towel
+t5_clean,NovelCanOnTowel-v0,28,0,0,1,1,1.0,0.9277760121112771,0.6637665171584889,none,put the soda can on the towel
+t5_clean,NovelCanOnTowel-v0,29,0,0,1,1,1.0,0.9357184522665856,0.7365940652046673,none,put the soda can on the towel
+t5_clean,NovelCanOnTowel-v0,30,0,0,1,1,1.0,0.9284387281995085,0.6776864412457714,none,put the soda can on the towel
+t5_clean,NovelCanOnTowel-v0,31,0,0,1,1,1.0,0.9359585009957369,0.7495874411270407,none,put the soda can on the towel
+t5_clean,NovelCarrotByTowelOnPlate-v0,0,1,0,1,1,1.0,0.9296580540053322,0.8165860245200407,none,put the carrot that is closer to the towel on the plate
+t5_clean,NovelCarrotByTowelOnPlate-v0,1,1,0,1,1,1.0,0.93198097669442,0.8206495802176923,none,put the carrot that is closer to the towel on the plate
+t5_clean,NovelCarrotByTowelOnPlate-v0,2,1,1,1,1,1.0,0.9345481218768925,0.83803181228775,none,put the carrot that is closer to the towel on the plate
+t5_clean,NovelCarrotByTowelOnPlate-v0,3,1,0,1,1,1.0,0.933238722927915,0.7271298473065795,none,put the carrot that is closer to the towel on the plate
+t5_clean,NovelCarrotByTowelOnPlate-v0,4,1,0,1,1,1.0,0.9334858292539234,0.7549264899874895,none,put the carrot that is closer to the towel on the plate
+t5_clean,NovelCarrotByTowelOnPlate-v0,5,0,1,1,1,1.0,0.9334073805116964,0.7270665479416419,none,put the carrot that is closer to the towel on the plate
+t5_clean,NovelCarrotByTowelOnPlate-v0,6,1,0,1,1,1.0,0.9305778689167354,0.7544926361704979,none,put the carrot that is closer to the towel on the plate
+t5_clean,NovelCarrotByTowelOnPlate-v0,7,1,0,1,1,1.0,0.9328162880558561,0.7791556456638202,none,put the carrot that is closer to the towel on the plate
+t5_clean,NovelCarrotByTowelOnPlate-v0,8,1,0,1,1,1.0,0.9321288494067168,0.7768535845175648,none,put the carrot that is closer to the towel on the plate
+t5_clean,NovelCarrotByTowelOnPlate-v0,9,1,1,1,1,1.0,0.9278559462824366,0.6830752292151924,none,put the carrot that is closer to the towel on the plate
+t5_clean,NovelCarrotByTowelOnPlate-v0,10,1,0,1,1,1.0,0.9318586122946254,0.6634897167043217,none,put the carrot that is closer to the towel on the plate
+t5_clean,NovelCarrotByTowelOnPlate-v0,11,1,0,1,1,1.0,0.9317771634925757,0.6700330523541335,none,put the carrot that is closer to the towel on the plate
+t5_clean,NovelCarrotByTowelOnPlate-v0,12,1,0,1,1,1.0,0.9319902527451072,0.7203478210533052,none,put the carrot that is closer to the towel on the plate
+t5_clean,NovelCarrotByTowelOnPlate-v0,13,1,0,1,1,1.0,0.9321300917630694,0.791175188679738,none,put the carrot that is closer to the towel on the plate
+t5_clean,NovelCarrotByTowelOnPlate-v0,14,1,0,1,1,1.0,0.9348941350584903,0.8036646847843946,none,put the carrot that is closer to the towel on the plate
+t5_clean,NovelCarrotByTowelOnPlate-v0,15,1,1,1,1,1.0,0.934767840635139,0.7272778540470691,none,put the carrot that is closer to the towel on the plate
+t5_clean,NovelCarrotByTowelOnPlate-v0,16,1,0,1,1,1.0,0.9333612712524512,0.6761198103553513,none,put the carrot that is closer to the towel on the plate
+t5_clean,NovelCarrotByTowelOnPlate-v0,17,1,1,1,1,1.0,0.9337883162808128,0.7621820846021748,none,put the carrot that is closer to the towel on the plate
+t5_clean,NovelCarrotByTowelOnPlate-v0,18,1,0,1,1,1.0,0.9320294272518931,0.6960707313040593,none,put the carrot that is closer to the towel on the plate
+t5_clean,NovelCarrotByTowelOnPlate-v0,19,1,0,1,1,1.0,0.9282702786295387,0.6849249498192769,none,put the carrot that is closer to the towel on the plate
+t5_clean,NovelCarrotByTowelOnPlate-v0,20,1,0,1,1,1.0,0.9343300716501155,0.7295463538118707,none,put the carrot that is closer to the towel on the plate
+t5_clean,NovelCarrotByTowelOnPlate-v0,21,1,0,1,1,1.0,0.9334988715152133,0.7168872413827247,none,put the carrot that is closer to the towel on the plate
+t5_clean,NovelCarrotByTowelOnPlate-v0,22,1,1,1,1,1.0,0.9342203029503298,0.7127546334249384,none,put the carrot that is closer to the towel on the plate
+t5_clean,NovelCarrotByTowelOnPlate-v0,23,1,0,1,1,1.0,0.9348166321916936,0.8305551985319315,none,put the carrot that is closer to the towel on the plate
+t5_clean,NovelCarrotByTowelOnPlate-v0,24,1,1,1,1,1.0,0.9307145112540243,0.6759145987666575,none,put the carrot that is closer to the towel on the plate
+t5_clean,NovelCarrotByTowelOnPlate-v0,25,1,0,1,1,1.0,0.9271660797483915,0.670477550013869,none,put the carrot that is closer to the towel on the plate
+t5_clean,NovelCarrotByTowelOnPlate-v0,26,1,0,1,1,1.0,0.9325016806745343,0.6925773472391187,none,put the carrot that is closer to the towel on the plate
+t5_clean,NovelCarrotByTowelOnPlate-v0,27,1,0,1,1,1.0,0.9345320454732055,0.8037857918358379,none,put the carrot that is closer to the towel on the plate
+t5_clean,NovelCarrotByTowelOnPlate-v0,28,1,0,1,1,1.0,0.9338839393166682,0.7932581214488521,none,put the carrot that is closer to the towel on the plate
+t5_clean,NovelCarrotByTowelOnPlate-v0,29,1,0,1,1,1.0,0.9273827382150239,0.673219927985471,none,put the carrot that is closer to the towel on the plate
+t5_clean,NovelCarrotByTowelOnPlate-v0,30,1,1,1,1,1.0,0.9345750461352303,0.8204257700023045,none,put the carrot that is closer to the towel on the plate
+t5_clean,NovelCarrotByTowelOnPlate-v0,31,1,0,1,1,1.0,0.9308284718675259,0.7821660519445177,none,put the carrot that is closer to the towel on the plate
+t5_clean,NovelCarrotInBasket-v0,0,1,1,1,1,1.0,0.9343282150096022,0.8227356910779995,none,put the carrot into the yellow basket
+t5_clean,NovelCarrotInBasket-v0,1,1,1,1,1,1.0,0.9306556736839932,0.7915127637552477,none,put the carrot into the yellow basket
+t5_clean,NovelCarrotInBasket-v0,2,1,1,1,1,1.0,0.9344328458397395,0.8337534702223688,none,put the carrot into the yellow basket
+t5_clean,NovelCarrotInBasket-v0,3,1,1,1,1,1.0,0.9346282460606503,0.8648093753228318,none,put the carrot into the yellow basket
+t5_clean,NovelCarrotInBasket-v0,4,1,1,1,1,1.0,0.9330874707770104,0.8330297137969868,none,put the carrot into the yellow basket
+t5_clean,NovelCarrotInBasket-v0,5,1,1,1,1,1.0,0.9348440920996066,0.82916382964092,none,put the carrot into the yellow basket
+t5_clean,NovelCarrotInBasket-v0,6,1,1,1,1,1.0,0.9327004445729133,0.8301737884576589,none,put the carrot into the yellow basket
+t5_clean,NovelCarrotInBasket-v0,7,1,0,1,1,1.0,0.9288103503129381,0.7820007613049589,none,put the carrot into the yellow basket
+t5_clean,NovelCarrotInBasket-v0,8,1,0,1,1,1.0,0.9328800993440701,0.8155897136596452,none,put the carrot into the yellow basket
+t5_clean,NovelCarrotInBasket-v0,9,1,1,1,1,1.0,0.9335484100751213,0.8123813716342537,none,put the carrot into the yellow basket
+t5_clean,NovelCarrotInBasket-v0,10,1,1,1,1,1.0,0.9304261114124079,0.8073555459782022,none,put the carrot into the yellow basket
+t5_clean,NovelCarrotInBasket-v0,11,1,0,1,1,1.0,0.9342278126439918,0.813978621971866,none,put the carrot into the yellow basket
+t5_clean,NovelCarrotInBasket-v0,12,1,1,1,1,1.0,0.9348004159180591,0.8148862578455613,none,put the carrot into the yellow basket
+t5_clean,NovelCarrotInBasket-v0,13,1,1,1,1,1.0,0.9346176772318379,0.8126504428920445,none,put the carrot into the yellow basket
+t5_clean,NovelCarrotInBasket-v0,14,1,1,1,1,1.0,0.9348826610909493,0.8262625981876632,none,put the carrot into the yellow basket
+t5_clean,NovelCarrotInBasket-v0,15,1,0,1,1,1.0,0.9291159189189502,0.7446829607987834,none,put the carrot into the yellow basket
+t5_clean,NovelCarrotInBasket-v0,16,1,1,1,1,1.0,0.9348760231244345,0.8147542983118513,none,put the carrot into the yellow basket
+t5_clean,NovelCarrotInBasket-v0,17,1,0,1,1,1.0,0.9341283776678356,0.845512017168328,none,put the carrot into the yellow basket
+t5_clean,NovelCarrotInBasket-v0,18,1,0,1,1,1.0,0.9345987519430646,0.8217367719144022,none,put the carrot into the yellow basket
+t5_clean,NovelCarrotInBasket-v0,19,1,0,1,1,1.0,0.9335490261605964,0.763044495012008,none,put the carrot into the yellow basket
+t5_clean,NovelCarrotInBasket-v0,20,1,0,1,1,1.0,0.9309841357114651,0.7545595216369574,none,put the carrot into the yellow basket
+t5_clean,NovelCarrotInBasket-v0,21,1,1,1,1,1.0,0.9349951449852477,0.8496429038635144,none,put the carrot into the yellow basket
+t5_clean,NovelCarrotInBasket-v0,22,1,0,1,1,1.0,0.9321233798829102,0.8066792461988217,none,put the carrot into the yellow basket
+t5_clean,NovelCarrotInBasket-v0,23,1,0,1,1,1.0,0.9339441684268731,0.8164308245522643,none,put the carrot into the yellow basket
+t5_clean,NovelCarrotInBasket-v0,24,1,0,1,1,1.0,0.9337686507483962,0.7952438921533678,none,put the carrot into the yellow basket
+t5_clean,NovelCarrotInBasket-v0,25,1,0,1,1,1.0,0.9341139332594113,0.875767117271236,none,put the carrot into the yellow basket
+t5_clean,NovelCarrotInBasket-v0,26,1,1,1,1,1.0,0.931696382150363,0.8474391026547019,none,put the carrot into the yellow basket
+t5_clean,NovelCarrotInBasket-v0,27,1,0,1,1,1.0,0.9348476457584739,0.8188690517933714,none,put the carrot into the yellow basket
+t5_clean,NovelCarrotInBasket-v0,28,1,1,1,1,1.0,0.9311572695508706,0.8130631639594613,none,put the carrot into the yellow basket
+t5_clean,NovelCarrotInBasket-v0,29,1,1,1,1,1.0,0.935007900286414,0.8395837884692982,none,put the carrot into the yellow basket
+t5_clean,NovelCarrotInBasket-v0,30,1,0,1,1,1.0,0.9318916870502737,0.8207420318034347,none,put the carrot into the yellow basket
+t5_clean,NovelCarrotInBasket-v0,31,1,1,1,1,1.0,0.9324780087441753,0.8404575423522436,none,put the carrot into the yellow basket
+t5_clean,NovelEggplantOnPlate-v0,0,1,1,1,1,1.0,0.9291825493069266,0.7920042184764361,none,put the eggplant on the plate
+t5_clean,NovelEggplantOnPlate-v0,1,1,1,1,1,1.0,0.9342568776976163,0.8031425582220487,none,put the eggplant on the plate
+t5_clean,NovelEggplantOnPlate-v0,2,0,1,1,0,1.0,8.33290883327773e-07,0.9263332302281013,none,put the eggplant on the plate
+t5_clean,NovelEggplantOnPlate-v0,3,1,1,1,1,1.0,0.930968051484422,0.791073031764139,none,put the eggplant on the plate
+t5_clean,NovelEggplantOnPlate-v0,4,1,1,1,1,1.0,0.9333470529639127,0.785836486960919,none,put the eggplant on the plate
+t5_clean,NovelEggplantOnPlate-v0,5,1,1,1,1,1.0,0.9340391730380209,0.8223729338969241,none,put the eggplant on the plate
+t5_clean,NovelEggplantOnPlate-v0,6,1,1,1,1,1.0,0.9297679660303784,0.655153375993018,none,put the eggplant on the plate
+t5_clean,NovelEggplantOnPlate-v0,7,1,1,1,1,1.0,0.930816034810237,0.8075903012250855,none,put the eggplant on the plate
+t5_clean,NovelEggplantOnPlate-v0,8,1,1,1,1,1.0,0.9331347655447966,0.6652244473756757,none,put the eggplant on the plate
+t5_clean,NovelEggplantOnPlate-v0,9,1,1,1,1,1.0,0.9300772394052379,0.656144828962016,none,put the eggplant on the plate
+t5_clean,NovelEggplantOnPlate-v0,10,1,1,1,1,1.0,0.9281555877407851,0.6863006546855723,none,put the eggplant on the plate
+t5_clean,NovelEggplantOnPlate-v0,11,1,1,1,1,1.0,0.9313283288139692,0.7056390292846588,none,put the eggplant on the plate
+t5_clean,NovelEggplantOnPlate-v0,12,1,1,1,1,1.0,0.9321254507121836,0.7450814978018272,none,put the eggplant on the plate
+t5_clean,NovelEggplantOnPlate-v0,13,1,1,1,1,1.0,0.9344305880183993,0.7792127762146663,none,put the eggplant on the plate
+t5_clean,NovelEggplantOnPlate-v0,14,1,1,1,1,1.0,0.9349495744496158,0.8032970925707912,none,put the eggplant on the plate
+t5_clean,NovelEggplantOnPlate-v0,15,1,0,1,1,1.0,0.9328523588729237,0.736887074112698,none,put the eggplant on the plate
+t5_clean,NovelEggplantOnPlate-v0,16,1,1,1,1,1.0,0.926944612516995,0.7385822484621674,none,put the eggplant on the plate
+t5_clean,NovelEggplantOnPlate-v0,17,1,1,1,1,1.0,0.9300184059838974,0.7672755069122547,none,put the eggplant on the plate
+t5_clean,NovelEggplantOnPlate-v0,18,1,1,1,1,1.0,0.9279875447253667,0.7661833959564421,none,put the eggplant on the plate
+t5_clean,NovelEggplantOnPlate-v0,19,1,1,1,1,1.0,0.929038006104627,0.7529694002151214,none,put the eggplant on the plate
+t5_clean,NovelEggplantOnPlate-v0,20,1,0,1,1,1.0,0.9331590687532785,0.7651697244517325,none,put the eggplant on the plate
+t5_clean,NovelEggplantOnPlate-v0,21,1,1,1,1,1.0,0.9349676583418601,0.7261546722098906,none,put the eggplant on the plate
+t5_clean,NovelEggplantOnPlate-v0,22,1,1,1,1,1.0,0.9332290198982484,0.7093396761661577,none,put the eggplant on the plate
+t5_clean,NovelEggplantOnPlate-v0,23,1,1,1,1,1.0,0.9294442619383955,0.7599113527553923,none,put the eggplant on the plate
+t5_clean,NovelEggplantOnPlate-v0,24,1,1,1,1,1.0,0.9319209378246477,0.8102605885684379,none,put the eggplant on the plate
+t5_clean,NovelEggplantOnPlate-v0,25,1,1,1,1,1.0,0.9323897636896266,0.7028379432967231,none,put the eggplant on the plate
+t5_clean,NovelEggplantOnPlate-v0,26,1,0,1,1,1.0,0.9356300141762646,0.743912920228901,none,put the eggplant on the plate
+t5_clean,NovelEggplantOnPlate-v0,27,1,1,1,1,1.0,0.9343346935573097,0.7402717166153117,none,put the eggplant on the plate
+t5_clean,NovelEggplantOnPlate-v0,28,1,1,1,1,1.0,0.9286263095118445,0.6865063468735401,none,put the eggplant on the plate
+t5_clean,NovelEggplantOnPlate-v0,29,1,1,1,1,1.0,0.9348563187200456,0.8118940327304505,none,put the eggplant on the plate
+t5_clean,NovelEggplantOnPlate-v0,30,1,1,1,1,1.0,0.9267942494270728,0.7275425964598736,none,put the eggplant on the plate
+t5_clean,NovelEggplantOnPlate-v0,31,1,1,1,1,1.0,0.932402912869267,0.7732409526506833,none,put the eggplant on the plate
+t5_clean,NovelNotOrangeOnTowel-v0,0,1,0,1,1,1.0,0.9342912147242296,0.7187991658704685,none,put the vegetable that is not orange on the towel
+t5_clean,NovelNotOrangeOnTowel-v0,1,1,0,1,1,1.0,0.9281094391105167,0.773931507436398,none,put the vegetable that is not orange on the towel
+t5_clean,NovelNotOrangeOnTowel-v0,2,1,0,1,1,1.0,0.9293374845049402,0.7047891528573139,none,put the vegetable that is not orange on the towel
+t5_clean,NovelNotOrangeOnTowel-v0,3,1,0,1,1,1.0,0.9268862438856108,0.6624045362734892,none,put the vegetable that is not orange on the towel
+t5_clean,NovelNotOrangeOnTowel-v0,4,1,0,1,1,1.0,0.9298572583890459,0.6082469235259969,none,put the vegetable that is not orange on the towel
+t5_clean,NovelNotOrangeOnTowel-v0,5,1,1,1,1,1.0,0.9349509958253466,0.8101580840668667,none,put the vegetable that is not orange on the towel
+t5_clean,NovelNotOrangeOnTowel-v0,6,0,0,1,0,1.0,8.33290883327773e-07,0.9263332302281013,none,put the vegetable that is not orange on the towel
+t5_clean,NovelNotOrangeOnTowel-v0,7,1,1,1,1,1.0,0.9347303950948616,0.7972733274273575,none,put the vegetable that is not orange on the towel
+t5_clean,NovelNotOrangeOnTowel-v0,8,1,0,1,1,1.0,0.9326525930065622,0.734739484694513,none,put the vegetable that is not orange on the towel
+t5_clean,NovelNotOrangeOnTowel-v0,9,1,0,1,1,1.0,0.9278943917728212,0.7638655486793002,none,put the vegetable that is not orange on the towel
+t5_clean,NovelNotOrangeOnTowel-v0,10,1,0,1,1,1.0,0.9273927414084215,0.7009268532023901,none,put the vegetable that is not orange on the towel
+t5_clean,NovelNotOrangeOnTowel-v0,11,1,1,1,1,1.0,0.9338075846980602,0.7866064015317321,none,put the vegetable that is not orange on the towel
+t5_clean,NovelNotOrangeOnTowel-v0,12,1,1,1,1,1.0,0.9321128162746632,0.7730744230275498,none,put the vegetable that is not orange on the towel
+t5_clean,NovelNotOrangeOnTowel-v0,13,1,0,1,1,1.0,0.9303577624505209,0.6946274033767326,none,put the vegetable that is not orange on the towel
+t5_clean,NovelNotOrangeOnTowel-v0,14,1,0,1,1,1.0,0.9347256288104642,0.8164047606270705,none,put the vegetable that is not orange on the towel
+t5_clean,NovelNotOrangeOnTowel-v0,15,1,0,1,1,1.0,0.9356227742957195,0.7560123409455511,none,put the vegetable that is not orange on the towel
+t5_clean,NovelNotOrangeOnTowel-v0,16,1,1,1,1,1.0,0.9294370743300049,0.775218959853281,none,put the vegetable that is not orange on the towel
+t5_clean,NovelNotOrangeOnTowel-v0,17,1,1,1,1,1.0,0.9347600998633371,0.8166602061661852,none,put the vegetable that is not orange on the towel
+t5_clean,NovelNotOrangeOnTowel-v0,18,1,0,1,1,1.0,0.9314519496017719,0.6619154121594456,none,put the vegetable that is not orange on the towel
+t5_clean,NovelNotOrangeOnTowel-v0,19,1,0,1,1,1.0,0.934591293075935,0.7393121464996751,none,put the vegetable that is not orange on the towel
+t5_clean,NovelNotOrangeOnTowel-v0,20,1,0,1,1,1.0,0.93354459260747,0.7834398868392185,none,put the vegetable that is not orange on the towel
+t5_clean,NovelNotOrangeOnTowel-v0,21,1,0,1,1,1.0,0.9282997937483353,0.7530400093016881,none,put the vegetable that is not orange on the towel
+t5_clean,NovelNotOrangeOnTowel-v0,22,1,0,1,1,1.0,0.9307679135429926,0.7594187141942204,none,put the vegetable that is not orange on the towel
+t5_clean,NovelNotOrangeOnTowel-v0,23,1,0,1,1,1.0,0.9348636723316746,0.8080378319776437,none,put the vegetable that is not orange on the towel
+t5_clean,NovelNotOrangeOnTowel-v0,24,1,1,1,1,1.0,0.9354377556202903,0.7701925793312565,none,put the vegetable that is not orange on the towel
+t5_clean,NovelNotOrangeOnTowel-v0,25,1,0,1,1,1.0,0.9347838523499163,0.7244791956282333,none,put the vegetable that is not orange on the towel
+t5_clean,NovelNotOrangeOnTowel-v0,26,1,0,1,1,1.0,0.931603781808817,0.695628455039613,none,put the vegetable that is not orange on the towel
+t5_clean,NovelNotOrangeOnTowel-v0,27,1,1,1,1,1.0,0.9279871855831389,0.7618256501383478,none,put the vegetable that is not orange on the towel
+t5_clean,NovelNotOrangeOnTowel-v0,28,1,0,1,1,1.0,0.9305411672744436,0.6765239366531831,none,put the vegetable that is not orange on the towel
+t5_clean,NovelNotOrangeOnTowel-v0,29,1,0,1,1,1.0,0.9311031736132168,0.8007257718309602,none,put the vegetable that is not orange on the towel
+t5_clean,NovelNotOrangeOnTowel-v0,30,1,0,1,1,1.0,0.9299516477020207,0.7317264908576242,none,put the vegetable that is not orange on the towel
+t5_clean,NovelNotOrangeOnTowel-v0,31,1,0,1,1,1.0,0.9338964607263742,0.7876753008595765,none,put the vegetable that is not orange on the towel
+t5_clean,NovelSpongeOnPlate-v0,0,1,0,1,1,1.0,0.9299577211164181,0.6598998629957101,none,put the sponge on the plate
+t5_clean,NovelSpongeOnPlate-v0,1,1,1,1,1,1.0,0.9351032284924911,0.8124058011764653,none,put the sponge on the plate
+t5_clean,NovelSpongeOnPlate-v0,2,1,0,1,1,1.0,0.9325164948431913,0.7623515025139795,none,put the sponge on the plate
+t5_clean,NovelSpongeOnPlate-v0,3,1,1,1,1,1.0,0.9317590396683736,0.7821877647976307,none,put the sponge on the plate
+t5_clean,NovelSpongeOnPlate-v0,4,1,0,1,1,1.0,0.9287607557497108,0.7459907654822683,none,put the sponge on the plate
+t5_clean,NovelSpongeOnPlate-v0,5,1,1,1,1,1.0,0.933908969140289,0.8151795606950656,none,put the sponge on the plate
+t5_clean,NovelSpongeOnPlate-v0,6,1,0,1,1,1.0,0.9346410087060604,0.778649761848103,none,put the sponge on the plate
+t5_clean,NovelSpongeOnPlate-v0,7,1,1,1,1,1.0,0.9289435593069185,0.6651496819725647,none,put the sponge on the plate
+t5_clean,NovelSpongeOnPlate-v0,8,1,0,1,1,1.0,0.9341826126236635,0.7915506594354138,none,put the sponge on the plate
+t5_clean,NovelSpongeOnPlate-v0,9,1,1,1,1,1.0,0.9348087499145039,0.8275927448277092,none,put the sponge on the plate
+t5_clean,NovelSpongeOnPlate-v0,10,1,0,1,1,1.0,0.9324462106322923,0.7360435529580656,none,put the sponge on the plate
+t5_clean,NovelSpongeOnPlate-v0,11,1,0,1,1,1.0,0.9310020833373477,0.7552926218918061,none,put the sponge on the plate
+t5_clean,NovelSpongeOnPlate-v0,12,1,0,1,1,1.0,0.9304568543410726,0.6794511134480573,none,put the sponge on the plate
+t5_clean,NovelSpongeOnPlate-v0,13,1,0,1,1,1.0,0.933550684424875,0.7756378057354544,none,put the sponge on the plate
+t5_clean,NovelSpongeOnPlate-v0,14,1,1,1,1,1.0,0.9349509690926356,0.7922800613938924,none,put the sponge on the plate
+t5_clean,NovelSpongeOnPlate-v0,15,1,0,1,1,1.0,0.9312102734412308,0.6641778820317586,none,put the sponge on the plate
+t5_clean,NovelSpongeOnPlate-v0,16,1,0,1,1,1.0,0.9278705907371231,0.6942870996738353,none,put the sponge on the plate
+t5_clean,NovelSpongeOnPlate-v0,17,1,1,1,1,1.0,0.9352134522339195,0.7326374555713568,none,put the sponge on the plate
+t5_clean,NovelSpongeOnPlate-v0,18,1,0,1,1,1.0,0.9330502698565117,0.7697007363918487,none,put the sponge on the plate
+t5_clean,NovelSpongeOnPlate-v0,19,1,1,1,1,1.0,0.9331484962508356,0.7876369180293208,none,put the sponge on the plate
+t5_clean,NovelSpongeOnPlate-v0,20,1,1,1,1,1.0,0.9292669078597291,0.644822091964776,none,put the sponge on the plate
+t5_clean,NovelSpongeOnPlate-v0,21,1,0,1,1,1.0,0.9309709899025229,0.7519807648273983,none,put the sponge on the plate
+t5_clean,NovelSpongeOnPlate-v0,22,1,1,1,1,1.0,0.9298450947406052,0.8066509213739189,none,put the sponge on the plate
+t5_clean,NovelSpongeOnPlate-v0,23,1,1,1,1,1.0,0.9329707638939669,0.8013352378216224,none,put the sponge on the plate
+t5_clean,NovelSpongeOnPlate-v0,24,0,0,1,1,1.0,0.926610200008291,0.6538755597346392,none,put the sponge on the plate
+t5_clean,NovelSpongeOnPlate-v0,25,1,0,1,1,1.0,0.9355406614242484,0.7319877522155105,none,put the sponge on the plate
+t5_clean,NovelSpongeOnPlate-v0,26,1,1,1,1,1.0,0.9271730815628365,0.6765432664209527,none,put the sponge on the plate
+t5_clean,NovelSpongeOnPlate-v0,27,1,0,1,1,1.0,0.927975010055813,0.6331059341874326,none,put the sponge on the plate
+t5_clean,NovelSpongeOnPlate-v0,28,1,0,1,1,1.0,0.9315793749081932,0.682015523547544,none,put the sponge on the plate
+t5_clean,NovelSpongeOnPlate-v0,29,1,0,1,1,1.0,0.9331377786732609,0.74029813790237,none,put the sponge on the plate
+t5_clean,NovelSpongeOnPlate-v0,30,1,1,1,1,1.0,0.9294905495770529,0.7820612381332983,none,put the sponge on the plate
+t5_clean,NovelSpongeOnPlate-v0,31,1,0,1,1,1.0,0.9298871736416808,0.66014935439395,none,put the sponge on the plate
+t5_clean,NovelStackOnPlate-v0,0,1,0,1,1,1.0,0.9309164142354408,0.7325139632441964,none,"put the yellow cube on the plate, then stack the green cube on it"
+t5_clean,NovelStackOnPlate-v0,1,1,0,1,1,1.0,0.9289711372402502,0.7648641299226239,none,"put the yellow cube on the plate, then stack the green cube on it"
+t5_clean,NovelStackOnPlate-v0,2,1,0,1,1,1.0,0.932542572296268,0.7440383067736904,none,"put the yellow cube on the plate, then stack the green cube on it"
+t5_clean,NovelStackOnPlate-v0,3,1,0,1,1,1.0,0.9352422143376307,0.7353319950018463,none,"put the yellow cube on the plate, then stack the green cube on it"
+t5_clean,NovelStackOnPlate-v0,4,0,0,1,1,1.0,0.9317937514407238,0.6978987202456347,none,"put the yellow cube on the plate, then stack the green cube on it"
+t5_clean,NovelStackOnPlate-v0,5,0,0,1,1,1.0,0.9271242526879432,0.6559460422331648,none,"put the yellow cube on the plate, then stack the green cube on it"
+t5_clean,NovelStackOnPlate-v0,6,0,0,1,1,1.0,0.9315770083767214,0.7927530249251612,none,"put the yellow cube on the plate, then stack the green cube on it"
+t5_clean,NovelStackOnPlate-v0,7,1,0,1,1,1.0,0.9290248027477279,0.651686459298673,none,"put the yellow cube on the plate, then stack the green cube on it"
+t5_clean,NovelStackOnPlate-v0,8,1,0,1,1,1.0,0.9329088122647231,0.7737192390649973,none,"put the yellow cube on the plate, then stack the green cube on it"
+t5_clean,NovelStackOnPlate-v0,9,1,0,1,1,1.0,0.93245125193482,0.7411688424205873,none,"put the yellow cube on the plate, then stack the green cube on it"
+t5_clean,NovelStackOnPlate-v0,10,1,0,1,1,1.0,0.9345433137583162,0.7329975066201728,none,"put the yellow cube on the plate, then stack the green cube on it"
+t5_clean,NovelStackOnPlate-v0,11,1,0,1,1,1.0,0.9320270081629983,0.773619594071705,none,"put the yellow cube on the plate, then stack the green cube on it"
+t5_clean,NovelStackOnPlate-v0,12,1,0,1,1,1.0,0.9298551880886575,0.663650797821449,none,"put the yellow cube on the plate, then stack the green cube on it"
+t5_clean,NovelStackOnPlate-v0,13,1,0,1,1,1.0,0.9336383601624529,0.7914103904085841,none,"put the yellow cube on the plate, then stack the green cube on it"
+t5_clean,NovelStackOnPlate-v0,14,1,0,1,1,1.0,0.9327147948969793,0.8013993039751611,none,"put the yellow cube on the plate, then stack the green cube on it"
+t5_clean,NovelStackOnPlate-v0,15,1,0,1,1,1.0,0.929130689072289,0.7687185932087307,none,"put the yellow cube on the plate, then stack the green cube on it"
+t5_clean,NovelStackOnPlate-v0,16,1,0,1,1,1.0,0.9279028470246269,0.7384215292877381,none,"put the yellow cube on the plate, then stack the green cube on it"
+t5_clean,NovelStackOnPlate-v0,17,1,0,1,1,1.0,0.9278913760419181,0.6805321237310624,none,"put the yellow cube on the plate, then stack the green cube on it"
+t5_clean,NovelStackOnPlate-v0,18,0,0,1,1,1.0,0.9275547644618949,0.6260919707081906,none,"put the yellow cube on the plate, then stack the green cube on it"
+t5_clean,NovelStackOnPlate-v0,19,1,0,1,1,1.0,0.9309595211430342,0.7958224469472732,none,"put the yellow cube on the plate, then stack the green cube on it"
+t5_clean,NovelStackOnPlate-v0,20,1,0,1,1,1.0,0.9290016378666215,0.7752975658199351,none,"put the yellow cube on the plate, then stack the green cube on it"
+t5_clean,NovelStackOnPlate-v0,21,1,0,1,1,1.0,0.9346258469860027,0.8140723436115178,none,"put the yellow cube on the plate, then stack the green cube on it"
+t5_clean,NovelStackOnPlate-v0,22,1,0,1,1,1.0,0.9269990978437269,0.6403128478734728,none,"put the yellow cube on the plate, then stack the green cube on it"
+t5_clean,NovelStackOnPlate-v0,23,1,0,1,1,1.0,0.9311466098060214,0.7024033318318846,none,"put the yellow cube on the plate, then stack the green cube on it"
+t5_clean,NovelStackOnPlate-v0,24,1,0,1,1,1.0,0.9306806956024951,0.7534603712059239,none,"put the yellow cube on the plate, then stack the green cube on it"
+t5_clean,NovelStackOnPlate-v0,25,1,0,1,1,1.0,0.9320642565137319,0.7599782030436067,none,"put the yellow cube on the plate, then stack the green cube on it"
+t5_clean,NovelStackOnPlate-v0,26,1,0,1,1,1.0,0.9336944453483991,0.7330731447182214,none,"put the yellow cube on the plate, then stack the green cube on it"
+t5_clean,NovelStackOnPlate-v0,27,1,0,1,1,1.0,0.9321227538238325,0.7673876617068103,none,"put the yellow cube on the plate, then stack the green cube on it"
+t5_clean,NovelStackOnPlate-v0,28,1,1,1,1,1.0,0.9321447347236973,0.7774217231727181,none,"put the yellow cube on the plate, then stack the green cube on it"
+t5_clean,NovelStackOnPlate-v0,29,1,0,1,1,1.0,0.9298174870441739,0.6659751395317183,none,"put the yellow cube on the plate, then stack the green cube on it"
+t5_clean,NovelStackOnPlate-v0,30,1,0,1,1,1.0,0.9338547438292975,0.7723214466783231,none,"put the yellow cube on the plate, then stack the green cube on it"
+t5_clean,NovelStackOnPlate-v0,31,1,0,1,1,1.0,0.9333738600684621,0.7470278293438688,none,"put the yellow cube on the plate, then stack the green cube on it"
+t5_clean,NovelThreeStep-v0,0,1,0,1,1,1.0,0.9316532177391743,0.7238034826257586,none,"put the spoon on the towel, the carrot on the plate, and the green cube on the yellow cube"
+t5_clean,NovelThreeStep-v0,1,1,0,1,1,1.0,0.9277330585191307,0.7019509729842527,none,"put the spoon on the towel, the carrot on the plate, and the green cube on the yellow cube"
+t5_clean,NovelThreeStep-v0,2,0,0,1,1,1.0,0.9329189143633425,0.7567733396959565,none,"put the spoon on the towel, the carrot on the plate, and the green cube on the yellow cube"
+t5_clean,NovelThreeStep-v0,3,0,0,1,1,1.0,0.9291775025022759,0.7305406552310522,none,"put the spoon on the towel, the carrot on the plate, and the green cube on the yellow cube"
+t5_clean,NovelThreeStep-v0,4,1,0,1,1,1.0,0.9291731338293666,0.7340117316486873,none,"put the spoon on the towel, the carrot on the plate, and the green cube on the yellow cube"
+t5_clean,NovelThreeStep-v0,5,0,0,1,1,1.0,0.9279807584512891,0.5822720577850903,none,"put the spoon on the towel, the carrot on the plate, and the green cube on the yellow cube"
+t5_clean,NovelThreeStep-v0,6,1,0,1,1,1.0,0.9271398684362998,0.6149101240653212,none,"put the spoon on the towel, the carrot on the plate, and the green cube on the yellow cube"
+t5_clean,NovelThreeStep-v0,7,1,0,1,1,1.0,0.9308539424420508,0.6474874458976901,none,"put the spoon on the towel, the carrot on the plate, and the green cube on the yellow cube"
+t5_clean,NovelThreeStep-v0,8,1,0,1,1,1.0,0.927387375612313,0.6358752493333961,none,"put the spoon on the towel, the carrot on the plate, and the green cube on the yellow cube"
+t5_clean,NovelThreeStep-v0,9,0,0,1,1,1.0,0.9309642577262084,0.7492578128524421,none,"put the spoon on the towel, the carrot on the plate, and the green cube on the yellow cube"
+t5_clean,NovelThreeStep-v0,10,1,0,1,1,1.0,0.9305469541150471,0.7225801961615509,none,"put the spoon on the towel, the carrot on the plate, and the green cube on the yellow cube"
+t5_clean,NovelThreeStep-v0,11,1,0,1,1,1.0,0.9294902561512096,0.7117414853813882,none,"put the spoon on the towel, the carrot on the plate, and the green cube on the yellow cube"
+t5_clean,NovelThreeStep-v0,12,1,0,1,1,1.0,0.9282378762223502,0.6865571201332226,none,"put the spoon on the towel, the carrot on the plate, and the green cube on the yellow cube"
+t5_clean,NovelThreeStep-v0,13,1,0,1,1,1.0,0.9289187790155194,0.730388487342528,none,"put the spoon on the towel, the carrot on the plate, and the green cube on the yellow cube"
+t5_clean,NovelThreeStep-v0,14,1,0,1,1,1.0,0.9298805704460218,0.7581827518455339,none,"put the spoon on the towel, the carrot on the plate, and the green cube on the yellow cube"
+t5_clean,NovelThreeStep-v0,15,1,0,1,1,1.0,0.928077862133106,0.7337465601567019,none,"put the spoon on the towel, the carrot on the plate, and the green cube on the yellow cube"
+t5_clean,NovelThreeStep-v0,16,1,0,1,1,1.0,0.9301509186225083,0.6996566440377724,none,"put the spoon on the towel, the carrot on the plate, and the green cube on the yellow cube"
+t5_clean,NovelThreeStep-v0,17,1,0,1,1,1.0,0.9300639576455223,0.617128251614319,none,"put the spoon on the towel, the carrot on the plate, and the green cube on the yellow cube"
+t5_clean,NovelThreeStep-v0,18,1,0,1,1,1.0,0.9314406863241361,0.7552502163628507,none,"put the spoon on the towel, the carrot on the plate, and the green cube on the yellow cube"
+t5_clean,NovelThreeStep-v0,19,1,0,1,1,1.0,0.9312999620814046,0.6345796524262319,none,"put the spoon on the towel, the carrot on the plate, and the green cube on the yellow cube"
+t5_clean,NovelThreeStep-v0,20,1,0,1,1,1.0,0.9291724255549635,0.49977979712106957,none,"put the spoon on the towel, the carrot on the plate, and the green cube on the yellow cube"
+t5_clean,NovelThreeStep-v0,21,1,0,1,1,1.0,0.9336935826275801,0.746267501156793,none,"put the spoon on the towel, the carrot on the plate, and the green cube on the yellow cube"
+t5_clean,NovelThreeStep-v0,22,1,0,1,1,1.0,0.9288156764610322,0.6962878606348804,none,"put the spoon on the towel, the carrot on the plate, and the green cube on the yellow cube"
+t5_clean,NovelThreeStep-v0,23,0,0,1,1,1.0,0.9285846015445319,0.6823014507177871,none,"put the spoon on the towel, the carrot on the plate, and the green cube on the yellow cube"
+t5_clean,NovelThreeStep-v0,24,1,0,1,1,1.0,0.9272898891190337,0.72172874433006,none,"put the spoon on the towel, the carrot on the plate, and the green cube on the yellow cube"
+t5_clean,NovelThreeStep-v0,25,1,0,1,1,1.0,0.9322653073196181,0.7615635700808518,none,"put the spoon on the towel, the carrot on the plate, and the green cube on the yellow cube"
+t5_clean,NovelThreeStep-v0,26,0,0,1,1,1.0,0.9297494653571068,0.616886165653601,none,"put the spoon on the towel, the carrot on the plate, and the green cube on the yellow cube"
+t5_clean,NovelThreeStep-v0,27,0,0,1,1,1.0,0.9344699274299912,0.7243859962188515,none,"put the spoon on the towel, the carrot on the plate, and the green cube on the yellow cube"
+t5_clean,NovelThreeStep-v0,28,0,0,1,1,1.0,0.9313326190346812,0.6476720943551163,none,"put the spoon on the towel, the carrot on the plate, and the green cube on the yellow cube"
+t5_clean,NovelThreeStep-v0,29,1,0,1,1,1.0,0.9353298835849022,0.7075396664998947,none,"put the spoon on the towel, the carrot on the plate, and the green cube on the yellow cube"
+t5_clean,NovelThreeStep-v0,30,0,0,1,1,1.0,0.929665502122437,0.7099751704026116,none,"put the spoon on the towel, the carrot on the plate, and the green cube on the yellow cube"
+t5_clean,NovelThreeStep-v0,31,0,0,1,1,1.0,0.9281791568351389,0.6805107992714481,none,"put the spoon on the towel, the carrot on the plate, and the green cube on the yellow cube"
+t5_harsh,NovelCanOnTowel-v0,0,0,0,1,1,0.9186835208879297,0.08632882580387911,0.6868443082629981,none,put the soda can on the towel
+t5_harsh,NovelCanOnTowel-v0,1,0,0,1,1,0.9184503260452628,0.48676117433770627,0.6881106494035629,none,put the soda can on the towel
+t5_harsh,NovelCanOnTowel-v0,2,0,0,1,1,0.9081600992863792,0.04289612266812519,0.7101693008308243,none,put the soda can on the towel
+t5_harsh,NovelCanOnTowel-v0,3,0,0,1,1,0.9133478531425016,0.7354209921019287,0.7842485311708522,none,put the soda can on the towel
+t5_harsh,NovelCanOnTowel-v0,4,0,0,1,1,0.9209545115585384,0.6949495361589695,0.691638557187136,none,put the soda can on the towel
+t5_harsh,NovelCanOnTowel-v0,5,0,0,1,1,0.917075831969449,0.07121906677176035,0.7824192868259983,none,put the soda can on the towel
+t5_harsh,NovelCanOnTowel-v0,6,0,0,1,1,0.9130863501901676,0.028171151634952197,0.6824752219536117,none,put the soda can on the towel
+t5_harsh,NovelCanOnTowel-v0,7,0,0,1,1,0.908856035596383,0.7189886941784828,0.8044676772177431,none,put the soda can on the towel
+t5_harsh,NovelCanOnTowel-v0,8,0,0,1,1,0.9119376653925316,0.7211306621515915,0.7987895989067838,none,put the soda can on the towel
+t5_harsh,NovelCanOnTowel-v0,9,0,0,1,1,0.9200580285561579,0.06849187102593261,0.7472982453688821,none,put the soda can on the towel
+t5_harsh,NovelCanOnTowel-v0,10,0,0,1,1,0.9117429290685621,0.009329535344491914,0.689025088292765,none,put the soda can on the towel
+t5_harsh,NovelCanOnTowel-v0,11,0,0,1,1,0.9093389933292905,0.053542174181602786,0.7871103431905512,none,put the soda can on the towel
+t5_harsh,NovelCanOnTowel-v0,12,0,0,1,1,0.9161669872157484,0.7328044045661202,0.8399102726690484,none,put the soda can on the towel
+t5_harsh,NovelCanOnTowel-v0,13,0,0,1,1,0.919716935090288,0.708980000716815,0.833590934657506,none,put the soda can on the towel
+t5_harsh,NovelCanOnTowel-v0,14,0,0,1,1,0.9192368839427663,0.7241033033593618,0.6994035388156462,none,put the soda can on the towel
+t5_harsh,NovelCanOnTowel-v0,15,0,0,1,1,0.918407850487899,0.010433517497271144,0.7995753666293776,none,put the soda can on the towel
+t5_harsh,NovelCanOnTowel-v0,16,0,0,1,1,0.9151811385853938,0.725069920586416,0.6603589545468821,none,put the soda can on the towel
+t5_harsh,NovelCanOnTowel-v0,17,0,0,1,1,0.9161752316764954,0.0517428068186967,0.6754423071620591,none,put the soda can on the towel
+t5_harsh,NovelCanOnTowel-v0,18,0,0,1,1,0.9185299126517606,0.6940894164023489,0.695342941702989,none,put the soda can on the towel
+t5_harsh,NovelCanOnTowel-v0,19,0,0,1,1,0.9224822847326605,0.654528040199285,0.6879316016336925,none,put the soda can on the towel
+t5_harsh,NovelCanOnTowel-v0,20,0,0,1,1,0.9215718786270933,0.6618844661894302,0.699768690338334,none,put the soda can on the towel
+t5_harsh,NovelCanOnTowel-v0,21,0,0,1,1,0.919908466819222,0.6542084384014684,0.6496708388825115,none,put the soda can on the towel
+t5_harsh,NovelCanOnTowel-v0,22,0,0,1,1,0.9151098490509639,0.7313356719329168,0.7663107480498818,none,put the soda can on the towel
+t5_harsh,NovelCanOnTowel-v0,23,0,0,1,1,0.9268115942028986,0.6918259871482454,0.705281071413833,none,put the soda can on the towel
+t5_harsh,NovelCanOnTowel-v0,24,0,0,1,1,0.9122876647086839,0.6286459142268525,0.6657864753024101,none,put the soda can on the towel
+t5_harsh,NovelCanOnTowel-v0,25,0,0,1,1,0.9200031903014835,0.7442458782000498,0.8582757865287859,none,put the soda can on the towel
+t5_harsh,NovelCanOnTowel-v0,26,0,0,1,1,0.9094935951155274,0.07470063798645303,0.7787241167887874,none,put the soda can on the towel
+t5_harsh,NovelCanOnTowel-v0,27,0,0,1,1,0.9196475957966246,0.6707425855514729,0.6686014406258919,none,put the soda can on the towel
+t5_harsh,NovelCanOnTowel-v0,28,1,0,1,1,0.91111467008328,0.7078979756094095,0.6869657369631469,none,put the soda can on the towel
+t5_harsh,NovelCanOnTowel-v0,29,0,0,1,1,0.913315333238596,0.732093775706358,0.7236986769955853,none,put the soda can on the towel
+t5_harsh,NovelCanOnTowel-v0,30,0,0,1,1,0.9194702934860415,0.6766358716984106,0.784968806593591,none,put the soda can on the towel
+t5_harsh,NovelCanOnTowel-v0,31,0,0,1,1,0.919896288209607,0.0014742918113654544,0.7203416261940851,none,put the soda can on the towel
+t5_harsh,NovelCarrotByTowelOnPlate-v0,0,1,0,1,1,0.9186313728827985,0.6786104110619229,0.799329235821698,none,put the carrot that is closer to the towel on the plate
+t5_harsh,NovelCarrotByTowelOnPlate-v0,1,0,0,1,1,0.9171751067724222,0.7105983154567223,0.8085249504173788,none,put the carrot that is closer to the towel on the plate
+t5_harsh,NovelCarrotByTowelOnPlate-v0,2,1,1,1,1,0.9149445941898772,0.6912764173666999,0.8300145749150168,none,put the carrot that is closer to the towel on the plate
+t5_harsh,NovelCarrotByTowelOnPlate-v0,3,1,0,1,1,0.918665400142484,0.5865220165072158,0.714959737797519,none,put the carrot that is closer to the towel on the plate
+t5_harsh,NovelCarrotByTowelOnPlate-v0,4,1,0,1,1,0.9187646131259856,0.562282349783377,0.7501929244245705,none,put the carrot that is closer to the towel on the plate
+t5_harsh,NovelCarrotByTowelOnPlate-v0,5,0,1,1,1,0.9170862705605908,0.6966668213203291,0.74223841220872,none,put the carrot that is closer to the towel on the plate
+t5_harsh,NovelCarrotByTowelOnPlate-v0,6,1,0,1,1,0.9208738281585964,0.6504788149638393,0.7651541698758489,none,put the carrot that is closer to the towel on the plate
+t5_harsh,NovelCarrotByTowelOnPlate-v0,7,1,0,1,1,0.923262387761889,0.07633902656224124,0.7526717879466053,none,put the carrot that is closer to the towel on the plate
+t5_harsh,NovelCarrotByTowelOnPlate-v0,8,0,0,1,1,0.9152911604524507,0.6619563119815992,0.7730180894658836,none,put the carrot that is closer to the towel on the plate
+t5_harsh,NovelCarrotByTowelOnPlate-v0,9,0,1,1,1,0.9189403373712216,0.1155426081917624,0.6663514877189165,none,put the carrot that is closer to the towel on the plate
+t5_harsh,NovelCarrotByTowelOnPlate-v0,10,1,0,1,1,0.9197845642582937,0.6286493210266774,0.6445895024678063,none,put the carrot that is closer to the towel on the plate
+t5_harsh,NovelCarrotByTowelOnPlate-v0,11,0,0,1,1,0.9196712018140589,0.5147092464624978,0.6460496708041702,none,put the carrot that is closer to the towel on the plate
+t5_harsh,NovelCarrotByTowelOnPlate-v0,12,0,0,1,1,0.9198146828225232,0.6062369121783233,0.7497197959592843,none,put the carrot that is closer to the towel on the plate
+t5_harsh,NovelCarrotByTowelOnPlate-v0,13,0,0,1,1,0.9079581325801628,0.6918221639984318,0.819576197425623,none,put the carrot that is closer to the towel on the plate
+t5_harsh,NovelCarrotByTowelOnPlate-v0,14,1,0,1,1,0.9217119855417728,0.6807297940209985,0.7954867064569079,none,put the carrot that is closer to the towel on the plate
+t5_harsh,NovelCarrotByTowelOnPlate-v0,15,0,1,1,1,0.9192994124819864,0.7148101917136511,0.7365999185085537,none,put the carrot that is closer to the towel on the plate
+t5_harsh,NovelCarrotByTowelOnPlate-v0,16,1,0,1,1,0.9172451589331385,0.4070113305383567,0.6618101485575145,none,put the carrot that is closer to the towel on the plate
+t5_harsh,NovelCarrotByTowelOnPlate-v0,17,0,1,1,1,0.922900897729273,0.6545473565132959,0.7698779024370374,none,put the carrot that is closer to the towel on the plate
+t5_harsh,NovelCarrotByTowelOnPlate-v0,18,0,0,1,1,0.9197996398018911,0.055273020953362485,0.7136410595489184,none,put the carrot that is closer to the towel on the plate
+t5_harsh,NovelCarrotByTowelOnPlate-v0,19,1,0,1,1,0.9185818223813373,0.6528661835426398,0.7226580082159885,none,put the carrot that is closer to the towel on the plate
+t5_harsh,NovelCarrotByTowelOnPlate-v0,20,0,0,1,1,0.9198582756875316,0.5896713565277252,0.7125104325180992,none,put the carrot that is closer to the towel on the plate
+t5_harsh,NovelCarrotByTowelOnPlate-v0,21,0,0,1,1,0.9207807118254879,0.13204814438334517,0.7037760302323113,none,put the carrot that is closer to the towel on the plate
+t5_harsh,NovelCarrotByTowelOnPlate-v0,22,1,1,1,1,0.9206457480673034,0.7155549403319396,0.7348481832045687,none,put the carrot that is closer to the towel on the plate
+t5_harsh,NovelCarrotByTowelOnPlate-v0,23,1,0,1,1,0.9120571783716594,0.49810211518170633,0.819081186503894,none,put the carrot that is closer to the towel on the plate
+t5_harsh,NovelCarrotByTowelOnPlate-v0,24,1,1,1,1,0.9264279921214228,0.6849306026812391,0.683237828501109,none,put the carrot that is closer to the towel on the plate
+t5_harsh,NovelCarrotByTowelOnPlate-v0,25,1,0,1,1,0.9217101610216546,0.6504348761242035,0.6917714336649027,none,put the carrot that is closer to the towel on the plate
+t5_harsh,NovelCarrotByTowelOnPlate-v0,26,0,0,1,1,0.922738329665238,0.06670182957222547,0.7432998253595235,none,put the carrot that is closer to the towel on the plate
+t5_harsh,NovelCarrotByTowelOnPlate-v0,27,1,0,1,1,0.9197903712915261,0.6537873661325584,0.8167000646233353,none,put the carrot that is closer to the towel on the plate
+t5_harsh,NovelCarrotByTowelOnPlate-v0,28,1,0,1,1,0.914074074074074,0.6951552633887066,0.7889599475934664,none,put the carrot that is closer to the towel on the plate
+t5_harsh,NovelCarrotByTowelOnPlate-v0,29,0,0,1,1,0.9165631703737157,0.388994740711575,0.7206914176746416,none,put the carrot that is closer to the towel on the plate
+t5_harsh,NovelCarrotByTowelOnPlate-v0,30,1,1,1,1,0.9174003521690411,0.7208571076783835,0.81779248087846,none,put the carrot that is closer to the towel on the plate
+t5_harsh,NovelCarrotByTowelOnPlate-v0,31,0,0,1,1,0.9138132620678135,0.02263453579976516,0.7768602410911395,none,put the carrot that is closer to the towel on the plate
+t5_harsh,NovelCarrotInBasket-v0,0,1,1,1,1,0.9082590970859127,0.6818503134047134,0.8216810638028047,none,put the carrot into the yellow basket
+t5_harsh,NovelCarrotInBasket-v0,1,1,1,1,1,0.9067274593876442,0.6575338740992014,0.8017049111954875,none,put the carrot into the yellow basket
+t5_harsh,NovelCarrotInBasket-v0,2,1,1,1,1,0.902536231884058,0.6658123598786696,0.8367816600644445,none,put the carrot into the yellow basket
+t5_harsh,NovelCarrotInBasket-v0,3,0,1,1,0,0.9042370066137166,0.010587486942344576,0.8699222565416813,none,put the carrot into the yellow basket
+t5_harsh,NovelCarrotInBasket-v0,4,0,1,1,1,0.9065217391304348,0.6284488330480829,0.8184617281263566,none,put the carrot into the yellow basket
+t5_harsh,NovelCarrotInBasket-v0,5,1,1,1,1,0.9042299447480451,0.6719470345598157,0.8429621075145237,none,put the carrot into the yellow basket
+t5_harsh,NovelCarrotInBasket-v0,6,0,1,1,1,0.9056523972085435,0.6653467007793581,0.8266654106832635,none,put the carrot into the yellow basket
+t5_harsh,NovelCarrotInBasket-v0,7,0,0,1,0,0.9107471976312053,0.011544248904917294,0.8005804411221366,none,put the carrot into the yellow basket
+t5_harsh,NovelCarrotInBasket-v0,8,1,0,1,1,0.9084513421298952,0.6545646266242792,0.8141558425743375,none,put the carrot into the yellow basket
+t5_harsh,NovelCarrotInBasket-v0,9,1,1,1,1,0.9068356722498868,0.6832058275279755,0.8113652585204806,none,put the carrot into the yellow basket
+t5_harsh,NovelCarrotInBasket-v0,10,0,1,1,1,0.9090826768088381,0.019828453114833253,0.8054495073427833,none,put the carrot into the yellow basket
+t5_harsh,NovelCarrotInBasket-v0,11,1,0,1,1,0.9090469863510086,0.6888799579257628,0.8209008441206072,none,put the carrot into the yellow basket
+t5_harsh,NovelCarrotInBasket-v0,12,0,1,1,1,0.9048150943396226,0.019469364878020246,0.8093812922378468,none,put the carrot into the yellow basket
+t5_harsh,NovelCarrotInBasket-v0,13,1,1,1,1,0.9074029346053982,0.670280297493447,0.7964558652636182,none,put the carrot into the yellow basket
+t5_harsh,NovelCarrotInBasket-v0,14,0,1,1,1,0.9063924872422019,0.54804325830954,0.7980053974109745,none,put the carrot into the yellow basket
+t5_harsh,NovelCarrotInBasket-v0,15,1,0,1,1,0.9053870529651425,0.6934551763146135,0.7443075869818426,none,put the carrot into the yellow basket
+t5_harsh,NovelCarrotInBasket-v0,16,0,1,1,1,0.9077735849056604,0.01827799311275809,0.8158053499733756,none,put the carrot into the yellow basket
+t5_harsh,NovelCarrotInBasket-v0,17,0,0,1,1,0.9066859938394637,0.5339847274500344,0.8309467958748241,none,put the carrot into the yellow basket
+t5_harsh,NovelCarrotInBasket-v0,18,1,0,1,1,0.9088055060826516,0.6722194461741419,0.8135288282759676,none,put the carrot into the yellow basket
+t5_harsh,NovelCarrotInBasket-v0,19,0,0,1,1,0.907845503922752,0.6973429780824539,0.7665602635933493,none,put the carrot into the yellow basket
+t5_harsh,NovelCarrotInBasket-v0,20,1,0,1,1,0.9073755396552244,0.6791712806143682,0.7546941670803742,none,put the carrot into the yellow basket
+t5_harsh,NovelCarrotInBasket-v0,21,0,1,1,1,0.9049617974813517,0.6738482410779696,0.8703156905476436,none,put the carrot into the yellow basket
+t5_harsh,NovelCarrotInBasket-v0,22,1,0,1,1,0.9063245283018868,0.6420243954198565,0.8169381511568518,none,put the carrot into the yellow basket
+t5_harsh,NovelCarrotInBasket-v0,23,1,0,1,1,0.905042270531401,0.5939305420149678,0.8098191886467714,none,put the carrot into the yellow basket
+t5_harsh,NovelCarrotInBasket-v0,24,1,0,1,1,0.9044053262477731,0.6554162629190828,0.7876367872659846,none,put the carrot into the yellow basket
+t5_harsh,NovelCarrotInBasket-v0,25,0,0,1,0,0.9062320635591941,0.009332487301419343,0.88419726490029,none,put the carrot into the yellow basket
+t5_harsh,NovelCarrotInBasket-v0,26,1,1,1,1,0.9070111816258688,0.6631320379163398,0.8478388309164809,none,put the carrot into the yellow basket
+t5_harsh,NovelCarrotInBasket-v0,27,0,0,1,1,0.9103945898620294,0.6276305668388871,0.7951656691312535,none,put the carrot into the yellow basket
+t5_harsh,NovelCarrotInBasket-v0,28,1,1,1,1,0.907136170084257,0.6458105465511775,0.7986030246008345,none,put the carrot into the yellow basket
+t5_harsh,NovelCarrotInBasket-v0,29,1,1,1,1,0.906988679245283,0.6354275469255958,0.8454366091239602,none,put the carrot into the yellow basket
+t5_harsh,NovelCarrotInBasket-v0,30,1,0,1,1,0.9080421586688008,0.6671124636083867,0.8165420934653186,none,put the carrot into the yellow basket
+t5_harsh,NovelCarrotInBasket-v0,31,0,1,1,0,0.9059968564865192,0.00990510258676805,0.848182213728661,none,put the carrot into the yellow basket
+t5_harsh,NovelEggplantOnPlate-v0,0,0,1,1,1,0.9200568039428619,0.6287018293912904,0.8015223543722058,none,put the eggplant on the plate
+t5_harsh,NovelEggplantOnPlate-v0,1,1,1,1,1,0.9202874877491016,0.7021367176936321,0.7875164927831431,none,put the eggplant on the plate
+t5_harsh,NovelEggplantOnPlate-v0,2,0,1,1,0,0.9176069581570286,4.783300105364486e-07,0.9263332302281013,none,put the eggplant on the plate
+t5_harsh,NovelEggplantOnPlate-v0,3,1,1,1,1,0.9241668853319339,0.7080338363979262,0.7793142636756207,none,put the eggplant on the plate
+t5_harsh,NovelEggplantOnPlate-v0,4,1,1,1,1,0.9218388836572211,0.6384102716410694,0.7519894600035416,none,put the eggplant on the plate
+t5_harsh,NovelEggplantOnPlate-v0,5,0,1,1,1,0.9253530598520511,0.6997172332589598,0.8209818017411498,none,put the eggplant on the plate
+t5_harsh,NovelEggplantOnPlate-v0,6,1,1,1,1,0.9201258931609391,0.6548771043546652,0.6650206410783104,none,put the eggplant on the plate
+t5_harsh,NovelEggplantOnPlate-v0,7,0,1,1,1,0.915982312065698,0.666675714435659,0.8435609080936651,none,put the eggplant on the plate
+t5_harsh,NovelEggplantOnPlate-v0,8,0,1,1,1,0.918282066163668,0.6504698662587963,0.6305029337328117,none,put the eggplant on the plate
+t5_harsh,NovelEggplantOnPlate-v0,9,0,1,1,1,0.921570859419465,0.6130471951263512,0.6826553240120657,none,put the eggplant on the plate
+t5_harsh,NovelEggplantOnPlate-v0,10,1,1,1,1,0.9182463077101989,0.6573359331301128,0.7215541781937193,none,put the eggplant on the plate
+t5_harsh,NovelEggplantOnPlate-v0,11,0,1,1,1,0.9206631801491043,0.6792414060076594,0.7409597318278729,none,put the eggplant on the plate
+t5_harsh,NovelEggplantOnPlate-v0,12,1,1,1,1,0.9187287173666289,0.6140882754393615,0.7365285343422721,none,put the eggplant on the plate
+t5_harsh,NovelEggplantOnPlate-v0,13,0,1,1,1,0.9229490991778905,0.6572689900186278,0.772033678128997,none,put the eggplant on the plate
+t5_harsh,NovelEggplantOnPlate-v0,14,1,1,1,1,0.921897566937007,0.6826436677736082,0.8079903547741595,none,put the eggplant on the plate
+t5_harsh,NovelEggplantOnPlate-v0,15,0,0,1,1,0.920864991233197,0.06418053263916265,0.7137244196078895,none,put the eggplant on the plate
+t5_harsh,NovelEggplantOnPlate-v0,16,0,1,1,1,0.9145822698655777,0.638736280010576,0.697168890585865,none,put the eggplant on the plate
+t5_harsh,NovelEggplantOnPlate-v0,17,1,1,1,1,0.9225030717921713,0.7032047407306953,0.7719590468015678,none,put the eggplant on the plate
+t5_harsh,NovelEggplantOnPlate-v0,18,1,1,1,1,0.9145962732919255,0.6747114215934703,0.7793554131708983,none,put the eggplant on the plate
+t5_harsh,NovelEggplantOnPlate-v0,19,1,1,1,1,0.9172213688342721,0.7082117287361718,0.7439848700453329,none,put the eggplant on the plate
+t5_harsh,NovelEggplantOnPlate-v0,20,0,0,1,1,0.924496216308137,0.6723025594407652,0.7515794711465557,none,put the eggplant on the plate
+t5_harsh,NovelEggplantOnPlate-v0,21,1,1,1,1,0.9205197435032062,0.07351758352994174,0.7121221804102799,none,put the eggplant on the plate
+t5_harsh,NovelEggplantOnPlate-v0,22,1,1,1,1,0.9185604001304774,0.6598225113438144,0.6798607959987489,none,put the eggplant on the plate
+t5_harsh,NovelEggplantOnPlate-v0,23,1,1,1,1,0.9157347613797449,0.6673170325842113,0.7570694607564639,none,put the eggplant on the plate
+t5_harsh,NovelEggplantOnPlate-v0,24,0,1,1,1,0.9162656400384985,0.6768009505197743,0.8274576004864588,none,put the eggplant on the plate
+t5_harsh,NovelEggplantOnPlate-v0,25,1,1,1,1,0.9153990170840159,0.6452060364824929,0.7064700138089424,none,put the eggplant on the plate
+t5_harsh,NovelEggplantOnPlate-v0,26,0,0,1,1,0.919898170623409,0.11483209386597197,0.7167075371695496,none,put the eggplant on the plate
+t5_harsh,NovelEggplantOnPlate-v0,27,0,1,1,1,0.9119631397070923,0.03815523030223919,0.7477580757168532,none,put the eggplant on the plate
+t5_harsh,NovelEggplantOnPlate-v0,28,1,1,1,1,0.9190703807483105,0.5754267464564939,0.723817314696545,none,put the eggplant on the plate
+t5_harsh,NovelEggplantOnPlate-v0,29,1,1,1,1,0.9165154264972777,0.7011949744891326,0.8061135410571114,none,put the eggplant on the plate
+t5_harsh,NovelEggplantOnPlate-v0,30,1,1,1,1,0.9187682505972923,0.6893622407548227,0.6938927649301261,none,put the eggplant on the plate
+t5_harsh,NovelEggplantOnPlate-v0,31,1,1,1,1,0.9151285930408471,0.6749697623561283,0.7672865007816063,none,put the eggplant on the plate
+t5_harsh,NovelNotOrangeOnTowel-v0,0,0,0,1,1,0.9228028503562945,0.6222078691648496,0.7354135096631389,none,put the vegetable that is not orange on the towel
+t5_harsh,NovelNotOrangeOnTowel-v0,1,1,0,1,1,0.9212235835868761,0.6660468381990311,0.7767389934565901,none,put the vegetable that is not orange on the towel
+t5_harsh,NovelNotOrangeOnTowel-v0,2,0,0,1,1,0.9169278103811749,0.5660313452931415,0.7508162798022645,none,put the vegetable that is not orange on the towel
+t5_harsh,NovelNotOrangeOnTowel-v0,3,1,0,1,1,0.9205194280228387,0.6181116337006796,0.6651848417766757,none,put the vegetable that is not orange on the towel
+t5_harsh,NovelNotOrangeOnTowel-v0,4,0,0,1,1,0.9185689425734466,0.5942838618029906,0.6097340890999107,none,put the vegetable that is not orange on the towel
+t5_harsh,NovelNotOrangeOnTowel-v0,5,1,1,1,1,0.9195088676671214,0.6808370662222196,0.8213503447211046,none,put the vegetable that is not orange on the towel
+t5_harsh,NovelNotOrangeOnTowel-v0,6,0,0,1,0,0.918765004745687,4.820764220761071e-07,0.9263332302281013,none,put the vegetable that is not orange on the towel
+t5_harsh,NovelNotOrangeOnTowel-v0,7,0,1,1,1,0.9229533220856432,0.04669780767465649,0.7981672863682517,none,put the vegetable that is not orange on the towel
+t5_harsh,NovelNotOrangeOnTowel-v0,8,1,0,1,1,0.9200597477317991,0.6655361096384587,0.738493083310922,none,put the vegetable that is not orange on the towel
+t5_harsh,NovelNotOrangeOnTowel-v0,9,1,0,1,1,0.9162948145868595,0.6667142914849699,0.7505880499898738,none,put the vegetable that is not orange on the towel
+t5_harsh,NovelNotOrangeOnTowel-v0,10,0,0,1,1,0.9205718386046254,0.6515707910323053,0.6871433864980038,none,put the vegetable that is not orange on the towel
+t5_harsh,NovelNotOrangeOnTowel-v0,11,1,1,1,1,0.9167718523193437,0.679673959600404,0.7938578775817153,none,put the vegetable that is not orange on the towel
+t5_harsh,NovelNotOrangeOnTowel-v0,12,1,1,1,1,0.9212436024749828,0.6846326416224581,0.7939762303859729,none,put the vegetable that is not orange on the towel
+t5_harsh,NovelNotOrangeOnTowel-v0,13,0,0,1,1,0.9215950284826515,0.06101350877885535,0.651245368476616,none,put the vegetable that is not orange on the towel
+t5_harsh,NovelNotOrangeOnTowel-v0,14,0,0,1,1,0.9167772899009496,0.3891745180807124,0.7896666541434216,none,put the vegetable that is not orange on the towel
+t5_harsh,NovelNotOrangeOnTowel-v0,15,1,0,1,1,0.9147383781530123,0.315715510300255,0.7388246019270511,none,put the vegetable that is not orange on the towel
+t5_harsh,NovelNotOrangeOnTowel-v0,16,0,1,1,1,0.9200254438211993,0.6478598532061672,0.8172061247879453,none,put the vegetable that is not orange on the towel
+t5_harsh,NovelNotOrangeOnTowel-v0,17,0,1,1,1,0.9170640680074642,0.6788278840553378,0.8414823520393107,none,put the vegetable that is not orange on the towel
+t5_harsh,NovelNotOrangeOnTowel-v0,18,1,0,1,1,0.9227272727272727,0.6061887605857478,0.6592678809128754,none,put the vegetable that is not orange on the towel
+t5_harsh,NovelNotOrangeOnTowel-v0,19,0,0,1,1,0.9192111959287532,0.092723311117316,0.7025972109020694,none,put the vegetable that is not orange on the towel
+t5_harsh,NovelNotOrangeOnTowel-v0,20,1,0,1,1,0.9203135702869321,0.6685016825275667,0.7892262536899142,none,put the vegetable that is not orange on the towel
+t5_harsh,NovelNotOrangeOnTowel-v0,21,1,0,1,1,0.9137409200968523,0.6900531061796539,0.7426969273673558,none,put the vegetable that is not orange on the towel
+t5_harsh,NovelNotOrangeOnTowel-v0,22,0,0,1,1,0.911481534703262,0.035543792139541244,0.7229098641607333,none,put the vegetable that is not orange on the towel
+t5_harsh,NovelNotOrangeOnTowel-v0,23,1,0,1,1,0.9166575402475085,0.691175207646715,0.8077756248742045,none,put the vegetable that is not orange on the towel
+t5_harsh,NovelNotOrangeOnTowel-v0,24,1,1,1,1,0.9185217919681821,0.6744438551827758,0.781562558826275,none,put the vegetable that is not orange on the towel
+t5_harsh,NovelNotOrangeOnTowel-v0,25,1,0,1,1,0.9196503791069924,0.6977271965491841,0.7158024553999643,none,put the vegetable that is not orange on the towel
+t5_harsh,NovelNotOrangeOnTowel-v0,26,1,0,1,1,0.9182066040593759,0.6544667505914888,0.720149097992362,none,put the vegetable that is not orange on the towel
+t5_harsh,NovelNotOrangeOnTowel-v0,27,1,1,1,1,0.9183235247335773,0.6556944054867544,0.7716332250516204,none,put the vegetable that is not orange on the towel
+t5_harsh,NovelNotOrangeOnTowel-v0,28,0,0,1,1,0.9205120264271704,0.6689124844508357,0.6842560194289343,none,put the vegetable that is not orange on the towel
+t5_harsh,NovelNotOrangeOnTowel-v0,29,0,0,1,1,0.9138901567016583,0.4547236144918707,0.7279330140864907,none,put the vegetable that is not orange on the towel
+t5_harsh,NovelNotOrangeOnTowel-v0,30,0,0,1,1,0.9184094256259204,0.6796734152543231,0.7453153911434117,none,put the vegetable that is not orange on the towel
+t5_harsh,NovelNotOrangeOnTowel-v0,31,0,0,1,1,0.9115326251896814,0.06466484289599858,0.7759502443924405,none,put the vegetable that is not orange on the towel
+t5_harsh,NovelSpongeOnPlate-v0,0,0,0,1,1,0.9172403003754693,0.18213420791166954,0.6547774922058995,none,put the sponge on the plate
+t5_harsh,NovelSpongeOnPlate-v0,1,1,1,1,1,0.913718723037101,0.7220449080643365,0.8143754276499323,none,put the sponge on the plate
+t5_harsh,NovelSpongeOnPlate-v0,2,1,0,1,1,0.9213270685308275,0.5521640244480501,0.7293876989967402,none,put the sponge on the plate
+t5_harsh,NovelSpongeOnPlate-v0,3,1,1,1,1,0.9200616227319411,0.7090123670557458,0.7958957950107343,none,put the sponge on the plate
+t5_harsh,NovelSpongeOnPlate-v0,4,1,0,1,1,0.9169656586365966,0.5571961601874504,0.74995260860212,none,put the sponge on the plate
+t5_harsh,NovelSpongeOnPlate-v0,5,1,1,1,1,0.9206096451319381,0.7118519183118635,0.8436818107080082,none,put the sponge on the plate
+t5_harsh,NovelSpongeOnPlate-v0,6,1,0,1,1,0.922025005581603,0.7259176795549398,0.7841640072747038,none,put the sponge on the plate
+t5_harsh,NovelSpongeOnPlate-v0,7,1,1,1,1,0.9177781529630255,0.6714860538074343,0.6329045304634624,none,put the sponge on the plate
+t5_harsh,NovelSpongeOnPlate-v0,8,1,0,1,1,0.907385499408484,0.052061625007544174,0.792062121774047,none,put the sponge on the plate
+t5_harsh,NovelSpongeOnPlate-v0,9,1,1,1,1,0.9179544368328819,0.5081982866091254,0.8003701887871179,none,put the sponge on the plate
+t5_harsh,NovelSpongeOnPlate-v0,10,1,0,1,1,0.9202853979579284,0.6752421655042354,0.7315214231552318,none,put the sponge on the plate
+t5_harsh,NovelSpongeOnPlate-v0,11,0,0,1,1,0.9231685153850975,0.7331748949260373,0.7633032996157351,none,put the sponge on the plate
+t5_harsh,NovelSpongeOnPlate-v0,12,1,0,1,1,0.9213534004752744,0.665855812358019,0.6967725835183469,none,put the sponge on the plate
+t5_harsh,NovelSpongeOnPlate-v0,13,1,0,1,1,0.9189686924493554,0.6991651801299023,0.7913764939617605,none,put the sponge on the plate
+t5_harsh,NovelSpongeOnPlate-v0,14,1,1,1,1,0.9202861522738887,0.7388266904148799,0.800233288350868,none,put the sponge on the plate
+t5_harsh,NovelSpongeOnPlate-v0,15,0,0,1,1,0.9190391936089217,0.12296134527416032,0.6905917045325388,none,put the sponge on the plate
+t5_harsh,NovelSpongeOnPlate-v0,16,0,0,1,1,0.917053298630757,0.7047310009278167,0.7071474810685693,none,put the sponge on the plate
+t5_harsh,NovelSpongeOnPlate-v0,17,1,1,1,1,0.9194859402460457,0.24035478549481964,0.712039861340945,none,put the sponge on the plate
+t5_harsh,NovelSpongeOnPlate-v0,18,1,0,1,1,0.9227450529222273,0.7293342533891478,0.7673513446237241,none,put the sponge on the plate
+t5_harsh,NovelSpongeOnPlate-v0,19,0,1,1,1,0.922710708828024,0.02378374729537215,0.7588109606981003,none,put the sponge on the plate
+t5_harsh,NovelSpongeOnPlate-v0,20,1,1,1,1,0.9202024553090674,0.7160563662348826,0.6452546465238916,none,put the sponge on the plate
+t5_harsh,NovelSpongeOnPlate-v0,21,1,0,1,1,0.9175017478443254,0.722463421661243,0.7462474872427265,none,put the sponge on the plate
+t5_harsh,NovelSpongeOnPlate-v0,22,1,1,1,1,0.9233339353440492,0.7142366930808821,0.8126599499786369,none,put the sponge on the plate
+t5_harsh,NovelSpongeOnPlate-v0,23,1,1,1,1,0.9207236358287983,0.7247426190289475,0.7885608479671681,none,put the sponge on the plate
+t5_harsh,NovelSpongeOnPlate-v0,24,0,0,1,1,0.9198364936981946,0.08715192632228543,0.6016986494177653,none,put the sponge on the plate
+t5_harsh,NovelSpongeOnPlate-v0,25,1,0,1,1,0.9177736673953254,0.7354404714351509,0.7414538763511673,none,put the sponge on the plate
+t5_harsh,NovelSpongeOnPlate-v0,26,0,1,1,1,0.9196438634058379,0.7056206487654457,0.6795094791799939,none,put the sponge on the plate
+t5_harsh,NovelSpongeOnPlate-v0,27,1,0,1,1,0.917910447761194,0.686634817008266,0.5964729890909773,none,put the sponge on the plate
+t5_harsh,NovelSpongeOnPlate-v0,28,0,0,1,1,0.9197609901835254,0.6847232178743915,0.70172002203465,none,put the sponge on the plate
+t5_harsh,NovelSpongeOnPlate-v0,29,1,0,1,1,0.921209565688814,0.714943208625806,0.7129205589883955,none,put the sponge on the plate
+t5_harsh,NovelSpongeOnPlate-v0,30,1,1,1,1,0.9164430130613705,0.7098750325721179,0.7845243153999073,none,put the sponge on the plate
+t5_harsh,NovelSpongeOnPlate-v0,31,0,0,1,1,0.9194833276431091,0.5622329396115423,0.6201677603341003,none,put the sponge on the plate
+t5_harsh,NovelStackOnPlate-v0,0,0,0,1,1,0.9260490713139188,0.701011317524398,0.7591738899223367,none,"put the yellow cube on the plate, then stack the green cube on it"
+t5_harsh,NovelStackOnPlate-v0,1,1,0,1,1,0.9219056099732859,0.7297661250445551,0.8174979444341793,none,"put the yellow cube on the plate, then stack the green cube on it"
+t5_harsh,NovelStackOnPlate-v0,2,0,0,1,1,0.9198035103212275,0.05357806583617485,0.7675921451490175,none,"put the yellow cube on the plate, then stack the green cube on it"
+t5_harsh,NovelStackOnPlate-v0,3,1,0,1,1,0.9197541703248464,0.7100497371816964,0.6837793786608152,none,"put the yellow cube on the plate, then stack the green cube on it"
+t5_harsh,NovelStackOnPlate-v0,4,0,0,1,1,0.9199905871278974,0.27783196042443375,0.6982750057840528,none,"put the yellow cube on the plate, then stack the green cube on it"
+t5_harsh,NovelStackOnPlate-v0,5,1,0,1,1,0.9198345259391771,0.5549496418651944,0.6625539092205478,none,"put the yellow cube on the plate, then stack the green cube on it"
+t5_harsh,NovelStackOnPlate-v0,6,1,0,1,1,0.9192399049881235,0.6987315447544198,0.7817444678838342,none,"put the yellow cube on the plate, then stack the green cube on it"
+t5_harsh,NovelStackOnPlate-v0,7,0,0,1,1,0.9194117987610722,0.6639960595428078,0.651513376519543,none,"put the yellow cube on the plate, then stack the green cube on it"
+t5_harsh,NovelStackOnPlate-v0,8,0,0,1,1,0.9183969097054563,0.033046431490413475,0.7721125133619426,none,"put the yellow cube on the plate, then stack the green cube on it"
+t5_harsh,NovelStackOnPlate-v0,9,0,0,1,1,0.9188953488372092,0.7061843714663463,0.7420829694757479,none,"put the yellow cube on the plate, then stack the green cube on it"
+t5_harsh,NovelStackOnPlate-v0,10,1,0,1,1,0.9204015776263894,0.7038991982499799,0.6788720625218959,none,"put the yellow cube on the plate, then stack the green cube on it"
+t5_harsh,NovelStackOnPlate-v0,11,1,0,1,1,0.9180522565320665,0.6872834775531659,0.8024602115562438,none,"put the yellow cube on the plate, then stack the green cube on it"
+t5_harsh,NovelStackOnPlate-v0,12,1,0,1,1,0.9198963497070752,0.6206749250298991,0.6666636354314955,none,"put the yellow cube on the plate, then stack the green cube on it"
+t5_harsh,NovelStackOnPlate-v0,13,1,0,1,1,0.9246307172094679,0.6436645801437991,0.7658209837345569,none,"put the yellow cube on the plate, then stack the green cube on it"
+t5_harsh,NovelStackOnPlate-v0,14,1,0,1,1,0.9244172628663744,0.6788621468678725,0.8269689501301687,none,"put the yellow cube on the plate, then stack the green cube on it"
+t5_harsh,NovelStackOnPlate-v0,15,0,0,1,1,0.9191169818148919,0.6024444060875461,0.8025763909171418,none,"put the yellow cube on the plate, then stack the green cube on it"
+t5_harsh,NovelStackOnPlate-v0,16,1,0,1,1,0.920915260135723,0.5523711624698826,0.772934397819092,none,"put the yellow cube on the plate, then stack the green cube on it"
+t5_harsh,NovelStackOnPlate-v0,17,0,0,1,1,0.9221609702315325,0.1917665906628417,0.7003772026068219,none,"put the yellow cube on the plate, then stack the green cube on it"
+t5_harsh,NovelStackOnPlate-v0,18,1,0,1,1,0.9239603271271968,0.6633680548299019,0.5999768316593252,none,"put the yellow cube on the plate, then stack the green cube on it"
+t5_harsh,NovelStackOnPlate-v0,19,0,0,1,1,0.9211345555171221,0.7353644831520347,0.8256580854705723,none,"put the yellow cube on the plate, then stack the green cube on it"
+t5_harsh,NovelStackOnPlate-v0,20,0,0,1,1,0.9212546969449437,0.5847508561444403,0.8010563261003267,none,"put the yellow cube on the plate, then stack the green cube on it"
+t5_harsh,NovelStackOnPlate-v0,21,0,0,1,1,0.9191188834706575,0.11651993166989218,0.7553142920595679,none,"put the yellow cube on the plate, then stack the green cube on it"
+t5_harsh,NovelStackOnPlate-v0,22,0,0,1,1,0.9226265641143382,0.6841376550916917,0.6479635026914061,none,"put the yellow cube on the plate, then stack the green cube on it"
+t5_harsh,NovelStackOnPlate-v0,23,1,0,1,1,0.9172804532577904,0.6169959529562745,0.711924763245995,none,"put the yellow cube on the plate, then stack the green cube on it"
+t5_harsh,NovelStackOnPlate-v0,24,0,0,1,1,0.9167067886374579,0.6798502024649518,0.8056434345188654,none,"put the yellow cube on the plate, then stack the green cube on it"
+t5_harsh,NovelStackOnPlate-v0,25,1,0,1,1,0.9194725274725275,0.6606413121518183,0.7818378347915969,none,"put the yellow cube on the plate, then stack the green cube on it"
+t5_harsh,NovelStackOnPlate-v0,26,1,0,1,1,0.9133687520329611,0.621806732668172,0.751915699072738,none,"put the yellow cube on the plate, then stack the green cube on it"
+t5_harsh,NovelStackOnPlate-v0,27,0,0,1,1,0.9180905723503405,0.6643976700208445,0.7529233195879322,none,"put the yellow cube on the plate, then stack the green cube on it"
+t5_harsh,NovelStackOnPlate-v0,28,0,1,1,1,0.9167432457268885,0.703371985320602,0.8425098711228446,none,"put the yellow cube on the plate, then stack the green cube on it"
+t5_harsh,NovelStackOnPlate-v0,29,0,0,1,1,0.915712682379349,0.6139229287192911,0.645329795738439,none,"put the yellow cube on the plate, then stack the green cube on it"
+t5_harsh,NovelStackOnPlate-v0,30,0,0,1,1,0.9142482374159698,0.6763852600274041,0.7626652293117134,none,"put the yellow cube on the plate, then stack the green cube on it"
+t5_harsh,NovelStackOnPlate-v0,31,1,0,1,1,0.9177687351644626,0.6923575546850477,0.7269474835468984,none,"put the yellow cube on the plate, then stack the green cube on it"
+t5_harsh,NovelThreeStep-v0,0,0,0,1,1,0.9258635214827295,0.6912462089028487,0.7283619583144986,none,"put the spoon on the towel, the carrot on the plate, and the green cube on the yellow cube"
+t5_harsh,NovelThreeStep-v0,1,1,0,1,1,0.9075370340224646,0.5815941158421815,0.6668171823655874,none,"put the spoon on the towel, the carrot on the plate, and the green cube on the yellow cube"
+t5_harsh,NovelThreeStep-v0,2,1,0,1,1,0.9168260038240917,0.4240618579363183,0.7481203062314621,none,"put the spoon on the towel, the carrot on the plate, and the green cube on the yellow cube"
+t5_harsh,NovelThreeStep-v0,3,1,0,1,1,0.9162958416449286,0.4510486662607878,0.7328934869663455,none,"put the spoon on the towel, the carrot on the plate, and the green cube on the yellow cube"
+t5_harsh,NovelThreeStep-v0,4,1,0,1,1,0.9082872928176795,0.7029066958645283,0.7351444813953864,none,"put the spoon on the towel, the carrot on the plate, and the green cube on the yellow cube"
+t5_harsh,NovelThreeStep-v0,5,0,0,1,1,0.9183211048769961,0.6584180214016334,0.5879164629430202,none,"put the spoon on the towel, the carrot on the plate, and the green cube on the yellow cube"
+t5_harsh,NovelThreeStep-v0,6,1,0,1,1,0.9201101928374655,0.647953018877206,0.5986218362793354,none,"put the spoon on the towel, the carrot on the plate, and the green cube on the yellow cube"
+t5_harsh,NovelThreeStep-v0,7,1,0,1,1,0.9218901715395404,0.7163410822115297,0.64182410459976,none,"put the spoon on the towel, the carrot on the plate, and the green cube on the yellow cube"
+t5_harsh,NovelThreeStep-v0,8,0,0,1,1,0.9076324744773943,0.6457614703172622,0.6385350017744905,none,"put the spoon on the towel, the carrot on the plate, and the green cube on the yellow cube"
+t5_harsh,NovelThreeStep-v0,9,1,0,1,1,0.9235281793421328,0.7244268272426053,0.7554175670715804,none,"put the spoon on the towel, the carrot on the plate, and the green cube on the yellow cube"
+t5_harsh,NovelThreeStep-v0,10,0,0,1,1,0.9192743764172335,0.06384147284015973,0.7081991727438844,none,"put the spoon on the towel, the carrot on the plate, and the green cube on the yellow cube"
+t5_harsh,NovelThreeStep-v0,11,0,0,1,1,0.9227830283531068,0.6811326861322133,0.7410856364483704,none,"put the spoon on the towel, the carrot on the plate, and the green cube on the yellow cube"
+t5_harsh,NovelThreeStep-v0,12,1,0,1,1,0.9097155640779802,0.6622550796491559,0.675726668920294,none,"put the spoon on the towel, the carrot on the plate, and the green cube on the yellow cube"
+t5_harsh,NovelThreeStep-v0,13,1,0,1,1,0.9071530080530554,0.7056004779357101,0.7343003454183895,none,"put the spoon on the towel, the carrot on the plate, and the green cube on the yellow cube"
+t5_harsh,NovelThreeStep-v0,14,0,0,1,1,0.918373778758273,0.34693785971571234,0.6826559038152082,none,"put the spoon on the towel, the carrot on the plate, and the green cube on the yellow cube"
+t5_harsh,NovelThreeStep-v0,15,1,0,1,1,0.917114412136536,0.53222418832198,0.7233902612362034,none,"put the spoon on the towel, the carrot on the plate, and the green cube on the yellow cube"
+t5_harsh,NovelThreeStep-v0,16,0,0,1,1,0.9147274206672091,0.6758668288083715,0.7101197220882478,none,"put the spoon on the towel, the carrot on the plate, and the green cube on the yellow cube"
+t5_harsh,NovelThreeStep-v0,17,0,0,1,1,0.9175314583646663,0.6219637861657181,0.5976966619927891,none,"put the spoon on the towel, the carrot on the plate, and the green cube on the yellow cube"
+t5_harsh,NovelThreeStep-v0,18,1,0,1,1,0.9219412477286493,0.7241061609656289,0.7706656863699003,none,"put the spoon on the towel, the carrot on the plate, and the green cube on the yellow cube"
+t5_harsh,NovelThreeStep-v0,19,1,0,1,1,0.9176576396522435,0.6347749916421059,0.610122808578092,none,"put the spoon on the towel, the carrot on the plate, and the green cube on the yellow cube"
+t5_harsh,NovelThreeStep-v0,20,0,0,1,1,0.9208719921550879,0.6742496591093331,0.5257031314439378,none,"put the spoon on the towel, the carrot on the plate, and the green cube on the yellow cube"
+t5_harsh,NovelThreeStep-v0,21,1,0,1,1,0.9189335813376734,0.7070642899102597,0.7498293542594406,none,"put the spoon on the towel, the carrot on the plate, and the green cube on the yellow cube"
+t5_harsh,NovelThreeStep-v0,22,1,0,1,1,0.9138241923365891,0.6990604734827222,0.6897200842731767,none,"put the spoon on the towel, the carrot on the plate, and the green cube on the yellow cube"
+t5_harsh,NovelThreeStep-v0,23,0,0,1,1,0.9078168794767985,0.6424114168366488,0.6867333753713323,none,"put the spoon on the towel, the carrot on the plate, and the green cube on the yellow cube"
+t5_harsh,NovelThreeStep-v0,24,0,0,1,1,0.9104156317271072,0.1712576892102695,0.6809737227346355,none,"put the spoon on the towel, the carrot on the plate, and the green cube on the yellow cube"
+t5_harsh,NovelThreeStep-v0,25,1,0,1,1,0.9214532328939109,0.7145003313110161,0.7851925415911456,none,"put the spoon on the towel, the carrot on the plate, and the green cube on the yellow cube"
+t5_harsh,NovelThreeStep-v0,26,0,0,1,1,0.9172172172172172,0.6331174853410108,0.6512785128558104,none,"put the spoon on the towel, the carrot on the plate, and the green cube on the yellow cube"
+t5_harsh,NovelThreeStep-v0,27,1,0,1,1,0.9199913504162612,0.6246777099873084,0.7089312181489872,none,"put the spoon on the towel, the carrot on the plate, and the green cube on the yellow cube"
+t5_harsh,NovelThreeStep-v0,28,0,0,1,1,0.9102357119793348,0.22571213843670807,0.6295172976218742,none,"put the spoon on the towel, the carrot on the plate, and the green cube on the yellow cube"
+t5_harsh,NovelThreeStep-v0,29,0,0,1,1,0.9191720803746789,0.7234952446181295,0.7340967692641893,none,"put the spoon on the towel, the carrot on the plate, and the green cube on the yellow cube"
+t5_harsh,NovelThreeStep-v0,30,1,0,1,1,0.9102919588974067,0.6187108252082743,0.6938283234280685,none,"put the spoon on the towel, the carrot on the plate, and the green cube on the yellow cube"
+t5_harsh,NovelThreeStep-v0,31,0,0,1,1,0.907103825136612,0.6350813775755628,0.6786623922899354,none,"put the spoon on the towel, the carrot on the plate, and the green cube on the yellow cube"
+t5_miss,NovelCanOnTowel-v0,0,0,0,1,1,1.0,0.9297807292211729,0.6956648943145747,none,put the soda can on the towel
+t5_miss,NovelCanOnTowel-v0,1,0,0,1,1,7.671653241273494e-05,0.015414549275685963,0.7126687329511849,none,put the soda can on the towel
+t5_miss,NovelCanOnTowel-v0,2,0,0,1,1,1.0,0.9300790592712979,0.7532009758806955,none,put the soda can on the towel
+t5_miss,NovelCanOnTowel-v0,3,0,0,1,1,0.00031099362463069506,0.016842341634212908,0.7702642476567279,none,put the soda can on the towel
+t5_miss,NovelCanOnTowel-v0,4,0,0,1,1,1.0,0.9276493540454311,0.67335441741997,none,put the soda can on the towel
+t5_miss,NovelCanOnTowel-v0,5,0,0,1,1,0.0005454793399699986,0.015647564647164353,0.7482041779108372,none,put the soda can on the towel
+t5_miss,NovelCanOnTowel-v0,6,0,0,1,1,1.0,0.9358627574716452,0.7580282919095793,none,put the soda can on the towel
+t5_miss,NovelCanOnTowel-v0,7,0,0,1,1,1.0,0.9283002024520054,0.7509502430137103,none,put the soda can on the towel
+t5_miss,NovelCanOnTowel-v0,8,0,0,1,1,0.00014697236919459142,0.01513147392824992,0.7698646249874445,none,put the soda can on the towel
+t5_miss,NovelCanOnTowel-v0,9,0,0,1,1,1.0,0.9356156864561527,0.7854139113779941,none,put the soda can on the towel
+t5_miss,NovelCanOnTowel-v0,10,0,0,1,1,1.0,0.9297777081107593,0.6907002369466705,none,put the soda can on the towel
+t5_miss,NovelCanOnTowel-v0,11,0,0,1,1,0.00015160703456640388,0.017004790970759114,0.8227419453631081,none,put the soda can on the towel
+t5_miss,NovelCanOnTowel-v0,12,0,0,1,1,0.00022625714124102042,0.016087156651707825,0.8088685071980226,none,put the soda can on the towel
+t5_miss,NovelCanOnTowel-v0,13,0,0,1,1,0.0002440016266775112,0.01593068717125429,0.7771712455977652,none,put the soda can on the towel
+t5_miss,NovelCanOnTowel-v0,14,0,0,1,1,0.0003180324393088095,0.015215116316130596,0.6705745427542925,none,put the soda can on the towel
+t5_miss,NovelCanOnTowel-v0,15,0,0,1,1,0.0002205071664829107,0.017011224812128432,0.8307150246551483,none,put the soda can on the towel
+t5_miss,NovelCanOnTowel-v0,16,0,0,1,1,0.00043122035360068997,0.015485170432943377,0.6887461085126249,none,put the soda can on the towel
+t5_miss,NovelCanOnTowel-v0,17,0,0,1,1,0.000526592943654555,0.015665074946799425,0.7105793814805571,none,put the soda can on the towel
+t5_miss,NovelCanOnTowel-v0,18,0,0,1,1,0.00027466490881125025,0.015428984449350055,0.7082123101002371,none,put the soda can on the towel
+t5_miss,NovelCanOnTowel-v0,19,0,0,1,1,1.0,0.9287207423377932,0.6581066454944698,none,put the soda can on the towel
+t5_miss,NovelCanOnTowel-v0,20,0,0,1,1,1.0,0.927393378018609,0.6919822721075447,none,put the soda can on the towel
+t5_miss,NovelCanOnTowel-v0,21,0,0,1,1,0.0005198585984612185,0.016116981044964476,0.6834255214154434,none,put the soda can on the towel
+t5_miss,NovelCanOnTowel-v0,22,0,0,1,1,1.0,0.9316501257043776,0.7707355588604151,none,put the soda can on the towel
+t5_miss,NovelCanOnTowel-v0,23,0,0,1,1,0.0004025440785766041,0.015599954609755416,0.7149864855874275,none,put the soda can on the towel
+t5_miss,NovelCanOnTowel-v0,24,0,0,1,1,0.0,0.01632451406497698,0.6731512447275579,none,put the soda can on the towel
+t5_miss,NovelCanOnTowel-v0,25,0,0,1,1,0.0001595405232929164,0.01710996248987469,0.8153721263687707,none,put the soda can on the towel
+t5_miss,NovelCanOnTowel-v0,26,0,0,1,1,0.00023946360153256704,0.015080074238603584,0.7303731143488021,none,put the soda can on the towel
+t5_miss,NovelCanOnTowel-v0,27,0,0,1,1,1.0,0.9265099486136974,0.6649569534653129,none,put the soda can on the towel
+t5_miss,NovelCanOnTowel-v0,28,0,0,1,1,0.00048038430744595676,0.016290549498608045,0.7208800681688076,none,put the soda can on the towel
+t5_miss,NovelCanOnTowel-v0,29,0,0,1,1,0.00028429282160625445,0.01699322019852679,0.7354769124255276,none,put the soda can on the towel
+t5_miss,NovelCanOnTowel-v0,30,0,0,1,1,0.0003067641494963955,0.015187373378955888,0.6776883485234781,none,put the soda can on the towel
+t5_miss,NovelCanOnTowel-v0,31,0,0,1,1,1.0,0.9359584718816804,0.7495950469829163,none,put the soda can on the towel
+t5_miss,NovelCarrotByTowelOnPlate-v0,0,1,0,1,1,1.0,0.9296580540053322,0.8165860245200407,none,put the carrot that is closer to the towel on the plate
+t5_miss,NovelCarrotByTowelOnPlate-v0,1,1,0,1,1,1.0,0.93198097669442,0.8206495802176923,none,put the carrot that is closer to the towel on the plate
+t5_miss,NovelCarrotByTowelOnPlate-v0,2,1,1,1,1,1.0,0.9345481218768925,0.83803181228775,none,put the carrot that is closer to the towel on the plate
+t5_miss,NovelCarrotByTowelOnPlate-v0,3,1,0,1,1,1.0,0.933238722927915,0.7271298473065795,none,put the carrot that is closer to the towel on the plate
+t5_miss,NovelCarrotByTowelOnPlate-v0,4,1,0,1,1,1.0,0.9334858292539234,0.7549264899874895,none,put the carrot that is closer to the towel on the plate
+t5_miss,NovelCarrotByTowelOnPlate-v0,5,0,1,1,1,0.00016784155756965425,0.016372806353078175,0.7270665479416419,none,put the carrot that is closer to the towel on the plate
+t5_miss,NovelCarrotByTowelOnPlate-v0,6,0,0,1,1,0.0,0.015651644916611408,0.7544926390532585,none,put the carrot that is closer to the towel on the plate
+t5_miss,NovelCarrotByTowelOnPlate-v0,7,0,0,1,1,0.00016627868307283005,0.01622078972650674,0.7791122835275401,none,put the carrot that is closer to the towel on the plate
+t5_miss,NovelCarrotByTowelOnPlate-v0,8,0,0,1,1,0.0,0.01602983516681531,0.7768535872329279,none,put the carrot that is closer to the towel on the plate
+t5_miss,NovelCarrotByTowelOnPlate-v0,9,0,1,1,1,0.0005660590965696819,0.015083154220611694,0.6830752238021983,none,put the carrot that is closer to the towel on the plate
+t5_miss,NovelCarrotByTowelOnPlate-v0,10,0,0,1,1,0.00011458034947006589,0.015974489885612442,0.6634843516290352,none,put the carrot that is closer to the towel on the plate
+t5_miss,NovelCarrotByTowelOnPlate-v0,11,1,0,1,1,1.0,0.9317744780714063,0.6701981600494247,none,put the carrot that is closer to the towel on the plate
+t5_miss,NovelCarrotByTowelOnPlate-v0,12,1,0,1,1,1.0,0.9319902532401007,0.7203478162138731,none,put the carrot that is closer to the towel on the plate
+t5_miss,NovelCarrotByTowelOnPlate-v0,13,0,0,1,1,0.0006645622196378136,0.016103402001899057,0.791151723897194,none,put the carrot that is closer to the towel on the plate
+t5_miss,NovelCarrotByTowelOnPlate-v0,14,0,0,1,1,8.215576733486691e-05,0.016757139577651733,0.8036646869924434,none,put the carrot that is closer to the towel on the plate
+t5_miss,NovelCarrotByTowelOnPlate-v0,15,0,1,1,1,0.0003325573661456601,0.016750779443502707,0.7272778492886416,none,put the carrot that is closer to the towel on the plate
+t5_miss,NovelCarrotByTowelOnPlate-v0,16,0,0,1,1,6.089392278650591e-05,0.01634926924193081,0.6761196429347723,none,put the carrot that is closer to the towel on the plate
+t5_miss,NovelCarrotByTowelOnPlate-v0,17,0,1,1,1,8.802042073761112e-05,0.01646335234360683,0.7621820870289291,none,put the carrot that is closer to the towel on the plate
+t5_miss,NovelCarrotByTowelOnPlate-v0,18,0,0,1,1,0.00016884286357496622,0.016023007421003908,0.6960707264653384,none,put the carrot that is closer to the towel on the plate
+t5_miss,NovelCarrotByTowelOnPlate-v0,19,1,0,1,1,1.0,0.9282676298253018,0.6849239721361177,none,put the carrot that is closer to the towel on the plate
+t5_miss,NovelCarrotByTowelOnPlate-v0,20,1,0,1,1,1.0,0.9343320781833172,0.7296416285715693,none,put the carrot that is closer to the towel on the plate
+t5_miss,NovelCarrotByTowelOnPlate-v0,21,0,0,1,1,0.0004592422502870264,0.016428245111895484,0.7168885260119097,none,put the carrot that is closer to the towel on the plate
+t5_miss,NovelCarrotByTowelOnPlate-v0,22,1,1,1,1,1.0,0.9342201991274549,0.7127327796001415,none,put the carrot that is closer to the towel on the plate
+t5_miss,NovelCarrotByTowelOnPlate-v0,23,0,0,1,1,0.00031075201988812925,0.016761546669803274,0.8305551985319315,none,put the carrot that is closer to the towel on the plate
+t5_miss,NovelCarrotByTowelOnPlate-v0,24,1,1,1,1,1.0,0.930714511495968,0.675914593712779,none,put the carrot that is closer to the towel on the plate
+t5_miss,NovelCarrotByTowelOnPlate-v0,25,0,0,1,1,0.0006662965019433648,0.014941098176176268,0.6704866888057849,none,put the carrot that is closer to the towel on the plate
+t5_miss,NovelCarrotByTowelOnPlate-v0,26,0,0,1,1,0.0008108421174562725,0.01621017766762279,0.6925773420921087,none,put the carrot that is closer to the towel on the plate
+t5_miss,NovelCarrotByTowelOnPlate-v0,27,1,0,1,1,1.0,0.9345320452120885,0.8037857945618578,none,put the carrot that is closer to the towel on the plate
+t5_miss,NovelCarrotByTowelOnPlate-v0,28,0,0,1,1,0.0004936646371564917,0.016532806701752424,0.7932581214488521,none,put the carrot that is closer to the towel on the plate
+t5_miss,NovelCarrotByTowelOnPlate-v0,29,0,0,1,1,0.0006773538044705351,0.014989833483602753,0.6732484670146242,none,put the carrot that is closer to the towel on the plate
+t5_miss,NovelCarrotByTowelOnPlate-v0,30,0,1,1,1,0.00016007683688170322,0.01667965686138428,0.8203969961511005,none,put the carrot that is closer to the towel on the plate
+t5_miss,NovelCarrotByTowelOnPlate-v0,31,1,0,1,1,1.0,0.9308318932212728,0.7821440767466521,none,put the carrot that is closer to the towel on the plate
+t5_miss,NovelCarrotInBasket-v0,0,1,1,1,1,1.0,0.9343282150096022,0.8227356910779995,none,put the carrot into the yellow basket
+t5_miss,NovelCarrotInBasket-v0,1,1,1,1,1,1.0,0.9306556736839932,0.7915127637552477,none,put the carrot into the yellow basket
+t5_miss,NovelCarrotInBasket-v0,2,1,1,1,1,1.0,0.9344328458397395,0.8337534702223688,none,put the carrot into the yellow basket
+t5_miss,NovelCarrotInBasket-v0,3,1,1,1,1,1.0,0.9346282460606503,0.8648093753228318,none,put the carrot into the yellow basket
+t5_miss,NovelCarrotInBasket-v0,4,1,1,1,1,1.0,0.9330874707770104,0.8330297137969868,none,put the carrot into the yellow basket
+t5_miss,NovelCarrotInBasket-v0,5,1,1,1,1,1.0,0.9348440920996066,0.82916382964092,none,put the carrot into the yellow basket
+t5_miss,NovelCarrotInBasket-v0,6,1,1,1,1,1.0,0.9327004445729133,0.8301737884576589,none,put the carrot into the yellow basket
+t5_miss,NovelCarrotInBasket-v0,7,1,0,1,1,1.0,0.9288103503129381,0.7820007613049589,none,put the carrot into the yellow basket
+t5_miss,NovelCarrotInBasket-v0,8,1,0,1,1,1.0,0.9328800993440701,0.8155897136596452,none,put the carrot into the yellow basket
+t5_miss,NovelCarrotInBasket-v0,9,1,1,1,1,1.0,0.9335484100751213,0.8123813716342537,none,put the carrot into the yellow basket
+t5_miss,NovelCarrotInBasket-v0,10,1,1,1,1,1.0,0.9304261114124079,0.8073555459782022,none,put the carrot into the yellow basket
+t5_miss,NovelCarrotInBasket-v0,11,1,0,1,1,1.0,0.9342278126439918,0.813978621971866,none,put the carrot into the yellow basket
+t5_miss,NovelCarrotInBasket-v0,12,1,1,1,1,1.0,0.9348004159180591,0.8148862578455613,none,put the carrot into the yellow basket
+t5_miss,NovelCarrotInBasket-v0,13,1,1,1,1,1.0,0.9346176772318379,0.8126504428920445,none,put the carrot into the yellow basket
+t5_miss,NovelCarrotInBasket-v0,14,1,1,1,1,1.0,0.9348826610909493,0.8262625981876632,none,put the carrot into the yellow basket
+t5_miss,NovelCarrotInBasket-v0,15,1,0,1,1,1.0,0.9291159189189502,0.7446829607987834,none,put the carrot into the yellow basket
+t5_miss,NovelCarrotInBasket-v0,16,1,1,1,1,1.0,0.9348760231244345,0.8147542983118513,none,put the carrot into the yellow basket
+t5_miss,NovelCarrotInBasket-v0,17,1,0,1,1,1.0,0.9341283776678356,0.845512017168328,none,put the carrot into the yellow basket
+t5_miss,NovelCarrotInBasket-v0,18,1,0,1,1,1.0,0.9345987519430646,0.8217367719144022,none,put the carrot into the yellow basket
+t5_miss,NovelCarrotInBasket-v0,19,1,0,1,1,1.0,0.9335490261605964,0.763044495012008,none,put the carrot into the yellow basket
+t5_miss,NovelCarrotInBasket-v0,20,1,0,1,1,1.0,0.9309841357114651,0.7545595216369574,none,put the carrot into the yellow basket
+t5_miss,NovelCarrotInBasket-v0,21,1,1,1,1,1.0,0.9349951449852477,0.8496429038635144,none,put the carrot into the yellow basket
+t5_miss,NovelCarrotInBasket-v0,22,1,0,1,1,1.0,0.9321233798829102,0.8066792461988217,none,put the carrot into the yellow basket
+t5_miss,NovelCarrotInBasket-v0,23,1,0,1,1,1.0,0.9339441684268731,0.8164308245522643,none,put the carrot into the yellow basket
+t5_miss,NovelCarrotInBasket-v0,24,1,0,1,1,1.0,0.9337686507483962,0.7952438921533678,none,put the carrot into the yellow basket
+t5_miss,NovelCarrotInBasket-v0,25,1,0,1,1,1.0,0.9341139332594113,0.875767117271236,none,put the carrot into the yellow basket
+t5_miss,NovelCarrotInBasket-v0,26,1,1,1,1,1.0,0.931696382150363,0.8474391026547019,none,put the carrot into the yellow basket
+t5_miss,NovelCarrotInBasket-v0,27,1,0,1,1,1.0,0.9348476457584739,0.8188690517933714,none,put the carrot into the yellow basket
+t5_miss,NovelCarrotInBasket-v0,28,1,1,1,1,1.0,0.9311572695508706,0.8130631639594613,none,put the carrot into the yellow basket
+t5_miss,NovelCarrotInBasket-v0,29,1,1,1,1,1.0,0.935007900286414,0.8395837884692982,none,put the carrot into the yellow basket
+t5_miss,NovelCarrotInBasket-v0,30,1,0,1,1,1.0,0.9318916870502737,0.8207420318034347,none,put the carrot into the yellow basket
+t5_miss,NovelCarrotInBasket-v0,31,1,1,1,1,1.0,0.9324780087441753,0.8404575423522436,none,put the carrot into the yellow basket
+t5_miss,NovelEggplantOnPlate-v0,0,1,1,1,1,1.0,0.9291825493069266,0.7920042184764361,none,put the eggplant on the plate
+t5_miss,NovelEggplantOnPlate-v0,1,0,1,1,1,0.0013067624959163672,0.016721388648346536,0.8031425582220487,none,put the eggplant on the plate
+t5_miss,NovelEggplantOnPlate-v0,2,0,1,1,0,1.0,8.33290883327773e-07,0.9263332302281013,none,put the eggplant on the plate
+t5_miss,NovelEggplantOnPlate-v0,3,1,1,1,1,1.0,0.9309680470487152,0.7910736290379878,none,put the eggplant on the plate
+t5_miss,NovelEggplantOnPlate-v0,4,0,1,1,1,0.0,0.016339006390769597,0.785836486960919,none,put the eggplant on the plate
+t5_miss,NovelEggplantOnPlate-v0,5,0,1,1,1,0.0,0.016519340590182358,0.8223729923404738,none,put the eggplant on the plate
+t5_miss,NovelEggplantOnPlate-v0,6,0,1,1,1,0.0003402228459641065,0.015494033013311582,0.6550843331252192,none,put the eggplant on the plate
+t5_miss,NovelEggplantOnPlate-v0,7,0,1,1,1,0.001263623440214816,0.01584080730149374,0.8075903032655162,none,put the eggplant on the plate
+t5_miss,NovelEggplantOnPlate-v0,8,1,1,1,1,1.0,0.9331347655253025,0.6652244419595896,none,put the eggplant on the plate
+t5_miss,NovelEggplantOnPlate-v0,9,0,1,1,1,0.0005691519635742744,0.015591837310948707,0.656144828962016,none,put the eggplant on the plate
+t5_miss,NovelEggplantOnPlate-v0,10,0,1,1,1,0.0006977555529712757,0.015159778610790216,0.6861032060048159,none,put the eggplant on the plate
+t5_miss,NovelEggplantOnPlate-v0,11,1,1,1,1,1.0,0.9313283288139692,0.7056390292846588,none,put the eggplant on the plate
+t5_miss,NovelEggplantOnPlate-v0,12,1,1,1,1,1.0,0.9321254507121836,0.7450814978018272,none,put the eggplant on the plate
+t5_miss,NovelEggplantOnPlate-v0,13,0,1,1,1,0.0,0.01662251196564725,0.7791457549406517,none,put the eggplant on the plate
+t5_miss,NovelEggplantOnPlate-v0,14,0,1,1,1,0.0006666666666666666,0.01683722150389129,0.8032970950943635,none,put the eggplant on the plate
+t5_miss,NovelEggplantOnPlate-v0,15,1,0,1,1,1.0,0.9328523595444681,0.7368870692630581,none,put the eggplant on the plate
+t5_miss,NovelEggplantOnPlate-v0,16,0,1,1,1,0.0010209290454313426,0.014928384364223349,0.7385822484621674,none,put the eggplant on the plate
+t5_miss,NovelEggplantOnPlate-v0,17,1,1,1,1,1.0,0.9300358162855055,0.7672506208083129,none,put the eggplant on the plate
+t5_miss,NovelEggplantOnPlate-v0,18,1,1,1,1,1.0,0.9279875447253667,0.7661833959564421,none,put the eggplant on the plate
+t5_miss,NovelEggplantOnPlate-v0,19,0,1,1,1,0.001364954785872718,0.015431342485940185,0.7529694002151214,none,put the eggplant on the plate
+t5_miss,NovelEggplantOnPlate-v0,20,0,0,1,1,0.0004250977724876722,0.016336308071994505,0.7651683243372005,none,put the eggplant on the plate
+t5_miss,NovelEggplantOnPlate-v0,21,0,1,1,1,0.001181035937236376,0.016899503179173696,0.7261412723839552,none,put the eggplant on the plate
+t5_miss,NovelEggplantOnPlate-v0,22,1,1,1,1,1.0,0.9332245742273192,0.7093083096618937,none,put the eggplant on the plate
+t5_miss,NovelEggplantOnPlate-v0,23,1,1,1,1,1.0,0.9294442619383955,0.7599113527553923,none,put the eggplant on the plate
+t5_miss,NovelEggplantOnPlate-v0,24,0,1,1,1,0.00016041065126724414,0.015995155490146306,0.8102605885684379,none,put the eggplant on the plate
+t5_miss,NovelEggplantOnPlate-v0,25,0,1,1,1,0.0005850690381465013,0.01615767081816967,0.7028379383945175,none,put the eggplant on the plate
+t5_miss,NovelEggplantOnPlate-v0,26,1,0,1,1,1.0,0.9356300141762646,0.743912920228901,none,put the eggplant on the plate
+t5_miss,NovelEggplantOnPlate-v0,27,0,1,1,1,0.0004936646371564917,0.016652305800843547,0.7402717166153117,none,put the eggplant on the plate
+t5_miss,NovelEggplantOnPlate-v0,28,0,1,1,1,0.0008239947264337508,0.01528281879339541,0.6865428377220378,none,put the eggplant on the plate
+t5_miss,NovelEggplantOnPlate-v0,29,0,1,1,1,8.642295393656556e-05,0.016747312699242796,0.8118795970393646,none,put the eggplant on the plate
+t5_miss,NovelEggplantOnPlate-v0,30,0,1,1,1,0.0,0.014795340003433435,0.727544306351566,none,put the eggplant on the plate
+t5_miss,NovelEggplantOnPlate-v0,31,0,1,1,1,0.000453857791225416,0.01614693858492404,0.7732409483646299,none,put the eggplant on the plate
+t5_miss,NovelNotOrangeOnTowel-v0,0,1,0,1,1,1.0,0.9342912147242296,0.7187991658704685,none,put the vegetable that is not orange on the towel
+t5_miss,NovelNotOrangeOnTowel-v0,1,0,0,1,1,0.0002467105263157895,0.015107560633217323,0.773931507436398,none,put the vegetable that is not orange on the towel
+t5_miss,NovelNotOrangeOnTowel-v0,2,0,0,1,1,0.0002849327558696148,0.015389809176354817,0.7047358958444743,none,put the vegetable that is not orange on the towel
+t5_miss,NovelNotOrangeOnTowel-v0,3,0,0,1,1,0.00025261456070327896,0.014839855558633916,0.6624045362734892,none,put the vegetable that is not orange on the towel
+t5_miss,NovelNotOrangeOnTowel-v0,4,1,0,1,1,1.0,0.9298588284096158,0.6081461812874088,none,put the vegetable that is not orange on the towel
+t5_miss,NovelNotOrangeOnTowel-v0,5,0,1,1,1,0.0001605007623786213,0.016781251109475977,0.8101580840668667,none,put the vegetable that is not orange on the towel
+t5_miss,NovelNotOrangeOnTowel-v0,6,0,0,1,0,0.00022331397945511388,9.899351884248555e-10,0.9263332302281013,none,put the vegetable that is not orange on the towel
+t5_miss,NovelNotOrangeOnTowel-v0,7,0,1,1,1,0.00048204386599180526,0.01675725601374063,0.7972733274273575,none,put the vegetable that is not orange on the towel
+t5_miss,NovelNotOrangeOnTowel-v0,8,0,0,1,1,0.00022127565414615258,0.016185130718221048,0.734739484694513,none,put the vegetable that is not orange on the towel
+t5_miss,NovelNotOrangeOnTowel-v0,9,0,0,1,1,0.0003846745653177412,0.015073537913244879,0.7638655517355495,none,put the vegetable that is not orange on the towel
+t5_miss,NovelNotOrangeOnTowel-v0,10,0,0,1,1,0.00033119894016339147,0.01495767080682385,0.700926848336934,none,put the vegetable that is not orange on the towel
+t5_miss,NovelNotOrangeOnTowel-v0,11,1,1,1,1,1.0,0.9338075847053042,0.7866064041600136,none,put the vegetable that is not orange on the towel
+t5_miss,NovelNotOrangeOnTowel-v0,12,0,1,1,1,0.0002291825821237586,0.016050502572367422,0.7730767218709943,none,put the vegetable that is not orange on the towel
+t5_miss,NovelNotOrangeOnTowel-v0,13,0,0,1,1,0.00010357327809425168,0.015610034924642411,0.6946273983801924,none,put the vegetable that is not orange on the towel
+t5_miss,NovelNotOrangeOnTowel-v0,14,0,0,1,1,0.0005105687736138058,0.01675913527958961,0.8164047606270705,none,put the vegetable that is not orange on the towel
+t5_miss,NovelNotOrangeOnTowel-v0,15,0,0,1,1,0.0005209418628881017,0.0170059154146225,0.7560123409455511,none,put the vegetable that is not orange on the towel
+t5_miss,NovelNotOrangeOnTowel-v0,16,1,1,1,1,0.0003469010175763182,0.015419350322823372,0.775218959853281,none,put the vegetable that is not orange on the towel
+t5_miss,NovelNotOrangeOnTowel-v0,17,0,1,1,1,0.00010369141435089174,0.016723341193201662,0.8166685631629294,none,put the vegetable that is not orange on the towel
+t5_miss,NovelNotOrangeOnTowel-v0,18,1,0,1,1,1.0,0.9314519496017719,0.6619154121594456,none,put the vegetable that is not orange on the towel
+t5_miss,NovelNotOrangeOnTowel-v0,19,0,0,1,1,0.00042408821034775233,0.016713350231213796,0.7393121464996751,none,put the vegetable that is not orange on the towel
+t5_miss,NovelNotOrangeOnTowel-v0,20,0,0,1,1,0.0001522185858893371,0.0164067306154156,0.7834398868392185,none,put the vegetable that is not orange on the towel
+t5_miss,NovelNotOrangeOnTowel-v0,21,1,0,1,1,1.0,0.9282997937483353,0.7530400093016881,none,put the vegetable that is not orange on the towel
+t5_miss,NovelNotOrangeOnTowel-v0,22,0,0,1,1,0.0007183908045977011,0.015771742653922925,0.7593955153306615,none,put the vegetable that is not orange on the towel
+t5_miss,NovelNotOrangeOnTowel-v0,23,0,0,1,1,0.00032844317932997593,0.016776244189148606,0.8080378344411323,none,put the vegetable that is not orange on the towel
+t5_miss,NovelNotOrangeOnTowel-v0,24,1,1,1,1,1.0,0.9354377556202903,0.7701925793312565,none,put the vegetable that is not orange on the towel
+t5_miss,NovelNotOrangeOnTowel-v0,25,1,0,1,1,1.0,0.9347838523499163,0.7244791956282333,none,put the vegetable that is not orange on the towel
+t5_miss,NovelNotOrangeOnTowel-v0,26,0,0,1,1,0.000303060915243964,0.015931893969104032,0.695628455039613,none,put the vegetable that is not orange on the towel
+t5_miss,NovelNotOrangeOnTowel-v0,27,1,1,1,1,1.0,0.9279871855831389,0.7618256501383478,none,put the vegetable that is not orange on the towel
+t5_miss,NovelNotOrangeOnTowel-v0,28,1,0,1,1,0.0005161556725508413,0.015696875002098477,0.6765291563357129,none,put the vegetable that is not orange on the towel
+t5_miss,NovelNotOrangeOnTowel-v0,29,1,0,1,1,1.0,0.9311023944105667,0.8007208259054633,none,put the vegetable that is not orange on the towel
+t5_miss,NovelNotOrangeOnTowel-v0,30,0,0,1,1,0.000589101620029455,0.015564307525029733,0.7317264908576242,none,put the vegetable that is not orange on the towel
+t5_miss,NovelNotOrangeOnTowel-v0,31,0,0,1,1,0.0004550970873786408,0.016530453423466276,0.787704671859283,none,put the vegetable that is not orange on the towel
+t5_miss,NovelSpongeOnPlate-v0,0,0,0,1,1,0.00031289111389236547,0.015537247530514853,0.6598998629957101,none,put the sponge on the plate
+t5_miss,NovelSpongeOnPlate-v0,1,1,1,1,1,1.0,0.9351032284858272,0.8124058039282526,none,put the sponge on the plate
+t5_miss,NovelSpongeOnPlate-v0,2,0,0,1,1,5.730002292000917e-05,0.016133163812060307,0.7623502846659631,none,put the sponge on the plate
+t5_miss,NovelSpongeOnPlate-v0,3,0,1,1,1,8.558712769599452e-05,0.015945980434750547,0.7821368756121253,none,put the sponge on the plate
+t5_miss,NovelSpongeOnPlate-v0,4,0,0,1,1,0.0005126452494873548,0.015281082654697704,0.7459923263146947,none,put the sponge on the plate
+t5_miss,NovelSpongeOnPlate-v0,5,1,1,1,1,1.0,0.9339083201583569,0.8151726652407203,none,put the sponge on the plate
+t5_miss,NovelSpongeOnPlate-v0,6,0,0,1,1,0.0,0.016679800453872032,0.7786480694024374,none,put the sponge on the plate
+t5_miss,NovelSpongeOnPlate-v0,7,1,1,1,1,1.0,0.9289538404361867,0.6650874731784916,none,put the sponge on the plate
+t5_miss,NovelSpongeOnPlate-v0,8,0,0,1,1,0.0011828320378506252,0.016687965711634434,0.7915470167209552,none,put the sponge on the plate
+t5_miss,NovelSpongeOnPlate-v0,9,1,1,1,1,1.0,0.9348090959750495,0.8276194594051023,none,put the sponge on the plate
+t5_miss,NovelSpongeOnPlate-v0,10,0,0,1,1,6.151196407701298e-05,0.01611582612113153,0.7360456755542032,none,put the sponge on the plate
+t5_miss,NovelSpongeOnPlate-v0,11,0,0,1,1,0.0,0.01575490608569684,0.7553308800671917,none,put the sponge on the plate
+t5_miss,NovelSpongeOnPlate-v0,12,0,0,1,1,0.00011316697787585583,0.015622375360182557,0.679218227871088,none,put the sponge on the plate
+t5_miss,NovelSpongeOnPlate-v0,13,1,0,1,1,1.0,0.9335506285863602,0.7756381857117758,none,put the sponge on the plate
+t5_miss,NovelSpongeOnPlate-v0,14,0,1,1,1,0.000851643672287515,0.01685824001074713,0.7922798871046446,none,put the sponge on the plate
+t5_miss,NovelSpongeOnPlate-v0,15,0,0,1,1,0.0,0.015803871925691045,0.6641796523651712,none,put the sponge on the plate
+t5_miss,NovelSpongeOnPlate-v0,16,1,0,1,1,1.0,0.92786969485917,0.6942901944437418,none,put the sponge on the plate
+t5_miss,NovelSpongeOnPlate-v0,17,0,1,1,1,0.00010984182776801405,0.016847010579134385,0.7326506743868142,none,put the sponge on the plate
+t5_miss,NovelSpongeOnPlate-v0,18,0,0,1,1,0.0,0.016262411464097785,0.7696732228452419,none,put the sponge on the plate
+t5_miss,NovelSpongeOnPlate-v0,19,0,1,1,1,0.0,0.016287860163964208,0.787637858198026,none,put the sponge on the plate
+t5_miss,NovelSpongeOnPlate-v0,20,0,1,1,1,0.0,0.015344681069019902,0.644822717198701,none,put the sponge on the plate
+t5_miss,NovelSpongeOnPlate-v0,21,0,0,1,1,0.0,0.015745925817917197,0.7519774825451787,none,put the sponge on the plate
+t5_miss,NovelSpongeOnPlate-v0,22,1,1,1,1,1.0,0.92984486864308,0.8066517944178518,none,put the sponge on the plate
+t5_miss,NovelSpongeOnPlate-v0,23,1,1,1,1,1.0,0.9329707297520502,0.8013353829783877,none,put the sponge on the plate
+t5_miss,NovelSpongeOnPlate-v0,24,1,0,1,1,1.0,0.9266254172415825,0.6539046736454972,none,put the sponge on the plate
+t5_miss,NovelSpongeOnPlate-v0,25,0,0,1,1,0.0,0.016924663178078725,0.7319878598664279,none,put the sponge on the plate
+t5_miss,NovelSpongeOnPlate-v0,26,1,1,1,1,1.0,0.9270775730023999,0.6766463750368453,none,put the sponge on the plate
+t5_miss,NovelSpongeOnPlate-v0,27,1,0,1,1,1.0,0.9279749103932763,0.633105286902884,none,put the sponge on the plate
+t5_miss,NovelSpongeOnPlate-v0,28,0,0,1,1,8.534607834769993e-05,0.01590292218773355,0.6820155211798123,none,put the sponge on the plate
+t5_miss,NovelSpongeOnPlate-v0,29,0,0,1,1,0.00018069023670421009,0.01630463769885034,0.74029738982308,none,put the sponge on the plate
+t5_miss,NovelSpongeOnPlate-v0,30,0,1,1,1,0.00026840833855238435,0.015423459683234754,0.7820479613587403,none,put the sponge on the plate
+t5_miss,NovelSpongeOnPlate-v0,31,0,0,1,1,0.0,0.01548852963184417,0.6601497112288288,none,put the sponge on the plate
+t5_miss,NovelStackOnPlate-v0,0,1,0,1,1,1.0,0.9309164142354408,0.7325139632441964,none,"put the yellow cube on the plate, then stack the green cube on it"
+t5_miss,NovelStackOnPlate-v0,1,1,0,1,1,1.0,0.9289711372402502,0.7648641299226239,none,"put the yellow cube on the plate, then stack the green cube on it"
+t5_miss,NovelStackOnPlate-v0,2,0,0,1,1,0.0,0.01613360449630378,0.7440383067736904,none,"put the yellow cube on the plate, then stack the green cube on it"
+t5_miss,NovelStackOnPlate-v0,3,1,0,1,1,1.0,0.9352422143322208,0.7353319901358534,none,"put the yellow cube on the plate, then stack the green cube on it"
+t5_miss,NovelStackOnPlate-v0,4,0,0,1,1,0.0004706436051300153,0.015996526137327376,0.6978987150927313,none,"put the yellow cube on the plate, then stack the green cube on it"
+t5_miss,NovelStackOnPlate-v0,5,0,0,1,1,0.0005590339892665474,0.014921679860738347,0.6559460370205016,none,"put the yellow cube on the plate, then stack the green cube on it"
+t5_miss,NovelStackOnPlate-v0,6,0,0,1,1,1.0,0.9315770095614491,0.7927530273773125,none,"put the yellow cube on the plate, then stack the green cube on it"
+t5_miss,NovelStackOnPlate-v0,7,1,0,1,1,1.0,0.9290248027477279,0.651686459298673,none,"put the yellow cube on the plate, then stack the green cube on it"
+t5_miss,NovelStackOnPlate-v0,8,0,0,1,1,0.0016092693916961698,0.016400492005259663,0.7737192390649973,none,"put the yellow cube on the plate, then stack the green cube on it"
+t5_miss,NovelStackOnPlate-v0,9,1,0,1,1,1.0,0.93245125193482,0.7411688424205873,none,"put the yellow cube on the plate, then stack the green cube on it"
+t5_miss,NovelStackOnPlate-v0,10,0,0,1,1,0.0007174887892376681,0.016732951525895035,0.7329975066201728,none,"put the yellow cube on the plate, then stack the green cube on it"
+t5_miss,NovelStackOnPlate-v0,11,0,0,1,1,0.00018752344043005377,0.016024389790031103,0.7736195047865322,none,"put the yellow cube on the plate, then stack the green cube on it"
+t5_miss,NovelStackOnPlate-v0,12,1,0,1,1,1.0,0.9298551882480222,0.6636507923885799,none,"put the yellow cube on the plate, then stack the green cube on it"
+t5_miss,NovelStackOnPlate-v0,13,0,0,1,1,8.898380494749955e-05,0.016424271751451027,0.7914103904085841,none,"put the yellow cube on the plate, then stack the green cube on it"
+t5_miss,NovelStackOnPlate-v0,14,1,0,1,1,1.0,0.9327147949103255,0.8013993066513886,none,"put the yellow cube on the plate, then stack the green cube on it"
+t5_miss,NovelStackOnPlate-v0,15,0,0,1,1,9.047317470370036e-05,0.015322591508314576,0.7686982272240839,none,"put the yellow cube on the plate, then stack the green cube on it"
+t5_miss,NovelStackOnPlate-v0,16,0,0,1,1,0.0003480076561684357,0.015071746877047015,0.7384215319140356,none,"put the yellow cube on the plate, then stack the green cube on it"
+t5_miss,NovelStackOnPlate-v0,17,1,0,1,1,1.0,0.9278913764477242,0.6805321184909674,none,"put the yellow cube on the plate, then stack the green cube on it"
+t5_miss,NovelStackOnPlate-v0,18,0,0,1,1,0.0,0.0149602847917425,0.6260919707081906,none,"put the yellow cube on the plate, then stack the green cube on it"
+t5_miss,NovelStackOnPlate-v0,19,1,0,1,1,1.0,0.9309595211430342,0.7958224469472732,none,"put the yellow cube on the plate, then stack the green cube on it"
+t5_miss,NovelStackOnPlate-v0,20,1,0,1,1,1.0,0.9290016378666215,0.7752975658199351,none,"put the yellow cube on the plate, then stack the green cube on it"
+t5_miss,NovelStackOnPlate-v0,21,0,0,1,1,0.0,0.01667573015104696,0.8140723436115178,none,"put the yellow cube on the plate, then stack the green cube on it"
+t5_miss,NovelStackOnPlate-v0,22,1,0,1,1,1.0,0.9269990978147594,0.6403128424184714,none,"put the yellow cube on the plate, then stack the green cube on it"
+t5_miss,NovelStackOnPlate-v0,23,0,0,1,1,0.0007932011331444759,0.015871634652819704,0.7024033318318846,none,"put the yellow cube on the plate, then stack the green cube on it"
+t5_miss,NovelStackOnPlate-v0,24,1,0,1,1,1.0,0.9306806956246235,0.7534603738347257,none,"put the yellow cube on the plate, then stack the green cube on it"
+t5_miss,NovelStackOnPlate-v0,25,0,0,1,1,8.791208791208791e-05,0.016023081345532136,0.7599782052648895,none,"put the yellow cube on the plate, then stack the green cube on it"
+t5_miss,NovelStackOnPlate-v0,26,0,0,1,1,0.0004336983627886805,0.016476498633127726,0.7330731401898121,none,"put the yellow cube on the plate, then stack the green cube on it"
+t5_miss,NovelStackOnPlate-v0,27,1,0,1,1,1.0,0.9321227544464482,0.7673876574458921,none,"put the yellow cube on the plate, then stack the green cube on it"
+t5_miss,NovelStackOnPlate-v0,28,0,1,1,1,0.0007351589781290203,0.01611212254266184,0.7774217231727181,none,"put the yellow cube on the plate, then stack the green cube on it"
+t5_miss,NovelStackOnPlate-v0,29,0,0,1,1,0.0003367003367003367,0.015506829960737035,0.6659751342740357,none,"put the yellow cube on the plate, then stack the green cube on it"
+t5_miss,NovelStackOnPlate-v0,30,0,0,1,1,1.0,0.9338547438207099,0.7723214495119396,none,"put the yellow cube on the plate, then stack the green cube on it"
+t5_miss,NovelStackOnPlate-v0,31,0,0,1,1,0.000508646998982706,0.016401088940735338,0.7470304489869378,none,"put the yellow cube on the plate, then stack the green cube on it"
+t5_miss,NovelThreeStep-v0,0,1,0,1,1,1.0,0.9316532177391743,0.7238034826257586,none,"put the spoon on the towel, the carrot on the plate, and the green cube on the yellow cube"
+t5_miss,NovelThreeStep-v0,1,0,0,1,1,0.0006512536633018561,0.015064441294516841,0.7019509729842527,none,"put the spoon on the towel, the carrot on the plate, and the green cube on the yellow cube"
+t5_miss,NovelThreeStep-v0,2,0,0,1,1,0.00031867431485022306,0.01626340206130842,0.7567418403978585,none,"put the spoon on the towel, the carrot on the plate, and the green cube on the yellow cube"
+t5_miss,NovelThreeStep-v0,3,1,0,1,1,1.0,0.9291776058515787,0.7304315641464899,none,"put the spoon on the towel, the carrot on the plate, and the green cube on the yellow cube"
+t5_miss,NovelThreeStep-v0,4,0,0,1,1,0.00015787811809283233,0.015340186907282354,0.7340019782374629,none,"put the spoon on the towel, the carrot on the plate, and the green cube on the yellow cube"
+t5_miss,NovelThreeStep-v0,5,0,0,1,1,0.00010789814415192059,0.015065032247757607,0.5822720577850903,none,"put the spoon on the towel, the carrot on the plate, and the green cube on the yellow cube"
+t5_miss,NovelThreeStep-v0,6,0,0,1,1,0.00040070122714750816,0.014908474900654192,0.6148611732444308,none,"put the spoon on the towel, the carrot on the plate, and the green cube on the yellow cube"
+t5_miss,NovelThreeStep-v0,7,0,0,1,1,1.0,0.9308542428947926,0.6471941844314822,none,"put the spoon on the towel, the carrot on the plate, and the green cube on the yellow cube"
+t5_miss,NovelThreeStep-v0,8,1,0,1,1,1.0,0.9273886959993101,0.6359124550578259,none,"put the spoon on the towel, the carrot on the plate, and the green cube on the yellow cube"
+t5_miss,NovelThreeStep-v0,9,0,0,1,1,0.00031426775612822125,0.015777334433173938,0.7493004440049832,none,"put the spoon on the towel, the carrot on the plate, and the green cube on the yellow cube"
+t5_miss,NovelThreeStep-v0,10,1,0,1,1,1.0,0.9305398497146404,0.7223998489221851,none,"put the spoon on the towel, the carrot on the plate, and the green cube on the yellow cube"
+t5_miss,NovelThreeStep-v0,11,1,0,1,1,1.0,0.9295290291438514,0.7117148109983765,none,"put the spoon on the towel, the carrot on the plate, and the green cube on the yellow cube"
+t5_miss,NovelThreeStep-v0,12,0,0,1,1,0.0006389776357827476,0.015175698725020862,0.6865571201332226,none,"put the spoon on the towel, the carrot on the plate, and the green cube on the yellow cube"
+t5_miss,NovelThreeStep-v0,13,0,0,1,1,0.00015790304752881732,0.015281560338585694,0.7304144887443536,none,"put the spoon on the towel, the carrot on the plate, and the green cube on the yellow cube"
+t5_miss,NovelThreeStep-v0,14,1,0,1,1,1.0,0.9298901758595562,0.7581241759157388,none,"put the spoon on the towel, the carrot on the plate, and the green cube on the yellow cube"
+t5_miss,NovelThreeStep-v0,15,1,0,1,1,1.0,0.9280819438999707,0.73378723148036,none,"put the spoon on the towel, the carrot on the plate, and the green cube on the yellow cube"
+t5_miss,NovelThreeStep-v0,16,1,0,1,1,1.0,0.9301295912720475,0.6998783419668749,none,"put the spoon on the towel, the carrot on the plate, and the green cube on the yellow cube"
+t5_miss,NovelThreeStep-v0,17,1,0,1,1,1.0,0.9300651236967534,0.6170697387022502,none,"put the spoon on the towel, the carrot on the plate, and the green cube on the yellow cube"
+t5_miss,NovelThreeStep-v0,18,0,0,1,1,0.0003784151971543177,0.015899252984417966,0.7551615144734066,none,"put the spoon on the towel, the carrot on the plate, and the green cube on the yellow cube"
+t5_miss,NovelThreeStep-v0,19,0,0,1,1,0.000199860097931448,0.015846582409040938,0.6343434602624058,none,"put the spoon on the towel, the carrot on the plate, and the green cube on the yellow cube"
+t5_miss,NovelThreeStep-v0,20,0,0,1,1,0.0001508409382306358,0.015318676836123825,0.49984081893888876,none,"put the spoon on the towel, the carrot on the plate, and the green cube on the yellow cube"
+t5_miss,NovelThreeStep-v0,21,1,0,1,1,1.0,0.9336945813650486,0.7456531197368055,none,"put the spoon on the towel, the carrot on the plate, and the green cube on the yellow cube"
+t5_miss,NovelThreeStep-v0,22,1,0,1,1,1.0,0.9288142048111201,0.6962762051159355,none,"put the spoon on the towel, the carrot on the plate, and the green cube on the yellow cube"
+t5_miss,NovelThreeStep-v0,23,0,0,1,1,0.0004671441918405481,0.01523648343024916,0.6823014507177871,none,"put the spoon on the towel, the carrot on the plate, and the green cube on the yellow cube"
+t5_miss,NovelThreeStep-v0,24,1,0,1,1,1.0,0.9272890820179324,0.721696805622106,none,"put the spoon on the towel, the carrot on the plate, and the green cube on the yellow cube"
+t5_miss,NovelThreeStep-v0,25,1,0,1,1,1.0,0.9322664411549823,0.7615465605086971,none,"put the spoon on the towel, the carrot on the plate, and the green cube on the yellow cube"
+t5_miss,NovelThreeStep-v0,26,0,0,1,1,1.0,0.9297494653571068,0.616886165653601,none,"put the spoon on the towel, the carrot on the plate, and the green cube on the yellow cube"
+t5_miss,NovelThreeStep-v0,27,0,0,1,1,1.0,0.9344702510664928,0.7244100270666283,none,"put the spoon on the towel, the carrot on the plate, and the green cube on the yellow cube"
+t5_miss,NovelThreeStep-v0,28,0,0,1,1,1.0,0.9312928681125039,0.6479348948765002,none,"put the spoon on the towel, the carrot on the plate, and the green cube on the yellow cube"
+t5_miss,NovelThreeStep-v0,29,1,0,1,1,1.0,0.93533038744626,0.707538405723198,none,"put the spoon on the towel, the carrot on the plate, and the green cube on the yellow cube"
+t5_miss,NovelThreeStep-v0,30,0,0,1,1,0.0011424840868287905,0.015554729182872958,0.7099693790582208,none,"put the spoon on the towel, the carrot on the plate, and the green cube on the yellow cube"
+t5_miss,NovelThreeStep-v0,31,0,0,1,1,0.0014464802314368371,0.015243985177929865,0.680510795707511,none,"put the spoon on the towel, the carrot on the plate, and the green cube on the yellow cube"

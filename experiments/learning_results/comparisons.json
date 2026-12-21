@@ -1,0 +1,207 @@
+{
+  "batch_online_carrot": {
+    "n": 24,
+    "paired": {
+      "ci_pp": [
+        -25.0,
+        33.33333
+      ],
+      "diff_pp": 4.16667,
+      "reference": "live_carrot",
+      "units": 24
+    },
+    "success": 12
+  },
+  "final_all_kv": {
+    "both_goals": 0,
+    "both_wrong": 0,
+    "cue_seen": 16,
+    "far_correct": 0,
+    "layouts": 8,
+    "n": 16,
+    "near_correct": 0,
+    "other_plate": 0,
+    "paired": {
+      "ci_pp": [
+        0.0,
+        0.0
+      ],
+      "diff_pp": 0.0,
+      "reference": "final_learned",
+      "units": 8
+    },
+    "same_destination_class": 8,
+    "success": 0
+  },
+  "final_all_linear": {
+    "both_goals": 0,
+    "both_wrong": 0,
+    "cue_seen": 16,
+    "far_correct": 0,
+    "layouts": 8,
+    "n": 16,
+    "near_correct": 0,
+    "other_plate": 0,
+    "paired": {
+      "ci_pp": [
+        0.0,
+        0.0
+      ],
+      "diff_pp": 0.0,
+      "reference": "final_learned",
+      "units": 8
+    },
+    "same_destination_class": 8,
+    "success": 0
+  },
+  "final_drop_keyframes": {
+    "both_goals": 0,
+    "both_wrong": 0,
+    "cue_seen": 16,
+    "far_correct": 0,
+    "layouts": 8,
+    "n": 16,
+    "near_correct": 0,
+    "other_plate": 0,
+    "paired": {
+      "ci_pp": [
+        0.0,
+        0.0
+      ],
+      "diff_pp": 0.0,
+      "reference": "final_learned",
+      "units": 8
+    },
+    "same_destination_class": 8,
+    "success": 0
+  },
+  "final_keep_only_keyframes": {
+    "both_goals": 0,
+    "both_wrong": 0,
+    "cue_seen": 16,
+    "far_correct": 0,
+    "layouts": 8,
+    "n": 16,
+    "near_correct": 0,
+    "other_plate": 0,
+    "paired": {
+      "ci_pp": [
+        0.0,
+        0.0
+      ],
+      "diff_pp": 0.0,
+      "reference": "final_learned",
+      "units": 8
+    },
+    "same_destination_class": 8,
+    "success": 0
+  },
+  "final_learned": {
+    "both_goals": 0,
+    "both_wrong": 0,
+    "cue_seen": 16,
+    "far_correct": 0,
+    "layouts": 8,
+    "n": 16,
+    "near_correct": 0,
+    "other_plate": 0,
+    "same_destination_class": 8,
+    "success": 0
+  },
+  "live_carrot": {
+    "n": 24,
+    "success": 11
+  },
+  "live_spoon": {
+    "n": 24,
+    "success": 8
+  },
+  "offline_matched_carrot": {
+    "n": 24,
+    "paired": {
+      "ci_pp": [
+        -66.66667,
+        -25.0
+      ],
+      "diff_pp": -45.83333,
+      "reference": "live_carrot",
+      "units": 24
+    },
+    "success": 0
+  },
+  "p1_cue_allkv_100pct": {
+    "both_goals": 0,
+    "both_wrong": 0,
+    "cue_seen": 16,
+    "far_correct": 0,
+    "layouts": 8,
+    "n": 16,
+    "near_correct": 0,
+    "other_plate": 0,
+    "paired": {
+      "ci_pp": [
+        -25.0,
+        0.0
+      ],
+      "diff_pp": -12.5,
+      "reference": "p1_cue_markov",
+      "units": 8
+    },
+    "same_destination_class": 8,
+    "success": 0
+  },
+  "p1_cue_ark_15pct": {
+    "both_goals": 0,
+    "both_wrong": 0,
+    "cue_seen": 16,
+    "far_correct": 0,
+    "layouts": 8,
+    "n": 16,
+    "near_correct": 0,
+    "other_plate": 0,
+    "paired": {
+      "ci_pp": [
+        -25.0,
+        0.0
+      ],
+      "diff_pp": -12.5,
+      "reference": "p1_cue_markov",
+      "units": 8
+    },
+    "same_destination_class": 8,
+    "success": 0
+  },
+  "p1_cue_linear_0pct": {
+    "both_goals": 0,
+    "both_wrong": 0,
+    "cue_seen": 16,
+    "far_correct": 0,
+    "layouts": 8,
+    "n": 16,
+    "near_correct": 0,
+    "other_plate": 0,
+    "paired": {
+      "ci_pp": [
+        -25.0,
+        0.0
+      ],
+      "diff_pp": -12.5,
+      "reference": "p1_cue_markov",
+      "units": 8
+    },
+    "same_destination_class": 8,
+    "success": 0
+  },
+  "p1_cue_markov": {
+    "both_goals": 0,
+    "both_wrong": 0,
+    "cue_seen": 16,
+    "far_correct": 0,
+    "layouts": 8,
+    "n": 16,
+    "near_correct": 2,
+    "other_plate": 1,
+    "same_destination_class": 7,
+    "success": 2
+  }
+}

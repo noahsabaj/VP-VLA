@@ -1,0 +1,2573 @@
+{
+  "cells": {
+    "t1_clean": {
+      "G_vs": {
+        "A": {
+          "ci_pp": [
+            0.0,
+            0.0
+          ],
+          "diff_pp": 0.0,
+          "down": 0,
+          "p": 1.0,
+          "units": 32,
+          "up": 0
+        },
+        "F": {
+          "ci_pp": [
+            0.0,
+            0.0
+          ],
+          "diff_pp": 0.0,
+          "down": 0,
+          "p": 1.0,
+          "units": 32,
+          "up": 0
+        },
+        "L": {
+          "ci_pp": [
+            0.0,
+            0.0
+          ],
+          "diff_pp": 0.0,
+          "down": 0,
+          "p": 1.0,
+          "units": 32,
+          "up": 0
+        },
+        "planner": {
+          "ci_pp": [
+            0.0,
+            2.344
+          ],
+          "diff_pp": 0.781,
+          "down": 0,
+          "p": 1.0,
+          "units": 32,
+          "up": 1
+        },
+        "policy": {
+          "ci_pp": [
+            3.125,
+            21.094
+          ],
+          "diff_pp": 12.5,
+          "down": 4,
+          "p": 0.018152236938476562,
+          "units": 32,
+          "up": 17
+        }
+      },
+      "by_task": {
+        "PutCarrotOnPlateInScene-v0": {
+          "n": 32,
+          "routes": {
+            "A": {
+              "losses": 0,
+              "rescues": 0,
+              "to_policy": 0
+            },
+            "F": {
+              "losses": 0,
+              "rescues": 0,
+              "to_policy": 0
+            },
+            "G": {
+              "losses": 0,
+              "rescues": 0,
+              "to_policy": 0
+            },
+            "L": {
+              "losses": 0,
+              "rescues": 0,
+              "to_policy": 0
+            }
+          },
+          "successes": {
+            "A": 29,
+            "F": 29,
+            "G": 29,
+            "L": 29,
+            "planner": 29,
+            "policy": 29,
+            "union": 32
+          },
+          "support": {
+            "wording": 32
+          }
+        },
+        "PutEggplantInBasketScene-v0": {
+          "n": 32,
+          "routes": {
+            "A": {
+              "losses": 0,
+              "rescues": 0,
+              "to_policy": 0
+            },
+            "F": {
+              "losses": 0,
+              "rescues": 0,
+              "to_policy": 0
+            },
+            "G": {
+              "losses": 0,
+              "rescues": 0,
+              "to_policy": 0
+            },
+            "L": {
+              "losses": 0,
+              "rescues": 0,
+              "to_policy": 0
+            }
+          },
+          "successes": {
+            "A": 29,
+            "F": 29,
+            "G": 29,
+            "L": 29,
+            "planner": 29,
+            "policy": 32,
+            "union": 32
+          },
+          "support": {
+            "wording": 32
+          }
+        },
+        "PutSpoonOnTableClothInScene-v0": {
+          "n": 32,
+          "routes": {
+            "A": {
+              "losses": 0,
+              "rescues": 1,
+              "to_policy": 2
+            },
+            "F": {
+              "losses": 0,
+              "rescues": 1,
+              "to_policy": 2
+            },
+            "G": {
+              "losses": 0,
+              "rescues": 1,
+              "to_policy": 2
+            },
+            "L": {
+              "losses": 0,
+              "rescues": 1,
+              "to_policy": 2
+            }
+          },
+          "successes": {
+            "A": 27,
+            "F": 27,
+            "G": 27,
+            "L": 27,
+            "planner": 26,
+            "policy": 22,
+            "union": 29
+          },
+          "support": {
+            "wording": 32
+          }
+        },
+        "StackGreenCubeOnYellowCubeBakedTexInScene-v0": {
+          "n": 32,
+          "routes": {
+            "A": {
+              "losses": 0,
+              "rescues": 0,
+              "to_policy": 0
+            },
+            "F": {
+              "losses": 0,
+              "rescues": 0,
+              "to_policy": 0
+            },
+            "G": {
+              "losses": 0,
+              "rescues": 0,
+              "to_policy": 0
+            },
+            "L": {
+              "losses": 0,
+              "rescues": 0,
+              "to_policy": 0
+            }
+          },
+          "successes": {
+            "A": 27,
+            "F": 27,
+            "G": 27,
+            "L": 27,
+            "planner": 27,
+            "policy": 13,
+            "union": 29
+          },
+          "support": {
+            "wording": 32
+          }
+        }
+      },
+      "n": 128,
+      "routes": {
+        "A": {
+          "losses": 0,
+          "rescues": 1,
+          "to_policy": 2
+        },
+        "F": {
+          "losses": 0,
+          "rescues": 1,
+          "to_policy": 2
+        },
+        "G": {
+          "losses": 0,
+          "rescues": 1,
+          "to_policy": 2
+        },
+        "L": {
+          "losses": 0,
+          "rescues": 1,
+          "to_policy": 2
+        }
+      },
+      "successes": {
+        "A": 112,
+        "F": 112,
+        "G": 112,
+        "L": 112,
+        "planner": 111,
+        "policy": 96,
+        "union": 122
+      },
+      "support": {
+        "wording": 128
+      }
+    },
+    "t1_harsh": {
+      "G_vs": {
+        "A": {
+          "ci_pp": [
+            0.0,
+            0.0
+          ],
+          "diff_pp": 0.0,
+          "down": 0,
+          "p": 1.0,
+          "units": 32,
+          "up": 0
+        },
+        "F": {
+          "ci_pp": [
+            2.344,
+            21.875
+          ],
+          "diff_pp": 11.719,
+          "down": 6,
+          "p": 0.039928436279296875,
+          "units": 32,
+          "up": 14
+        },
+        "L": {
+          "ci_pp": [
+            0.0,
+            0.0
+          ],
+          "diff_pp": 0.0,
+          "down": 0,
+          "p": 1.0,
+          "units": 32,
+          "up": 0
+        },
+        "planner": {
+          "ci_pp": [
+            9.375,
+            32.031
+          ],
+          "diff_pp": 20.312,
+          "down": 5,
+          "p": 0.002376556396484375,
+          "units": 32,
+          "up": 17
+        },
+        "policy": {
+          "ci_pp": [
+            -2.344,
+            2.344
+          ],
+          "diff_pp": 0.0,
+          "down": 1,
+          "p": 1.0,
+          "units": 32,
+          "up": 1
+        }
+      },
+      "by_task": {
+        "PutCarrotOnPlateInScene-v0": {
+          "n": 32,
+          "routes": {
+            "A": {
+              "losses": 2,
+              "rescues": 12,
+              "to_policy": 31
+            },
+            "F": {
+              "losses": 0,
+              "rescues": 6,
+              "to_policy": 6
+            },
+            "G": {
+              "losses": 2,
+              "rescues": 12,
+              "to_policy": 31
+            },
+            "L": {
+              "losses": 2,
+              "rescues": 12,
+              "to_policy": 31
+            }
+          },
+          "successes": {
+            "A": 29,
+            "F": 25,
+            "G": 29,
+            "L": 29,
+            "planner": 19,
+            "policy": 29,
+            "union": 31
+          },
+          "support": {
+            "wording": 32
+          }
+        },
+        "PutEggplantInBasketScene-v0": {
+          "n": 32,
+          "routes": {
+            "A": {
+              "losses": 0,
+              "rescues": 13,
+              "to_policy": 32
+            },
+            "F": {
+              "losses": 0,
+              "rescues": 4,
+              "to_policy": 4
+            },
+            "G": {
+              "losses": 0,
+              "rescues": 13,
+              "to_policy": 32
+            },
+            "L": {
+              "losses": 0,
+              "rescues": 13,
+              "to_policy": 32
+            }
+          },
+          "successes": {
+            "A": 32,
+            "F": 23,
+            "G": 32,
+            "L": 32,
+            "planner": 19,
+            "policy": 32,
+            "union": 32
+          },
+          "support": {
+            "wording": 32
+          }
+        },
+        "PutSpoonOnTableClothInScene-v0": {
+          "n": 32,
+          "routes": {
+            "A": {
+              "losses": 3,
+              "rescues": 9,
+              "to_policy": 31
+            },
+            "F": {
+              "losses": 0,
+              "rescues": 1,
+              "to_policy": 3
+            },
+            "G": {
+              "losses": 3,
+              "rescues": 9,
+              "to_policy": 31
+            },
+            "L": {
+              "losses": 3,
+              "rescues": 9,
+              "to_policy": 31
+            }
+          },
+          "successes": {
+            "A": 22,
+            "F": 17,
+            "G": 22,
+            "L": 22,
+            "planner": 16,
+            "policy": 22,
+            "union": 25
+          },
+          "support": {
+            "wording": 32
+          }
+        },
+        "StackGreenCubeOnYellowCubeBakedTexInScene-v0": {
+          "n": 32,
+          "routes": {
+            "A": {
+              "losses": 9,
+              "rescues": 6,
+              "to_policy": 30
+            },
+            "F": {
+              "losses": 0,
+              "rescues": 0,
+              "to_policy": 1
+            },
+            "G": {
+              "losses": 9,
+              "rescues": 6,
+              "to_policy": 30
+            },
+            "L": {
+              "losses": 9,
+              "rescues": 6,
+              "to_policy": 30
+            }
+          },
+          "successes": {
+            "A": 13,
+            "F": 16,
+            "G": 13,
+            "L": 13,
+            "planner": 16,
+            "policy": 13,
+            "union": 23
+          },
+          "support": {
+            "wording": 32
+          }
+        }
+      },
+      "n": 128,
+      "routes": {
+        "A": {
+          "losses": 14,
+          "rescues": 40,
+          "to_policy": 124
+        },
+        "F": {
+          "losses": 0,
+          "rescues": 11,
+          "to_policy": 14
+        },
+        "G": {
+          "losses": 14,
+          "rescues": 40,
+          "to_policy": 124
+        },
+        "L": {
+          "losses": 14,
+          "rescues": 40,
+          "to_policy": 124
+        }
+      },
+      "successes": {
+        "A": 96,
+        "F": 81,
+        "G": 96,
+        "L": 96,
+        "planner": 70,
+        "policy": 96,
+        "union": 111
+      },
+      "support": {
+        "wording": 128
+      }
+    },
+    "t2_clean": {
+      "G_vs": {
+        "A": {
+          "ci_pp": [
+            0.0,
+            0.0
+          ],
+          "diff_pp": 0.0,
+          "down": 0,
+          "p": 1.0,
+          "units": 32,
+          "up": 0
+        },
+        "F": {
+          "ci_pp": [
+            0.0,
+            0.0
+          ],
+          "diff_pp": 0.0,
+          "down": 0,
+          "p": 1.0,
+          "units": 32,
+          "up": 0
+        },
+        "L": {
+          "ci_pp": [
+            0.0,
+            0.0
+          ],
+          "diff_pp": 0.0,
+          "down": 0,
+          "p": 1.0,
+          "units": 32,
+          "up": 0
+        },
+        "planner": {
+          "ci_pp": [
+            0.0,
+            3.906
+          ],
+          "diff_pp": 1.562,
+          "down": 0,
+          "p": 0.5,
+          "units": 32,
+          "up": 2
+        },
+        "policy": {
+          "ci_pp": [
+            3.125,
+            19.531
+          ],
+          "diff_pp": 10.938,
+          "down": 4,
+          "p": 0.0261077880859375,
+          "units": 32,
+          "up": 15
+        }
+      },
+      "by_task": {
+        "PutCarrotOnPlateInScene-v0": {
+          "n": 32,
+          "routes": {
+            "A": {
+              "losses": 0,
+              "rescues": 0,
+              "to_policy": 0
+            },
+            "F": {
+              "losses": 0,
+              "rescues": 0,
+              "to_policy": 0
+            },
+            "G": {
+              "losses": 0,
+              "rescues": 0,
+              "to_policy": 0
+            },
+            "L": {
+              "losses": 0,
+              "rescues": 0,
+              "to_policy": 0
+            }
+          },
+          "successes": {
+            "A": 29,
+            "F": 29,
+            "G": 29,
+            "L": 29,
+            "planner": 29,
+            "policy": 28,
+            "union": 32
+          },
+          "support": {
+            "none": 32
+          }
+        },
+        "PutEggplantInBasketScene-v0": {
+          "n": 32,
+          "routes": {
+            "A": {
+              "losses": 0,
+              "rescues": 0,
+              "to_policy": 0
+            },
+            "F": {
+              "losses": 0,
+              "rescues": 0,
+              "to_policy": 0
+            },
+            "G": {
+              "losses": 0,
+              "rescues": 0,
+              "to_policy": 0
+            },
+            "L": {
+              "losses": 0,
+              "rescues": 0,
+              "to_policy": 0
+            }
+          },
+          "successes": {
+            "A": 29,
+            "F": 29,
+            "G": 29,
+            "L": 29,
+            "planner": 29,
+            "policy": 30,
+            "union": 32
+          },
+          "support": {
+            "move": 32
+          }
+        },
+        "PutSpoonOnTableClothInScene-v0": {
+          "n": 32,
+          "routes": {
+            "A": {
+              "losses": 0,
+              "rescues": 2,
+              "to_policy": 3
+            },
+            "F": {
+              "losses": 0,
+              "rescues": 2,
+              "to_policy": 3
+            },
+            "G": {
+              "losses": 0,
+              "rescues": 2,
+              "to_policy": 3
+            },
+            "L": {
+              "losses": 0,
+              "rescues": 2,
+              "to_policy": 3
+            }
+          },
+          "successes": {
+            "A": 25,
+            "F": 25,
+            "G": 25,
+            "L": 25,
+            "planner": 23,
+            "policy": 25,
+            "union": 28
+          },
+          "support": {
+            "none": 32
+          }
+        },
+        "StackGreenCubeOnYellowCubeBakedTexInScene-v0": {
+          "n": 32,
+          "routes": {
+            "A": {
+              "losses": 0,
+              "rescues": 0,
+              "to_policy": 0
+            },
+            "F": {
+              "losses": 0,
+              "rescues": 0,
+              "to_policy": 0
+            },
+            "G": {
+              "losses": 0,
+              "rescues": 0,
+              "to_policy": 0
+            },
+            "L": {
+              "losses": 0,
+              "rescues": 0,
+              "to_policy": 0
+            }
+          },
+          "successes": {
+            "A": 27,
+            "F": 27,
+            "G": 27,
+            "L": 27,
+            "planner": 27,
+            "policy": 13,
+            "union": 29
+          },
+          "support": {
+            "none": 32
+          }
+        }
+      },
+      "n": 128,
+      "routes": {
+        "A": {
+          "losses": 0,
+          "rescues": 2,
+          "to_policy": 3
+        },
+        "F": {
+          "losses": 0,
+          "rescues": 2,
+          "to_policy": 3
+        },
+        "G": {
+          "losses": 0,
+          "rescues": 2,
+          "to_policy": 3
+        },
+        "L": {
+          "losses": 0,
+          "rescues": 2,
+          "to_policy": 3
+        }
+      },
+      "successes": {
+        "A": 110,
+        "F": 110,
+        "G": 110,
+        "L": 110,
+        "planner": 108,
+        "policy": 96,
+        "union": 121
+      },
+      "support": {
+        "move": 32,
+        "none": 96
+      }
+    },
+    "t2_harsh": {
+      "G_vs": {
+        "A": {
+          "ci_pp": [
+            -14.062,
+            3.906
+          ],
+          "diff_pp": -4.688,
+          "down": 9,
+          "p": 0.426422119140625,
+          "units": 32,
+          "up": 9
+        },
+        "F": {
+          "ci_pp": [
+            2.344,
+            10.938
+          ],
+          "diff_pp": 6.25,
+          "down": 1,
+          "p": 0.021484375,
+          "units": 32,
+          "up": 9
+        },
+        "L": {
+          "ci_pp": [
+            2.344,
+            10.938
+          ],
+          "diff_pp": 6.25,
+          "down": 1,
+          "p": 0.021484375,
+          "units": 32,
+          "up": 9
+        },
+        "planner": {
+          "ci_pp": [
+            7.812,
+            21.875
+          ],
+          "diff_pp": 14.844,
+          "down": 1,
+          "p": 0.0003662109375,
+          "units": 32,
+          "up": 15
+        },
+        "policy": {
+          "ci_pp": [
+            -14.844,
+            3.906
+          ],
+          "diff_pp": -5.469,
+          "down": 9,
+          "p": 0.3564605712890625,
+          "units": 32,
+          "up": 9
+        }
+      },
+      "by_task": {
+        "PutCarrotOnPlateInScene-v0": {
+          "n": 32,
+          "routes": {
+            "A": {
+              "losses": 3,
+              "rescues": 13,
+              "to_policy": 31
+            },
+            "F": {
+              "losses": 0,
+              "rescues": 6,
+              "to_policy": 6
+            },
+            "G": {
+              "losses": 0,
+              "rescues": 6,
+              "to_policy": 6
+            },
+            "L": {
+              "losses": 0,
+              "rescues": 6,
+              "to_policy": 6
+            }
+          },
+          "successes": {
+            "A": 28,
+            "F": 24,
+            "G": 24,
+            "L": 24,
+            "planner": 18,
+            "policy": 28,
+            "union": 31
+          },
+          "support": {
+            "none": 32
+          }
+        },
+        "PutEggplantInBasketScene-v0": {
+          "n": 32,
+          "routes": {
+            "A": {
+              "losses": 1,
+              "rescues": 12,
+              "to_policy": 32
+            },
+            "F": {
+              "losses": 0,
+              "rescues": 3,
+              "to_policy": 4
+            },
+            "G": {
+              "losses": 1,
+              "rescues": 12,
+              "to_policy": 32
+            },
+            "L": {
+              "losses": 0,
+              "rescues": 3,
+              "to_policy": 4
+            }
+          },
+          "successes": {
+            "A": 30,
+            "F": 22,
+            "G": 30,
+            "L": 22,
+            "planner": 19,
+            "policy": 30,
+            "union": 31
+          },
+          "support": {
+            "move": 32
+          }
+        },
+        "PutSpoonOnTableClothInScene-v0": {
+          "n": 32,
+          "routes": {
+            "A": {
+              "losses": 1,
+              "rescues": 10,
+              "to_policy": 31
+            },
+            "F": {
+              "losses": 0,
+              "rescues": 2,
+              "to_policy": 4
+            },
+            "G": {
+              "losses": 0,
+              "rescues": 2,
+              "to_policy": 4
+            },
+            "L": {
+              "losses": 0,
+              "rescues": 2,
+              "to_policy": 4
+            }
+          },
+          "successes": {
+            "A": 25,
+            "F": 18,
+            "G": 18,
+            "L": 18,
+            "planner": 16,
+            "policy": 25,
+            "union": 26
+          },
+          "support": {
+            "none": 32
+          }
+        },
+        "StackGreenCubeOnYellowCubeBakedTexInScene-v0": {
+          "n": 32,
+          "routes": {
+            "A": {
+              "losses": 9,
+              "rescues": 4,
+              "to_policy": 30
+            },
+            "F": {
+              "losses": 0,
+              "rescues": 0,
+              "to_policy": 1
+            },
+            "G": {
+              "losses": 0,
+              "rescues": 0,
+              "to_policy": 1
+            },
+            "L": {
+              "losses": 0,
+              "rescues": 0,
+              "to_policy": 1
+            }
+          },
+          "successes": {
+            "A": 12,
+            "F": 17,
+            "G": 17,
+            "L": 17,
+            "planner": 17,
+            "policy": 13,
+            "union": 22
+          },
+          "support": {
+            "none": 32
+          }
+        }
+      },
+      "n": 128,
+      "routes": {
+        "A": {
+          "losses": 14,
+          "rescues": 39,
+          "to_policy": 124
+        },
+        "F": {
+          "losses": 0,
+          "rescues": 11,
+          "to_policy": 15
+        },
+        "G": {
+          "losses": 1,
+          "rescues": 20,
+          "to_policy": 43
+        },
+        "L": {
+          "losses": 0,
+          "rescues": 11,
+          "to_policy": 15
+        }
+      },
+      "successes": {
+        "A": 95,
+        "F": 81,
+        "G": 89,
+        "L": 81,
+        "planner": 70,
+        "policy": 96,
+        "union": 110
+      },
+      "support": {
+        "move": 32,
+        "none": 96
+      }
+    },
+    "t5_clean": {
+      "G_vs": {
+        "A": {
+          "ci_pp": [
+            0.0,
+            0.0
+          ],
+          "diff_pp": 0.0,
+          "down": 0,
+          "leave_one_task_out_pp": [
+            0.0,
+            0.0
+          ],
+          "p": 1.0,
+          "units": 256,
+          "up": 0
+        },
+        "F": {
+          "ci_pp": [
+            0.0,
+            0.0
+          ],
+          "diff_pp": 0.0,
+          "down": 0,
+          "leave_one_task_out_pp": [
+            0.0,
+            0.0
+          ],
+          "p": 1.0,
+          "units": 256,
+          "up": 0
+        },
+        "L": {
+          "ci_pp": [
+            0.0,
+            0.0
+          ],
+          "diff_pp": 0.0,
+          "down": 0,
+          "leave_one_task_out_pp": [
+            0.0,
+            0.0
+          ],
+          "p": 1.0,
+          "units": 256,
+          "up": 0
+        },
+        "planner": {
+          "ci_pp": [
+            0.0,
+            1.172
+          ],
+          "diff_pp": 0.391,
+          "down": 0,
+          "leave_one_task_out_pp": [
+            0.0,
+            0.446
+          ],
+          "p": 1.0,
+          "units": 256,
+          "up": 1
+        },
+        "policy": {
+          "ci_pp": [
+            45.703,
+            55.859
+          ],
+          "diff_pp": 50.781,
+          "down": 1,
+          "leave_one_task_out_pp": [
+            45.982,
+            58.036
+          ],
+          "p": 4.885648395605132e-38,
+          "units": 256,
+          "up": 131
+        }
+      },
+      "by_task": {
+        "NovelCanOnTowel-v0": {
+          "n": 32,
+          "routes": {
+            "A": {
+              "losses": 0,
+              "rescues": 0,
+              "to_policy": 0
+            },
+            "F": {
+              "losses": 0,
+              "rescues": 0,
+              "to_policy": 0
+            },
+            "G": {
+              "losses": 0,
+              "rescues": 0,
+              "to_policy": 0
+            },
+            "L": {
+              "losses": 0,
+              "rescues": 0,
+              "to_policy": 0
+            }
+          },
+          "successes": {
+            "A": 0,
+            "F": 0,
+            "G": 0,
+            "L": 0,
+            "planner": 0,
+            "policy": 0,
+            "union": 0
+          },
+          "support": {
+            "none": 32
+          }
+        },
+        "NovelCarrotByTowelOnPlate-v0": {
+          "n": 32,
+          "routes": {
+            "A": {
+              "losses": 0,
+              "rescues": 0,
+              "to_policy": 0
+            },
+            "F": {
+              "losses": 0,
+              "rescues": 0,
+              "to_policy": 0
+            },
+            "G": {
+              "losses": 0,
+              "rescues": 0,
+              "to_policy": 0
+            },
+            "L": {
+              "losses": 0,
+              "rescues": 0,
+              "to_policy": 0
+            }
+          },
+          "successes": {
+            "A": 31,
+            "F": 31,
+            "G": 31,
+            "L": 31,
+            "planner": 31,
+            "policy": 8,
+            "union": 32
+          },
+          "support": {
+            "none": 32
+          }
+        },
+        "NovelCarrotInBasket-v0": {
+          "n": 32,
+          "routes": {
+            "A": {
+              "losses": 0,
+              "rescues": 0,
+              "to_policy": 0
+            },
+            "F": {
+              "losses": 0,
+              "rescues": 0,
+              "to_policy": 0
+            },
+            "G": {
+              "losses": 0,
+              "rescues": 0,
+              "to_policy": 0
+            },
+            "L": {
+              "losses": 0,
+              "rescues": 0,
+              "to_policy": 0
+            }
+          },
+          "successes": {
+            "A": 32,
+            "F": 32,
+            "G": 32,
+            "L": 32,
+            "planner": 32,
+            "policy": 18,
+            "union": 32
+          },
+          "support": {
+            "none": 32
+          }
+        },
+        "NovelEggplantOnPlate-v0": {
+          "n": 32,
+          "routes": {
+            "A": {
+              "losses": 0,
+              "rescues": 1,
+              "to_policy": 1
+            },
+            "F": {
+              "losses": 0,
+              "rescues": 1,
+              "to_policy": 1
+            },
+            "G": {
+              "losses": 0,
+              "rescues": 1,
+              "to_policy": 1
+            },
+            "L": {
+              "losses": 0,
+              "rescues": 1,
+              "to_policy": 1
+            }
+          },
+          "successes": {
+            "A": 32,
+            "F": 32,
+            "G": 32,
+            "L": 32,
+            "planner": 31,
+            "policy": 29,
+            "union": 32
+          },
+          "support": {
+            "none": 32
+          }
+        },
+        "NovelNotOrangeOnTowel-v0": {
+          "n": 32,
+          "routes": {
+            "A": {
+              "losses": 0,
+              "rescues": 0,
+              "to_policy": 1
+            },
+            "F": {
+              "losses": 0,
+              "rescues": 0,
+              "to_policy": 1
+            },
+            "G": {
+              "losses": 0,
+              "rescues": 0,
+              "to_policy": 1
+            },
+            "L": {
+              "losses": 0,
+              "rescues": 0,
+              "to_policy": 1
+            }
+          },
+          "successes": {
+            "A": 31,
+            "F": 31,
+            "G": 31,
+            "L": 31,
+            "planner": 31,
+            "policy": 8,
+            "union": 31
+          },
+          "support": {
+            "none": 32
+          }
+        },
+        "NovelSpongeOnPlate-v0": {
+          "n": 32,
+          "routes": {
+            "A": {
+              "losses": 0,
+              "rescues": 0,
+              "to_policy": 0
+            },
+            "F": {
+              "losses": 0,
+              "rescues": 0,
+              "to_policy": 0
+            },
+            "G": {
+              "losses": 0,
+              "rescues": 0,
+              "to_policy": 0
+            },
+            "L": {
+              "losses": 0,
+              "rescues": 0,
+              "to_policy": 0
+            }
+          },
+          "successes": {
+            "A": 31,
+            "F": 31,
+            "G": 31,
+            "L": 31,
+            "planner": 31,
+            "policy": 13,
+            "union": 31
+          },
+          "support": {
+            "none": 32
+          }
+        },
+        "NovelStackOnPlate-v0": {
+          "n": 32,
+          "routes": {
+            "A": {
+              "losses": 0,
+              "rescues": 0,
+              "to_policy": 0
+            },
+            "F": {
+              "losses": 0,
+              "rescues": 0,
+              "to_policy": 0
+            },
+            "G": {
+              "losses": 0,
+              "rescues": 0,
+              "to_policy": 0
+            },
+            "L": {
+              "losses": 0,
+              "rescues": 0,
+              "to_policy": 0
+            }
+          },
+          "successes": {
+            "A": 28,
+            "F": 28,
+            "G": 28,
+            "L": 28,
+            "planner": 28,
+            "policy": 1,
+            "union": 28
+          },
+          "support": {
+            "none": 32
+          }
+        },
+        "NovelThreeStep-v0": {
+          "n": 32,
+          "routes": {
+            "A": {
+              "losses": 0,
+              "rescues": 0,
+              "to_policy": 0
+            },
+            "F": {
+              "losses": 0,
+              "rescues": 0,
+              "to_policy": 0
+            },
+            "G": {
+              "losses": 0,
+              "rescues": 0,
+              "to_policy": 0
+            },
+            "L": {
+              "losses": 0,
+              "rescues": 0,
+              "to_policy": 0
+            }
+          },
+          "successes": {
+            "A": 22,
+            "F": 22,
+            "G": 22,
+            "L": 22,
+            "planner": 22,
+            "policy": 0,
+            "union": 22
+          },
+          "support": {
+            "none": 32
+          }
+        }
+      },
+      "n": 256,
+      "routes": {
+        "A": {
+          "losses": 0,
+          "rescues": 1,
+          "to_policy": 2
+        },
+        "F": {
+          "losses": 0,
+          "rescues": 1,
+          "to_policy": 2
+        },
+        "G": {
+          "losses": 0,
+          "rescues": 1,
+          "to_policy": 2
+        },
+        "L": {
+          "losses": 0,
+          "rescues": 1,
+          "to_policy": 2
+        }
+      },
+      "successes": {
+        "A": 207,
+        "F": 207,
+        "G": 207,
+        "L": 207,
+        "planner": 206,
+        "policy": 77,
+        "union": 208
+      },
+      "support": {
+        "none": 256
+      }
+    },
+    "t5_harsh": {
+      "G_vs": {
+        "A": {
+          "ci_pp": [
+            10.156,
+            23.438
+          ],
+          "diff_pp": 16.797,
+          "down": 25,
+          "leave_one_task_out_pp": [
+            13.393,
+            23.214
+          ],
+          "p": 9.375635307717018e-06,
+          "units": 256,
+          "up": 68
+        },
+        "F": {
+          "ci_pp": [
+            0.0,
+            0.0
+          ],
+          "diff_pp": 0.0,
+          "down": 0,
+          "leave_one_task_out_pp": [
+            0.0,
+            0.0
+          ],
+          "p": 1.0,
+          "units": 256,
+          "up": 0
+        },
+        "L": {
+          "ci_pp": [
+            0.0,
+            0.0
+          ],
+          "diff_pp": 0.0,
+          "down": 0,
+          "leave_one_task_out_pp": [
+            0.0,
+            0.0
+          ],
+          "p": 1.0,
+          "units": 256,
+          "up": 0
+        },
+        "planner": {
+          "ci_pp": [
+            0.0,
+            2.734
+          ],
+          "diff_pp": 1.172,
+          "down": 0,
+          "leave_one_task_out_pp": [
+            0.446,
+            1.339
+          ],
+          "p": 0.25,
+          "units": 256,
+          "up": 3
+        },
+        "policy": {
+          "ci_pp": [
+            13.281,
+            26.953
+          ],
+          "diff_pp": 19.922,
+          "down": 27,
+          "leave_one_task_out_pp": [
+            15.179,
+            27.232
+          ],
+          "p": 6.489717150833547e-07,
+          "units": 256,
+          "up": 78
+        }
+      },
+      "by_task": {
+        "NovelCanOnTowel-v0": {
+          "n": 32,
+          "routes": {
+            "A": {
+              "losses": 0,
+              "rescues": 0,
+              "to_policy": 25
+            },
+            "F": {
+              "losses": 0,
+              "rescues": 0,
+              "to_policy": 0
+            },
+            "G": {
+              "losses": 0,
+              "rescues": 0,
+              "to_policy": 0
+            },
+            "L": {
+              "losses": 0,
+              "rescues": 0,
+              "to_policy": 0
+            }
+          },
+          "successes": {
+            "A": 1,
+            "F": 1,
+            "G": 1,
+            "L": 1,
+            "planner": 1,
+            "policy": 0,
+            "union": 1
+          },
+          "support": {
+            "none": 32
+          }
+        },
+        "NovelCarrotByTowelOnPlate-v0": {
+          "n": 32,
+          "routes": {
+            "A": {
+              "losses": 13,
+              "rescues": 4,
+              "to_policy": 31
+            },
+            "F": {
+              "losses": 0,
+              "rescues": 0,
+              "to_policy": 0
+            },
+            "G": {
+              "losses": 0,
+              "rescues": 0,
+              "to_policy": 0
+            },
+            "L": {
+              "losses": 0,
+              "rescues": 0,
+              "to_policy": 0
+            }
+          },
+          "successes": {
+            "A": 8,
+            "F": 17,
+            "G": 17,
+            "L": 17,
+            "planner": 17,
+            "policy": 8,
+            "union": 21
+          },
+          "support": {
+            "none": 32
+          }
+        },
+        "NovelCarrotInBasket-v0": {
+          "n": 32,
+          "routes": {
+            "A": {
+              "losses": 9,
+              "rescues": 9,
+              "to_policy": 32
+            },
+            "F": {
+              "losses": 0,
+              "rescues": 2,
+              "to_policy": 4
+            },
+            "G": {
+              "losses": 0,
+              "rescues": 2,
+              "to_policy": 4
+            },
+            "L": {
+              "losses": 0,
+              "rescues": 2,
+              "to_policy": 4
+            }
+          },
+          "successes": {
+            "A": 18,
+            "F": 20,
+            "G": 20,
+            "L": 20,
+            "planner": 18,
+            "policy": 18,
+            "union": 27
+          },
+          "support": {
+            "none": 32
+          }
+        },
+        "NovelEggplantOnPlate-v0": {
+          "n": 32,
+          "routes": {
+            "A": {
+              "losses": 0,
+              "rescues": 10,
+              "to_policy": 31
+            },
+            "F": {
+              "losses": 0,
+              "rescues": 1,
+              "to_policy": 1
+            },
+            "G": {
+              "losses": 0,
+              "rescues": 1,
+              "to_policy": 1
+            },
+            "L": {
+              "losses": 0,
+              "rescues": 1,
+              "to_policy": 1
+            }
+          },
+          "successes": {
+            "A": 28,
+            "F": 19,
+            "G": 19,
+            "L": 19,
+            "planner": 18,
+            "policy": 29,
+            "union": 29
+          },
+          "support": {
+            "none": 32
+          }
+        },
+        "NovelNotOrangeOnTowel-v0": {
+          "n": 32,
+          "routes": {
+            "A": {
+              "losses": 11,
+              "rescues": 3,
+              "to_policy": 32
+            },
+            "F": {
+              "losses": 0,
+              "rescues": 0,
+              "to_policy": 1
+            },
+            "G": {
+              "losses": 0,
+              "rescues": 0,
+              "to_policy": 1
+            },
+            "L": {
+              "losses": 0,
+              "rescues": 0,
+              "to_policy": 1
+            }
+          },
+          "successes": {
+            "A": 8,
+            "F": 16,
+            "G": 16,
+            "L": 16,
+            "planner": 16,
+            "policy": 8,
+            "union": 19
+          },
+          "support": {
+            "none": 32
+          }
+        },
+        "NovelSpongeOnPlate-v0": {
+          "n": 32,
+          "routes": {
+            "A": {
+              "losses": 10,
+              "rescues": 1,
+              "to_policy": 27
+            },
+            "F": {
+              "losses": 0,
+              "rescues": 0,
+              "to_policy": 0
+            },
+            "G": {
+              "losses": 0,
+              "rescues": 0,
+              "to_policy": 0
+            },
+            "L": {
+              "losses": 0,
+              "rescues": 0,
+              "to_policy": 0
+            }
+          },
+          "successes": {
+            "A": 14,
+            "F": 23,
+            "G": 23,
+            "L": 23,
+            "planner": 23,
+            "policy": 13,
+            "union": 25
+          },
+          "support": {
+            "none": 32
+          }
+        },
+        "NovelStackOnPlate-v0": {
+          "n": 32,
+          "routes": {
+            "A": {
+              "losses": 12,
+              "rescues": 1,
+              "to_policy": 27
+            },
+            "F": {
+              "losses": 0,
+              "rescues": 0,
+              "to_policy": 0
+            },
+            "G": {
+              "losses": 0,
+              "rescues": 0,
+              "to_policy": 0
+            },
+            "L": {
+              "losses": 0,
+              "rescues": 0,
+              "to_policy": 0
+            }
+          },
+          "successes": {
+            "A": 4,
+            "F": 15,
+            "G": 15,
+            "L": 15,
+            "planner": 15,
+            "policy": 1,
+            "union": 16
+          },
+          "support": {
+            "none": 32
+          }
+        },
+        "NovelThreeStep-v0": {
+          "n": 32,
+          "routes": {
+            "A": {
+              "losses": 13,
+              "rescues": 0,
+              "to_policy": 24
+            },
+            "F": {
+              "losses": 0,
+              "rescues": 0,
+              "to_policy": 0
+            },
+            "G": {
+              "losses": 0,
+              "rescues": 0,
+              "to_policy": 0
+            },
+            "L": {
+              "losses": 0,
+              "rescues": 0,
+              "to_policy": 0
+            }
+          },
+          "successes": {
+            "A": 4,
+            "F": 17,
+            "G": 17,
+            "L": 17,
+            "planner": 17,
+            "policy": 0,
+            "union": 17
+          },
+          "support": {
+            "none": 32
+          }
+        }
+      },
+      "n": 256,
+      "routes": {
+        "A": {
+          "losses": 68,
+          "rescues": 28,
+          "to_policy": 229
+        },
+        "F": {
+          "losses": 0,
+          "rescues": 3,
+          "to_policy": 6
+        },
+        "G": {
+          "losses": 0,
+          "rescues": 3,
+          "to_policy": 6
+        },
+        "L": {
+          "losses": 0,
+          "rescues": 3,
+          "to_policy": 6
+        }
+      },
+      "successes": {
+        "A": 85,
+        "F": 128,
+        "G": 128,
+        "L": 128,
+        "planner": 125,
+        "policy": 77,
+        "union": 155
+      },
+      "support": {
+        "none": 256
+      }
+    },
+    "t5_miss": {
+      "G_vs": {
+        "A": {
+          "ci_pp": [
+            0.0,
+            0.0
+          ],
+          "diff_pp": 0.0,
+          "down": 0,
+          "leave_one_task_out_pp": [
+            0.0,
+            0.0
+          ],
+          "p": 1.0,
+          "units": 256,
+          "up": 0
+        },
+        "F": {
+          "ci_pp": [
+            0.0,
+            0.0
+          ],
+          "diff_pp": 0.0,
+          "down": 0,
+          "leave_one_task_out_pp": [
+            0.0,
+            0.0
+          ],
+          "p": 1.0,
+          "units": 256,
+          "up": 0
+        },
+        "L": {
+          "ci_pp": [
+            0.0,
+            0.0
+          ],
+          "diff_pp": 0.0,
+          "down": 0,
+          "leave_one_task_out_pp": [
+            0.0,
+            0.0
+          ],
+          "p": 1.0,
+          "units": 256,
+          "up": 0
+        },
+        "planner": {
+          "ci_pp": [
+            10.156,
+            17.188
+          ],
+          "diff_pp": 13.672,
+          "down": 1,
+          "leave_one_task_out_pp": [
+            6.696,
+            15.625
+          ],
+          "p": 5.529727786779404e-10,
+          "units": 256,
+          "up": 36
+        },
+        "policy": {
+          "ci_pp": [
+            19.922,
+            29.688
+          ],
+          "diff_pp": 24.609,
+          "down": 0,
+          "leave_one_task_out_pp": [
+            21.875,
+            28.125
+          ],
+          "p": 2.168404344971009e-19,
+          "units": 256,
+          "up": 63
+        }
+      },
+      "by_task": {
+        "NovelCanOnTowel-v0": {
+          "n": 32,
+          "routes": {
+            "A": {
+              "losses": 0,
+              "rescues": 0,
+              "to_policy": 20
+            },
+            "F": {
+              "losses": 0,
+              "rescues": 0,
+              "to_policy": 20
+            },
+            "G": {
+              "losses": 0,
+              "rescues": 0,
+              "to_policy": 20
+            },
+            "L": {
+              "losses": 0,
+              "rescues": 0,
+              "to_policy": 20
+            }
+          },
+          "successes": {
+            "A": 0,
+            "F": 0,
+            "G": 0,
+            "L": 0,
+            "planner": 0,
+            "policy": 0,
+            "union": 0
+          },
+          "support": {
+            "none": 32
+          }
+        },
+        "NovelCarrotByTowelOnPlate-v0": {
+          "n": 32,
+          "routes": {
+            "A": {
+              "losses": 0,
+              "rescues": 5,
+              "to_policy": 19
+            },
+            "F": {
+              "losses": 0,
+              "rescues": 5,
+              "to_policy": 19
+            },
+            "G": {
+              "losses": 0,
+              "rescues": 5,
+              "to_policy": 19
+            },
+            "L": {
+              "losses": 0,
+              "rescues": 5,
+              "to_policy": 19
+            }
+          },
+          "successes": {
+            "A": 18,
+            "F": 18,
+            "G": 18,
+            "L": 18,
+            "planner": 13,
+            "policy": 8,
+            "union": 18
+          },
+          "support": {
+            "none": 32
+          }
+        },
+        "NovelCarrotInBasket-v0": {
+          "n": 32,
+          "routes": {
+            "A": {
+              "losses": 0,
+              "rescues": 0,
+              "to_policy": 0
+            },
+            "F": {
+              "losses": 0,
+              "rescues": 0,
+              "to_policy": 0
+            },
+            "G": {
+              "losses": 0,
+              "rescues": 0,
+              "to_policy": 0
+            },
+            "L": {
+              "losses": 0,
+              "rescues": 0,
+              "to_policy": 0
+            }
+          },
+          "successes": {
+            "A": 32,
+            "F": 32,
+            "G": 32,
+            "L": 32,
+            "planner": 32,
+            "policy": 18,
+            "union": 32
+          },
+          "support": {
+            "none": 32
+          }
+        },
+        "NovelEggplantOnPlate-v0": {
+          "n": 32,
+          "routes": {
+            "A": {
+              "losses": 0,
+              "rescues": 20,
+              "to_policy": 21
+            },
+            "F": {
+              "losses": 0,
+              "rescues": 20,
+              "to_policy": 21
+            },
+            "G": {
+              "losses": 0,
+              "rescues": 20,
+              "to_policy": 21
+            },
+            "L": {
+              "losses": 0,
+              "rescues": 20,
+              "to_policy": 21
+            }
+          },
+          "successes": {
+            "A": 31,
+            "F": 31,
+            "G": 31,
+            "L": 31,
+            "planner": 11,
+            "policy": 29,
+            "union": 31
+          },
+          "support": {
+            "none": 32
+          }
+        },
+        "NovelNotOrangeOnTowel-v0": {
+          "n": 32,
+          "routes": {
+            "A": {
+              "losses": 1,
+              "rescues": 4,
+              "to_policy": 23
+            },
+            "F": {
+              "losses": 1,
+              "rescues": 4,
+              "to_policy": 23
+            },
+            "G": {
+              "losses": 1,
+              "rescues": 4,
+              "to_policy": 23
+            },
+            "L": {
+              "losses": 1,
+              "rescues": 4,
+              "to_policy": 23
+            }
+          },
+          "successes": {
+            "A": 14,
+            "F": 14,
+            "G": 14,
+            "L": 14,
+            "planner": 11,
+            "policy": 8,
+            "union": 15
+          },
+          "support": {
+            "none": 32
+          }
+        },
+        "NovelSpongeOnPlate-v0": {
+          "n": 32,
+          "routes": {
+            "A": {
+              "losses": 0,
+              "rescues": 6,
+              "to_policy": 21
+            },
+            "F": {
+              "losses": 0,
+              "rescues": 6,
+              "to_policy": 21
+            },
+            "G": {
+              "losses": 0,
+              "rescues": 6,
+              "to_policy": 21
+            },
+            "L": {
+              "losses": 0,
+              "rescues": 6,
+              "to_policy": 21
+            }
+          },
+          "successes": {
+            "A": 17,
+            "F": 17,
+            "G": 17,
+            "L": 17,
+            "planner": 11,
+            "policy": 13,
+            "union": 17
+          },
+          "support": {
+            "none": 32
+          }
+        },
+        "NovelStackOnPlate-v0": {
+          "n": 32,
+          "routes": {
+            "A": {
+              "losses": 0,
+              "rescues": 1,
+              "to_policy": 17
+            },
+            "F": {
+              "losses": 0,
+              "rescues": 1,
+              "to_policy": 17
+            },
+            "G": {
+              "losses": 0,
+              "rescues": 1,
+              "to_policy": 17
+            },
+            "L": {
+              "losses": 0,
+              "rescues": 1,
+              "to_policy": 17
+            }
+          },
+          "successes": {
+            "A": 14,
+            "F": 14,
+            "G": 14,
+            "L": 14,
+            "planner": 13,
+            "policy": 1,
+            "union": 14
+          },
+          "support": {
+            "none": 32
+          }
+        },
+        "NovelThreeStep-v0": {
+          "n": 32,
+          "routes": {
+            "A": {
+              "losses": 0,
+              "rescues": 0,
+              "to_policy": 14
+            },
+            "F": {
+              "losses": 0,
+              "rescues": 0,
+              "to_policy": 14
+            },
+            "G": {
+              "losses": 0,
+              "rescues": 0,
+              "to_policy": 14
+            },
+            "L": {
+              "losses": 0,
+              "rescues": 0,
+              "to_policy": 14
+            }
+          },
+          "successes": {
+            "A": 14,
+            "F": 14,
+            "G": 14,
+            "L": 14,
+            "planner": 14,
+            "policy": 0,
+            "union": 14
+          },
+          "support": {
+            "none": 32
+          }
+        }
+      },
+      "n": 256,
+      "routes": {
+        "A": {
+          "losses": 1,
+          "rescues": 36,
+          "to_policy": 135
+        },
+        "F": {
+          "losses": 1,
+          "rescues": 36,
+          "to_policy": 135
+        },
+        "G": {
+          "losses": 1,
+          "rescues": 36,
+          "to_policy": 135
+        },
+        "L": {
+          "losses": 1,
+          "rescues": 36,
+          "to_policy": 135
+        }
+      },
+      "successes": {
+        "A": 140,
+        "F": 140,
+        "G": 140,
+        "L": 140,
+        "planner": 105,
+        "policy": 77,
+        "union": 141
+      },
+      "support": {
+        "none": 256
+      }
+    }
+  },
+  "missing": [],
+  "online": {
+    "atomic_activations": 65,
+    "atomic_successes": 75,
+    "atomic_vs_episode": {
+      "ci_pp": [
+        -1.562,
+        9.375
+      ],
+      "diff_pp": 3.906,
+      "down": 5,
+      "p": 0.3017578125,
+      "units": 128,
+      "up": 10
+    },
+    "choice_disagreements": 0,
+    "episode_activations": 63,
+    "episode_successes": 70,
+    "guard_successes": 66,
+    "guard_vs_replay": {
+      "ci_pp": [
+        -2.344,
+        2.344
+      ],
+      "diff_pp": 0.0,
+      "down": 1,
+      "p": 1.0,
+      "units": 128,
+      "up": 1
+    },
+    "n": 128,
+    "outcome_disagreements": 2,
+    "replay_successes": 66
+  },
+  "primary": {
+    "t1_harsh_G_vs_F": {
+      "ci_pp": [
+        2.344,
+        21.875
+      ],
+      "diff_pp": 11.719,
+      "down": 6,
+      "holm_p": 0.04296875,
+      "p": 0.039928436279296875,
+      "pass": true,
+      "units": 32,
+      "up": 14
+    },
+    "t2_harsh_G_vs_L": {
+      "ci_pp": [
+        2.344,
+        10.938
+      ],
+      "diff_pp": 6.25,
+      "down": 1,
+      "holm_p": 0.04296875,
+      "p": 0.021484375,
+      "pass": true,
+      "units": 32,
+      "up": 9
+    },
+    "t5_harsh_G_vs_A": {
+      "ci_pp": [
+        10.156,
+        23.438
+      ],
+      "diff_pp": 16.797,
+      "down": 25,
+      "holm_p": 2.8126905923151055e-05,
+      "leave_one_task_out_pp": [
+        13.393,
+        23.214
+      ],
+      "p": 9.375635307717018e-06,
+      "pass": true,
+      "units": 256,
+      "up": 68
+    },
+    "t5_miss_G_vs_planner": {
+      "ci_pp": [
+        10.156,
+        17.188
+      ],
+      "diff_pp": 13.672,
+      "down": 1,
+      "holm_p": 2.2118911147117615e-09,
+      "leave_one_task_out_pp": [
+        6.696,
+        15.625
+      ],
+      "p": 5.529727786779404e-10,
+      "pass": true,
+      "units": 256,
+      "up": 36
+    }
+  },
+  "switching": {
+    "t5_harsh": {
+      "gain_pp": -15.625,
+      "gated": 0,
+      "losses": 68,
+      "per_task_net": {
+        "NovelCanOnTowel-v0": 0,
+        "NovelCarrotByTowelOnPlate-v0": -9,
+        "NovelCarrotInBasket-v0": 0,
+        "NovelEggplantOnPlate-v0": 10,
+        "NovelNotOrangeOnTowel-v0": -8,
+        "NovelSpongeOnPlate-v0": -9,
+        "NovelStackOnPlate-v0": -11,
+        "NovelThreeStep-v0": -13
+      },
+      "planner_estimate_pct": 52.6,
+      "planner_success_pct": 48.9,
+      "policy_estimate_pct": 75.7,
+      "policy_success_pct": 31.4,
+      "rescues": 28,
+      "score_selected_policy": 229,
+      "shuffled_pp": -15.564,
+      "trials": 256,
+      "within_task_pp": -0.061
+    },
+    "t5_miss": {
+      "gain_pp": 13.672,
+      "gated": 0,
+      "losses": 1,
+      "per_task_net": {
+        "NovelCanOnTowel-v0": 0,
+        "NovelCarrotByTowelOnPlate-v0": 5,
+        "NovelCarrotInBasket-v0": 0,
+        "NovelEggplantOnPlate-v0": 20,
+        "NovelNotOrangeOnTowel-v0": 3,
+        "NovelSpongeOnPlate-v0": 6,
+        "NovelStackOnPlate-v0": 1,
+        "NovelThreeStep-v0": 0
+      },
+      "planner_estimate_pct": 1.6,
+      "planner_success_pct": 1.5,
+      "policy_estimate_pct": 73.9,
+      "policy_success_pct": 27.4,
+      "rescues": 36,
+      "score_selected_policy": 135,
+      "shuffled_pp": -1.758,
+      "trials": 256,
+      "within_task_pp": 15.43
+    },
+    "t5_miss_minus_harsh": {
+      "ci_pp": [
+        22.656,
+        35.938
+      ],
+      "diff_pp": 29.297,
+      "leave_one_task_out_pp": [
+        26.786,
+        33.482
+      ],
+      "n": 256,
+      "per_task_pp": {
+        "NovelCanOnTowel-v0": 0,
+        "NovelCarrotByTowelOnPlate-v0": 43.75,
+        "NovelCarrotInBasket-v0": 0,
+        "NovelEggplantOnPlate-v0": 31.25,
+        "NovelNotOrangeOnTowel-v0": 34.375,
+        "NovelSpongeOnPlate-v0": 46.875,
+        "NovelStackOnPlate-v0": 37.5,
+        "NovelThreeStep-v0": 40.625
+      }
+    }
+  },
+  "word_pairs": {
+    "G_clean": {
+      "both": 108,
+      "by_task": {
+        "PutCarrotOnPlateInScene-v0": {
+          "both": 28,
+          "gains": 1,
+          "losses": 1,
+          "neither": 2
+        },
+        "PutEggplantInBasketScene-v0": {
+          "both": 29,
+          "gains": 0,
+          "losses": 0,
+          "neither": 3
+        },
+        "PutSpoonOnTableClothInScene-v0": {
+          "both": 24,
+          "gains": 1,
+          "losses": 3,
+          "neither": 4
+        },
+        "StackGreenCubeOnYellowCubeBakedTexInScene-v0": {
+          "both": 27,
+          "gains": 0,
+          "losses": 0,
+          "neither": 5
+        }
+      },
+      "ci_pp": [
+        -6.25,
+        2.344
+      ],
+      "diff_pp": -1.562,
+      "gains": 2,
+      "losses": 4,
+      "neither": 14
+    },
+    "G_harsh": {
+      "both": 74,
+      "by_task": {
+        "PutCarrotOnPlateInScene-v0": {
+          "both": 22,
+          "gains": 2,
+          "losses": 7,
+          "neither": 1
+        },
+        "PutEggplantInBasketScene-v0": {
+          "both": 30,
+          "gains": 0,
+          "losses": 2,
+          "neither": 0
+        },
+        "PutSpoonOnTableClothInScene-v0": {
+          "both": 15,
+          "gains": 3,
+          "losses": 7,
+          "neither": 7
+        },
+        "StackGreenCubeOnYellowCubeBakedTexInScene-v0": {
+          "both": 7,
+          "gains": 10,
+          "losses": 6,
+          "neither": 9
+        }
+      },
+      "ci_pp": [
+        -15.625,
+        3.906
+      ],
+      "diff_pp": -5.469,
+      "gains": 15,
+      "losses": 22,
+      "neither": 17
+    },
+    "planner_clean": {
+      "both": 106,
+      "by_task": {
+        "PutCarrotOnPlateInScene-v0": {
+          "both": 28,
+          "gains": 1,
+          "losses": 1,
+          "neither": 2
+        },
+        "PutEggplantInBasketScene-v0": {
+          "both": 29,
+          "gains": 0,
+          "losses": 0,
+          "neither": 3
+        },
+        "PutSpoonOnTableClothInScene-v0": {
+          "both": 22,
+          "gains": 1,
+          "losses": 4,
+          "neither": 5
+        },
+        "StackGreenCubeOnYellowCubeBakedTexInScene-v0": {
+          "both": 27,
+          "gains": 0,
+          "losses": 0,
+          "neither": 5
+        }
+      },
+      "ci_pp": [
+        -7.031,
+        1.562
+      ],
+      "diff_pp": -2.344,
+      "gains": 2,
+      "losses": 5,
+      "neither": 15
+    },
+    "planner_harsh": {
+      "both": 67,
+      "by_task": {
+        "PutCarrotOnPlateInScene-v0": {
+          "both": 18,
+          "gains": 0,
+          "losses": 1,
+          "neither": 13
+        },
+        "PutEggplantInBasketScene-v0": {
+          "both": 19,
+          "gains": 0,
+          "losses": 0,
+          "neither": 13
+        },
+        "PutSpoonOnTableClothInScene-v0": {
+          "both": 14,
+          "gains": 2,
+          "losses": 2,
+          "neither": 14
+        },
+        "StackGreenCubeOnYellowCubeBakedTexInScene-v0": {
+          "both": 16,
+          "gains": 1,
+          "losses": 0,
+          "neither": 15
+        }
+      },
+      "ci_pp": [
+        -3.906,
+        3.906
+      ],
+      "diff_pp": 0.0,
+      "gains": 3,
+      "losses": 3,
+      "neither": 55
+    },
+    "policy": {
+      "both": 86,
+      "by_task": {
+        "PutCarrotOnPlateInScene-v0": {
+          "both": 27,
+          "gains": 1,
+          "losses": 2,
+          "neither": 2
+        },
+        "PutEggplantInBasketScene-v0": {
+          "both": 30,
+          "gains": 0,
+          "losses": 2,
+          "neither": 0
+        },
+        "PutSpoonOnTableClothInScene-v0": {
+          "both": 22,
+          "gains": 3,
+          "losses": 0,
+          "neither": 7
+        },
+        "StackGreenCubeOnYellowCubeBakedTexInScene-v0": {
+          "both": 7,
+          "gains": 6,
+          "losses": 6,
+          "neither": 13
+        }
+      },
+      "ci_pp": [
+        -7.031,
+        7.031
+      ],
+      "diff_pp": 0.0,
+      "gains": 10,
+      "losses": 10,
+      "neither": 22
+    }
+  }
+}

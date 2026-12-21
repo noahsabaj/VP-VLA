@@ -182,11 +182,17 @@ def score_level(cells: dict):
         return {k: new[k].planner - base[k].planner for k in ELIGIBLE}
 
     effect_side, effect_scatter = delta(side_fix, side), delta(scatter_fix, raw)
+    # The renderer can change a boundary pixel across resets. Retain every trial
+    # in the main contrasts and separately check the exact-count subset.
+    span = {k: max(c[k].visible for c in cells.values()) - min(c[k].visible for c in cells.values()) for k in ELIGIBLE}
+    exact = [k for k in ELIGIBLE if not span[k] and len({c[k].removed for c in cells.values()}) == 1]
     results = {
         "eligible": len(ELIGIBLE),
         "exempt": len(EXEMPT),
         "matched_error_n": len(matched),
-        "same_mask_count": sum(len({(c[k].removed, c[k].visible) for c in cells.values()}) == 1 for k in ELIGIBLE),
+        "same_mask_count": len(exact),
+        "same_count_successes": {name: sum(c[k].planner for k in exact) for name, c in cells.items()},
+        "max_visible_pixel_difference": max(span.values()),
         "policy_success": sum(raw[k].policy for k in ELIGIBLE),
         "cells": {name: cell_summary(c, matched) for name, c in cells.items()},
         "scatter_minus_side": paired_effect(delta(raw, side)),

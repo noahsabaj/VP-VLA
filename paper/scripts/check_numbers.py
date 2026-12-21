@@ -199,10 +199,22 @@ def main() -> int:
         derived[label] = (number, number)
 
     experiments = PAPER_DIR.parent / "experiments"
+    for name in ("transfer/summary", "transfer/calibration"):
+        _ledger_numbers(json.loads((data / (name + ".json")).read_text()), values)
+    for name in ("depth_iid27", "rewording/results", "second_view/summary"):
+        _ledger_numbers(json.loads((experiments / f"transfer/diagnostics/{name}.json").read_text()), values)
+    _ledger_numbers(json.loads((experiments / "transfer/diagnostics/partial/primary/summary.json").read_text()), values)
+    study = json.loads((data / "transfer/summary.json").read_text())
+    for k, cell in study["cells"].items():
+        for a, b in (("G", "A"), ("G", "planner"), ("G", "policy"), ("G", "L"), ("A", "planner")):
+            count(f"Fresh {k} {a} vs {b}", cell["successes"][a] - cell["successes"][b])
+    labeled = json.loads((data / "transfer/calibration.json").read_text())["results"]["harsh"]["targeting_at_8"]
+    count("Additional successes over a fixed choice", labeled["successes"] - labeled["best_fixed_after_F"])
     holes = json.loads((experiments / "transfer/diagnostics/depth_historical.json").read_text())
     _ledger_numbers(holes, values)
     miss = holes["t5"]["miss"]
     count("Threshold gain in missing-depth trials", miss["simple_ok"] - miss["planner_ok"])
+    _ledger_numbers(json.loads((experiments / "depth_audit/thresholds.json").read_text()), values)
     camera = json.loads((experiments / "depth_audit/results/summary.json").read_text())["groups"]
     _ledger_numbers(camera, values)
     real = [camera[f"{d}_real-test"]["foreground"] for d in ("d415", "d435")]

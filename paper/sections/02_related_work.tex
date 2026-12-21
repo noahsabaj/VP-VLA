@@ -1,6 +1,8 @@
 \section{Related Work}
 \label{sec:related}
 
+\textbf{Active perception.} An et al.~\cite{an2026active} allow a policy to request new views. Zhao et al.~\cite{zhao2026quality} use local stereo quality to trigger another observation. Coumans et al.~\cite{coumans2026metamorphysics} present a grasped part to a camera to improve pose estimates. We evaluate when a second depth image helps compared with repairing the first estimate or using an RGB policy.
+
 \textbf{Learning from plans.} Code as Policies~\cite{liang2023code} and VoxPoser~\cite{huang2023voxposer} connect language models to robot primitives and planning. OPTIMUS~\cite{dalal2023imitating}, Scaling Up and Distilling Down~\cite{ha2023scaling} and Manipulate-Anything~\cite{duan2024manipulate} use generated trajectories to teach visuomotor policies. We start with a pretrained VLA~\cite{zitkovich2023rt2,kim2024openvla,black2024pi0,wang2026vp} and retain its new teacher as a deployment option. Our choice scenes address shortcut learning~\cite{geirhos2020shortcut,zhou2025liberopro} by changing the requested goal while holding layout fixed.
 
 \textbf{Hybrid manipulation.} MPVI~\cite{choe2026interleaving} interleaves navigation and manipulation with completion checks. SkipVLA~\cite{agrawal2026skip} plans free-space motion and delegates contact-rich skills to a VLA. RouteRLT~\cite{zhu2026generalists} assigns selected phases to reinforcement learning specialists. We compare two ways to execute the \emph{same} request as sensing quality changes.

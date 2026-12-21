@@ -1,0 +1,632 @@
+[
+  {
+    "arm": "markov",
+    "assisted_training_successes": 308,
+    "changed_version": [],
+    "complete": true,
+    "condition": "none",
+    "curve": [
+      {
+        "active_s": 0.0,
+        "policy_version": 0,
+        "probe": "min_000",
+        "successes": 0,
+        "total": 24,
+        "train_n": 0,
+        "updates": 0
+      },
+      {
+        "active_s": 302.85,
+        "policy_version": 798,
+        "probe": "min_005_ep058",
+        "successes": 2,
+        "total": 24,
+        "train_n": 58,
+        "updates": 3987
+      },
+      {
+        "active_s": 601.332,
+        "policy_version": 1641,
+        "probe": "min_010_ep113",
+        "successes": 6,
+        "total": 24,
+        "train_n": 113,
+        "updates": 8198
+      },
+      {
+        "active_s": 901.966,
+        "policy_version": 2488,
+        "probe": "min_015_ep170",
+        "successes": 8,
+        "total": 24,
+        "train_n": 170,
+        "updates": 12432
+      },
+      {
+        "active_s": 1200.11,
+        "policy_version": 3327,
+        "probe": "min_020_ep229",
+        "successes": 11,
+        "total": 24,
+        "train_n": 229,
+        "updates": 16624
+      },
+      {
+        "active_s": 1503.192,
+        "policy_version": 4182,
+        "probe": "min_025_ep289",
+        "successes": 15,
+        "total": 24,
+        "train_n": 289,
+        "updates": 20899
+      },
+      {
+        "active_s": 1803.117,
+        "policy_version": 5026,
+        "probe": "min_030_ep347",
+        "successes": 11,
+        "total": 24,
+        "train_n": 347,
+        "updates": 25116
+      }
+    ],
+    "eval_episodes": 24,
+    "eval_seed": 16,
+    "last": {
+      "active_s": 1803.117,
+      "policy_version": 5026,
+      "probe": "min_030_ep347",
+      "successes": 11,
+      "total": 24,
+      "train_n": 347,
+      "updates": 25116
+    },
+    "name": "live_carrot",
+    "planner_steps": 14138,
+    "probe_count": 7,
+    "provenance": {
+      "commit": "8f72af9e64fae243ee8c99bbee4142c646ae95e4",
+      "runtime": "a97dbf99b301c56587f957a7b041c0bb4086b60c9350cf80183c0a3010976be7",
+      "simulator": "2bddbc90f82461c76ddb7c062a242706cf270e4aeeb6ca70f3b780364e90e4f7"
+    },
+    "seed": 0,
+    "tasks": [
+      "PutCarrotOnPlateInScene-v0"
+    ],
+    "training_rows_after_last_probe": 0,
+    "training_seed": 100,
+    "training_sha256": "c2e37eba9181a99b87ce922aadbe90fc15c916697232f069b3565df5fa4fea22",
+    "training_steps": 23188,
+    "triggers": {
+      "deadline_rescue": 8,
+      "diverging": 21,
+      "high_uncertainty": 1,
+      "missed_grasp": 7,
+      "seed_episode": 2,
+      "stagnation": 301,
+      "untrained_policy": 7
+    },
+    "update_mode": "live"
+  },
+  {
+    "arm": "markov",
+    "assisted_training_successes": 216,
+    "changed_version": [],
+    "complete": true,
+    "condition": "none",
+    "curve": [
+      {
+        "active_s": 0.0,
+        "policy_version": 0,
+        "probe": "min_000",
+        "successes": 0,
+        "total": 24,
+        "train_n": 0,
+        "updates": 0
+      },
+      {
+        "active_s": 304.923,
+        "policy_version": 813,
+        "probe": "min_005_ep057",
+        "successes": 0,
+        "total": 24,
+        "train_n": 57,
+        "updates": 4064
+      },
+      {
+        "active_s": 607.548,
+        "policy_version": 1649,
+        "probe": "min_010_ep114",
+        "successes": 2,
+        "total": 24,
+        "train_n": 114,
+        "updates": 8244
+      },
+      {
+        "active_s": 900.104,
+        "policy_version": 2461,
+        "probe": "min_015_ep171",
+        "successes": 2,
+        "total": 24,
+        "train_n": 171,
+        "updates": 12300
+      },
+      {
+        "active_s": 1203.493,
+        "policy_version": 3295,
+        "probe": "min_020_ep232",
+        "successes": 4,
+        "total": 24,
+        "train_n": 232,
+        "updates": 16470
+      },
+      {
+        "active_s": 1500.8,
+        "policy_version": 4122,
+        "probe": "min_025_ep296",
+        "successes": 6,
+        "total": 24,
+        "train_n": 296,
+        "updates": 20602
+      },
+      {
+        "active_s": 1803.16,
+        "policy_version": 4955,
+        "probe": "min_030_ep352",
+        "successes": 8,
+        "total": 24,
+        "train_n": 352,
+        "updates": 24767
+      }
+    ],
+    "eval_episodes": 24,
+    "eval_seed": 16,
+    "last": {
+      "active_s": 1803.16,
+      "policy_version": 4955,
+      "probe": "min_030_ep352",
+      "successes": 8,
+      "total": 24,
+      "train_n": 352,
+      "updates": 24767
+    },
+    "name": "live_spoon",
+    "planner_steps": 12361,
+    "probe_count": 7,
+    "provenance": {
+      "commit": "8f72af9e64fae243ee8c99bbee4142c646ae95e4",
+      "runtime": "a97dbf99b301c56587f957a7b041c0bb4086b60c9350cf80183c0a3010976be7",
+      "simulator": "2bddbc90f82461c76ddb7c062a242706cf270e4aeeb6ca70f3b780364e90e4f7"
+    },
+    "seed": 0,
+    "tasks": [
+      "PutSpoonOnTableClothInScene-v0"
+    ],
+    "training_rows_after_last_probe": 0,
+    "training_seed": 100,
+    "training_sha256": "e0926630084d8e41c4a7a0093d61b3ef52a94936d31d39d77c7cc78f4bf5fea5",
+    "training_steps": 21671,
+    "triggers": {
+      "deadline_rescue": 11,
+      "diverging": 45,
+      "high_uncertainty": 2,
+      "missed_grasp": 6,
+      "seed_episode": 2,
+      "stagnation": 284,
+      "untrained_policy": 2
+    },
+    "update_mode": "live"
+  },
+  {
+    "arm": "markov",
+    "assisted_training_successes": 311,
+    "changed_version": [],
+    "complete": true,
+    "condition": "none",
+    "curve": [
+      {
+        "active_s": 0.0,
+        "policy_version": 0,
+        "probe": "min_000",
+        "successes": 0,
+        "total": 24,
+        "train_n": 0,
+        "updates": 0
+      },
+      {
+        "active_s": 301.777,
+        "policy_version": 300,
+        "probe": "min_005_ep062",
+        "successes": 0,
+        "total": 24,
+        "train_n": 62,
+        "updates": 1500
+      },
+      {
+        "active_s": 618.799,
+        "policy_version": 600,
+        "probe": "min_010_ep120",
+        "successes": 2,
+        "total": 24,
+        "train_n": 120,
+        "updates": 3000
+      },
+      {
+        "active_s": 901.407,
+        "policy_version": 850,
+        "probe": "min_015_ep178",
+        "successes": 1,
+        "total": 24,
+        "train_n": 178,
+        "updates": 4250
+      },
+      {
+        "active_s": 1202.913,
+        "policy_version": 1150,
+        "probe": "min_020_ep237",
+        "successes": 9,
+        "total": 24,
+        "train_n": 237,
+        "updates": 5750
+      },
+      {
+        "active_s": 1500.999,
+        "policy_version": 1450,
+        "probe": "min_025_ep299",
+        "successes": 5,
+        "total": 24,
+        "train_n": 299,
+        "updates": 7250
+      },
+      {
+        "active_s": 1809.485,
+        "policy_version": 1800,
+        "probe": "min_030_ep360",
+        "successes": 12,
+        "total": 24,
+        "train_n": 360,
+        "updates": 9000
+      }
+    ],
+    "eval_episodes": 24,
+    "eval_seed": 16,
+    "last": {
+      "active_s": 1809.485,
+      "policy_version": 1800,
+      "probe": "min_030_ep360",
+      "successes": 12,
+      "total": 24,
+      "train_n": 360,
+      "updates": 9000
+    },
+    "name": "batch_online_carrot",
+    "planner_steps": 16042,
+    "probe_count": 7,
+    "provenance": {
+      "commit": "8f72af9e64fae243ee8c99bbee4142c646ae95e4",
+      "runtime": "a97dbf99b301c56587f957a7b041c0bb4086b60c9350cf80183c0a3010976be7",
+      "simulator": "2bddbc90f82461c76ddb7c062a242706cf270e4aeeb6ca70f3b780364e90e4f7"
+    },
+    "seed": 0,
+    "tasks": [
+      "PutCarrotOnPlateInScene-v0"
+    ],
+    "training_rows_after_last_probe": 0,
+    "training_seed": 100,
+    "training_sha256": "bfe49f021067e3fe7c41b8606adae1c38f0bd4f306d1728bba027c9538d95910",
+    "training_steps": 25848,
+    "triggers": {
+      "deadline_rescue": 11,
+      "diverging": 51,
+      "missed_grasp": 11,
+      "seed_episode": 2,
+      "stagnation": 277,
+      "untrained_policy": 8
+    },
+    "update_mode": "batch"
+  },
+  {
+    "arm": "markov",
+    "assisted_training_successes": 39,
+    "changed_version": [],
+    "complete": true,
+    "condition": "none",
+    "curve": [
+      {
+        "active_s": 255.963,
+        "policy_version": 600,
+        "probe": "offline_final",
+        "successes": 0,
+        "total": 24,
+        "train_n": 40,
+        "updates": 3000
+      }
+    ],
+    "eval_episodes": 24,
+    "eval_seed": 16,
+    "last": {
+      "active_s": 255.963,
+      "policy_version": 600,
+      "probe": "offline_final",
+      "successes": 0,
+      "total": 24,
+      "train_n": 40,
+      "updates": 3000
+    },
+    "name": "offline_matched_carrot",
+    "planner_steps": 1866,
+    "probe_count": 1,
+    "provenance": {
+      "commit": "8f72af9e64fae243ee8c99bbee4142c646ae95e4",
+      "runtime": "a97dbf99b301c56587f957a7b041c0bb4086b60c9350cf80183c0a3010976be7",
+      "simulator": "2bddbc90f82461c76ddb7c062a242706cf270e4aeeb6ca70f3b780364e90e4f7"
+    },
+    "seed": 0,
+    "tasks": [
+      "PutCarrotOnPlateInScene-v0"
+    ],
+    "training_rows_after_last_probe": 0,
+    "training_seed": 100,
+    "training_sha256": "db8935b2ba2cae997b23ba4dbb543f3dc5ae9fdd85cadc6e0e32c01aaa950dd3",
+    "training_steps": 1866,
+    "triggers": {
+      "seed_episode": 40
+    },
+    "update_mode": "offline"
+  },
+  {
+    "arm": "markov",
+    "assisted_training_successes": 72,
+    "changed_version": [],
+    "complete": true,
+    "condition": "cue_flash",
+    "curve": [
+      {
+        "active_s": 243.495,
+        "policy_version": 823,
+        "probe": "min_004_ep045",
+        "successes": 1,
+        "total": 16,
+        "train_n": 45,
+        "updates": 4115
+      },
+      {
+        "active_s": 480.794,
+        "policy_version": 1650,
+        "probe": "min_008_ep086",
+        "successes": 2,
+        "total": 16,
+        "train_n": 86,
+        "updates": 8250
+      }
+    ],
+    "eval_episodes": 8,
+    "eval_seed": 16,
+    "last": {
+      "active_s": 480.794,
+      "policy_version": 1650,
+      "probe": "min_008_ep086",
+      "successes": 2,
+      "total": 16,
+      "train_n": 86,
+      "updates": 8250
+    },
+    "name": "p1_cue_markov",
+    "planner_steps": 3835,
+    "probe_count": 2,
+    "provenance": {
+      "commit": "7523c0c2ae4df86a75a0b8ef1d976a6200804895",
+      "runtime": "1b4ee856d3a7391f36ed3cd240ad3b5cff64a5500a40765bd386b4c31c7a938f",
+      "simulator": "2bddbc90f82461c76ddb7c062a242706cf270e4aeeb6ca70f3b780364e90e4f7"
+    },
+    "seed": 0,
+    "tasks": [
+      "CarrotOnNearPlate-v0",
+      "CarrotOnFarPlate-v0"
+    ],
+    "training_rows_after_last_probe": 0,
+    "training_seed": 100,
+    "training_sha256": "f4c47cad45950e2ecff523ea8b9c3f3358a72543b80dc69faa756a841cb24eb8",
+    "training_steps": 6372,
+    "triggers": {
+      "deadline_rescue": 4,
+      "diverging": 30,
+      "missed_grasp": 6,
+      "seed_episode": 4,
+      "stagnation": 42
+    },
+    "update_mode": "live"
+  },
+  {
+    "arm": "ark",
+    "assisted_training_successes": 47,
+    "changed_version": [],
+    "complete": true,
+    "condition": "cue_flash",
+    "curve": [
+      {
+        "active_s": 244.025,
+        "policy_version": 118,
+        "probe": "min_004_ep028",
+        "successes": 0,
+        "total": 16,
+        "train_n": 28,
+        "updates": 587
+      },
+      {
+        "active_s": 487.29,
+        "policy_version": 261,
+        "probe": "min_008_ep054",
+        "successes": 0,
+        "total": 16,
+        "train_n": 54,
+        "updates": 1299
+      }
+    ],
+    "eval_episodes": 8,
+    "eval_seed": 16,
+    "last": {
+      "active_s": 487.29,
+      "policy_version": 261,
+      "probe": "min_008_ep054",
+      "successes": 0,
+      "total": 16,
+      "train_n": 54,
+      "updates": 1299
+    },
+    "name": "p1_cue_ark_15pct",
+    "planner_steps": 2543,
+    "probe_count": 2,
+    "provenance": {
+      "commit": "7523c0c2ae4df86a75a0b8ef1d976a6200804895",
+      "runtime": "1b4ee856d3a7391f36ed3cd240ad3b5cff64a5500a40765bd386b4c31c7a938f",
+      "simulator": "2bddbc90f82461c76ddb7c062a242706cf270e4aeeb6ca70f3b780364e90e4f7"
+    },
+    "seed": 0,
+    "tasks": [
+      "CarrotOnNearPlate-v0",
+      "CarrotOnFarPlate-v0"
+    ],
+    "training_rows_after_last_probe": 0,
+    "training_seed": 100,
+    "training_sha256": "9ecd21eb7e7e9f06aad0ace6562fd461a87f394540e44915e9caca8870cecd08",
+    "training_steps": 4042,
+    "triggers": {
+      "deadline_rescue": 4,
+      "diverging": 20,
+      "high_uncertainty": 6,
+      "missed_grasp": 1,
+      "seed_episode": 4,
+      "stagnation": 19
+    },
+    "update_mode": "live"
+  },
+  {
+    "arm": "ark",
+    "assisted_training_successes": 48,
+    "changed_version": [],
+    "complete": true,
+    "condition": "cue_flash",
+    "curve": [
+      {
+        "active_s": 249.238,
+        "policy_version": 145,
+        "probe": "min_004_ep031",
+        "successes": 0,
+        "total": 16,
+        "train_n": 31,
+        "updates": 725
+      },
+      {
+        "active_s": 483.395,
+        "policy_version": 289,
+        "probe": "min_008_ep054",
+        "successes": 0,
+        "total": 16,
+        "train_n": 54,
+        "updates": 1443
+      }
+    ],
+    "eval_episodes": 8,
+    "eval_seed": 16,
+    "last": {
+      "active_s": 483.395,
+      "policy_version": 289,
+      "probe": "min_008_ep054",
+      "successes": 0,
+      "total": 16,
+      "train_n": 54,
+      "updates": 1443
+    },
+    "name": "p1_cue_linear_0pct",
+    "planner_steps": 2714,
+    "probe_count": 2,
+    "provenance": {
+      "commit": "7523c0c2ae4df86a75a0b8ef1d976a6200804895",
+      "runtime": "1b4ee856d3a7391f36ed3cd240ad3b5cff64a5500a40765bd386b4c31c7a938f",
+      "simulator": "2bddbc90f82461c76ddb7c062a242706cf270e4aeeb6ca70f3b780364e90e4f7"
+    },
+    "seed": 0,
+    "tasks": [
+      "CarrotOnNearPlate-v0",
+      "CarrotOnFarPlate-v0"
+    ],
+    "training_rows_after_last_probe": 0,
+    "training_seed": 100,
+    "training_sha256": "90c114e9299f8f301222b1be9443b7ec6d678985080c88d6bb63e324ab126283",
+    "training_steps": 4269,
+    "triggers": {
+      "deadline_rescue": 3,
+      "diverging": 15,
+      "high_uncertainty": 5,
+      "missed_grasp": 2,
+      "seed_episode": 4,
+      "stagnation": 25
+    },
+    "update_mode": "live"
+  },
+  {
+    "arm": "ark",
+    "assisted_training_successes": 49,
+    "changed_version": [],
+    "complete": true,
+    "condition": "cue_flash",
+    "curve": [
+      {
+        "active_s": 248.172,
+        "policy_version": 145,
+        "probe": "min_004_ep027",
+        "successes": 0,
+        "total": 16,
+        "train_n": 27,
+        "updates": 723
+      },
+      {
+        "active_s": 486.741,
+        "policy_version": 290,
+        "probe": "min_008_ep051",
+        "successes": 0,
+        "total": 16,
+        "train_n": 51,
+        "updates": 1446
+      }
+    ],
+    "eval_episodes": 8,
+    "eval_seed": 16,
+    "last": {
+      "active_s": 486.741,
+      "policy_version": 290,
+      "probe": "min_008_ep051",
+      "successes": 0,
+      "total": 16,
+      "train_n": 51,
+      "updates": 1446
+    },
+    "name": "p1_cue_allkv_100pct",
+    "planner_steps": 2612,
+    "probe_count": 2,
+    "provenance": {
+      "commit": "7523c0c2ae4df86a75a0b8ef1d976a6200804895",
+      "runtime": "1b4ee856d3a7391f36ed3cd240ad3b5cff64a5500a40765bd386b4c31c7a938f",
+      "simulator": "2bddbc90f82461c76ddb7c062a242706cf270e4aeeb6ca70f3b780364e90e4f7"
+    },
+    "seed": 0,
+    "tasks": [
+      "CarrotOnNearPlate-v0",
+      "CarrotOnFarPlate-v0"
+    ],
+    "training_rows_after_last_probe": 0,
+    "training_seed": 100,
+    "training_sha256": "914113685a21adedca606f726a78b04415e496a7ed7517eb3fe9461889e4be22",
+    "training_steps": 4197,
+    "triggers": {
+      "deadline_rescue": 8,
+      "diverging": 16,
+      "high_uncertainty": 4,
+      "missed_grasp": 1,
+      "seed_episode": 4,
+      "stagnation": 18
+    },
+    "update_mode": "live"
+  }
+]

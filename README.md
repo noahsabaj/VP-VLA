@@ -3,12 +3,13 @@
 This project studies when a robot should follow a motion plan and when it should switch to a vision-language-action policy. It builds on [VP-VLA](https://arxiv.org/abs/2603.22003) and tests the two controllers on matched SimplerEnv layouts.
 
 - [Research draft](paper/main.pdf), [supplementary analyses](paper/supplement.pdf) and [original study protocol](experiments/paper/SCOPE_FREEZE.md)
-- [Reproducible paired trials](paper/data/routing/) and [new transfer study](experiments/transfer/PROTOCOL.md)
+- [Original paired trials](paper/data/routing/), [new transfer results](paper/data/transfer/) and [four planned comparisons](experiments/transfer/PROTOCOL.md)
 - [Mac, GitHub and YiLab workflow](docs/yilab.md) for synchronized checkouts, pinned jobs and verified results
-- [Exploratory controller learning curves](experiments/dynamics/) on the original standard tasks
+- [Controller learning curves](experiments/dynamics/) and the width experiment on new layouts
 - [Imitation and memory checks](experiments/learning_results/) with paired interventions on saved policies
 - [Timing and validation protocol](experiments/paper/SPEED.md) for choosing runtime settings on one layout set and testing on another
 - [A simple depth threshold](experiments/transfer/diagnostics/) and a [real-camera check](experiments/depth_audit/) of how often that rule accepts misleading returns
+- [Partial depth loss](experiments/transfer/PARTIAL.md), [reserving an extra camera view](experiments/transfer/SECOND_VIEW.md) and [online calibration](experiments/transfer/ONLINE_CALIBRATION.md)
 
 The archived routing study can be checked with Python 3.10+ and NumPy 1.26.4. Run `python -m experiments.paper.replay` to refit the four predictors and check all four U comparisons on CPU. GPU work on YiLab uses the [guarded launcher](docs/yilab.md).
 

@@ -1,0 +1,171 @@
+{
+  "eligible": 222,
+  "exempt": {
+    "plane": 32,
+    "policy": 18,
+    "raw": 32,
+    "second": 32,
+    "shared": 32
+  },
+  "fallback": 2,
+  "n": 224,
+  "no_look": 168,
+  "patterns": {
+    "scatter": {
+      "n": 112,
+      "plane": 88,
+      "raw": 87,
+      "reserved": 0,
+      "second": 87,
+      "shared": 83
+    },
+    "side": {
+      "n": 112,
+      "plane": 87,
+      "raw": 80,
+      "reserved": 112,
+      "second": 86,
+      "shared": 79
+    }
+  },
+  "plane_targeted": 175,
+  "reserved": 112,
+  "second": {
+    "all": {
+      "acquired": 221,
+      "losses": 5,
+      "mean_acquisition_ms": 41.286,
+      "rescues": 11,
+      "reserved": 222,
+      "success": 174
+    },
+    "net_vs_all": {
+      "ci_pp": [
+        -1.7857,
+        1.7857
+      ],
+      "diff_pp": 0.0
+    },
+    "net_vs_never": {
+      "ci_pp": [
+        0.0,
+        5.8036
+      ],
+      "diff_pp": 2.6786
+    },
+    "net_vs_plane": {
+      "ci_pp": [
+        -1.3393,
+        0.0
+      ],
+      "diff_pp": -0.4464
+    },
+    "net_vs_random": {
+      "ci_pp": [
+        -0.279,
+        2.9083
+      ],
+      "diff_pp": 1.3321
+    },
+    "random_expected_gain": 3.01613,
+    "targeted": {
+      "acquired": 112,
+      "losses": 3,
+      "mean_acquisition_ms": 41.324,
+      "rescues": 9,
+      "reserved": 112,
+      "success": 174
+    }
+  },
+  "shared": {
+    "all": {
+      "acquired": 220,
+      "losses": 7,
+      "mean_acquisition_ms": 42.604,
+      "rescues": 2,
+      "reserved": 222,
+      "success": 163
+    },
+    "net_vs_all": {
+      "ci_pp": [
+        0.0,
+        4.0179
+      ],
+      "diff_pp": 1.7857
+    },
+    "net_vs_never": {
+      "ci_pp": [
+        -1.7857,
+        0.8929
+      ],
+      "diff_pp": -0.4464
+    },
+    "net_vs_plane": {
+      "ci_pp": [
+        -6.6964,
+        -0.4464
+      ],
+      "diff_pp": -3.5714
+    },
+    "net_vs_random": {
+      "ci_pp": [
+        -0.572,
+        1.8555
+      ],
+      "diff_pp": 0.6696
+    },
+    "random_expected_gain": -2.5,
+    "targeted": {
+      "acquired": 112,
+      "losses": 2,
+      "mean_acquisition_ms": 41.93,
+      "rescues": 1,
+      "reserved": 112,
+      "success": 167
+    }
+  },
+  "shared_fault_sensitivity": {
+    "over_plane": [
+      {
+        "max": -1,
+        "min": -1,
+        "shared": 0,
+        "uniform_mean": -1.0
+      },
+      {
+        "max": 3,
+        "min": -12,
+        "shared": 28,
+        "uniform_mean": -2.75
+      },
+      {
+        "max": 3,
+        "min": -12,
+        "shared": 56,
+        "uniform_mean": -4.5
+      },
+      {
+        "max": 3,
+        "min": -12,
+        "shared": 84,
+        "uniform_mean": -6.25
+      },
+      {
+        "max": -8,
+        "min": -8,
+        "shared": 112,
+        "uniform_mean": -8.0
+      }
+    ],
+    "q_only": 11,
+    "reserved": 112,
+    "s_only": 4
+  },
+  "standalone": {
+    "plane": 175,
+    "policy": 59,
+    "raw": 167,
+    "second": 173,
+    "shared": 162
+  }
+}

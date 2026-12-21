@@ -1,0 +1,1082 @@
+{
+  "iid18_policy": {
+    "put the carrot into the yellow basket": [
+      1,
+      1,
+      0,
+      0,
+      0,
+      1,
+      1,
+      0,
+      1,
+      0,
+      1,
+      0,
+      0,
+      1,
+      0,
+      0,
+      0,
+      0,
+      1,
+      1,
+      0,
+      0,
+      1,
+      1,
+      0,
+      0,
+      0,
+      0,
+      1,
+      1,
+      0,
+      0,
+      0,
+      1,
+      0,
+      0,
+      1,
+      1,
+      1,
+      0,
+      0,
+      1,
+      0,
+      1,
+      0,
+      1,
+      0,
+      1
+    ],
+    "put the carrot that is closer to the towel on the plate": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      1,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      1,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      1,
+      0,
+      1,
+      0,
+      0,
+      0,
+      0,
+      1,
+      1,
+      1,
+      0,
+      0,
+      0,
+      1,
+      1,
+      0,
+      0,
+      0,
+      0,
+      0,
+      1,
+      0,
+      1,
+      0,
+      0,
+      0,
+      0
+    ],
+    "put the eggplant on the plate": [
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      0,
+      0,
+      0,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1
+    ],
+    "put the soda can on the towel": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    "put the sponge on the plate": [
+      1,
+      1,
+      1,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      1,
+      1,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      1,
+      1,
+      0,
+      0,
+      0,
+      0,
+      1,
+      0,
+      0,
+      0,
+      0,
+      0,
+      1,
+      0,
+      1,
+      0,
+      0,
+      1,
+      1,
+      0,
+      0,
+      0,
+      1,
+      1,
+      1
+    ],
+    "put the spoon on the towel the carrot on the plate and the green cube on the yellow cube": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    "put the vegetable that is not orange on the towel": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      1,
+      1,
+      0,
+      0,
+      0,
+      1,
+      0,
+      0,
+      0,
+      0,
+      0,
+      1,
+      0,
+      0,
+      0,
+      1,
+      0,
+      0,
+      0,
+      0,
+      1,
+      0,
+      1,
+      0,
+      0,
+      1,
+      0,
+      1,
+      1,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      1,
+      0,
+      1,
+      0,
+      0,
+      0,
+      1,
+      0
+    ],
+    "put the yellow cube on the plate then stack the green cube on it": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      1,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      1,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ]
+  },
+  "reference_budget": 8,
+  "results": {
+    "clean": {
+      "G_successes": 207,
+      "budgets": {
+        "16": {
+          "ci_pp": [
+            -2.734,
+            0.0
+          ],
+          "diff_pp": -1.172,
+          "losses": 3,
+          "per_task_net": {
+            "NovelCanOnTowel-v0": 0,
+            "NovelCarrotByTowelOnPlate-v0": 0,
+            "NovelCarrotInBasket-v0": 0,
+            "NovelEggplantOnPlate-v0": -3,
+            "NovelNotOrangeOnTowel-v0": 0,
+            "NovelSpongeOnPlate-v0": 0,
+            "NovelStackOnPlate-v0": 0,
+            "NovelThreeStep-v0": 0
+          },
+          "rescues": 0,
+          "subset_sensitivity": {
+            "central_95_counts": [
+              204,
+              207
+            ],
+            "mean_successes": 206.13969,
+            "prob_above_G": 0.0,
+            "prob_below_G": 0.286772
+          },
+          "successes": 204
+        },
+        "2": {
+          "ci_pp": [
+            0.0,
+            0.0
+          ],
+          "diff_pp": 0.0,
+          "losses": 0,
+          "per_task_net": {
+            "NovelCanOnTowel-v0": 0,
+            "NovelCarrotByTowelOnPlate-v0": 0,
+            "NovelCarrotInBasket-v0": 0,
+            "NovelEggplantOnPlate-v0": 0,
+            "NovelNotOrangeOnTowel-v0": 0,
+            "NovelSpongeOnPlate-v0": 0,
+            "NovelStackOnPlate-v0": 0,
+            "NovelThreeStep-v0": 0
+          },
+          "rescues": 0,
+          "subset_sensitivity": {
+            "central_95_counts": [
+              207,
+              207
+            ],
+            "mean_successes": 207.0,
+            "prob_above_G": 0.0,
+            "prob_below_G": 0.0
+          },
+          "successes": 207
+        },
+        "32": {
+          "ci_pp": [
+            0.0,
+            0.0
+          ],
+          "diff_pp": 0.0,
+          "losses": 0,
+          "per_task_net": {
+            "NovelCanOnTowel-v0": 0,
+            "NovelCarrotByTowelOnPlate-v0": 0,
+            "NovelCarrotInBasket-v0": 0,
+            "NovelEggplantOnPlate-v0": 0,
+            "NovelNotOrangeOnTowel-v0": 0,
+            "NovelSpongeOnPlate-v0": 0,
+            "NovelStackOnPlate-v0": 0,
+            "NovelThreeStep-v0": 0
+          },
+          "rescues": 0,
+          "subset_sensitivity": {
+            "central_95_counts": [
+              204,
+              207
+            ],
+            "mean_successes": 206.23682,
+            "prob_above_G": 0.0,
+            "prob_below_G": 0.254394
+          },
+          "successes": 207
+        },
+        "4": {
+          "ci_pp": [
+            0.0,
+            0.0
+          ],
+          "diff_pp": 0.0,
+          "losses": 0,
+          "per_task_net": {
+            "NovelCanOnTowel-v0": 0,
+            "NovelCarrotByTowelOnPlate-v0": 0,
+            "NovelCarrotInBasket-v0": 0,
+            "NovelEggplantOnPlate-v0": 0,
+            "NovelNotOrangeOnTowel-v0": 0,
+            "NovelSpongeOnPlate-v0": 0,
+            "NovelStackOnPlate-v0": 0,
+            "NovelThreeStep-v0": 0
+          },
+          "rescues": 0,
+          "subset_sensitivity": {
+            "central_95_counts": [
+              207,
+              207
+            ],
+            "mean_successes": 207.0,
+            "prob_above_G": 0.0,
+            "prob_below_G": 0.0
+          },
+          "successes": 207
+        },
+        "8": {
+          "ci_pp": [
+            0.0,
+            0.0
+          ],
+          "diff_pp": 0.0,
+          "losses": 0,
+          "per_task_net": {
+            "NovelCanOnTowel-v0": 0,
+            "NovelCarrotByTowelOnPlate-v0": 0,
+            "NovelCarrotInBasket-v0": 0,
+            "NovelEggplantOnPlate-v0": 0,
+            "NovelNotOrangeOnTowel-v0": 0,
+            "NovelSpongeOnPlate-v0": 0,
+            "NovelStackOnPlate-v0": 0,
+            "NovelThreeStep-v0": 0
+          },
+          "rescues": 0,
+          "subset_sensitivity": {
+            "central_95_counts": [
+              207,
+              207
+            ],
+            "mean_successes": 207.0,
+            "prob_above_G": 0.0,
+            "prob_below_G": 0.0
+          },
+          "successes": 207
+        }
+      },
+      "n": 256,
+      "targeting_at_8": {
+        "G_successes": 207,
+        "best_fixed_after_F": 207,
+        "extra_switches": 0,
+        "over_shuffle": 0.0,
+        "per_request": {
+          "put the carrot into the yellow basket": {
+            "all_eligible_gain": -14,
+            "eligible": 32,
+            "expected_shuffled_gain": 0.0,
+            "extra_switches": 0,
+            "gain": 0
+          },
+          "put the carrot that is closer to the towel on the plate": {
+            "all_eligible_gain": -23,
+            "eligible": 32,
+            "expected_shuffled_gain": 0.0,
+            "extra_switches": 0,
+            "gain": 0
+          },
+          "put the eggplant on the plate": {
+            "all_eligible_gain": -3,
+            "eligible": 31,
+            "expected_shuffled_gain": 0.0,
+            "extra_switches": 0,
+            "gain": 0
+          },
+          "put the soda can on the towel": {
+            "all_eligible_gain": 0,
+            "eligible": 32,
+            "expected_shuffled_gain": 0.0,
+            "extra_switches": 0,
+            "gain": 0
+          },
+          "put the sponge on the plate": {
+            "all_eligible_gain": -18,
+            "eligible": 32,
+            "expected_shuffled_gain": 0.0,
+            "extra_switches": 0,
+            "gain": 0
+          },
+          "put the spoon on the towel the carrot on the plate and the green cube on the yellow cube": {
+            "all_eligible_gain": -22,
+            "eligible": 32,
+            "expected_shuffled_gain": 0.0,
+            "extra_switches": 0,
+            "gain": 0
+          },
+          "put the vegetable that is not orange on the towel": {
+            "all_eligible_gain": -23,
+            "eligible": 31,
+            "expected_shuffled_gain": 0.0,
+            "extra_switches": 0,
+            "gain": 0
+          },
+          "put the yellow cube on the plate then stack the green cube on it": {
+            "all_eligible_gain": -27,
+            "eligible": 32,
+            "expected_shuffled_gain": 0.0,
+            "extra_switches": 0,
+            "gain": 0
+          }
+        },
+        "shuffled": {
+          "central_95_counts": [
+            207,
+            207
+          ],
+          "mean_successes": 207.0,
+          "prob_above_G": 0.0,
+          "prob_below_G": 0.0
+        },
+        "successes": 207
+      }
+    },
+    "harsh": {
+      "G_successes": 128,
+      "budgets": {
+        "16": {
+          "ci_pp": [
+            2.734,
+            8.594
+          ],
+          "diff_pp": 5.469,
+          "losses": 2,
+          "per_task_net": {
+            "NovelCanOnTowel-v0": 0,
+            "NovelCarrotByTowelOnPlate-v0": 0,
+            "NovelCarrotInBasket-v0": 3,
+            "NovelEggplantOnPlate-v0": 10,
+            "NovelNotOrangeOnTowel-v0": 1,
+            "NovelSpongeOnPlate-v0": 0,
+            "NovelStackOnPlate-v0": 0,
+            "NovelThreeStep-v0": 0
+          },
+          "rescues": 16,
+          "subset_sensitivity": {
+            "central_95_counts": [
+              140,
+              143
+            ],
+            "mean_successes": 141.55965,
+            "prob_above_G": 1.0,
+            "prob_below_G": 0.0
+          },
+          "successes": 142
+        },
+        "2": {
+          "ci_pp": [
+            -5.078,
+            4.297
+          ],
+          "diff_pp": -0.391,
+          "losses": 22,
+          "per_task_net": {
+            "NovelCanOnTowel-v0": 0,
+            "NovelCarrotByTowelOnPlate-v0": 0,
+            "NovelCarrotInBasket-v0": -2,
+            "NovelEggplantOnPlate-v0": 10,
+            "NovelNotOrangeOnTowel-v0": 1,
+            "NovelSpongeOnPlate-v0": -10,
+            "NovelStackOnPlate-v0": 0,
+            "NovelThreeStep-v0": 0
+          },
+          "rescues": 21,
+          "subset_sensitivity": {
+            "central_95_counts": [
+              123,
+              142
+            ],
+            "mean_successes": 136.83865,
+            "prob_above_G": 0.914821,
+            "prob_below_G": 0.068721
+          },
+          "successes": 127
+        },
+        "32": {
+          "ci_pp": [
+            2.734,
+            8.594
+          ],
+          "diff_pp": 5.469,
+          "losses": 2,
+          "per_task_net": {
+            "NovelCanOnTowel-v0": 0,
+            "NovelCarrotByTowelOnPlate-v0": 0,
+            "NovelCarrotInBasket-v0": 3,
+            "NovelEggplantOnPlate-v0": 10,
+            "NovelNotOrangeOnTowel-v0": 1,
+            "NovelSpongeOnPlate-v0": 0,
+            "NovelStackOnPlate-v0": 0,
+            "NovelThreeStep-v0": 0
+          },
+          "rescues": 16,
+          "subset_sensitivity": {
+            "central_95_counts": [
+              141,
+              142
+            ],
+            "mean_successes": 141.72541,
+            "prob_above_G": 1.0,
+            "prob_below_G": 0.0
+          },
+          "successes": 142
+        },
+        "4": {
+          "ci_pp": [
+            1.172,
+            7.422
+          ],
+          "diff_pp": 4.297,
+          "losses": 5,
+          "per_task_net": {
+            "NovelCanOnTowel-v0": 0,
+            "NovelCarrotByTowelOnPlate-v0": 0,
+            "NovelCarrotInBasket-v0": 3,
+            "NovelEggplantOnPlate-v0": 10,
+            "NovelNotOrangeOnTowel-v0": 1,
+            "NovelSpongeOnPlate-v0": -3,
+            "NovelStackOnPlate-v0": 0,
+            "NovelThreeStep-v0": 0
+          },
+          "rescues": 16,
+          "subset_sensitivity": {
+            "central_95_counts": [
+              131,
+              142
+            ],
+            "mean_successes": 138.73659,
+            "prob_above_G": 0.991288,
+            "prob_below_G": 0.005314
+          },
+          "successes": 139
+        },
+        "8": {
+          "ci_pp": [
+            2.734,
+            8.594
+          ],
+          "diff_pp": 5.469,
+          "losses": 2,
+          "per_task_net": {
+            "NovelCanOnTowel-v0": 0,
+            "NovelCarrotByTowelOnPlate-v0": 0,
+            "NovelCarrotInBasket-v0": 3,
+            "NovelEggplantOnPlate-v0": 10,
+            "NovelNotOrangeOnTowel-v0": 1,
+            "NovelSpongeOnPlate-v0": 0,
+            "NovelStackOnPlate-v0": 0,
+            "NovelThreeStep-v0": 0
+          },
+          "rescues": 16,
+          "subset_sensitivity": {
+            "central_95_counts": [
+              136,
+              142
+            ],
+            "mean_successes": 140.88181,
+            "prob_above_G": 0.999458,
+            "prob_below_G": 0.000287
+          },
+          "successes": 142
+        }
+      },
+      "n": 256,
+      "targeting_at_8": {
+        "G_successes": 128,
+        "best_fixed_after_F": 138,
+        "extra_switches": 65,
+        "over_shuffle": 10.81711,
+        "per_request": {
+          "put the carrot into the yellow basket": {
+            "all_eligible_gain": -2,
+            "eligible": 28,
+            "expected_shuffled_gain": -0.21429,
+            "extra_switches": 3,
+            "gain": 3
+          },
+          "put the carrot that is closer to the towel on the plate": {
+            "all_eligible_gain": -9,
+            "eligible": 32,
+            "expected_shuffled_gain": -1.6875,
+            "extra_switches": 6,
+            "gain": 0
+          },
+          "put the eggplant on the plate": {
+            "all_eligible_gain": 10,
+            "eligible": 31,
+            "expected_shuffled_gain": 10.0,
+            "extra_switches": 31,
+            "gain": 10
+          },
+          "put the soda can on the towel": {
+            "all_eligible_gain": -1,
+            "eligible": 32,
+            "expected_shuffled_gain": -0.34375,
+            "extra_switches": 11,
+            "gain": 0
+          },
+          "put the sponge on the plate": {
+            "all_eligible_gain": -10,
+            "eligible": 32,
+            "expected_shuffled_gain": -1.875,
+            "extra_switches": 6,
+            "gain": 0
+          },
+          "put the spoon on the towel the carrot on the plate and the green cube on the yellow cube": {
+            "all_eligible_gain": -17,
+            "eligible": 32,
+            "expected_shuffled_gain": -0.53125,
+            "extra_switches": 1,
+            "gain": 0
+          },
+          "put the vegetable that is not orange on the towel": {
+            "all_eligible_gain": -8,
+            "eligible": 31,
+            "expected_shuffled_gain": -1.29032,
+            "extra_switches": 5,
+            "gain": 1
+          },
+          "put the yellow cube on the plate then stack the green cube on it": {
+            "all_eligible_gain": -14,
+            "eligible": 32,
+            "expected_shuffled_gain": -0.875,
+            "extra_switches": 2,
+            "gain": 0
+          }
+        },
+        "shuffled": {
+          "central_95_counts": [
+            126,
+            137
+          ],
+          "mean_successes": 131.18289,
+          "prob_above_G": 0.823985,
+          "prob_below_G": 0.099371
+        },
+        "successes": 142
+      }
+    },
+    "miss": {
+      "G_successes": 140,
+      "budgets": {
+        "16": {
+          "ci_pp": [
+            -1.953,
+            0.0
+          ],
+          "diff_pp": -0.781,
+          "losses": 2,
+          "per_task_net": {
+            "NovelCanOnTowel-v0": 0,
+            "NovelCarrotByTowelOnPlate-v0": 0,
+            "NovelCarrotInBasket-v0": 0,
+            "NovelEggplantOnPlate-v0": -2,
+            "NovelNotOrangeOnTowel-v0": 0,
+            "NovelSpongeOnPlate-v0": 0,
+            "NovelStackOnPlate-v0": 0,
+            "NovelThreeStep-v0": 0
+          },
+          "rescues": 0,
+          "subset_sensitivity": {
+            "central_95_counts": [
+              138,
+              140
+            ],
+            "mean_successes": 139.42646,
+            "prob_above_G": 0.0,
+            "prob_below_G": 0.286772
+          },
+          "successes": 138
+        },
+        "2": {
+          "ci_pp": [
+            0.0,
+            0.0
+          ],
+          "diff_pp": 0.0,
+          "losses": 0,
+          "per_task_net": {
+            "NovelCanOnTowel-v0": 0,
+            "NovelCarrotByTowelOnPlate-v0": 0,
+            "NovelCarrotInBasket-v0": 0,
+            "NovelEggplantOnPlate-v0": 0,
+            "NovelNotOrangeOnTowel-v0": 0,
+            "NovelSpongeOnPlate-v0": 0,
+            "NovelStackOnPlate-v0": 0,
+            "NovelThreeStep-v0": 0
+          },
+          "rescues": 0,
+          "subset_sensitivity": {
+            "central_95_counts": [
+              140,
+              140
+            ],
+            "mean_successes": 140.0,
+            "prob_above_G": 0.0,
+            "prob_below_G": 0.0
+          },
+          "successes": 140
+        },
+        "32": {
+          "ci_pp": [
+            0.0,
+            0.0
+          ],
+          "diff_pp": 0.0,
+          "losses": 0,
+          "per_task_net": {
+            "NovelCanOnTowel-v0": 0,
+            "NovelCarrotByTowelOnPlate-v0": 0,
+            "NovelCarrotInBasket-v0": 0,
+            "NovelEggplantOnPlate-v0": 0,
+            "NovelNotOrangeOnTowel-v0": 0,
+            "NovelSpongeOnPlate-v0": 0,
+            "NovelStackOnPlate-v0": 0,
+            "NovelThreeStep-v0": 0
+          },
+          "rescues": 0,
+          "subset_sensitivity": {
+            "central_95_counts": [
+              138,
+              140
+            ],
+            "mean_successes": 139.49121,
+            "prob_above_G": 0.0,
+            "prob_below_G": 0.254394
+          },
+          "successes": 140
+        },
+        "4": {
+          "ci_pp": [
+            0.0,
+            0.0
+          ],
+          "diff_pp": 0.0,
+          "losses": 0,
+          "per_task_net": {
+            "NovelCanOnTowel-v0": 0,
+            "NovelCarrotByTowelOnPlate-v0": 0,
+            "NovelCarrotInBasket-v0": 0,
+            "NovelEggplantOnPlate-v0": 0,
+            "NovelNotOrangeOnTowel-v0": 0,
+            "NovelSpongeOnPlate-v0": 0,
+            "NovelStackOnPlate-v0": 0,
+            "NovelThreeStep-v0": 0
+          },
+          "rescues": 0,
+          "subset_sensitivity": {
+            "central_95_counts": [
+              140,
+              140
+            ],
+            "mean_successes": 140.0,
+            "prob_above_G": 0.0,
+            "prob_below_G": 0.0
+          },
+          "successes": 140
+        },
+        "8": {
+          "ci_pp": [
+            0.0,
+            0.0
+          ],
+          "diff_pp": 0.0,
+          "losses": 0,
+          "per_task_net": {
+            "NovelCanOnTowel-v0": 0,
+            "NovelCarrotByTowelOnPlate-v0": 0,
+            "NovelCarrotInBasket-v0": 0,
+            "NovelEggplantOnPlate-v0": 0,
+            "NovelNotOrangeOnTowel-v0": 0,
+            "NovelSpongeOnPlate-v0": 0,
+            "NovelStackOnPlate-v0": 0,
+            "NovelThreeStep-v0": 0
+          },
+          "rescues": 0,
+          "subset_sensitivity": {
+            "central_95_counts": [
+              140,
+              140
+            ],
+            "mean_successes": 140.0,
+            "prob_above_G": 0.0,
+            "prob_below_G": 0.0
+          },
+          "successes": 140
+        }
+      },
+      "n": 256,
+      "targeting_at_8": {
+        "G_successes": 140,
+        "best_fixed_after_F": 140,
+        "extra_switches": 0,
+        "over_shuffle": 0.0,
+        "per_request": {
+          "put the carrot into the yellow basket": {
+            "all_eligible_gain": -14,
+            "eligible": 32,
+            "expected_shuffled_gain": 0.0,
+            "extra_switches": 0,
+            "gain": 0
+          },
+          "put the carrot that is closer to the towel on the plate": {
+            "all_eligible_gain": -10,
+            "eligible": 13,
+            "expected_shuffled_gain": 0.0,
+            "extra_switches": 0,
+            "gain": 0
+          },
+          "put the eggplant on the plate": {
+            "all_eligible_gain": -2,
+            "eligible": 11,
+            "expected_shuffled_gain": 0.0,
+            "extra_switches": 0,
+            "gain": 0
+          },
+          "put the soda can on the towel": {
+            "all_eligible_gain": 0,
+            "eligible": 12,
+            "expected_shuffled_gain": 0.0,
+            "extra_switches": 0,
+            "gain": 0
+          },
+          "put the sponge on the plate": {
+            "all_eligible_gain": -4,
+            "eligible": 11,
+            "expected_shuffled_gain": 0.0,
+            "extra_switches": 0,
+            "gain": 0
+          },
+          "put the spoon on the towel the carrot on the plate and the green cube on the yellow cube": {
+            "all_eligible_gain": -14,
+            "eligible": 18,
+            "expected_shuffled_gain": 0.0,
+            "extra_switches": 0,
+            "gain": 0
+          },
+          "put the vegetable that is not orange on the towel": {
+            "all_eligible_gain": -6,
+            "eligible": 9,
+            "expected_shuffled_gain": 0.0,
+            "extra_switches": 0,
+            "gain": 0
+          },
+          "put the yellow cube on the plate then stack the green cube on it": {
+            "all_eligible_gain": -13,
+            "eligible": 15,
+            "expected_shuffled_gain": 0.0,
+            "extra_switches": 0,
+            "gain": 0
+          }
+        },
+        "shuffled": {
+          "central_95_counts": [
+            140,
+            140
+          ],
+          "mean_successes": 140.0,
+          "prob_above_G": 0.0,
+          "prob_below_G": 0.0
+        },
+        "successes": 140
+      }
+    }
+  }
+}

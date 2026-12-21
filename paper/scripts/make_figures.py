@@ -235,6 +235,122 @@ def energy(data):
     finish(fig, "fig4_energy_pareto.pdf")
 
 
+def calibration():
+    """Differences on the same 256 trials. The band varies historical samples only."""
+    table = json.loads((DATA / "transfer" / "summary.json").read_text())["cells"]["t5_harsh"]
+    probes = json.loads((DATA / "transfer" / "calibration.json").read_text())["results"]["harsh"]
+    labels = {
+        "NovelSpongeOnPlate-v0": "Sponge on plate",
+        "NovelCanOnTowel-v0": "Can on towel",
+        "NovelEggplantOnPlate-v0": "Eggplant on plate",
+        "NovelCarrotInBasket-v0": "Carrot in basket",
+        "NovelNotOrangeOnTowel-v0": "Vegetable by color",
+        "NovelCarrotByTowelOnPlate-v0": "Closer carrot",
+        "NovelStackOnPlate-v0": "Stack on plate",
+        "NovelThreeStep-v0": "Three moves",
+    }
+    rows = table["by_task"]
+    fix = probes["budgets"]["8"]["per_task_net"]
+    assert set(rows) == set(fix) == set(labels)
+    fig, (ax, bx) = plt.subplots(1, 2, figsize=(WIDTH - 1.05, 2.36), gridspec_kw=dict(width_ratios=(1.12, 1)))
+    fig.subplots_adjust(left=0.01, right=0.985, bottom=0.18, top=0.84, wspace=0.31)
+    labels_a = ["Task-free selector", "Eight probes"]
+    y = np.arange(len(labels))[::-1]
+    a = [rows[k]["successes"]["A"] - rows[k]["successes"]["G"] for k in labels]
+    b = [fix[k] for k in labels]
+    ax.set(
+        xlim=(-16.5, 13.5),
+        ylim=(-0.55, 7.55),
+        yticks=y,
+        yticklabels=list(labels.values()),
+        xlabel="Net successes per 32 trials",
+        xticks=[-12, -8, -4, 0, 4, 8, 12],
+    )
+    for i, left, right in zip(y, a, b, strict=True):
+        ax.hlines(i, min(left, right), max(left, right), colors=GRID, lw=1.3)
+    ax.axvline(0, color=MUTED, lw=0.7, ls=(0, (2, 2)))
+    for vals, offset, marker, color, label in [(a, 0.10, "o", RUST, labels_a[0]), (b, -0.10, "s", TEAL, labels_a[1])]:
+        ax.plot(
+            vals,
+            y + offset,
+            marker=marker,
+            markersize=3.9,
+            mec="white",
+            mew=0.45,
+            color=color,
+            linestyle="none",
+            label=label,
+        )
+        for i, v, alternative in zip(y, vals, b if vals is a else a, strict=True):
+            if v:
+                left = v < 0 or (v > 0 and alternative > v)
+                ax.text(
+                    v + (-0.7 if left else 0.7),
+                    i + offset,
+                    f"{v:+d}".replace("-", "\N{MINUS SIGN}"),
+                    ha="right" if left else "left",
+                    va="center",
+                    color=color,
+                    fontsize=6.0,
+                )
+    ax.legend(
+        loc="lower center",
+        bbox_to_anchor=(0.47, 0.986),
+        ncol=2,
+        handlelength=1,
+        handletextpad=0.25,
+        columnspacing=1.6,
+        borderpad=0.05,
+    )
+    ax.set_title("(a) Gain over the guard under harsh noise", loc="left", pad=15, color=INK, weight="bold", fontsize=7.3)
+    ax.grid(axis="x", lw=0.35, color=GRID, alpha=0.7)
+
+    q = probes["budgets"]
+    names = sorted(q, key=int)
+    x = np.arange(len(names))
+    original = [q[k]["successes"] for k in names]
+    mean = [q[k]["subset_sensitivity"]["mean_successes"] for k in names]
+    low, high = np.array([q[k]["subset_sensitivity"]["central_95_counts"] for k in names]).T
+    bx.set(
+        ylim=(119, 148),
+        xlim=(-0.36, len(names) - 0.64),
+        xticks=x,
+        xticklabels=names,
+        yticks=[120, 125, 130, 135, 140, 145],
+        xlabel="Labeled policy trials per request",
+        ylabel="Successes in 256 trials",
+    )
+    bx.grid(axis="y", lw=0.4, color=GRID)
+    bx.axhline(probes["G_successes"], color=MUTED, lw=0.7, ls=(0, (3, 2)))
+    bx.text(4.25, probes["G_successes"] - 1, "Guard without labels", color=MUTED, fontsize=6.2, ha="right", va="top")
+    bx.plot(x, mean, color=BLUE, lw=0.85, marker="o", ms=3.1, label="Subset mean")
+    bx.vlines(x, low, high, color=BLUE, lw=0.8)
+    for dy in [low, high]:
+        bx.hlines(dy, x - 0.08, x + 0.08, color=BLUE, lw=0.8)
+    bx.plot(
+        x + 0.105,
+        original,
+        ls="none",
+        marker="s",
+        color=TEAL,
+        ms=3.6,
+        markeredgecolor="white",
+        mew=0.45,
+        label="First trials",
+    )
+    bx.legend(
+        loc="lower center",
+        bbox_to_anchor=(0.48, 0.986),
+        ncol=2,
+        handlelength=1.2,
+        handletextpad=0.3,
+        columnspacing=1.5,
+        borderpad=0.05,
+    )
+    bx.set_title("(b) Which calibration trials were used?", loc="left", pad=15, color=INK, weight="bold", fontsize=7.3)
+    finish(fig, "fig6_calibration.pdf")
+
+
 def main():
     plt.rcParams.update(
         {
@@ -265,6 +381,7 @@ def main():
     distillation(data)
     depth_study(data)
     energy(data)
+    calibration()
 
 
 if __name__ == "__main__":

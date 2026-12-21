@@ -253,6 +253,14 @@ def test_partial_losses_use_the_same_layout_units_for_both_corrections(tmp_path)
     assert report["interaction"]["diff_pp"] == 100 and report["correction_side"]["positive"] == 224
     assert report["cells"]["scatter_raw"]["median_error_mm"] == 1
     assert report["side_routing"]["G"]["switched"] == 224
+    assert report["max_visible_pixel_difference"] == 0
+    assert report["same_count_successes"]["side_plane"] == report["cells"]["side_plane"]["success"]
+    shifted = list(rows)
+    index = next(i for i, r in enumerate(shifted) if r.visible)
+    shifted[index] = replace(shifted[index], visible=101, removed=81)
+    check = summarize(shifted, (80,))["80"]
+    assert check["same_mask_count"] == 223 and check["max_visible_pixel_difference"] == 1
+    assert check["interaction"] == report["interaction"]
     with pytest.raises(ValueError, match="Duplicate"):
         summarize([*rows, rows[-1]], (80,))
     with pytest.raises(ValueError, match="Incomplete"):

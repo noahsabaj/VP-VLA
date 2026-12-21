@@ -1,0 +1,208 @@
+{
+  "80": {
+    "cells": {
+      "scatter_plane": {
+        "applied": 224,
+        "below_threshold": 224,
+        "corrected": 224,
+        "exempt_success": 32,
+        "mean_valid_pct": 20.0267,
+        "median_error_mm": 4.1553,
+        "per_task": {
+          "NovelCanOnTowel-v0": 0,
+          "NovelCarrotByTowelOnPlate-v0": 31,
+          "NovelEggplantOnPlate-v0": 31,
+          "NovelNotOrangeOnTowel-v0": 31,
+          "NovelSpongeOnPlate-v0": 32,
+          "NovelStackOnPlate-v0": 28,
+          "NovelThreeStep-v0": 24
+        },
+        "success": 177
+      },
+      "scatter_raw": {
+        "applied": 224,
+        "below_threshold": 224,
+        "corrected": 0,
+        "exempt_success": 32,
+        "mean_valid_pct": 20.0274,
+        "median_error_mm": 3.8782,
+        "per_task": {
+          "NovelCanOnTowel-v0": 0,
+          "NovelCarrotByTowelOnPlate-v0": 31,
+          "NovelEggplantOnPlate-v0": 31,
+          "NovelNotOrangeOnTowel-v0": 31,
+          "NovelSpongeOnPlate-v0": 32,
+          "NovelStackOnPlate-v0": 27,
+          "NovelThreeStep-v0": 21
+        },
+        "success": 173
+      },
+      "side_plane": {
+        "applied": 224,
+        "below_threshold": 224,
+        "corrected": 224,
+        "exempt_success": 32,
+        "mean_valid_pct": 19.9227,
+        "median_error_mm": 7.3369,
+        "per_task": {
+          "NovelCanOnTowel-v0": 0,
+          "NovelCarrotByTowelOnPlate-v0": 31,
+          "NovelEggplantOnPlate-v0": 31,
+          "NovelNotOrangeOnTowel-v0": 31,
+          "NovelSpongeOnPlate-v0": 32,
+          "NovelStackOnPlate-v0": 28,
+          "NovelThreeStep-v0": 22
+        },
+        "success": 175
+      },
+      "side_raw": {
+        "applied": 224,
+        "below_threshold": 224,
+        "corrected": 0,
+        "exempt_success": 32,
+        "mean_valid_pct": 19.923,
+        "median_error_mm": 39.856,
+        "per_task": {
+          "NovelCanOnTowel-v0": 0,
+          "NovelCarrotByTowelOnPlate-v0": 29,
+          "NovelEggplantOnPlate-v0": 29,
+          "NovelNotOrangeOnTowel-v0": 31,
+          "NovelSpongeOnPlate-v0": 31,
+          "NovelStackOnPlate-v0": 20,
+          "NovelThreeStep-v0": 19
+        },
+        "success": 159
+      }
+    },
+    "correction_scatter": {
+      "ci_pp": [
+        0.0,
+        4.0179
+      ],
+      "diff_pp": 1.7857,
+      "negative": 1,
+      "positive": 5
+    },
+    "correction_side": {
+      "ci_pp": [
+        3.125,
+        11.1607
+      ],
+      "diff_pp": 7.1429,
+      "negative": 4,
+      "positive": 20
+    },
+    "eligible": 224,
+    "exempt": 32,
+    "interaction": {
+      "ci_pp": [
+        0.8929,
+        9.8214
+      ],
+      "diff_pp": 5.3571,
+      "negative": 8,
+      "positive": 20
+    },
+    "matched_error_n": 224,
+    "max_visible_pixel_difference": 3,
+    "policy_success": 59,
+    "same_count_successes": {
+      "scatter_plane": 149,
+      "scatter_raw": 147,
+      "side_plane": 148,
+      "side_raw": 136
+    },
+    "same_mask_count": 182,
+    "scatter_minus_side": {
+      "ci_pp": [
+        2.2321,
+        10.7143
+      ],
+      "diff_pp": 6.25,
+      "negative": 6,
+      "positive": 20
+    },
+    "scatter_routing": {
+      "A": {
+        "plane_minus_router": {
+          "ci_pp": [
+            47.3214,
+            58.0357
+          ],
+          "diff_pp": 52.6786,
+          "negative": 2,
+          "positive": 120
+        },
+        "success": 59,
+        "switched": 224
+      },
+      "F": {
+        "plane_minus_router": {
+          "ci_pp": [
+            47.3214,
+            58.0357
+          ],
+          "diff_pp": 52.6786,
+          "negative": 2,
+          "positive": 120
+        },
+        "success": 59,
+        "switched": 224
+      },
+      "G": {
+        "plane_minus_router": {
+          "ci_pp": [
+            47.3214,
+            58.0357
+          ],
+          "diff_pp": 52.6786,
+          "negative": 2,
+          "positive": 120
+        },
+        "success": 59,
+        "switched": 224
+      }
+    },
+    "side_routing": {
+      "A": {
+        "plane_minus_router": {
+          "ci_pp": [
+            46.4286,
+            57.1429
+          ],
+          "diff_pp": 51.7857,
+          "negative": 2,
+          "positive": 118
+        },
+        "success": 59,
+        "switched": 224
+      },
+      "F": {
+        "plane_minus_router": {
+          "ci_pp": [
+            46.4286,
+            57.1429
+          ],
+          "diff_pp": 51.7857,
+          "negative": 2,
+          "positive": 118
+        },
+        "success": 59,
+        "switched": 224
+      },
+      "G": {
+        "plane_minus_router": {
+          "ci_pp": [
+            46.4286,
+            57.1429
+          ],
+          "diff_pp": 51.7857,
+          "negative": 2,
+          "positive": 118
+        },
+        "success": 59,
+        "switched": 224
+      }
+    }
+  }
+}

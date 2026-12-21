@@ -52,6 +52,13 @@ jobs:
           python -m experiments.paper.audit
           python -m experiments.paper.replay
           python -m experiments.transfer.depth_check
+          python -m experiments.transfer.score paper/data/transfer --check
+          python -m experiments.transfer.calibration paper/data/transfer --check
+          python -m experiments.transfer.depth_check --fresh paper/data/transfer
+          python -m experiments.transfer.repeat_words --check
+          python -m experiments.transfer.views --check
+          python -m experiments.transfer.partial --primary-only --check
+          python -m experiments.learning_audit --check
           python -m experiments.depth_audit.cleargrasp
           python -m experiments.depth_audit.thresholds
           python -m experiments.ark_memory.rechecks placement

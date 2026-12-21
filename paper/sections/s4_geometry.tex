@@ -1,0 +1,39 @@
+\section{Missing Pixels, Geometry and Additional Views}
+\label{sec:geometry}
+
+\subsection{Controlled removal}
+We specified both interventions after examining \lay{18} and before collecting partial-depth trials. We used the same $32$ \lay{27} layouts for each of seven eligible tasks and retained the static-basket task as a separate negative control. At every frame we recomputed the visible destination silhouette. Scattered loss sorts pixels by a seeded permutation. One-sided loss sorts by image column, breaking ties by row and drawing the side once per episode. We removed the same fraction in both cases, rounding to the nearest pixel. The planner never receives the simulator mask or pattern label.
+
+At $80\%$ loss the visible pixel count differed by at most three across the four runs. On the $182$ layouts with identical visible and removed counts, scattered loss gave $147$ successes before and $149$ after projection. One-sided loss gave $136$ and $148$. We retain all $224$ in the main comparison. First-frame error compares the measured center to the first simulator goal, which may differ from the predicted target in a longer instruction.
+
+\subsection{Projecting the destination}
+The repair requires at least five measured points, at least $10\%$ valid depth and at least one missing pixel in the detected destination. Let $h$ denote the median robot-frame height of the measured points. Given camera origin $o$ and a calibrated ray $r$ through a pixel in the eroded mask, the intersection is
+\[
+ q=o+\frac{h-o_z}{r_z}r.
+\]
+We take horizontal coordinate medians over valid intersections. When this construction fails, we retain the measured center. We preserve vertical extent, the obstacle cloud, source localization and the motion planner. Sloped objects, unreliable heights or a poor RGB mask may violate the assumptions of the repair.
+
+\begin{table}[t]
+\centering
+\caption{Value of Reserving One Additional View}
+\label{tab:views}
+\scriptsize
+\setlength{\tabcolsep}{3.2pt}
+\begin{tabular}{@{}lrrrrr@{}}
+\toprule
+Method & Reserved & Acquired & Solved & Up & Down\\
+\midrule
+\tableinput tables/views.tex
+\bottomrule
+\end{tabular}
+
+\vspace{2pt}
+\raggedright\scriptsize{All rows use the same $224$ episodes with partial depth loss. Up and Down refer to successes gained and lost relative to the first view. Clear leaves the second view unaffected by the injected loss. Shared also degrades that view.}
+\end{table}
+
+\subsection{What can the second camera see?}
+We used scattered removal for even indices and one-sided removal for odd indices. A failed language plan, unsuccessful pregrasp or fewer than five destination points sends the request to the RGB policy. This happened twice. On the remaining $222$ trials we replay decisions from first-view measurements on independently executed planner variants. A difference of at least $15$\,mm between measured and projected centers selects all $112$ one-sided cases and no scattered cases. This perfect separation concerns these two synthetic patterns.
+
+Both views use the same intrinsics. The second view fills missing depth after reprojection into the original view, keeping the nearest surface at each pixel and preserving all original measurements. It changes neither the destination mask nor the collision model. We charge the reservation even if no image is acquired. For a shared fault we remove the same fraction from the second silhouette with the same pattern and side. Sensor overlap is imperfect because of occlusion and discretization.
+
+Compared with plane repair on the selected cases, the second camera changes success by $-0.4\pp$ $[-1.3,0.0]$ with a clear view and by $-3.6\pp$ $[-6.7,-0.4]$ with a shared fault (Table~\ref{tab:views}). Suppose exactly $56$ of $112$ reservations have a shared fault. Starting with the clear-view total, add the $56$ smallest or largest differences between the shared and clear outcomes to bound the gain over repair. The possible gains range from $-12$ to $+3$ successes, with mean $-4.5$ for uniform assignment. This retrospective calculation reflects uncertainty about which episodes share faults, including any execution variation in the paired observations.

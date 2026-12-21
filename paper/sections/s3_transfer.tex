@@ -1,0 +1,79 @@
+\section{Testing the Guard and Labeled Adaptation}
+\label{sec:calibration}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{figures/fig6_calibration.pdf}
+\caption{Harsh noise on eight unfamiliar requests. (a)~Net successes over the geometric guard on each request. The learned task-free selector helps on eggplant but loses successes on six requests. With eight earlier policy trials per request, three requests gain and the others tie the guard. (b)~Squares use the fixed first trials. Circles and bars describe the mean and central $95\%$ of the scores under all calibration subsets of the indicated size. The bars describe sensitivity to selecting earlier examples, conditional on the same $256$ evaluation trials.}
+\label{fig:calibration}
+\end{figure*}
+
+\subsection{Which requests qualify for learned routing?}
+We normalize the instruction by lowercasing and replacing punctuation with spaces, then collapse whitespace. The exact wording rule checks membership in the $280$ VLA-PL training strings. The additional move-level test accepts a pair of names only if it appears in at least half the clean training requests of at least one task. We count single-move predictions on \lay{11} and the fixed harder training layouts. A match inside a longer request is insufficient. For the move-level match, both source and destination queries must each yield one instance. None of the eight unfamiliar requests passed either support test in the new trials.
+
+\begin{table}[t]
+\centering
+\caption{All Paired Outcomes on New Layouts}
+\label{tab:newoutcomes}
+\scriptsize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}lrrrrrrrr@{}}
+\toprule
+Suite, depth & $n$ & Plan & RGB & A & F & L & G & Either\\
+\midrule
+\tableinput tables/transfer.tex
+\bottomrule
+\end{tabular}
+
+\vspace{2pt}
+\raggedright\scriptsize{A compares the learned scores, F uses geometry, L checks exact wording and G adds move support. Either counts the union of the two standalone successes. All counts use independent controller resets on \lay{27}.}
+\end{table}
+
+The original wording matches every standard trial. For reworded requests the move test matches $32$ eggplant trials per condition. The other $96$ fall back to geometry. Thus $T_2$ performance depends on which names the language planner uses for an object and destination. The guard does not recover the full benefit of the learned selector on those tasks (Table~\ref{tab:newoutcomes}). On $T_5$, leaving out any single task yields gains of $13.4$--$23.2\pp$ over A under noise and $6.7$--$15.6\pp$ over planning under missing depth.
+
+\subsection{Repeated execution with different wording}
+Standard and synonym RGB runs both solve $96$ layouts on the first pass. Ten improve and ten regress under rewording. We repeated them in reverse order after seeing the tie. The new counts are $97$ and $94$. On a fixed layout let $a,a'$ and $b,b'$ be the two binary outcomes under each wording. Average the four cross-wording disagreements, then subtract the mean of the two same-wording disagreements. For binary outcomes this equals
+\[
+ \tfrac12[(a-b)(a'-b')+(a-b')(a'-b)].
+\]
+The two disagreement rates are $13.3\%$ and $7.4\%$. The excess is $5.9\pp$ $[2.3,9.8]$, grouping all four tasks by index for resampling. Under independent repeats with constant probabilities per wording, the expected contrast equals the squared difference of the two probabilities. Here the runs share seeds, weights and infrastructure. The contrast describes the whole language and visual prompting pipeline.
+
+\subsection{Prompt handling during a move}
+We compared the complete request with a prompt for the current object and destination on the first $16$ indices of each $T_5$ task under harsh depth. Both conditions use per-move selection, the same escalation margin ($0.25$) and a $55$-step budget before moving to the next subtask. We verified the prompt recorded on each of $63$ whole-episode and $65$ atomic policy activations. Atomic prompts solve $75$ trials against $70$, with ten gains and five losses ($+3.9\pp$ $[-1.6,9.4]$). Both the policy and its tracker receive the changed context.
+
+\subsection{How many earlier trials are needed?}
+For each unfamiliar request we store the first eight RGB-only outcomes on \lay{18}, including failures. This uses $64$ labeled trials. We never use the planner outcomes for adaptation. We key the estimate by normalized instruction and use the original guard for an absent key. This is a different problem from serving a request with no prior trials. The distribution of gains is uneven (Fig.~\ref{fig:calibration}a).
+
+\begin{table}[t]
+\centering
+\caption{Successful Trials After Calibration on Earlier Requests}
+\label{tab:budget}
+\scriptsize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}rrrrrr@{}}
+\toprule
+& & \multicolumn{2}{c}{Relative to G} & \multicolumn{2}{c}{All subsets}\\
+\cmidrule(lr){3-4}\cmidrule(lr){5-6}
+Trials per request & Solved & Up & Down & Mean & Central $95\%$\\
+\midrule
+\tableinput tables/budget.tex
+\bottomrule
+\end{tabular}
+
+\vspace{2pt}
+\raggedright\scriptsize{All rows evaluate the same $256$ noisy \lay{27} trials. G solves $128$. The highlighted row is the planned calibration budget. Up and Down count individual gains and losses.}
+\end{table}
+
+\subsection{Choice of calibration sample}
+After observing the fixed-prefix result, we asked how much it depends on which earlier trials were selected. Suppose a request has $h$ successful RGB outcomes in its $48$ prior trials. For a uniform subset of size $b$ without replacement, its chance of containing $k$ successes is
+\[
+  w_k=\frac{\binom{h}{k}\binom{48-h}{b-k}}{\binom{48}{b}}.
+\]
+For each feasible $k$, apply the same posterior mean to all $32$ new layouts of that request. Summing weights for equal scores gives the distribution of the number solved. We convolve the eight count distributions, drawing the subsets independently across requests.
+
+At the eight-trial budget the exact average is $140.9$ successes. The central $95\%$ of subset scores runs from $136$ to $142$ (Table~\ref{tab:budget}). Changing the earlier examples rarely reverses the advantage on the fixed test cohort. Sampling other tasks or training new policies could change it. The narrow range in Fig.~\ref{fig:calibration}b does not account for either source of variation.
+
+\subsection{Can a single decision per request explain the result?}
+Two retrospective controls keep the original geometric checks. When F fails, the policy must act. On the remaining layouts, the calibrated rule delegates $65$ more trials. First, keep this extra switch count fixed within each request but redistribute those switches uniformly over its eligible layouts. The exact mean is $131.2$ successes, with a central $95\%$ range of $126$--$137$. In this calculation a trial contributes $+1$, $-1$ or zero according to the two standalone outcomes. We count the assignments by sampling these three categories without replacement, then convolve as above.
+
+Second, allow one decision for all eligible layouts of each request. Even choosing the better controller after seeing its measured outcomes yields $138$ successes. The calibrated rule exceeds that hindsight benchmark by four. This margin is specific to these layouts. The two controls differ because a single choice for a request need not respect the number of switches used by the calibrated rule.

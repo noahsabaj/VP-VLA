@@ -1,0 +1,34 @@
+\section{Testing the Decision on New Layouts}
+\label{sec:fresh}
+
+The earlier failures suggest a practical change. For an unfamiliar request, require evidence of a planning problem before delegating. We specified the following four comparisons after examining \lay{18}, before collecting \lay{27}. We reuse the same tasks and weights, with $32$ new layouts per task. $T_2$ uses the synonym request for each $T_1$ layout.
+
+\subsection{When to trust the learned selector}
+We use one task-free ASM, denoted A, across all suites. A geometric rule F plans only when the language plan and pregrasp are feasible and at least $30\%$ of destination depth is valid. A wording rule L uses A for an exact normalized training request and F otherwise. Our guard G also allows A for a single move when its object and destination form a frequent training pair and each segmentation query finds one instance. No task identifier, corruption label or simulator pose enters selection.
+
+\begin{table}[t]
+\centering
+\caption{Four Planned Comparisons on New Layouts}
+\label{tab:guards}
+\scriptsize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}lrrcr@{}}
+\toprule
+Comparison & G & Base & $\Delta$, pp [$95\%$ CI] & Holm $p$\\
+\midrule
+\tableinput tables/guards.tex
+\bottomrule
+\end{tabular}
+
+\vspace{2pt}
+\raggedright\scriptsize{Counts are out of $128$ for $T_1,T_2$ and $256$ for $T_5$. Sign flips and bootstrap draws group the four familiar tasks by layout index. Each unfamiliar task has its own draws. Holm correction covers these four tests. Intervals are unadjusted.}
+\end{table}
+
+All four comparisons favor G (Table~\ref{tab:guards}). On noisy $T_1$, G delegates $124$ trials and ties the policy at $96$ successes. On noisy $T_2$, only eggplant in basket meets the move test. This one request supplies the entire eight-trial gain over L. G solves $89$ trials, fewer than A ($95$) or the policy ($96$).
+
+Every $T_5$ request falls outside the guard's support, so G reduces to F. Under harsh noise it solves $128$ trials against $85$ for A and $125$ for the planner. Most of the improvement over A comes from avoiding poor switches. Under missing depth A and G both solve $140$ trials. The threshold alone solves $139$. In a separate end-to-end test on $128$ noisy $T_5$ trials, all G decisions match replay. Both solve $66$ trials, with two outcomes changing in opposite directions.
+
+The change in the value of switching with A repeats. It loses $40$ net successes with harsh noise and gains $35$ with missing depth. The paired difference is $29.3\pp$ ($95\%$ interval $[22.7,35.9]$), close to $29.9\pp$ on \lay{18}. We reuse the same RGB outcome under both depth interventions.
+
+\subsection{When requests recur}
+Given previous policy trials on a recurring request, we replace its policy score with $(s+1)/(b+2)$, where $s$ counts successes in its first $b$ RGB trials. Plan if F passes and the planner score reaches this estimate. With $b=8$ on \lay{18}, the rule solves $142$ of $256$ noisy \lay{27} trials. It rescues $16$ and loses two relative to G, a gain of $5.5\pp$ $[2.7,8.6]$. Ten of the $14$ net gains come from eggplant on plate. The choices under clean and missing depth do not change. After forced deferrals, the best fixed choice for each request in hindsight reaches $138$ successes under noise. The remaining four successes require varying the choice within a request. This secondary comparison uses $64$ earlier labels and measures adaptation.

@@ -1,0 +1,98 @@
+{
+  "exports": {
+    "first_look.csv": "90daf44407eaab2b7d8973fa2cfb2b765951f8bcb5e87da9a54cd15b8e7782d5",
+    "guarded.json": "a352724ee74b364f973f1d659eaa684316d9850506d19f592ffbf77575ea0a1b",
+    "online.csv": "71b448bc2f2c4819a5b5a26b8e27931af1a7a01a730947b64cfd82e110d7016a",
+    "paired.csv": "890f757c802a5af9baf554f98cad842b53748142b674c8de16813c30008e5936",
+    "summary.json": "cc694f601e918663b5476783be90a76abeb48f6c6ccdf7a47a05357e288f9080"
+  },
+  "runs": {
+    "t1_plan_clean": {
+      "episodes": "323898cb5119c677e3d8568e7a620567b7782002e1cac4d6e092364cfdbbe2c6",
+      "git_commit": "8f72af9e64fae243ee8c99bbee4142c646ae95e4",
+      "manifest": "ccf9a22d5d49db38e80f3ec655dc3aa97ee05fe3be4deca1ee1ce2cc086383ba",
+      "n": 128
+    },
+    "t1_plan_harsh": {
+      "episodes": "170964e6dcd1a00fd4b342201719ca10580a173c39767caa8a0c3e7edc26e775",
+      "git_commit": "8f72af9e64fae243ee8c99bbee4142c646ae95e4",
+      "manifest": "3637a6249f236793c849e41057afd524ed12e8f2c70a641863bbc1d78f3792ea",
+      "n": 128
+    },
+    "t1_vla": {
+      "episodes": "6b83485ccaab1d4fb296ef1a7b9c3743dffe1ffbc82aaed9dd280a2b7482ca49",
+      "git_commit": "8f72af9e64fae243ee8c99bbee4142c646ae95e4",
+      "manifest": "faee8e720554f35d395c9c4c4670d4bc8f32a632f6203ff6242a65e3216e5156",
+      "n": 128
+    },
+    "t2_plan_clean": {
+      "episodes": "b2676f7c2c8bbed428cc5b30d959061da7072d3911d4b06cb3b434f61eac0951",
+      "git_commit": "8f72af9e64fae243ee8c99bbee4142c646ae95e4",
+      "manifest": "f95f98547c6ac94ba5ccf74da760faf61c72df6a94aead6a8803458a965e1226",
+      "n": 128
+    },
+    "t2_plan_harsh": {
+      "episodes": "1f811c5b89b4f64212c0b07d80af0b9d6d56f31e72cfd627964c63257554ce86",
+      "git_commit": "8f72af9e64fae243ee8c99bbee4142c646ae95e4",
+      "manifest": "a6160ed5a1ae9fb32ff9e53ea01a655dfec516a5070eddbd1f8ca9f87de5b402",
+      "n": 128
+    },
+    "t2_vla": {
+      "episodes": "d6904d4c7f3924888a59c75c0d4c955f4a2d30c0a28ba372d914dd8f90d7b030",
+      "git_commit": "8f72af9e64fae243ee8c99bbee4142c646ae95e4",
+      "manifest": "90c1933731f1aee675bbd6c0981da70f11862ba70266c172b2a6ce30b3407429",
+      "n": 128
+    },
+    "t5_guarded": {
+      "episodes": "79e63084d3354ab060667e544461f5976d19aaa01419514a77563f23e3657d00",
+      "git_commit": "8f72af9e64fae243ee8c99bbee4142c646ae95e4",
+      "manifest": "b18ca632221498614a724b5b16c4f4ca03e12ac0a1562de9351ecf9579d9cd30",
+      "n": 128
+    },
+    "t5_plan_clean": {
+      "episodes": "8533939c4856752e6b6854579d7f423e9a7248589f67d2dc9631e160cd442189",
+      "git_commit": "8f72af9e64fae243ee8c99bbee4142c646ae95e4",
+      "manifest": "ffa7f26f83ef93c57a97fbccaaf418ae4e0b233f111be9f46f61d69611eb4a37",
+      "n": 256
+    },
+    "t5_plan_harsh": {
+      "episodes": "ebbd308f45a59c1ea795f0303e3a7f23c58a2e0cde79850c428b00a1bd4acee1",
+      "git_commit": "8f72af9e64fae243ee8c99bbee4142c646ae95e4",
+      "manifest": "5f821c36e5f1fd6868682feb9ce44b79d6b9a41c3e9c9c59360a8ca7ca5e1d1f",
+      "n": 256
+    },
+    "t5_plan_miss": {
+      "episodes": "c715d37bfea6e11a9576b438cae192b9e528452b79710457a43f0bb4d2c7d8d7",
+      "git_commit": "8f72af9e64fae243ee8c99bbee4142c646ae95e4",
+      "manifest": "34ee3a3cd3fb3ddbc5aedd9a9b44e5ab4f5920602a1415e29670b91515285a80",
+      "n": 256
+    },
+    "t5_prompt_atomic": {
+      "episodes": "0f9d76fc4b515890b7d8f9992ea081a18d747ec92a713c3abf8a5d7dbd48a396",
+      "git_commit": "8f72af9e64fae243ee8c99bbee4142c646ae95e4",
+      "manifest": "7cfab1d3667145383ef7528675715237c9e2c723e5d23ac6673ed53ce4a09b6e",
+      "n": 128
+    },
+    "t5_prompt_episode": {
+      "episodes": "24c5fe0fa8a5f17d4ef85201ed87d6b9f2a389badaf9162c80cd7ce3aa1e1c59",
+      "git_commit": "8f72af9e64fae243ee8c99bbee4142c646ae95e4",
+      "manifest": "91545c22927f2a127f3d70700d9a6ff304d4ef01d9cbcedd3243f9e4eb6ca645",
+      "n": 128
+    },
+    "t5_vla": {
+      "episodes": "3030cabfaa72b89895405e47c577040d7727d77837015584a6bafaa08a50d793",
+      "git_commit": "8f72af9e64fae243ee8c99bbee4142c646ae95e4",
+      "manifest": "74c5f7121169b2ef623a469dc3d03e2c39b762511bf31eec641ea4fef5455ea9",
+      "n": 256
+    }
+  },
+  "sha256": {
+    "checkpoint": "ab2b637ea577346e9fa37342ed7a6039dde01b7381f6c66ce65d02376fe9463f",
+    "config.yaml": "47d27c7c32033cb17b605caa8a025f92920b3a6c7cfe85b8ac007caed140cd85",
+    "dataset_statistics.json": "a333b5ebabe990aca2483890141d9a6b6d618d3f2d28784d8e2704ba7a067f6c",
+    "guarded": "a352724ee74b364f973f1d659eaa684316d9850506d19f592ffbf77575ea0a1b",
+    "rich": "082758be7c847ae883ed0f9af84e855bdd672e57247cc8b69e0acaa34e23e3b5",
+    "runtime": "d81ac71ac666c6640e725ee246e21d239315093a651af542b5bd38037bf7e7ef",
+    "simulator": "2bddbc90f82461c76ddb7c062a242706cf270e4aeeb6ca70f3b780364e90e4f7"
+  }
+}

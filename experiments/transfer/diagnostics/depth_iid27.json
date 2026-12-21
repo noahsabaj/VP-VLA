@@ -1,0 +1,253 @@
+{
+  "t1": {
+    "clean": {
+      "actions_differ": 1,
+      "interval_pp": [
+        0.0,
+        2.34375
+      ],
+      "learned_minus_simple_pp": 0.78125,
+      "learned_ok": 112,
+      "n": 128,
+      "planner_ok": 111,
+      "rgb_ok": 96,
+      "simple_losses": 0,
+      "simple_ok": 111,
+      "simple_rescues": 0,
+      "simple_switches": 1
+    },
+    "harsh": {
+      "actions_differ": 122,
+      "interval_pp": [
+        9.375,
+        32.03125
+      ],
+      "learned_minus_simple_pp": 20.3125,
+      "learned_ok": 96,
+      "n": 128,
+      "planner_ok": 70,
+      "rgb_ok": 96,
+      "simple_losses": 0,
+      "simple_ok": 70,
+      "simple_rescues": 0,
+      "simple_switches": 2
+    }
+  },
+  "t5": {
+    "clean": {
+      "actions_differ": 2,
+      "interval_pp": [
+        0.0,
+        1.17188
+      ],
+      "learned_minus_simple_pp": 0.39062,
+      "learned_ok": 207,
+      "n": 256,
+      "planner_ok": 206,
+      "rgb_ok": 77,
+      "simple_losses": 0,
+      "simple_ok": 206,
+      "simple_rescues": 0,
+      "simple_switches": 0
+    },
+    "harsh": {
+      "actions_differ": 229,
+      "interval_pp": [
+        -22.26562,
+        -8.98438
+      ],
+      "learned_minus_simple_pp": -15.625,
+      "learned_ok": 85,
+      "n": 256,
+      "planner_ok": 125,
+      "rgb_ok": 77,
+      "simple_losses": 0,
+      "simple_ok": 125,
+      "simple_rescues": 0,
+      "simple_switches": 0
+    },
+    "miss": {
+      "actions_differ": 1,
+      "assigned": {
+        "clean_planner_ok": 103,
+        "learned_ok": 36,
+        "learned_switches": 134,
+        "n": 134,
+        "planner_ok": 2,
+        "planner_outcomes_changed": 101,
+        "policy_ok": 36,
+        "simple_ok": 36,
+        "simple_switches": 134
+      },
+      "by_task": {
+        "NovelCanOnTowel-v0": {
+          "assigned": {
+            "guard": 0,
+            "learned": 0,
+            "n": 20,
+            "planner": 0,
+            "policy": 0,
+            "threshold": 0
+          },
+          "unassigned": {
+            "guard": 0,
+            "learned": 0,
+            "n": 12,
+            "planner": 0,
+            "policy": 0,
+            "threshold": 0
+          }
+        },
+        "NovelCarrotByTowelOnPlate-v0": {
+          "assigned": {
+            "guard": 5,
+            "learned": 5,
+            "n": 19,
+            "planner": 0,
+            "policy": 5,
+            "threshold": 5
+          },
+          "unassigned": {
+            "guard": 13,
+            "learned": 13,
+            "n": 13,
+            "planner": 13,
+            "policy": 3,
+            "threshold": 13
+          }
+        },
+        "NovelCarrotInBasket-v0": {
+          "unassigned": {
+            "guard": 32,
+            "learned": 32,
+            "n": 32,
+            "planner": 32,
+            "policy": 18,
+            "threshold": 32
+          }
+        },
+        "NovelEggplantOnPlate-v0": {
+          "assigned": {
+            "guard": 19,
+            "learned": 19,
+            "n": 20,
+            "planner": 0,
+            "policy": 19,
+            "threshold": 19
+          },
+          "unassigned": {
+            "guard": 12,
+            "learned": 12,
+            "n": 12,
+            "planner": 11,
+            "policy": 10,
+            "threshold": 11
+          }
+        },
+        "NovelNotOrangeOnTowel-v0": {
+          "assigned": {
+            "guard": 5,
+            "learned": 5,
+            "n": 23,
+            "planner": 2,
+            "policy": 5,
+            "threshold": 5
+          },
+          "unassigned": {
+            "guard": 9,
+            "learned": 9,
+            "n": 9,
+            "planner": 9,
+            "policy": 3,
+            "threshold": 9
+          }
+        },
+        "NovelSpongeOnPlate-v0": {
+          "assigned": {
+            "guard": 6,
+            "learned": 6,
+            "n": 21,
+            "planner": 0,
+            "policy": 6,
+            "threshold": 6
+          },
+          "unassigned": {
+            "guard": 11,
+            "learned": 11,
+            "n": 11,
+            "planner": 11,
+            "policy": 7,
+            "threshold": 11
+          }
+        },
+        "NovelStackOnPlate-v0": {
+          "assigned": {
+            "guard": 1,
+            "learned": 1,
+            "n": 17,
+            "planner": 0,
+            "policy": 1,
+            "threshold": 1
+          },
+          "unassigned": {
+            "guard": 13,
+            "learned": 13,
+            "n": 15,
+            "planner": 13,
+            "policy": 0,
+            "threshold": 13
+          }
+        },
+        "NovelThreeStep-v0": {
+          "assigned": {
+            "guard": 0,
+            "learned": 0,
+            "n": 14,
+            "planner": 0,
+            "policy": 0,
+            "threshold": 0
+          },
+          "unassigned": {
+            "guard": 14,
+            "learned": 14,
+            "n": 18,
+            "planner": 14,
+            "policy": 0,
+            "threshold": 14
+          }
+        }
+      },
+      "interval_pp": [
+        0.0,
+        1.17188
+      ],
+      "learned_minus_simple_pp": 0.39062,
+      "learned_ok": 140,
+      "n": 256,
+      "planner_ok": 105,
+      "rgb_ok": 77,
+      "simple_losses": 1,
+      "simple_ok": 139,
+      "simple_rescues": 35,
+      "simple_switches": 134,
+      "standardized_pct": {
+        "guard": 58.87207,
+        "learned": 58.87207,
+        "planner": 47.80042,
+        "policy": 30.83679,
+        "threshold": 58.35124
+      },
+      "unassigned": {
+        "clean_planner_ok": 103,
+        "learned_ok": 104,
+        "learned_switches": 1,
+        "n": 122,
+        "planner_ok": 103,
+        "planner_outcomes_changed": 4,
+        "policy_ok": 41,
+        "simple_ok": 103,
+        "simple_switches": 0
+      }
+    }
+  }
+}

@@ -1,0 +1,320 @@
+{
+  "overall": {
+    "ci_pp": [
+      2.3438,
+      9.7656
+    ],
+    "cross_pct": 13.2812,
+    "excess_pp": 5.8594,
+    "n": 128,
+    "original": {
+      "both": 86,
+      "by_task": {
+        "PutCarrotOnPlateInScene-v0": {
+          "both": 27,
+          "gains": 1,
+          "losses": 2,
+          "neither": 2
+        },
+        "PutEggplantInBasketScene-v0": {
+          "both": 30,
+          "gains": 0,
+          "losses": 2,
+          "neither": 0
+        },
+        "PutSpoonOnTableClothInScene-v0": {
+          "both": 22,
+          "gains": 3,
+          "losses": 0,
+          "neither": 7
+        },
+        "StackGreenCubeOnYellowCubeBakedTexInScene-v0": {
+          "both": 7,
+          "gains": 6,
+          "losses": 6,
+          "neither": 13
+        }
+      },
+      "ci_pp": [
+        -7.031,
+        7.031
+      ],
+      "diff_pp": 0.0,
+      "gains": 10,
+      "losses": 10,
+      "neither": 22
+    },
+    "repeated": {
+      "both": 87,
+      "by_task": {
+        "PutCarrotOnPlateInScene-v0": {
+          "both": 27,
+          "gains": 1,
+          "losses": 2,
+          "neither": 2
+        },
+        "PutEggplantInBasketScene-v0": {
+          "both": 31,
+          "gains": 0,
+          "losses": 1,
+          "neither": 0
+        },
+        "PutSpoonOnTableClothInScene-v0": {
+          "both": 21,
+          "gains": 1,
+          "losses": 2,
+          "neither": 8
+        },
+        "StackGreenCubeOnYellowCubeBakedTexInScene-v0": {
+          "both": 8,
+          "gains": 5,
+          "losses": 5,
+          "neither": 14
+        }
+      },
+      "ci_pp": [
+        -8.594,
+        3.906
+      ],
+      "diff_pp": -2.344,
+      "gains": 7,
+      "losses": 10,
+      "neither": 24
+    },
+    "reversed": 3,
+    "same_switch": 9,
+    "successes": {
+      "standard": 96,
+      "standard_repeat": 97,
+      "synonym": 96,
+      "synonym_repeat": 94
+    },
+    "unchanged_pct": 7.4219
+  },
+  "tasks": {
+    "PutCarrotOnPlateInScene-v0": {
+      "ci_pp": [
+        0.0,
+        15.625
+      ],
+      "cross_pct": 9.375,
+      "excess_pp": 6.25,
+      "n": 32,
+      "original": {
+        "both": 27,
+        "by_task": {
+          "PutCarrotOnPlateInScene-v0": {
+            "both": 27,
+            "gains": 1,
+            "losses": 2,
+            "neither": 2
+          }
+        },
+        "ci_pp": [
+          -15.625,
+          6.25
+        ],
+        "diff_pp": -3.125,
+        "gains": 1,
+        "losses": 2,
+        "neither": 2
+      },
+      "repeated": {
+        "both": 27,
+        "by_task": {
+          "PutCarrotOnPlateInScene-v0": {
+            "both": 27,
+            "gains": 1,
+            "losses": 2,
+            "neither": 2
+          }
+        },
+        "ci_pp": [
+          -12.578,
+          6.25
+        ],
+        "diff_pp": -3.125,
+        "gains": 1,
+        "losses": 2,
+        "neither": 2
+      },
+      "reversed": 0,
+      "same_switch": 2,
+      "successes": {
+        "standard": 29,
+        "standard_repeat": 29,
+        "synonym": 28,
+        "synonym_repeat": 28
+      },
+      "unchanged_pct": 3.125
+    },
+    "PutEggplantInBasketScene-v0": {
+      "ci_pp": [
+        0.0,
+        9.375
+      ],
+      "cross_pct": 4.6875,
+      "excess_pp": 3.125,
+      "n": 32,
+      "original": {
+        "both": 30,
+        "by_task": {
+          "PutEggplantInBasketScene-v0": {
+            "both": 30,
+            "gains": 0,
+            "losses": 2,
+            "neither": 0
+          }
+        },
+        "ci_pp": [
+          -15.625,
+          0.0
+        ],
+        "diff_pp": -6.25,
+        "gains": 0,
+        "losses": 2,
+        "neither": 0
+      },
+      "repeated": {
+        "both": 31,
+        "by_task": {
+          "PutEggplantInBasketScene-v0": {
+            "both": 31,
+            "gains": 0,
+            "losses": 1,
+            "neither": 0
+          }
+        },
+        "ci_pp": [
+          -9.375,
+          0.0
+        ],
+        "diff_pp": -3.125,
+        "gains": 0,
+        "losses": 1,
+        "neither": 0
+      },
+      "reversed": 0,
+      "same_switch": 1,
+      "successes": {
+        "standard": 32,
+        "standard_repeat": 32,
+        "synonym": 30,
+        "synonym_repeat": 31
+      },
+      "unchanged_pct": 1.5625
+    },
+    "PutSpoonOnTableClothInScene-v0": {
+      "ci_pp": [
+        -4.6875,
+        9.375
+      ],
+      "cross_pct": 7.8125,
+      "excess_pp": 1.5625,
+      "n": 32,
+      "original": {
+        "both": 22,
+        "by_task": {
+          "PutSpoonOnTableClothInScene-v0": {
+            "both": 22,
+            "gains": 3,
+            "losses": 0,
+            "neither": 7
+          }
+        },
+        "ci_pp": [
+          0.0,
+          21.875
+        ],
+        "diff_pp": 9.375,
+        "gains": 3,
+        "losses": 0,
+        "neither": 7
+      },
+      "repeated": {
+        "both": 21,
+        "by_task": {
+          "PutSpoonOnTableClothInScene-v0": {
+            "both": 21,
+            "gains": 1,
+            "losses": 2,
+            "neither": 8
+          }
+        },
+        "ci_pp": [
+          -15.625,
+          6.25
+        ],
+        "diff_pp": -3.125,
+        "gains": 1,
+        "losses": 2,
+        "neither": 8
+      },
+      "reversed": 1,
+      "same_switch": 1,
+      "successes": {
+        "standard": 22,
+        "standard_repeat": 23,
+        "synonym": 25,
+        "synonym_repeat": 22
+      },
+      "unchanged_pct": 6.25
+    },
+    "StackGreenCubeOnYellowCubeBakedTexInScene-v0": {
+      "ci_pp": [
+        0.0,
+        26.5625
+      ],
+      "cross_pct": 31.25,
+      "excess_pp": 12.5,
+      "n": 32,
+      "original": {
+        "both": 7,
+        "by_task": {
+          "StackGreenCubeOnYellowCubeBakedTexInScene-v0": {
+            "both": 7,
+            "gains": 6,
+            "losses": 6,
+            "neither": 13
+          }
+        },
+        "ci_pp": [
+          -21.875,
+          21.875
+        ],
+        "diff_pp": 0.0,
+        "gains": 6,
+        "losses": 6,
+        "neither": 13
+      },
+      "repeated": {
+        "both": 8,
+        "by_task": {
+          "StackGreenCubeOnYellowCubeBakedTexInScene-v0": {
+            "both": 8,
+            "gains": 5,
+            "losses": 5,
+            "neither": 14
+          }
+        },
+        "ci_pp": [
+          -18.75,
+          18.75
+        ],
+        "diff_pp": 0.0,
+        "gains": 5,
+        "losses": 5,
+        "neither": 14
+      },
+      "reversed": 2,
+      "same_switch": 5,
+      "successes": {
+        "standard": 13,
+        "standard_repeat": 13,
+        "synonym": 13,
+        "synonym_repeat": 13
+      },
+      "unchanged_pct": 18.75
+    }
+  }
+}

@@ -15,3 +15,12 @@ We added this check after seeing the first eight-example result on iid27. Keep t
 For budget b and H successes in the earlier 48 trials, the number of subsets with k successes is the product of the binomial coefficients choosing k from H and b−k from the other 48−H. For each k we compute exactly how many of the 32 new layouts of that task would be solved. Combine the counts over requests by convolution. This enumerates score frequencies without random subsampling, and the test compares a small instance with explicit enumeration. We report the mean, the central 95% of scores and the fractions above and below the original guard.
 
 These are conditional distributions over past example choices. The new layouts, model and eight requests never change in this calculation. The ranges quantify sensitivity to calibration selection and have a different interpretation from paired intervals over the new layouts.
+
+## Does calibration help select layouts within a request?
+
+After observing the eight-trial result, we decomposed it on the same evaluation set. This comparison measures what the planner score contributes beyond choosing how often to switch on an instruction. Keep all geometry-forced switches intact. Among the remaining layouts for each normalized request, fix the number of additional switches made by the calibrated rule. Distribute those switches uniformly without replacement inside that request. This comparison requires that G and F made identical choices and that all requests have calibration histories. The code checks both conditions.
+
+If the eligible trials contain W potential rescues, L potential losses and T ties, the number of ways to switch k times and realize w rescues and l losses is
+`choose(W,w) × choose(L,l) × choose(T,k−w−l)`. Sum these counts by net gain and convolve the request-specific distributions. This gives the exact distribution for randomly assigning the same extra switches. It conditions on the observed outcomes, counts and requests. Its central range is descriptive, distinct from both the sensitivity to earlier labels and uncertainty about new layouts.
+
+We also calculate a hindsight benchmark. After the same forced deferrals, choose whichever single controller solves more of the remaining layouts for each request. This benchmark uses the evaluation outcomes and cannot be deployed. Its gap from the calibrated score addresses a different question from shuffling a fixed switch budget. All these checks are exploratory.

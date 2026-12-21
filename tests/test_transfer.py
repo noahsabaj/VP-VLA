@@ -375,3 +375,42 @@ def test_repeated_wording_contrast_is_symmetric_over_both_pairings():
     rows = {("a", i): v for i, v in enumerate(((1, 0, 1, 0), (0, 1, 1, 0)))}
     r = paired_summary(rows)
     assert r["reversed"] == r["same_switch"] == 1 and r["excess_pp"] == 25
+
+
+def test_shuffle_exact_counts_and_forced_deferrals():
+    from collections import Counter
+    from itertools import combinations
+
+    from experiments.transfer.calibration import _shuffled_gains, targeting
+    from experiments.transfer.score import Trial
+
+    deltas = [-1, -1, 0, 1, 1, 1]
+    for k in range(len(deltas) + 1):
+        assert _shuffled_gains(deltas, k) == Counter(sum(xs) for xs in combinations(deltas, k))
+    assert _shuffled_gains([], 0) == Counter({0: 1})
+    with pytest.raises(ValueError, match="switch count"):
+        _shuffled_gains([1], 2)
+    # A and B have one switch each, with only the first of two A layouts benefiting.
+    # A separate failed pregrasp is forced to the policy even when that costs a win.
+    a = Trial("t5_harsh", "t", 0, 0, 1, 1, 1, 0.99, 0.10, 0.85, "none", "A!")
+    rows = [
+        a,
+        replace(a, index=1, instruction="a", planner=1, policy=0, p_planner=0.99),
+        replace(a, index=2, pregrasp=0, planner=1, policy=0, p_planner=0.99),
+        replace(a, index=3, instruction="B"),
+        replace(a, index=4, instruction="C", valid_depth=0),
+    ]
+    history = {k: [0, 1] for k in "abc"}
+    stats = targeting(rows, history, 2)
+    assert stats["extra_switches"] == 2
+    assert stats["G_successes"] == 2
+    assert stats["successes"] == 4
+    assert stats["best_fixed_after_F"] == 3
+    assert stats["shuffled"]["mean_successes"] == 3
+    assert stats["shuffled"]["central_95_counts"] == [2, 4]
+    assert stats["per_request"]["a"]["eligible"] == 2
+    assert stats["per_request"]["c"]["eligible"] == 0
+    with pytest.raises(ValueError, match="matching"):
+        targeting([replace(a, support="move")], history, 2)
+    with pytest.raises(ValueError, match="distinct"):
+        targeting([*rows, a], history, 2)

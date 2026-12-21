@@ -51,6 +51,15 @@ def choose_planner(row: Trial, history: dict[str, list[int]], budget: int) -> bo
     return with_probes(row, sum(probes), budget)
 
 
+def _combine(a: Counter[int], b: Counter[int]) -> Counter[int]:
+    """Combine independent counts without rounding probabilities."""
+    result = Counter()
+    for x, m in a.items():
+        for y, n in b.items():
+            result[x + y] += m * n
+    return result
+
+
 def allocation_counts(cell: list[Trial], history: dict[str, list[int]], budget: int):
     """Count the possible scores under independent uniform subsets per request.
 
@@ -77,18 +86,12 @@ def allocation_counts(cell: list[Trial], history: dict[str, list[int]], budget: 
                 dist[solved] += comb(hits, k) * comb(total - hits, budget - k)
             if sum(dist.values()) != comb(total, budget):
                 raise ValueError("Missing calibration subsets")
-        updated = Counter()
-        for prior, count in scores.items():
-            for gain, ways in dist.items():
-                updated[prior + gain] += count * ways
-        scores = updated
+        scores = _combine(scores, dist)
     return scores
 
 
-def sensitivity(cell: list[Trial], history: dict[str, list[int]], budget: int):
-    counts = allocation_counts(cell, history, budget)
+def _describe(counts: Counter[int], reference: int):
     total = sum(counts.values())
-    reference = sum(r.outcome("G") for r in cell)
 
     def percentile(per_thousand):
         running = 0
@@ -103,6 +106,65 @@ def sensitivity(cell: list[Trial], history: dict[str, list[int]], budget: int):
         "central_95_counts": [percentile(25), percentile(975)],
         "prob_above_G": round(sum(v for k, v in counts.items() if k > reference) / total, 6),
         "prob_below_G": round(sum(v for k, v in counts.items() if k < reference) / total, 6),
+    }
+
+
+def sensitivity(cell: list[Trial], history: dict[str, list[int]], budget: int):
+    return _describe(allocation_counts(cell, history, budget), sum(r.outcome("G") for r in cell))
+
+
+def _shuffled_gains(deltas: list[int], switches: int) -> Counter[int]:
+    """Count all assignments of a fixed number of switches among eligible trials."""
+    if not 0 <= switches <= len(deltas) or not set(deltas) <= {-1, 0, 1}:
+        raise ValueError("Invalid eligible outcomes or switch count")
+    freq = Counter(deltas)
+    counts = Counter()
+    for wins in range(min(switches, freq[1]) + 1):
+        for losses in range(min(switches - wins, freq[-1]) + 1):
+            ties = switches - wins - losses
+            counts[wins - losses] += comb(freq[1], wins) * comb(freq[-1], losses) * comb(freq[0], ties)
+    return +counts
+
+
+def targeting(cell: list[Trial], history: dict[str, list[int]], budget: int) -> dict:
+    """After calibration, keep forced deferrals and each instruction's extra switch count fixed."""
+    if not cell or len({r.key for r in cell}) != len(cell) or len({r.condition for r in cell}) != 1:
+        raise ValueError("Expected distinct trials from one condition")
+    groups = defaultdict(list)
+    for r in cell:
+        text = normalize_instruction(r.instruction)
+        if text not in history or r.uses_planner("F") != r.uses_planner("G"):
+            raise ValueError("Targeting analysis requires calibration history and matching F/G decisions")
+        groups[text].append(r)
+    baseline = sum(r.outcome("G") for r in cell)
+    scores = Counter({baseline: 1})
+    per_request = {}
+    for text, rows in groups.items():
+        eligible = [r for r in rows if r.uses_planner("F")]
+        changes = [r for r in eligible if not choose_planner(r, history, budget)]
+        deltas = [r.policy - r.planner for r in eligible]
+        k = len(changes)
+        gains = _shuffled_gains(deltas, k)
+        if sum(gains.values()) != comb(len(eligible), k):
+            raise ValueError("Missing fixed-count assignments")
+        scores = _combine(scores, gains)
+        per_request[text] = {
+            "eligible": len(eligible),
+            "extra_switches": k,
+            "gain": sum(r.policy - r.planner for r in changes),
+            "expected_shuffled_gain": round(k * sum(deltas) / len(eligible), 5) if eligible else 0.0,
+            "all_eligible_gain": sum(deltas),
+        }
+    shuffled = _describe(scores, baseline)
+    solved = baseline + sum(d["gain"] for d in per_request.values())
+    return {
+        "G_successes": baseline,
+        "successes": solved,
+        "extra_switches": sum(d["extra_switches"] for d in per_request.values()),
+        "shuffled": shuffled,
+        "over_shuffle": round(solved - shuffled["mean_successes"], 5),
+        "best_fixed_after_F": baseline + sum(max(0, d["all_eligible_gain"]) for d in per_request.values()),
+        "per_request": per_request,
     }
 
 
@@ -131,7 +193,15 @@ def evaluate(rows: list[Trial], history: dict[str, list[int]]) -> dict:
                     for t in sorted({r.task for r in cell})
                 },
             }
-        report[depth] = {"n": len(cell), "G_successes": sum(baseline.values()), "budgets": by_budget}
+        assignment = targeting(cell, history, 8)
+        if assignment["successes"] != by_budget["8"]["successes"]:
+            raise ValueError("Fixed-count analysis disagrees with adaptation")
+        report[depth] = {
+            "n": len(cell),
+            "G_successes": sum(baseline.values()),
+            "budgets": by_budget,
+            "targeting_at_8": assignment,
+        }
     return report
 
 
@@ -146,7 +216,7 @@ def main():
     rows = load_csv(args.directory / "paired.csv", Trial)
     if args.check:
         data = json.loads(path.read_text())
-        if data["results"] != evaluate(rows, data["iid18_policy"]):
+        if data["reference_budget"] != 8 or data["results"] != evaluate(rows, data["iid18_policy"]):
             raise SystemExit("Adaptation analysis differs from the recorded results")
         print("Verified the exploratory adaptation comparisons.")
     else:

@@ -354,7 +354,7 @@ def calibration():
 
 def missing_geometry():
     """Schematics show a circular target. The plotted samples are measured placement errors."""
-    folder = PAPER.parent / "experiments/transfer/diagnostics/partial/primary"
+    folder = PAPER.parent / "experiments/transfer/diagnostics/partial"
     report = json.loads((folder / "summary.json").read_text())["80"]
     with (folder / "trials.csv").open() as stream:
         rows = [r for r in csv.DictReader(stream) if "_80_" in r["condition"] and r["pattern"] != "none"]

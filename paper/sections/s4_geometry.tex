@@ -6,6 +6,8 @@ We specified both interventions after examining \lay{18} and before collecting p
 
 At $80\%$ loss the visible pixel count differed by at most three across the four runs. On the $182$ layouts with identical visible and removed counts, scattered loss gave $147$ successes before and $149$ after projection. One-sided loss gave $136$ and $148$. We retain all $224$ in the main comparison. First-frame error compares the measured center to the first simulator goal, which may differ from the predicted target in a longer instruction.
 
+At $50\%$ loss, $189$ layouts had identical visible and removed counts across runs. In this subset each pattern gave $149$ successes before and $150$ after projection. On all $224$ layouts the difference between the two correction effects was $0.0\pp$ $[-3.1,3.1]$. The two severities share physical layouts. We analyze them separately.
+
 \subsection{Projecting the destination}
 The repair requires at least five measured points, at least $10\%$ valid depth and at least one missing pixel in the detected destination. Let $h$ denote the median robot-frame height of the measured points. Given camera origin $o$ and a calibrated ray $r$ through a pixel in the eroded mask, the intersection is
 \[

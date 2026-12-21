@@ -13,6 +13,50 @@
       "simulator": "2bddbc90f82461c76ddb7c062a242706cf270e4aeeb6ca70f3b780364e90e4f7",
       "source": "d81ac71ac666c6640e725ee246e21d239315093a651af542b5bd38037bf7e7ef"
     },
+    "target_scatter_50_plane": {
+      "commit": "41ba6a51fee937050cb8f6ccebcdca3a9a1fe64a",
+      "episodes": "49056ea8e5cbdae081f16e26e975d9a3d98a72d023e759fc1cd12fa4a8e9ec8e",
+      "inputs": {
+        "planner_sam": "0567debeec80ba4ac6369540c6c248025283cb3ff2b92827509e57e2b3541cb6",
+        "vlm/chat_template.json": "6f8a6a55027e3da5160105556cda5dd69f6423f1c32645f6730d32de7773d0c4",
+        "vlm/config.json": "edac7703329133edfc53e46ac0081835144c99d7eebf28b71c732694d435224d",
+        "vlm/generation_config.json": "8469742d1fce0de951c8909b26a2c0c0d8490837ce476efb114da9e0cefc4d44",
+        "vlm/merges.txt": "599bab54075088774b1733fde865d5bd747cbcc7a547c5bc12610e874e26f5e3",
+        "vlm/model-00001-of-00002.safetensors": "30a01a0556622645a3cce87b655bbbbbc1f170c196099f1b666c93202c3339a9",
+        "vlm/model-00002-of-00002.safetensors": "046296a2a387efb43b0c997d5833c789604d168834f6e0d3064bf7bb13d002a6",
+        "vlm/model.safetensors.index.json": "58a7841d7bff2548dd91577d216274a83cf1b500bc6a534b809d6c1b1707cf2b",
+        "vlm/preprocessor_config.json": "27225450ac9c6529872ee1924fcb0962ff5634834f817040f444118116f4e516",
+        "vlm/tokenizer.json": "a5d85b6dcc535e6b93115a9ef287e6132fdbf30270da6218194ba742261173c7",
+        "vlm/tokenizer_config.json": "c2da771801886ad9ae98181793ffd3dfb7f1af30f6f7c6a4e15d7dbba52e2399",
+        "vlm/video_preprocessor_config.json": "7768af27c1fafa9cc9011c1dc20067e03f8915e03b63504550e11d5066986d13",
+        "vlm/vocab.json": "ca10d7e9fb3ed18575dd1e277a2579c16d108e32f27439684afa0e10b1440910"
+      },
+      "manifest": "759782b40a0dd8bd7f619549d9c1782bba3ded9825e372c2810d35ec5840e45e",
+      "simulator": "2bddbc90f82461c76ddb7c062a242706cf270e4aeeb6ca70f3b780364e90e4f7",
+      "source": "603f82804cd157357c6fa0e7c3f187ec1a26ac2e3be61da28610bb1995a63f0f"
+    },
+    "target_scatter_50_raw": {
+      "commit": "41ba6a51fee937050cb8f6ccebcdca3a9a1fe64a",
+      "episodes": "f2a554b5a16b28028304111965c5fea909e23caa32523b77225670d1fef362e2",
+      "inputs": {
+        "planner_sam": "0567debeec80ba4ac6369540c6c248025283cb3ff2b92827509e57e2b3541cb6",
+        "vlm/chat_template.json": "6f8a6a55027e3da5160105556cda5dd69f6423f1c32645f6730d32de7773d0c4",
+        "vlm/config.json": "edac7703329133edfc53e46ac0081835144c99d7eebf28b71c732694d435224d",
+        "vlm/generation_config.json": "8469742d1fce0de951c8909b26a2c0c0d8490837ce476efb114da9e0cefc4d44",
+        "vlm/merges.txt": "599bab54075088774b1733fde865d5bd747cbcc7a547c5bc12610e874e26f5e3",
+        "vlm/model-00001-of-00002.safetensors": "30a01a0556622645a3cce87b655bbbbbc1f170c196099f1b666c93202c3339a9",
+        "vlm/model-00002-of-00002.safetensors": "046296a2a387efb43b0c997d5833c789604d168834f6e0d3064bf7bb13d002a6",
+        "vlm/model.safetensors.index.json": "58a7841d7bff2548dd91577d216274a83cf1b500bc6a534b809d6c1b1707cf2b",
+        "vlm/preprocessor_config.json": "27225450ac9c6529872ee1924fcb0962ff5634834f817040f444118116f4e516",
+        "vlm/tokenizer.json": "a5d85b6dcc535e6b93115a9ef287e6132fdbf30270da6218194ba742261173c7",
+        "vlm/tokenizer_config.json": "c2da771801886ad9ae98181793ffd3dfb7f1af30f6f7c6a4e15d7dbba52e2399",
+        "vlm/video_preprocessor_config.json": "7768af27c1fafa9cc9011c1dc20067e03f8915e03b63504550e11d5066986d13",
+        "vlm/vocab.json": "ca10d7e9fb3ed18575dd1e277a2579c16d108e32f27439684afa0e10b1440910"
+      },
+      "manifest": "e248a5e0cb97de9d0a52941856a901dcf156236095fbefb65d7ea97b544eff76",
+      "simulator": "2bddbc90f82461c76ddb7c062a242706cf270e4aeeb6ca70f3b780364e90e4f7",
+      "source": "603f82804cd157357c6fa0e7c3f187ec1a26ac2e3be61da28610bb1995a63f0f"
+    },
     "target_scatter_80_plane": {
       "commit": "41ba6a51fee937050cb8f6ccebcdca3a9a1fe64a",
       "episodes": "44d1d274fada1a540c5033cef226a1e4e4095b416448f9212c8b698711dd9ab7",
@@ -54,6 +98,50 @@
         "vlm/vocab.json": "ca10d7e9fb3ed18575dd1e277a2579c16d108e32f27439684afa0e10b1440910"
       },
       "manifest": "78add666ca1d233400c9c76d4f93589fa844b37f2d832be4d8a31149e12589aa",
+      "simulator": "2bddbc90f82461c76ddb7c062a242706cf270e4aeeb6ca70f3b780364e90e4f7",
+      "source": "603f82804cd157357c6fa0e7c3f187ec1a26ac2e3be61da28610bb1995a63f0f"
+    },
+    "target_side_50_plane": {
+      "commit": "41ba6a51fee937050cb8f6ccebcdca3a9a1fe64a",
+      "episodes": "abf615826a6fa77960cd8177c2d8360477bd1c57a65782c3bb4d613a3eb499c1",
+      "inputs": {
+        "planner_sam": "0567debeec80ba4ac6369540c6c248025283cb3ff2b92827509e57e2b3541cb6",
+        "vlm/chat_template.json": "6f8a6a55027e3da5160105556cda5dd69f6423f1c32645f6730d32de7773d0c4",
+        "vlm/config.json": "edac7703329133edfc53e46ac0081835144c99d7eebf28b71c732694d435224d",
+        "vlm/generation_config.json": "8469742d1fce0de951c8909b26a2c0c0d8490837ce476efb114da9e0cefc4d44",
+        "vlm/merges.txt": "599bab54075088774b1733fde865d5bd747cbcc7a547c5bc12610e874e26f5e3",
+        "vlm/model-00001-of-00002.safetensors": "30a01a0556622645a3cce87b655bbbbbc1f170c196099f1b666c93202c3339a9",
+        "vlm/model-00002-of-00002.safetensors": "046296a2a387efb43b0c997d5833c789604d168834f6e0d3064bf7bb13d002a6",
+        "vlm/model.safetensors.index.json": "58a7841d7bff2548dd91577d216274a83cf1b500bc6a534b809d6c1b1707cf2b",
+        "vlm/preprocessor_config.json": "27225450ac9c6529872ee1924fcb0962ff5634834f817040f444118116f4e516",
+        "vlm/tokenizer.json": "a5d85b6dcc535e6b93115a9ef287e6132fdbf30270da6218194ba742261173c7",
+        "vlm/tokenizer_config.json": "c2da771801886ad9ae98181793ffd3dfb7f1af30f6f7c6a4e15d7dbba52e2399",
+        "vlm/video_preprocessor_config.json": "7768af27c1fafa9cc9011c1dc20067e03f8915e03b63504550e11d5066986d13",
+        "vlm/vocab.json": "ca10d7e9fb3ed18575dd1e277a2579c16d108e32f27439684afa0e10b1440910"
+      },
+      "manifest": "15bb1df5331af7caf39bc0fead50e047c3850cc04afe39c67088c1377fce534d",
+      "simulator": "2bddbc90f82461c76ddb7c062a242706cf270e4aeeb6ca70f3b780364e90e4f7",
+      "source": "603f82804cd157357c6fa0e7c3f187ec1a26ac2e3be61da28610bb1995a63f0f"
+    },
+    "target_side_50_raw": {
+      "commit": "41ba6a51fee937050cb8f6ccebcdca3a9a1fe64a",
+      "episodes": "a367f978fa60a37f640d34a66d84dafa3083451c9bf7efe81d12b0ac1312b106",
+      "inputs": {
+        "planner_sam": "0567debeec80ba4ac6369540c6c248025283cb3ff2b92827509e57e2b3541cb6",
+        "vlm/chat_template.json": "6f8a6a55027e3da5160105556cda5dd69f6423f1c32645f6730d32de7773d0c4",
+        "vlm/config.json": "edac7703329133edfc53e46ac0081835144c99d7eebf28b71c732694d435224d",
+        "vlm/generation_config.json": "8469742d1fce0de951c8909b26a2c0c0d8490837ce476efb114da9e0cefc4d44",
+        "vlm/merges.txt": "599bab54075088774b1733fde865d5bd747cbcc7a547c5bc12610e874e26f5e3",
+        "vlm/model-00001-of-00002.safetensors": "30a01a0556622645a3cce87b655bbbbbc1f170c196099f1b666c93202c3339a9",
+        "vlm/model-00002-of-00002.safetensors": "046296a2a387efb43b0c997d5833c789604d168834f6e0d3064bf7bb13d002a6",
+        "vlm/model.safetensors.index.json": "58a7841d7bff2548dd91577d216274a83cf1b500bc6a534b809d6c1b1707cf2b",
+        "vlm/preprocessor_config.json": "27225450ac9c6529872ee1924fcb0962ff5634834f817040f444118116f4e516",
+        "vlm/tokenizer.json": "a5d85b6dcc535e6b93115a9ef287e6132fdbf30270da6218194ba742261173c7",
+        "vlm/tokenizer_config.json": "c2da771801886ad9ae98181793ffd3dfb7f1af30f6f7c6a4e15d7dbba52e2399",
+        "vlm/video_preprocessor_config.json": "7768af27c1fafa9cc9011c1dc20067e03f8915e03b63504550e11d5066986d13",
+        "vlm/vocab.json": "ca10d7e9fb3ed18575dd1e277a2579c16d108e32f27439684afa0e10b1440910"
+      },
+      "manifest": "a9410e404b53e7ed2f635fb691c78a6d9a771469cfd301279b32488a9af11457",
       "simulator": "2bddbc90f82461c76ddb7c062a242706cf270e4aeeb6ca70f3b780364e90e4f7",
       "source": "603f82804cd157357c6fa0e7c3f187ec1a26ac2e3be61da28610bb1995a63f0f"
     },
@@ -102,5 +190,5 @@
       "source": "603f82804cd157357c6fa0e7c3f187ec1a26ac2e3be61da28610bb1995a63f0f"
     }
   },
-  "trials": "39a9bbbc8f83cbaa0601a2503c43cf6aaa21806b6cd0ce6a681b16be8506da45"
+  "trials": "64ee51f369f0f120a65185bef4b6279bdd3fec2c7920649bcd5b5e650131217a"
 }

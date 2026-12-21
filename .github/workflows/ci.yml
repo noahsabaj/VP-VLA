@@ -58,7 +58,7 @@ jobs:
           python -m experiments.transfer.repeat_words --check
           python -m experiments.transfer.views --check
           python -m experiments.transfer.profile --check
-          python -m experiments.transfer.partial --primary-only --check
+          python -m experiments.transfer.partial --check
           python -m experiments.learning_audit --check
           python -m experiments.live_imitation.fixed_actions --check
           python -m experiments.ark_memory.single_history --check

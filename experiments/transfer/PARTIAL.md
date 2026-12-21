@@ -36,3 +36,18 @@ python -m experiments.transfer.partial --check
 ```
 
 The export verifies measured layouts and instructions, matching model files, dose, condition, version and completeness. It also checks each compact replay against the deployed routing implementation. The first-frame localization error uses simulator coordinates only for evaluation. The summary counts how often all four initial masks have exactly the same number of visible and removed actor pixels.
+
+## Results
+
+The [paired trial table](diagnostics/partial/trials.csv) contains 2,048 planner executions across two severities, two patterns and two localization methods. Each condition has 224 eligible trials and 32 exempt controls. The RGB policy outcome is reused at the same task and index. The [summary](diagnostics/partial/summary.json) gives the individual tasks, assignment checks and intervals.
+
+| Fraction removed | Pattern | Median center error, raw / repaired | Solved, raw / repaired | Improved / lost | Solved by G on raw observations |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 80% | Scattered | 3.88 / 4.16 mm | 173 / 177 | 5 / 1 | 59 |
+| 80% | One side | 39.86 / 7.34 mm | 159 / 175 | 20 / 4 | 59 |
+| 50% | Scattered | 3.61 / 4.18 mm | 174 / 176 | 3 / 1 | 175 |
+| 50% | One side | 25.23 / 4.17 mm | 175 / 177 | 5 / 3 | 176 |
+
+At 80% loss the one-sided correction effect exceeds the scattered effect by 5.36 percentage points [0.89, 9.82]. At 50% it differs by 0.00 points [−3.13, 3.13]. This is a useful instance where a change of 21 mm in median localization error accompanies only two extra successes. The learned task-free selector delegates all 224 trials under either pattern at both severities, solving 59. The guard G changes sharply when measured availability crosses the fixed cutoff. At 50% loss it switches on just two trials per pattern.
+
+An additional check after measurement restricted each severity to the layouts where the actor's visible and removed pixel counts matched across all four runs. Counts could differ by at most three pixels across resets. Among the 182 exact matches at 80% loss, one-sided projection improves successes from 136 to 148. Among 189 at 50% it changes 149 to 150. These checks do not replace the full comparisons.

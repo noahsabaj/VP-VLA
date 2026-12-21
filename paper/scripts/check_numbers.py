@@ -209,7 +209,7 @@ def main() -> int:
     count("Successes with diagnostics", sum(v["success_with_error"] for v in traces.values()))
     for name, v in traces.items():
         count(f"Failed executions {name}", v["n"] - v["successful"])
-    _ledger_numbers(json.loads((experiments / "transfer/diagnostics/partial/primary/summary.json").read_text()), values)
+    _ledger_numbers(json.loads((experiments / "transfer/diagnostics/partial/summary.json").read_text()), values)
     study = json.loads((data / "transfer/summary.json").read_text())
     for k, cell in study["cells"].items():
         for a, b in (("G", "A"), ("G", "planner"), ("G", "policy"), ("G", "L"), ("A", "planner")):

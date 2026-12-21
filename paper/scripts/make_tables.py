@@ -378,9 +378,12 @@ def transfer(_data):
 
 
 def partial(_data):
-    folder = PAPER.parent / "experiments/transfer/diagnostics/partial/primary"
+    folder = PAPER.parent / "experiments/transfer/diagnostics/partial"
     report = json.loads((folder / "summary.json").read_text())
-    for level, item in report.items():
+    for level in ("80", "50"):
+        if level == "50":
+            yield MID
+        item = report[level]
         for pattern, label in (("scatter", "Scatter"), ("side", "Side")):
             before, after = (item["cells"][pattern + "_" + m] for m in ("raw", "plane"))
             change = item["correction_" + pattern]

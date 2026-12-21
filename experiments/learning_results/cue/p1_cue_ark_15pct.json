@@ -1,0 +1,100 @@
+{
+  "checkpoint": "min_008_ep054.pt",
+  "decoder_sha256": "0aad98d8ba4d9d9688e13d65cee6a326ec9b7f5b34f5019cda7eb472558047ca",
+  "grad_steps": 1299,
+  "grad_steps_at_probe_start": 1299,
+  "policy_type": "ark",
+  "results": {
+    "early_12": {
+      "candidates_mm": 0.015382,
+      "candidates_projection_mm": {
+        "ci": [
+          -0.003912,
+          -0.0002493
+        ],
+        "mean": -0.0020579,
+        "positive": 19
+      },
+      "ranking_pct": 72.92,
+      "redraw_mm": 4.9361549,
+      "selected_mm": 0.0161664,
+      "selected_projection_mm": {
+        "ci": [
+          -0.092938,
+          0.2659225
+        ],
+        "mean": 0.0566341,
+        "positive": 18
+      }
+    },
+    "early_30": {
+      "candidates_mm": 0.0072888,
+      "candidates_projection_mm": {
+        "ci": [
+          -0.0042878,
+          0.0006935
+        ],
+        "mean": -0.001825,
+        "positive": 16
+      },
+      "ranking_pct": 72.92,
+      "redraw_mm": 4.6082172,
+      "selected_mm": 0.0066564,
+      "selected_projection_mm": {
+        "ci": [
+          -0.0043589,
+          0.0009826
+        ],
+        "mean": -0.0017271,
+        "positive": 16
+      }
+    },
+    "early_4": {
+      "candidates_mm": 4.2799235,
+      "candidates_projection_mm": {
+        "ci": [
+          1.9996181,
+          3.4319545
+        ],
+        "mean": 2.7194796,
+        "positive": 44
+      },
+      "ranking_pct": 83.33,
+      "redraw_mm": 3.5262401,
+      "selected_mm": 4.3492897,
+      "selected_projection_mm": {
+        "ci": [
+          1.9837518,
+          3.4014428
+        ],
+        "mean": 2.701355,
+        "positive": 44
+      }
+    },
+    "visible_30": {
+      "candidates_mm": 7.8177218,
+      "candidates_projection_mm": {
+        "ci": [
+          1.8395436,
+          3.8508431
+        ],
+        "mean": 2.8610938,
+        "positive": 39
+      },
+      "ranking_pct": 97.92,
+      "redraw_mm": 4.9225227,
+      "selected_mm": 8.1168601,
+      "selected_projection_mm": {
+        "ci": [
+          1.7964282,
+          3.8818762
+        ],
+        "mean": 2.8774083,
+        "positive": 39
+      }
+    }
+  },
+  "sha256": "b62472fb31f1dc4b442aef6b8bec1ea5f94ecadd123643b5049a99e65cc4f319",
+  "torch": "2.6.0+cu124",
+  "traces_sha256": "51d8ba1cce71daae8577b33b3e61b255e04818dec635e8f358d3e03eb75303d2"
+}

@@ -59,3 +59,41 @@ The export checks task, layout, model, simulator and per-trial control records. 
 Use `python -m experiments.learning_audit SNAPSHOT/iros27` after collecting all four live-imitation and four cue-flash runs. The export keeps assisted training steps and autonomous evaluation trials in separate files. The comparison uses the final scheduled probe of each model. The rerouting controls compare the same checkpoint and layout indices with its native routing behavior.
 
 Run `python -m experiments.learning_audit --check` after export to recalculate the reported contrasts. Intervals resample layout indices. They describe a single trained model per arm. The live, batch and offline conditions have different numbers of updates and demonstrations, so they cannot isolate an effect of learning schedule.
+
+## What the new runs learned
+
+The four imitation runs and four cue runs completed every scheduled evaluation. No new probe changed model version during measurement. The [training log](training.csv), [autonomous evaluation outcomes](evaluation.csv), [training histories](runs.json) and [comparisons](comparisons.json) use the final scheduled checkpoints. We keep the earlier interrupted study in the historical record.
+
+| Imitation run | Assisted successes / training episodes | Updates | Autonomous successes at minutes 0, 5, 10, 15, 20, 25, 30 |
+| --- | ---: | ---: | --- |
+| Live carrot | 308/347 | 25,116 | 0, 2, 6, 8, 11, 15, 11 |
+| Live spoon | 216/352 | 24,767 | 0, 0, 2, 2, 4, 6, 8 |
+| Batch online carrot | 311/360 | 9,000 | 0, 0, 2, 1, 9, 5, 12 |
+| Offline carrot | 39/40 | 3,000 | One final probe, 0 |
+
+Each autonomous probe uses 24 layouts without the teacher. Batch online ends one success ahead of live carrot, with a paired 95% interval of −25.0 to 33.3 percentage points. The offline arm has the fewest demonstrations and updates. Its name in the code comes from the planned comparison. The realized budgets differ considerably.
+
+### Action prediction versus execution
+
+We replayed 24 separate planner demonstrations at every checkpoint using identical input windows and sampling seeds. The [fixed-action protocol](../live_imitation/FIXED_ACTIONS.md) and [per-trajectory measurements](actions/) distinguish imitation error from successful manipulation.
+
+| Run | Median translation error at 5 min | At 30 min | Trajectories improved |
+| --- | ---: | ---: | ---: |
+| Live carrot | 9.50 mm | 6.07 mm | 21/24 |
+| Live spoon | 12.11 mm | 7.16 mm | 22/24 |
+| Batch online carrot | 11.05 mm | 6.75 mm | 21/24 |
+
+From minute 25 to 30 the live carrot learner loses four autonomous successes, but the median paired change in translation error is −0.18 mm [−1.72, 0.74]. This check gives little evidence that matching the teacher became worse. The offline learner reaches 8.51 mm on the fixed windows but completes none of its autonomous trials. Small logged action errors alone cannot establish that the policy can recover from its own earlier errors. Run `python -m experiments.live_imitation.fixed_actions --check` to recalculate the summaries.
+
+### Can the command use an early cue?
+
+Each eight-minute cue run tests two requests on the same eight layouts at its final evaluation. The learned-router checkpoint was also evaluated under four forced routing strategies. None of those interventions produced a successful placement. The independent [cue recordings](cue/) measure whether a marker seen in the first five frames changes later commands.
+
+| Eight-minute run | Updates | Autonomous successes | Correct paired rankings at frame 30 | Median command change, early cue | Same cue refreshed |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Markov | 8,250 | 2/16 | 50% (ties) | 0 mm | 11.04 mm |
+| Learned Ark | 1,299 | 0/16 | 35/48 | 0.0067 mm | 8.12 mm |
+| All linear | 1,443 | 0/16 | 33/48 | 0.0012 mm | 7.42 mm |
+| All key/value | 1,446 | 0/16 | 35/48 | 0.0038 mm | 8.09 mm |
+
+A decoder can recover the ordering of several pairs even when the command barely changes. For learned Ark the median change from resampling the diffusion noise is 4.61 mm. Its mean change projected toward the requested goal is −0.0017 mm [−0.0044, 0.0010] for the early cue. This is poor evidence of useful steering from memory. The run with the Markov model made many more updates in the same time, and the assisted training distributions differ. Comparing these final success rates cannot isolate a memory architecture effect.

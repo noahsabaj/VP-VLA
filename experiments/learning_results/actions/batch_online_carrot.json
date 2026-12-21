@@ -1,0 +1,144 @@
+{
+  "checkpoints": {
+    "min_000": {
+      "sha256": "2298fd19d2095dc583183e39a2d9d1c0a2836efcde397da7bce3f4afaba270de",
+      "success": 0,
+      "updates": 0
+    },
+    "min_005_ep062": {
+      "sha256": "4a5659bdbf192025ae0d65cbf4d8a2e2b682779c7cf8cb622e2a63e3d7b7e484",
+      "success": 0,
+      "updates": 1500
+    },
+    "min_010_ep120": {
+      "sha256": "07d5cc1842984880db03a6f9f7b8c6edb0b76f50585ed6ec6de9f9b49469b930",
+      "success": 2,
+      "updates": 3000
+    },
+    "min_015_ep178": {
+      "sha256": "09ea2839c86db46dcdd53180fe5ee0deecf01c43431969a41bcd71acb8240d9f",
+      "success": 1,
+      "updates": 4250
+    },
+    "min_020_ep237": {
+      "sha256": "0860803c2e48bbb70cda6212f56728d743579021d508b5a7c20db55a0c5f24bf",
+      "success": 9,
+      "updates": 5750
+    },
+    "min_025_ep299": {
+      "sha256": "6409c230a9ccad53522dc4bec9af03ec2429265e37b35d6e865163b1269ba491",
+      "success": 5,
+      "updates": 7250
+    },
+    "min_030_ep360": {
+      "sha256": "df673edfa4c747547e4da25b7013cfae90f42e12dca857b2649add2711a9eb33",
+      "success": 12,
+      "updates": 9000
+    }
+  },
+  "journal": "bfe49f021067e3fe7c41b8606adae1c38f0bd4f306d1728bba027c9538d95910",
+  "scores": {
+    "min_000": {
+      "archive": {
+        "commands": 192,
+        "denoising_mse": 1.1223692,
+        "grip_errors": 76,
+        "median_translation_mm": 64.10143
+      },
+      "replay": {
+        "commands": 192,
+        "denoising_mse": 1.1223799,
+        "grip_errors": 75,
+        "median_translation_mm": 63.03629
+      }
+    },
+    "min_005_ep062": {
+      "archive": {
+        "commands": 192,
+        "denoising_mse": 0.0382334,
+        "grip_errors": 26,
+        "median_translation_mm": 11.04924
+      },
+      "replay": {
+        "commands": 192,
+        "denoising_mse": 0.0298951,
+        "grip_errors": 19,
+        "median_translation_mm": 9.50939
+      }
+    },
+    "min_010_ep120": {
+      "archive": {
+        "commands": 192,
+        "denoising_mse": 0.0299353,
+        "grip_errors": 8,
+        "median_translation_mm": 8.79532
+      },
+      "replay": {
+        "commands": 192,
+        "denoising_mse": 0.0193639,
+        "grip_errors": 5,
+        "median_translation_mm": 7.42988
+      }
+    },
+    "min_015_ep178": {
+      "archive": {
+        "commands": 192,
+        "denoising_mse": 0.0271617,
+        "grip_errors": 7,
+        "median_translation_mm": 8.14919
+      },
+      "replay": {
+        "commands": 192,
+        "denoising_mse": 0.016212,
+        "grip_errors": 4,
+        "median_translation_mm": 6.99459
+      }
+    },
+    "min_020_ep237": {
+      "archive": {
+        "commands": 192,
+        "denoising_mse": 0.0239069,
+        "grip_errors": 5,
+        "median_translation_mm": 7.42159
+      },
+      "replay": {
+        "commands": 192,
+        "denoising_mse": 0.0138971,
+        "grip_errors": 2,
+        "median_translation_mm": 6.06133
+      }
+    },
+    "min_025_ep299": {
+      "archive": {
+        "commands": 192,
+        "denoising_mse": 0.0203513,
+        "grip_errors": 4,
+        "median_translation_mm": 8.07847
+      },
+      "replay": {
+        "commands": 192,
+        "denoising_mse": 0.0130572,
+        "grip_errors": 2,
+        "median_translation_mm": 5.29179
+      }
+    },
+    "min_030_ep360": {
+      "archive": {
+        "commands": 192,
+        "denoising_mse": 0.022364,
+        "grip_errors": 3,
+        "median_translation_mm": 6.74805
+      },
+      "replay": {
+        "commands": 192,
+        "denoising_mse": 0.0114459,
+        "grip_errors": 0,
+        "median_translation_mm": 5.11426
+      }
+    }
+  },
+  "source": "dad36e40a05ea60568c147a531b61a94539c43fca5b4c43b216055a8e046bfb2",
+  "task": "PutCarrotOnPlateInScene-v0",
+  "torch": "2.6.0+cu124",
+  "training_episodes": 360
+}

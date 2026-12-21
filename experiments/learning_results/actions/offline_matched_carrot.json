@@ -1,0 +1,30 @@
+{
+  "checkpoints": {
+    "offline_final": {
+      "sha256": "4530a8f7162dab51cacab260bb389013be4be0c87748a7404146f523a99b8a73",
+      "success": 0,
+      "updates": 3000
+    }
+  },
+  "journal": "db8935b2ba2cae997b23ba4dbb543f3dc5ae9fdd85cadc6e0e32c01aaa950dd3",
+  "scores": {
+    "offline_final": {
+      "archive": {
+        "commands": 192,
+        "denoising_mse": 0.0317146,
+        "grip_errors": 1,
+        "median_translation_mm": 8.50617
+      },
+      "replay": {
+        "commands": 192,
+        "denoising_mse": 0.0134067,
+        "grip_errors": 0,
+        "median_translation_mm": 5.08668
+      }
+    }
+  },
+  "source": "dad36e40a05ea60568c147a531b61a94539c43fca5b4c43b216055a8e046bfb2",
+  "task": "PutCarrotOnPlateInScene-v0",
+  "torch": "2.6.0+cu124",
+  "training_episodes": 40
+}

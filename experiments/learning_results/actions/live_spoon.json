@@ -1,0 +1,144 @@
+{
+  "checkpoints": {
+    "min_000": {
+      "sha256": "252fbea118c45bcd292190e6e5f043f2d90041c09cd1cd0fb0337fb7d7219cab",
+      "success": 0,
+      "updates": 0
+    },
+    "min_005_ep057": {
+      "sha256": "da3667e6d7ddb52a94871a399dd2d3967c19d4fc660c48f9dd0c9dc8ec152dd9",
+      "success": 0,
+      "updates": 4064
+    },
+    "min_010_ep114": {
+      "sha256": "61350ace5df72ff677a88c42902e4edb5f2c60f179e314550cb93142c2b1ebd2",
+      "success": 2,
+      "updates": 8244
+    },
+    "min_015_ep171": {
+      "sha256": "4197305ddd1e5cb757332f4b9fd66c6f462adc8114aa6d1926615f8a97843335",
+      "success": 2,
+      "updates": 12300
+    },
+    "min_020_ep232": {
+      "sha256": "42f62ccfa04114f9b028a7f9bca2d727b62ce63970fb58b3bbf04b337c10e3c5",
+      "success": 4,
+      "updates": 16470
+    },
+    "min_025_ep296": {
+      "sha256": "8a207cf60f348dfdf2e2ebdc2951dc16ce623b726c09b45f303c7676e01deeb4",
+      "success": 6,
+      "updates": 20602
+    },
+    "min_030_ep352": {
+      "sha256": "483134ce5db90c038ea9421f31bfd87a37492068194d11c74d70723ef0799bab",
+      "success": 8,
+      "updates": 24767
+    }
+  },
+  "journal": "e0926630084d8e41c4a7a0093d61b3ef52a94936d31d39d77c7cc78f4bf5fea5",
+  "scores": {
+    "min_000": {
+      "archive": {
+        "commands": 192,
+        "denoising_mse": 1.1198724,
+        "grip_errors": 78,
+        "median_translation_mm": 62.68829
+      },
+      "replay": {
+        "commands": 192,
+        "denoising_mse": 1.1335207,
+        "grip_errors": 78,
+        "median_translation_mm": 61.5607
+      }
+    },
+    "min_005_ep057": {
+      "archive": {
+        "commands": 192,
+        "denoising_mse": 0.0501156,
+        "grip_errors": 3,
+        "median_translation_mm": 12.11446
+      },
+      "replay": {
+        "commands": 192,
+        "denoising_mse": 0.0139362,
+        "grip_errors": 4,
+        "median_translation_mm": 6.25868
+      }
+    },
+    "min_010_ep114": {
+      "archive": {
+        "commands": 192,
+        "denoising_mse": 0.0375425,
+        "grip_errors": 3,
+        "median_translation_mm": 9.58484
+      },
+      "replay": {
+        "commands": 192,
+        "denoising_mse": 0.0074133,
+        "grip_errors": 0,
+        "median_translation_mm": 3.12552
+      }
+    },
+    "min_015_ep171": {
+      "archive": {
+        "commands": 192,
+        "denoising_mse": 0.036453,
+        "grip_errors": 5,
+        "median_translation_mm": 10.48632
+      },
+      "replay": {
+        "commands": 192,
+        "denoising_mse": 0.0078854,
+        "grip_errors": 3,
+        "median_translation_mm": 3.83343
+      }
+    },
+    "min_020_ep232": {
+      "archive": {
+        "commands": 192,
+        "denoising_mse": 0.0392727,
+        "grip_errors": 1,
+        "median_translation_mm": 11.17342
+      },
+      "replay": {
+        "commands": 192,
+        "denoising_mse": 0.0053418,
+        "grip_errors": 0,
+        "median_translation_mm": 3.03513
+      }
+    },
+    "min_025_ep296": {
+      "archive": {
+        "commands": 192,
+        "denoising_mse": 0.0321503,
+        "grip_errors": 4,
+        "median_translation_mm": 9.12559
+      },
+      "replay": {
+        "commands": 192,
+        "denoising_mse": 0.0058664,
+        "grip_errors": 0,
+        "median_translation_mm": 3.29554
+      }
+    },
+    "min_030_ep352": {
+      "archive": {
+        "commands": 192,
+        "denoising_mse": 0.0329973,
+        "grip_errors": 3,
+        "median_translation_mm": 7.16181
+      },
+      "replay": {
+        "commands": 192,
+        "denoising_mse": 0.003658,
+        "grip_errors": 0,
+        "median_translation_mm": 2.18297
+      }
+    }
+  },
+  "source": "dad36e40a05ea60568c147a531b61a94539c43fca5b4c43b216055a8e046bfb2",
+  "task": "PutSpoonOnTableClothInScene-v0",
+  "torch": "2.6.0+cu124",
+  "training_episodes": 352
+}

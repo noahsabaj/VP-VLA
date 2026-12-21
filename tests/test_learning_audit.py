@@ -13,13 +13,22 @@ ROOT = Path(__file__).resolve().parents[1] / "experiments/learning_results"
 
 def test_published_cue_measurements_are_matched_and_reproducible():
     files = list((ROOT / "cue").glob("*.csv"))
-    assert len(files) >= 2
+    from experiments.learning_audit import CUE
+
+    assert {f.stem for f in files} == {*CUE, "p1_cue_markov_12m", "p1_cue_ark_12m"}
+    observed = {r["name"]: r for r in json.loads((ROOT / "runs.json").read_text())}
     hashes = set()
     source_ids = set()
     for path in files:
         with path.open() as handle:
             rows = list(csv.DictReader(handle))
         record = json.loads(path.with_suffix(".json").read_text())
+        if path.stem in CUE:
+            last = observed[path.stem]["last"]
+            assert record["grad_steps"] == record["grad_steps_at_probe_start"] == last["updates"]
+            assert record["checkpoint"] == last["probe"] + ".pt"
+        else:
+            assert record["grad_steps"] == record["grad_steps_at_probe_start"] + 1
         summary = summarize(rows)
         assert len(rows) == COUNT * 4 and summary == record["results"]
         hashes.add(record["traces_sha256"])

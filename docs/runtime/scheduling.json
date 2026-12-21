@@ -1,0 +1,43 @@
+{
+  "default": {
+    "commit": "bb693d8c112f4db9555cab8ee190f7f3735d4cda",
+    "elapsed_seconds": 183,
+    "logged_seconds": [
+      108.81,
+      108.642,
+      139.132,
+      163.767
+    ],
+    "manifest": "a2180501141c96062948acd481a77c965548782f2200bb30dc746e585801a739",
+    "records": "7c095fcb20bf7a4d974bbdb4294c1718edd1a55214148127365b60ea3f5be4d7",
+    "steps": [
+      1920,
+      1920,
+      2880,
+      3840
+    ],
+    "successes": 52
+  },
+  "seed": 36,
+  "spread": {
+    "commit": "bb693d8c112f4db9555cab8ee190f7f3735d4cda",
+    "elapsed_seconds": 159,
+    "logged_seconds": [
+      140.598,
+      135.935,
+      138.573,
+      127.035
+    ],
+    "manifest": "ab287fc90b1128e9eafa726037913448e4a48742f2f8bd84d3c1662eee6e0312",
+    "records": "127bad52c2a595af1107471b6a065ef8fb69578fb9685a695caeeb79ae8764ea",
+    "steps": [
+      2640,
+      2640,
+      2640,
+      2640
+    ],
+    "successes": 53
+  },
+  "table": "62267709e22c13700ac9b3ef574136dabfd78e2be065523432d782eeb1c7a585",
+  "workers": 4
+}

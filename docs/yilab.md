@@ -36,6 +36,8 @@ scripts/yilab.sh eval --dry-run --name preview_mixed --controller vla \
 
 In this example the four worker budgets change from 3,840, 3,840, 5,760 and 7,680 to 5,280 steps each. With the archived [iid27 timings](../experiments/transfer/diagnostics/execution/calls.csv) held fixed, the largest sum of episode times across workers would fall from 9,794 to 7,867 seconds for VP-VLA. Actual elapsed time depends on service contention, early termination and the cost of creating more simulator environments. This calculation does not measure a speedup. The number of worker-task combinations rises from 8 to 32.
 
+We also ran a separate [paired scheduling check](runtime/scheduling.csv) on both assignments with the VLM planner, four workers and eight iid36 trials per unfamiliar task. The original assignment took 183 seconds and solved 52 of 64. Spreading tasks took 159 seconds and solved 53. One outcome changed. The [elapsed readings](runtime/scheduling.json) include service setup and teardown, and exclude queue waits. This is one ordered comparison, with the original first. Different batching, startup conditions and cache state can affect the result. No VLA timing gain is inferred from this planner check.
+
 ## Sync the checkout separately
 
 Commit edits and push them to GitHub. After a change reaches main, run

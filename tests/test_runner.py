@@ -224,3 +224,32 @@ def test_logged_cost_redistribution_is_a_replay_of_the_same_jobs():
         assert sum(totals) == pytest.approx(sum(elapsed.values()))
         assert round(max(totals)) == expected
         assert sum(len({t for t, _ in g}) for g in groups) == setups
+
+
+def test_mixed_scheduler_pilot_reconstructs_both_assignments():
+    import csv
+    import json
+    from pathlib import Path
+
+    from vpvla.config import LayoutConfig
+    from vpvla.provenance import file_digest
+    from vpvla.scenes import get_task
+
+    folder = Path(__file__).resolve().parents[1] / "docs/runtime"
+    result = json.loads((folder / "scheduling.json").read_text())
+    assert result["table"] == file_digest(folder / "scheduling.csv")
+    with (folder / "scheduling.csv").open() as file:
+        rows = list(csv.DictReader(file))
+    by_key = {(r["task"], int(r["index"])): r for r in rows}
+    jobs = plan_work_items(EvalConfig(name="pilot", suite="novel", layouts=LayoutConfig.parse("iid36", episodes=8)))
+    assert set(jobs) == set(by_key) and len(rows) == 64
+    assert sum(r["spread_success"] != r["default_success"] for r in rows) == 1
+    for label in ("default", "spread"):
+        shards = shard_work_items(jobs, 4, spread_tasks=label == "spread")
+        assert result[label]["successes"] == sum(int(r[label + "_success"]) for r in rows)
+        for i, group in enumerate(shards):
+            assert set(group) == {k for k, r in by_key.items() if int(r[label + "_worker"]) == i}
+            assert result[label]["logged_seconds"][i] == round(
+                sum(float(by_key[k][label + "_seconds"]) for k in group), 3
+            )
+            assert result[label]["steps"][i] == sum(get_task(t).default_steps for t, _ in group)

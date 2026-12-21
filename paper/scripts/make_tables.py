@@ -409,6 +409,20 @@ def views(_data):
             yield row(f"{label}, {which}", z["reserved"], z["acquired"], z["success"], z["rescues"], z["losses"])
 
 
+def transplanted(_data):
+    stress = json.loads((PAPER.parent / "experiments/depth_audit/stress/summary.json").read_text())
+    for mode, title in (("gaps", "Gaps"), ("signed", "Gaps and error")):
+        obs = stress["observations"]
+        scores = stress[mode]["successes"]
+        yield row(
+            title,
+            *(pct(obs[mode + "_" + k]["median_error_mm"]) for k in ("raw", "plane")),
+            *(scores[k] for k in ("rgb", "raw", "plane", "guard")),
+            stress[mode]["sensitivity"]["fixed_choices_raw_plan"],
+            scores["repaired"],
+        )
+
+
 def budget(_data):
     calibration = json.loads((PAPER / "data/transfer/calibration.json").read_text())
     costs = calibration["results"]["harsh"]["budgets"]
@@ -449,6 +463,7 @@ def main():
         transfer,
         partial,
         views,
+        transplanted,
     )
     for table in tables:
         path = PAPER / "tables" / (table.__name__ + ".tex")

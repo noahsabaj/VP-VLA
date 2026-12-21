@@ -64,6 +64,7 @@ jobs:
           python -m experiments.ark_memory.single_history --check
           python -m experiments.depth_audit.cleargrasp
           python -m experiments.depth_audit.thresholds
+          python -m experiments.depth_audit.transfer --check
           python -m experiments.ark_memory.rechecks placement
           python -m experiments.ark_memory.rechecks retarget
           python -m experiments.ark_memory.rechecks frozen

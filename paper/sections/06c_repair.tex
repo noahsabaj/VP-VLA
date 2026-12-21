@@ -40,3 +40,8 @@ At $50\%$ loss A still switches on all $224$ trials in each pattern. G now switc
 In a separate simulation we assigned the two loss patterns to alternate indices within each task. Before motion, we reserved a second calibrated view when the two center estimates disagreed by at least $15$\,mm. The planner acquired it after lifting the object. The second camera was displaced $70$\,mm horizontally. This setup tests access to additional depth without simulating camera motion.
 
 Reserving $112$ views yielded $174$ successes against $168$ without them, tying the count for $222$ reservations. The advantage over uniformly assigning the same budget within each task was $1.3\pp$ $[-0.3,2.9]$. Using the plane on those same $112$ trials solved $175$. When the extra camera suffered the same fault, the result fell to $167$. These observations motivate trying a geometric repair before paying for a second view on flat destinations.
+
+\subsection{Measured errors in simulation}
+We transferred missing pixels and signed depth errors from $112$ ClearGrasp recordings to $112$ new simulated layouts (\lay{34}). Each recording supplied one pattern. We mapped foreground pixels by rank within the silhouette. This stress test preserves measured discrepancies but distorts their spatial scale.
+
+Projection reduced median center error from $17.6$ to $6.7$\,mm. The planner solved $90$ trials with projection and $86$ without. If we allow the guard to plan whenever the pregrasp is feasible and the center can be repaired, replay rises from $74$ to $88$. A retrospective decomposition attributes ten of those gains to switching less often and four to correcting the center. The repaired planner alone still solved two more trials than the hybrid.

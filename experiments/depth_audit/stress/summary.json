@@ -1,0 +1,374 @@
+{
+  "correction_signed_minus_gaps": {
+    "ci_pp": [
+      -2.6786,
+      7.1429
+    ],
+    "diff_pp": 1.7857,
+    "down": 3,
+    "up": 5
+  },
+  "eligible": 112,
+  "exempt": 16,
+  "exempt_success": {
+    "gaps_plane": 16,
+    "gaps_raw": 16,
+    "rgb": 8,
+    "signed_plane": 16,
+    "signed_raw": 16
+  },
+  "gaps": {
+    "by_camera": {
+      "d415": {
+        "guard": 61,
+        "n": 90,
+        "plane": 74,
+        "raw": 73,
+        "repaired": 72,
+        "rgb": 26
+      },
+      "d435": {
+        "guard": 16,
+        "n": 22,
+        "plane": 17,
+        "raw": 16,
+        "repaired": 17,
+        "rgb": 5
+      }
+    },
+    "by_task": {
+      "NovelCanOnTowel-v0": {
+        "guard": 0,
+        "n": 16,
+        "plane": 1,
+        "raw": 0,
+        "repaired": 1,
+        "rgb": 0
+      },
+      "NovelCarrotByTowelOnPlate-v0": {
+        "guard": 14,
+        "n": 16,
+        "plane": 14,
+        "raw": 14,
+        "repaired": 14,
+        "rgb": 4
+      },
+      "NovelEggplantOnPlate-v0": {
+        "guard": 16,
+        "n": 16,
+        "plane": 14,
+        "raw": 15,
+        "repaired": 15,
+        "rgb": 16
+      },
+      "NovelNotOrangeOnTowel-v0": {
+        "guard": 10,
+        "n": 16,
+        "plane": 16,
+        "raw": 16,
+        "repaired": 15,
+        "rgb": 3
+      },
+      "NovelSpongeOnPlate-v0": {
+        "guard": 15,
+        "n": 16,
+        "plane": 16,
+        "raw": 16,
+        "repaired": 16,
+        "rgb": 8
+      },
+      "NovelStackOnPlate-v0": {
+        "guard": 13,
+        "n": 16,
+        "plane": 16,
+        "raw": 15,
+        "repaired": 16,
+        "rgb": 0
+      },
+      "NovelThreeStep-v0": {
+        "guard": 9,
+        "n": 16,
+        "plane": 14,
+        "raw": 13,
+        "repaired": 12,
+        "rgb": 0
+      }
+    },
+    "plane_minus_raw": {
+      "ci_pp": [
+        -2.6786,
+        6.25
+      ],
+      "diff_pp": 1.7857,
+      "down": 2,
+      "up": 4
+    },
+    "repaired_minus_guard": {
+      "ci_pp": [
+        4.4643,
+        16.9643
+      ],
+      "diff_pp": 10.7143,
+      "down": 2,
+      "up": 14
+    },
+    "repaired_minus_plane": {
+      "ci_pp": [
+        -5.3571,
+        1.7857
+      ],
+      "diff_pp": -1.7857,
+      "down": 3,
+      "up": 1
+    },
+    "repaired_minus_raw": {
+      "ci_pp": [
+        -5.3571,
+        5.3571
+      ],
+      "diff_pp": 0,
+      "down": 5,
+      "up": 5
+    },
+    "sensitivity": {
+      "center_change": {
+        "ci_pp": [
+          -2.6786,
+          6.25
+        ],
+        "diff_pp": 1.7857,
+        "down": 2,
+        "up": 4
+      },
+      "changed_choices": 25,
+      "choice_change": {
+        "ci_pp": [
+          4.4643,
+          14.2857
+        ],
+        "diff_pp": 8.9286,
+        "down": 0,
+        "up": 10
+      },
+      "fixed_choices_raw_plan": 87,
+      "lower_choice_mismatches": 0,
+      "lower_cutoff_successes": 87,
+      "net_from_center": 2,
+      "net_from_choices": 10,
+      "paired_plane_vs_raw_p": 0.6875
+    },
+    "successes": {
+      "guard": 77,
+      "n": 112,
+      "plane": 91,
+      "raw": 89,
+      "repaired": 89,
+      "rgb": 31
+    },
+    "switches": {
+      "guard": 30,
+      "repaired": 5
+    }
+  },
+  "matched_center_n": 112,
+  "observations": {
+    "gaps_plane": {
+      "censored": 0,
+      "mean_valid_pct": 40.7026,
+      "median_error_mm": 5.3078,
+      "observed": 112,
+      "paired": 452062,
+      "projected": 108,
+      "removed": 762948,
+      "unresolved": 54460,
+      "visible": 1269470
+    },
+    "gaps_raw": {
+      "censored": 0,
+      "mean_valid_pct": 40.7051,
+      "median_error_mm": 12.7188,
+      "observed": 112,
+      "paired": 452074,
+      "projected": 0,
+      "removed": 762926,
+      "unresolved": 54466,
+      "visible": 1269466
+    },
+    "signed_plane": {
+      "censored": 0,
+      "mean_valid_pct": 40.7057,
+      "median_error_mm": 6.7157,
+      "observed": 112,
+      "paired": 452096,
+      "projected": 108,
+      "removed": 762909,
+      "unresolved": 54459,
+      "visible": 1269464
+    },
+    "signed_raw": {
+      "censored": 0,
+      "mean_valid_pct": 40.704,
+      "median_error_mm": 17.5771,
+      "observed": 112,
+      "paired": 452065,
+      "projected": 0,
+      "removed": 762932,
+      "unresolved": 54468,
+      "visible": 1269465
+    }
+  },
+  "same_counts": 91,
+  "signed": {
+    "by_camera": {
+      "d415": {
+        "guard": 58,
+        "n": 90,
+        "plane": 73,
+        "raw": 70,
+        "repaired": 71,
+        "rgb": 26
+      },
+      "d435": {
+        "guard": 16,
+        "n": 22,
+        "plane": 17,
+        "raw": 16,
+        "repaired": 17,
+        "rgb": 5
+      }
+    },
+    "by_task": {
+      "NovelCanOnTowel-v0": {
+        "guard": 0,
+        "n": 16,
+        "plane": 0,
+        "raw": 0,
+        "repaired": 0,
+        "rgb": 0
+      },
+      "NovelCarrotByTowelOnPlate-v0": {
+        "guard": 14,
+        "n": 16,
+        "plane": 14,
+        "raw": 14,
+        "repaired": 14,
+        "rgb": 4
+      },
+      "NovelEggplantOnPlate-v0": {
+        "guard": 15,
+        "n": 16,
+        "plane": 14,
+        "raw": 14,
+        "repaired": 15,
+        "rgb": 16
+      },
+      "NovelNotOrangeOnTowel-v0": {
+        "guard": 10,
+        "n": 16,
+        "plane": 16,
+        "raw": 16,
+        "repaired": 15,
+        "rgb": 3
+      },
+      "NovelSpongeOnPlate-v0": {
+        "guard": 15,
+        "n": 16,
+        "plane": 16,
+        "raw": 16,
+        "repaired": 16,
+        "rgb": 8
+      },
+      "NovelStackOnPlate-v0": {
+        "guard": 12,
+        "n": 16,
+        "plane": 16,
+        "raw": 14,
+        "repaired": 16,
+        "rgb": 0
+      },
+      "NovelThreeStep-v0": {
+        "guard": 8,
+        "n": 16,
+        "plane": 14,
+        "raw": 12,
+        "repaired": 12,
+        "rgb": 0
+      }
+    },
+    "plane_minus_raw": {
+      "ci_pp": [
+        0.8929,
+        7.1429
+      ],
+      "diff_pp": 3.5714,
+      "down": 0,
+      "up": 4
+    },
+    "repaired_minus_guard": {
+      "ci_pp": [
+        7.1429,
+        18.75
+      ],
+      "diff_pp": 12.5,
+      "down": 0,
+      "up": 14
+    },
+    "repaired_minus_plane": {
+      "ci_pp": [
+        -5.3571,
+        1.7857
+      ],
+      "diff_pp": -1.7857,
+      "down": 3,
+      "up": 1
+    },
+    "repaired_minus_raw": {
+      "ci_pp": [
+        -2.6786,
+        7.1429
+      ],
+      "diff_pp": 1.7857,
+      "down": 3,
+      "up": 5
+    },
+    "sensitivity": {
+      "center_change": {
+        "ci_pp": [
+          0.8929,
+          7.1429
+        ],
+        "diff_pp": 3.5714,
+        "down": 0,
+        "up": 4
+      },
+      "changed_choices": 25,
+      "choice_change": {
+        "ci_pp": [
+          4.4643,
+          14.2857
+        ],
+        "diff_pp": 8.9286,
+        "down": 0,
+        "up": 10
+      },
+      "fixed_choices_raw_plan": 84,
+      "lower_choice_mismatches": 0,
+      "lower_cutoff_successes": 84,
+      "net_from_center": 4,
+      "net_from_choices": 10,
+      "paired_plane_vs_raw_p": 0.125
+    },
+    "successes": {
+      "guard": 74,
+      "n": 112,
+      "plane": 90,
+      "raw": 86,
+      "repaired": 88,
+      "rgb": 31
+    },
+    "switches": {
+      "guard": 30,
+      "repaired": 5
+    }
+  }
+}

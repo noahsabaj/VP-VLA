@@ -116,6 +116,9 @@ def test_camera_analysis_pairs_each_frame_and_counts_condition_by_repair(tmp_pat
     assert report["same_counts"] == 112 and report["matched_center_n"] == 105
     assert report["signed"]["by_camera"]["d415"]["n"] == 90
     assert report["gaps"]["switches"] == {"guard": 112, "repaired": 0}
+    sensitivity = report["gaps"]["sensitivity"]
+    assert sensitivity["changed_choices"] == 112 and sensitivity["lower_choice_mismatches"] == 0
+    assert sensitivity["net_from_choices"] == 0 and sensitivity["net_from_center"] == 112
     _csv(tmp_path / "table.csv", rows)
     assert list(load(tmp_path / "table.csv")) == rows
     with pytest.raises(ValueError, match="Incomplete"):

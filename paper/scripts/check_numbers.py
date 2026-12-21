@@ -221,6 +221,11 @@ def main() -> int:
     miss = holes["t5"]["miss"]
     count("Threshold gain in missing-depth trials", miss["simple_ok"] - miss["planner_ok"])
     _ledger_numbers(json.loads((experiments / "depth_audit/thresholds.json").read_text()), values)
+    stress = json.loads((experiments / "depth_audit/stress/summary.json").read_text())
+    _ledger_numbers(stress, values)
+    for mode in ("gaps", "signed"):
+        counts = stress[mode]["successes"]
+        count(f"Change from permitting repair, {mode}", counts["repaired"] - counts["guard"])
     camera = json.loads((experiments / "depth_audit/results/summary.json").read_text())["groups"]
     _ledger_numbers(camera, values)
     real = [camera[f"{d}_real-test"]["foreground"] for d in ("d415", "d435")]

@@ -15,6 +15,7 @@ import numpy as np
 from experiments.transfer.export import _csv, _json, paired
 from experiments.transfer.score import Trial
 from vpvla.analysis import Run, bootstrap_interval
+from vpvla.analysis.stats import mcnemar
 from vpvla.controllers.selector import TwoModelASM
 from vpvla.provenance import check_config, check_identity, file_digest
 from vpvla.schema import make_episode_key, matched_keys
@@ -227,8 +228,25 @@ def summarize(rows):
         def subset(keys, outcomes=outcomes):
             return {"n": len(keys), **{arm: sum(group[k] for k in keys) for arm, group in outcomes.items()}}
 
+        # Post hoc decomposition. Hold the actual repair decisions fixed, then
+        # replace the corrected planner outcomes with the paired raw outcomes.
+        fixed = {k: raw[k].planner if decisions["repaired"][k] else raw[k].policy for k in ELIGIBLE}
+        lower = {k: bool(raw[k].feasible and raw[k].pregrasp and raw[k].valid_depth >= 0.1) for k in ELIGIBLE}
+        routing = [fixed[k] - outcomes["guard"][k] for k in ELIGIBLE]
+        center = [outcomes["repaired"][k] - fixed[k] for k in ELIGIBLE]
+        check = {
+            "lower_cutoff_successes": sum(raw[k].planner if lower[k] else raw[k].policy for k in ELIGIBLE),
+            "lower_choice_mismatches": sum(lower[k] != decisions["repaired"][k] for k in ELIGIBLE),
+            "fixed_choices_raw_plan": sum(fixed.values()),
+            "changed_choices": sum(decisions["guard"][k] != decisions["repaired"][k] for k in ELIGIBLE),
+            "net_from_choices": sum(routing),
+            "net_from_center": sum(center),
+            "choice_change": effect(routing),
+            "center_change": effect(center),
+        }
         report = {
             "successes": subset(ELIGIBLE),
+            "sensitivity": check,
             "switches": {k: len(ELIGIBLE) - sum(v.values()) for k, v in decisions.items()},
             "by_camera": {
                 cam: subset([k for k in ELIGIBLE if raw[k].frame.startswith(cam + "_")]) for cam in ("d415", "d435")
@@ -239,6 +257,12 @@ def summarize(rows):
             differences = [outcomes[a][k] - outcomes[b][k] for k in ELIGIBLE]
             report[f"{a}_minus_{b}"] = effect(differences)
             if a == "plane":
+                # Sparse, one-direction changes can have a bootstrap interval
+                # excluding zero even when a two-sided paired test does not.
+                _, _, p = mcnemar(
+                    np.array([outcomes[b][k] for k in ELIGIBLE]), np.array([outcomes[a][k] for k in ELIGIBLE])
+                )
+                report["sensitivity"]["paired_plane_vs_raw_p"] = p
                 gains[mode] = differences
         result[mode] = report
     result["correction_signed_minus_gaps"] = effect([x - y for x, y in zip(gains["signed"], gains["gaps"], strict=True)])

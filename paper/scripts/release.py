@@ -49,6 +49,7 @@ def fingerprint():
             ROOT / "../experiments/depth_audit/results/support.csv",
             ROOT / "../experiments/depth_audit/plot.py",
             ROOT / "../experiments/depth_audit/thresholds.json",
+            ROOT / "../experiments/depth_audit/stress/summary.json",
         ]
     )
     return {p.relative_to(ROOT).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(files)}

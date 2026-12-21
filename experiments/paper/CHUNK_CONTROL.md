@@ -37,3 +37,11 @@ done
 ```
 
 Run `python -m experiments.paper.chunk_control --raw "$snapshot/iros27/chunks"` on the matching completed snapshot. Then `python -m experiments.paper.chunk_control --check` reproduces the paired summaries. Each row stores the 1-based steps of changes in the gripper command starting from open. A commanded change does not guarantee the fingers actually opened or closed.
+
+## Separate timing confirmation on iid37
+
+The first 32 iid35 episodes for two_aligned solved 24 against two for two_direct and one for two_gripper. We designed the following check after seeing those counts, before the iid35 one_aligned result or any iid37 run. It cannot replace the original speed grid or its validation. Its question is whether the time-aligned two-step variant is worth using in place of the normal one-step policy.
+
+Use the same evaluation revision 2ea7d05, unchanged checkpoint, standard RGB tasks and segmentation on every query. Compare one_aligned (the numerically verified one-step implementation) with two_aligned on iid37 indices 0 through 15, 64 episodes per arm. Use four workers. Run one then two steps for indices 0–7, then two followed by one for indices 8–15. Keep all four timed blocks even on poor performance.
+
+Report successes, paired gains and losses, mean episode wall seconds, calls per episode and commands to reopen after a close. Give a paired percentile interval for the success gap and ratio of mean episode times (one divided by two), with 10,000 resamples of 16 complete four-task indices, seed zero. Report each block's result to expose order sensitivity. Treat a loss of at most one percentage point and a smaller mean episode time as an engineering screen only. One fewer success among 64 already exceeds that loss. Statistical noninferiority cannot be assumed from passing this screen. No other variant or validation split will be selected from these runs.

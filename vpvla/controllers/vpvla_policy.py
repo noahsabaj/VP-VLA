@@ -54,7 +54,7 @@ def euler_xyz_to_axangle(roll: float, pitch: float, yaw: float) -> np.ndarray:
 
 
 class AdaptiveEnsembler:
-    """Cosine-similarity weighted temporal action ensembler (preserved verbatim from VP-VLA)."""
+    """Cosine-similarity weighted temporal action ensembler from VP-VLA."""
 
     def __init__(self, pred_action_horizon: int = 7, adaptive_ensemble_alpha: float = 0.1) -> None:
         self.pred_action_horizon = pred_action_horizon
@@ -72,10 +72,42 @@ class AdaptiveEnsembler:
             if cur_action.ndim == 1
             else np.stack([p[i] for i, p in zip(range(n - 1, -1, -1), self.action_history, strict=True)])
         )
-        ref = curr[n - 1, :]
+        return self.combine(curr)
+
+    def combine(self, curr: np.ndarray) -> np.ndarray:
+        ref = curr[-1, :]
         cos_sim = np.sum(curr * ref, axis=1) / (np.linalg.norm(curr, axis=1) * np.linalg.norm(ref) + 1e-7)
         weights = np.exp(self.adaptive_ensemble_alpha * cos_sim)
         return np.sum((weights / weights.sum())[:, None] * curr, axis=0)
+
+
+class AlignedEnsembler:
+    """Average predictions for the same execution step even when the next query arrives early."""
+
+    def __init__(self, horizon: int, alpha: float, *, gripper_only: bool = False):
+        self.horizon = horizon
+        self.mixer = AdaptiveEnsembler(horizon, alpha)
+        self.gripper_only = gripper_only
+        self.history: deque[tuple[int, np.ndarray]] = deque(maxlen=horizon)
+
+    def reset(self):
+        self.history.clear()
+
+    def predict(self, step: int, actions: np.ndarray, stride: int) -> np.ndarray:
+        if (self.history and step <= self.history[-1][0]) or not 0 < stride <= self.horizon:
+            raise ValueError("Expected increasing query steps and a stride inside the forecast horizon")
+        if actions.ndim != 2 or not len(actions) or actions.shape[1] != 7:
+            raise ValueError("Expected a nonempty chunk of seven-dimensional actions")
+        self.history.append((step, actions[: self.horizon].copy()))
+        commands = []
+        for offset in range(min(stride, len(actions))):
+            t = step + offset
+            rows = np.stack([chunk[t - origin] for origin, chunk in self.history if t - origin < len(chunk)])
+            mixed = self.mixer.combine(rows)
+            if self.gripper_only:
+                mixed[:6] = actions[offset, :6]
+            commands.append(mixed)
+        return np.stack(commands)
 
 
 def load_action_norm_stats(ckpt_path: str | Path, unnorm_key: str = "oxe_bridge") -> dict[str, Any]:
@@ -131,6 +163,7 @@ class VpvlaPolicyController:
         action_ensemble_horizon: int = 7,
         adaptive_ensemble_alpha: float = 0.1,
         action_stride: int = 1,
+        action_aggregation: str = "legacy",
         sam_refresh_every: int = 1,
         sam_threshold: float = 0.5,
         sam_mask_threshold: float = 0.5,
@@ -171,9 +204,19 @@ class VpvlaPolicyController:
         self.image_size = tuple(image_size)
         self.action_scale, self.use_ddim, self.num_ddim_steps = action_scale, use_ddim, num_ddim_steps
         self.action_stride, self.sam_refresh_every = int(action_stride), int(sam_refresh_every)
+        if action_aggregation not in ("legacy", "aligned", "direct", "gripper"):
+            raise ValueError("Unknown action aggregation mode")
+        self.action_aggregation = action_aggregation
+        self.aligned = None
+        if action_aggregation in ("aligned", "gripper"):
+            if not action_ensemble or self.action_stride > action_ensemble_horizon:
+                raise ValueError("Aligned averaging needs an ensemble horizon at least as long as the stride")
+            self.aligned = AlignedEnsembler(
+                action_ensemble_horizon, adaptive_ensemble_alpha, gripper_only=action_aggregation == "gripper"
+            )
         self.ensembler = (
             AdaptiveEnsembler(action_ensemble_horizon, adaptive_ensemble_alpha)
-            if (action_ensemble and self.action_stride == 1)
+            if (action_aggregation == "legacy" and action_ensemble and self.action_stride == 1)
             else None
         )
         self.sam_threshold, self.sam_mask_threshold, self.sam_batch_prompts = (
@@ -190,6 +233,10 @@ class VpvlaPolicyController:
     def _clear(self) -> None:
         if self.ensembler is not None:
             self.ensembler.reset()
+        if self.aligned is not None:
+            self.aligned.reset()
+        self._closed_queries = self._later_open = 0
+        self._command_changes: list[tuple[int, str]] = []
         self._action_queue: deque[np.ndarray] = deque()
         self._cached_overlay: VisualPromptOverlay | None = None
         self._cached_overlay_key: tuple[str, str | None] | None = None
@@ -322,7 +369,10 @@ class VpvlaPolicyController:
         world_raw = np.asarray(action_row[:3], dtype=np.float64)
         rot_euler = np.asarray(action_row[3:6], dtype=np.float64)
         open_grip = float(action_row[6])
-        self._last_action_gripper = "OPEN" if open_grip > GRIPPER_OPEN_THRESHOLD else "CLOSED"
+        command = "OPEN" if open_grip > GRIPPER_OPEN_THRESHOLD else "CLOSED"
+        if self.action_aggregation != "legacy" and self._last_action_gripper != command:
+            self._command_changes.append((self._step_count, command))
+        self._last_action_gripper = command
         return StepAction(
             world_vector=world_raw * self.action_scale,
             rot_axangle=euler_xyz_to_axangle(*map(float, rot_euler)) * self.action_scale,
@@ -401,6 +451,8 @@ class VpvlaPolicyController:
             overlaid = apply_visual_prompt_overlay(image, self._cached_overlay)
             image_list = [self._resize(original_image), self._resize(overlaid)]
         else:
+            # Consume the gripper transition even when there is no visual prompt tracker.
+            self._recorded_gripper = self._last_action_gripper
             image_list = [self._resize(image)]
 
         lang = (
@@ -412,6 +464,13 @@ class VpvlaPolicyController:
         )
         self._policy_queries += 1
         raw_actions = self._call_policy(image_list, VP_INSTRUCTION_PREFIX + lang)
+        if self.action_aggregation != "legacy" and self._last_action_gripper == "CLOSED":
+            self._closed_queries += 1
+            opens = raw_actions[:7, 6] > GRIPPER_OPEN_THRESHOLD
+            if not opens[: self.action_stride].any() and opens[self.action_stride :].any():
+                self._later_open += 1
+        if self.aligned is not None:
+            raw_actions = self.aligned.predict(self._step_count, raw_actions, self.action_stride)
         if self.ensembler is not None:
             raw_actions = self.ensembler.ensemble_action(raw_actions)[None]
         elif self.action_stride > 1 and len(raw_actions) > 1:
@@ -429,4 +488,14 @@ class VpvlaPolicyController:
             "policy_queries": self._policy_queries,
             "sam_queries": self._sam_queries,
             "handoff_used": self._handoff_used,
+            **(
+                {
+                    "action_aggregation": self.action_aggregation,
+                    "command_changes": self._command_changes,
+                    "closed_queries": self._closed_queries,
+                    "later_open": self._later_open,
+                }
+                if self.action_aggregation != "legacy"
+                else {}
+            ),
         }

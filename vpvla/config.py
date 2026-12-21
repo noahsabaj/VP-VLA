@@ -253,10 +253,16 @@ class PolicyConfig:
     policy_extra_args: list[str] = field(default_factory=list)
     sam_extra_args: list[str] = field(default_factory=list)
     vlm_extra_args: list[str] = field(default_factory=list)
+    action_aggregation: str = "legacy"
 
     def validate(self) -> None:
         _check_in(self.kind, ("vpvla", "mimic"), "policy.kind")
         _check_in(self.action_instruction, ("task", "subtask"), "action_instruction")
+        _check_in(self.action_aggregation, ("legacy", "direct", "aligned", "gripper"), "action_aggregation")
+        if self.kind != "vpvla" and self.action_aggregation != "legacy":
+            raise ValueError("Temporal aggregation applies only to VP-VLA")
+        if self.action_aggregation in ("aligned", "gripper") and self.action_stride > 7:
+            raise ValueError("The aligned forecast horizon is seven control steps")
         if self.kind == "mimic" and self.action_instruction != "task":
             raise ValueError("policy.kind='mimic' does not support action_instruction='subtask'")
         for attr in ("action_stride", "sam_refresh_every", "mimic_execute", "mimic_action_steps"):
@@ -381,7 +387,11 @@ class EvalConfig:
                 raise ValueError(f"episode_range {self.episode_range} is outside all task layouts")
 
     def to_dict(self) -> dict[str, Any]:
-        return asdict(self)
+        data = asdict(self)
+        # Leave previously published configurations byte-for-byte compatible.
+        if self.policy.action_aggregation == "legacy":
+            data["policy"].pop("action_aggregation")
+        return data
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> EvalConfig:

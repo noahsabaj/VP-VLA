@@ -94,6 +94,7 @@ def build_controller(
             vlm_unix_socket=endpoints.vp_vlm_socket,
             use_shm=cfg.use_shm,
             action_stride=cfg.policy.action_stride,
+            action_aggregation=cfg.policy.action_aggregation,
             sam_refresh_every=cfg.policy.sam_refresh_every,
             sam_batch_prompts=cfg.policy.fast,
             action_instruction=cfg.policy.action_instruction,

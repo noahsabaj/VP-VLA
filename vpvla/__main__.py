@@ -51,7 +51,7 @@ def _eval_config(args: argparse.Namespace) -> EvalConfig:
         ),
         (cfg, "record_demos measure_energy resume"),
         (cfg.planner, "task_source target_source planner_seed vlm_plan_min_score"),
-        (cfg.policy, "action_instruction vlm_seed_offset"),
+        (cfg.policy, "action_instruction vlm_seed_offset action_stride sam_refresh_every action_aggregation"),
         (cfg.noise, "missing_depth"),
     ):
         for field in options.split():
@@ -198,6 +198,9 @@ def build_parser() -> argparse.ArgumentParser:
             ("--layouts", {"default": None}),
             ("--episodes", {"type": int, "default": None}),
             ("--episode-range", {"type": int, "nargs": 2, "default": None, "metavar": ("START", "END")}),
+            ("--action-stride", {"type": int, "default": None}),
+            ("--sam-refresh-every", {"type": int, "default": None}),
+            ("--action-aggregation", {"choices": ["legacy", "direct", "aligned", "gripper"], "default": None}),
             ("--instruction-set", {"default": None}),
             ("--depth-noise", {"default": None}),
             ("--rgb-noise", {"default": None}),

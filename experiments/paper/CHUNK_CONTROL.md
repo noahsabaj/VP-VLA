@@ -23,3 +23,17 @@ Each request produces a sequence of predicted commands. For a command executed a
 Measure successes, simulator grasp events, episodes with a commanded close followed by a commanded open, and episodes with a grasp but no subsequent commanded open after the first close. The latter check uses command order and an episode-level grasp flag. It does not establish the exact instant of contact. For every query made while commanded closed, record whether all commands in the direct execution window predict closed while a later row among the first seven predicts open. Count such queries, including those whose command is changed by averaging. This describes a possible mechanism, not the reason for every failed placement.
 
 Compare two_gripper and two_aligned with two_direct. Also compare one_direct, three_direct and two_refresh2 with two_direct, and two_aligned with one_aligned. Report successes gained and lost, seconds per episode, call counts and paired percentile intervals over the eight layout indices, keeping all four tasks together (10,000 draws, seed zero). Treat results as exploratory, with no change to the timing winners or default policy. These are simulation checks only.
+
+## Reproduce
+
+From the [published revision](../../docs/yilab.md), set `DATA` to the personal data root and `RUNS_DIR` to a new result folder below it. Use the original software inventory.
+
+```bash
+python -m experiments.paper.chunk_control --prepare "$DATA" --out "$RUNS_DIR" || exit 1
+for arm in two_direct two_gripper one_direct two_aligned three_direct one_aligned two_refresh2
+do
+    scripts/gpu0.sh eval --config "$RUNS_DIR/configs/chunk_$arm.json" || exit 1
+done
+```
+
+Run `python -m experiments.paper.chunk_control --raw "$snapshot/iros27/chunks"` on the matching completed snapshot. Then `python -m experiments.paper.chunk_control --check` reproduces the paired summaries. Each row stores the 1-based steps of changes in the gripper command starting from open. A commanded change does not guarantee the fingers actually opened or closed.

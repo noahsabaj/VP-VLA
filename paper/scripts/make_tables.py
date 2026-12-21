@@ -388,8 +388,8 @@ def partial(_data):
                 level + r"\% " + label,
                 before["success"],
                 after["success"],
-                pct(before["median_error_mm"]),
-                pct(after["median_error_mm"]),
+                change["positive"],
+                change["negative"],
                 gap(change["diff_pp"], change["ci_pp"]),
             )
 

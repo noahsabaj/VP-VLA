@@ -3,6 +3,13 @@
 
 A cutoff that identifies a complete hole could discard useful geometry when only some pixels are missing. We tested this concern on the same $224$ layouts with a movable destination in \lay{27}. We removed $80\%$ of its visible depth pixels either uniformly at random or from one side. We used simulator masks to inject the fault and the detected RGB mask for estimation.
 
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{figures/fig7_geometry.pdf}
+\caption{Same missing fraction, different geometry. Left, schematic silhouettes with the remaining $20\%$ of pixels in blue. The circle marks their coordinate median and the cross the true center. Right, measured initial errors for $224$ simulated destinations per row. Large markers show medians, with small points offset vertically for visibility.}
+\label{fig:geometry}
+\end{figure}
+
 \begin{table}[t]
 \centering
 \caption{Repairing Partial Depth Loss on Matched Layouts}
@@ -11,19 +18,19 @@ A cutoff that identifies a complete hole could discard useful geometry when only
 \setlength{\tabcolsep}{2.8pt}
 \begin{tabular}{@{}lrrrrc@{}}
 \toprule
-&\multicolumn{2}{c}{Solved}&\multicolumn{2}{c}{Error (mm)}& Gain (pp)\\
+&\multicolumn{2}{c}{Solved}&\multicolumn{2}{c}{Changes}& Gain (pp)\\
 \cmidrule(lr){2-3}\cmidrule(lr){4-5}
-Loss & Raw & Plane & Raw & Plane & $[95\%$ CI$]$\\
+Loss & Raw & Plane & Up & Down & $[95\%$ CI$]$\\
 \midrule
 \tableinput tables/partial.tex
 \bottomrule
 \end{tabular}
 
 \vspace{2pt}
-\raggedright\scriptsize{Each row uses $224$ trials. Error is median initial horizontal distance to the simulated destination. The gain compares paired task outcomes.}
+\raggedright\scriptsize{Up and Down count trials rescued and lost when replacing the raw center estimate with the plane estimate. Each row uses $224$ trials.}
 \end{table}
 
-Both patterns trigger delegation on every trial under A, F and G. The RGB policy solves $59$ trials. Yet the raw planner solves $173$ with scattered loss and $159$ with one-sided loss. The fraction of valid pixels cannot tell us whether the remaining measurements cover the object's extent.
+At $80\%$ loss both patterns trigger delegation on every trial under A, F and G. The RGB policy solves $59$ trials. Yet the raw planner solves $173$ with scattered loss and $159$ with one-sided loss. The fraction of valid pixels cannot tell us whether the remaining measurements cover the object's extent (Fig.~\ref{fig:geometry}).
 
 For approximately horizontal destinations, we estimate a plane at the median measured height. We project the rays of the eroded RGB mask onto this plane, take the coordinate medians and replace only the horizontal center. With one-sided loss this reduces median center error from $39.9$ to $7.3$\,mm. It rescues $20$ trials and loses four. The improvement is $5.4\pp$ larger than with scattered loss, with paired interval $[0.9,9.8]$ (Table~\ref{tab:partial}).
 

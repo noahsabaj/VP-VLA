@@ -43,6 +43,7 @@ def fingerprint():
             ROOT / "../experiments/transfer/diagnostics/rewording/results.json",
             ROOT / "../experiments/transfer/diagnostics/second_view/summary.json",
             ROOT / "../experiments/transfer/diagnostics/partial/primary/summary.json",
+            ROOT / "../experiments/transfer/diagnostics/partial/primary/trials.csv",
             ROOT / "../experiments/depth_audit/results/summary.json",
             ROOT / "../experiments/depth_audit/results/support.csv",
             ROOT / "../experiments/depth_audit/plot.py",

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import csv
 import hashlib
 import json
 import os
@@ -351,6 +352,72 @@ def calibration():
     finish(fig, "fig6_calibration.pdf")
 
 
+def missing_geometry():
+    """Schematics show a circular target. The plotted samples are measured placement errors."""
+    folder = PAPER.parent / "experiments/transfer/diagnostics/partial/primary"
+    report = json.loads((folder / "summary.json").read_text())["80"]
+    with (folder / "trials.csv").open() as stream:
+        rows = [r for r in csv.DictReader(stream) if "_80_" in r["condition"] and r["pattern"] != "none"]
+    fig = plt.figure(figsize=(3.56, 1.85))
+    left = fig.add_axes((0.010, 0.14, 0.218, 0.85))
+    ax = fig.add_axes((0.36, 0.19, 0.625, 0.77))
+    left.set_aspect("equal")
+    left.set_xlim(-1.23, 1.23)
+    left.set_ylim(-0.2, 4.8)
+    left.set_axis_off()
+    ax.set(xlim=(-1, 50), ylim=(-0.25, 4.35), xticks=[0, 10, 20, 30, 40, 50])
+    ax.set_xlabel("Horizontal error in simulation (mm)", labelpad=3)
+    ax.set_yticks([3.33, 2.52, 1.16, 0.35], ["Raw", "Plane", "Raw", "Plane"])
+    ax.grid(axis="x", color=GRID, lw=0.5)
+    ax.axhline(1.85, color=GRID, lw=0.6)
+    # Equal-count toy masks on a regular grid. The missing region is light gray.
+    rng = np.random.default_rng(0)
+    x, y = np.meshgrid(np.linspace(-1, 1, 24), np.linspace(-1, 1, 24))
+    inside = x**2 + y**2 <= 1
+    x, y = x[inside], y[inside]
+    for label, name, cy, offset in [("Scattered", "scatter", 3.2, 2.17), ("One side", "side", 0.76, 0)]:
+        keep = round(0.20 * len(x))
+        idx = rng.permutation(len(x))[:keep] if name == "scatter" else np.lexsort((y, x))[-keep:]
+        left.add_patch(plt.Circle((0, cy), 0.86, ec=MUTED, fc="#eef2f5", lw=0.45))
+        left.scatter(0.86 * x[idx], cy + 0.86 * y[idx], s=1.4, c=BLUE, lw=0)
+        left.scatter(
+            0.86 * np.median(x[idx]),
+            cy + 0.86 * np.median(y[idx]),
+            s=18,
+            marker="o",
+            edgecolor="white",
+            lw=0.5,
+            color=RUST,
+        )
+        left.scatter(0, cy, s=19, marker="+", lw=1, color=INK)
+        left.text(0, cy + 1.03, label, ha="center", va="bottom", fontsize=6.3, color=INK, weight="bold")
+        for method, level, color, marker in (("raw", 1.16, RUST, "o"), ("plane", 0.35, TEAL, "D")):
+            vals = np.array(
+                [float(r["error_mm"]) for r in rows if r["condition"] == f"target_{name}_80_{method}" and r["error_mm"]]
+            )
+            if len(vals) != report["matched_error_n"]:
+                raise ValueError("Need paired center measurements")
+            median = np.median(vals)
+            if round(median, 4) != report["cells"][f"{name}_{method}"]["median_error_mm"]:
+                raise ValueError("Geometry figure differs from matched trials")
+            level += offset
+            # Deterministic vertical offsets show the individual, overlapping measurements.
+            ax.scatter(vals, level + rng.uniform(-0.19, 0.19, len(vals)), color=color, s=2, alpha=0.31, lw=0)
+            ax.scatter(median, level, s=16, marker=marker, facecolor=color, edgecolor="white", lw=0.6, zorder=3)
+            side = -1 if median > 28 else 1
+            ax.text(
+                np.min(vals) - 1 if side < 0 else np.max(vals) + 1,
+                level,
+                f"{median:.1f}",
+                ha="right" if side < 0 else "left",
+                va="center",
+                color=color,
+                weight="bold",
+                fontsize=6.6,
+            )
+    finish(fig, "fig7_geometry.pdf")
+
+
 def main():
     plt.rcParams.update(
         {
@@ -382,6 +449,7 @@ def main():
     depth_study(data)
     energy(data)
     calibration()
+    missing_geometry()
 
 
 if __name__ == "__main__":

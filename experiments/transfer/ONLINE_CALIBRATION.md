@@ -19,3 +19,26 @@ Run in three index blocks [0,11), [11,22), [22,32). Rotate arm order G C B, C B 
 On each of the 256 task and index pairs, compare C with G and C with B. These are the two planned comparisons in this follow-up. Use exact two-sided paired sign flips and Holm at 0.05 for these two tests, requiring a positive observed gap for an improvement. Report unadjusted 95% paired percentile intervals from 10,000 resamples within tasks, seed 0. Give absolute successes, switches, paired rescues and losses, per-request results and the range of differences after omitting any single request. Count outcome disagreements separately for pairs where the controllers made the same and different choices. These last counts describe independently executed runs. Variation can arise from perception, simulator execution or scheduling.
 
 Report mean and median episode wall time per arm. Shared GPU scheduling and four simultaneous workers make these descriptive timing measurements. This study can speak to adapting an existing system to recurring requests. It cannot test a new population of tasks or a physical robot.
+
+## Reproduction
+
+From a clean [pinned worktree](../../docs/yilab.md), set `DATA` to the personal lab data directory and `RUNS_DIR` to a separate study folder below it. Use the original environment. The preparation command verifies the original training data and produces immutable selector and run files. This example lists jobs in their execution order.
+
+```bash
+export RUNS_DIR="$DATA/iros27/calibration"
+python -m experiments.transfer.online_setup --data "$DATA" --out "$RUNS_DIR" || exit 1
+for arm in probe_0_guard probe_0_scene probe_0_request \
+           probe_1_scene probe_1_request probe_1_guard \
+           probe_2_request probe_2_guard probe_2_scene
+do
+    scripts/gpu0.sh eval --config "$RUNS_DIR/configs/$arm.json" || exit 1
+done
+```
+
+The exporter uses the verified transfer export for the original guard, checkpoint fingerprints and earlier RGB probes. It recomputes each routing decision from the corresponding controller log before projecting to the compact results.
+
+```bash
+snapshot=$(python scripts/snapshot.py fetch iros27/calibration) || exit 1
+python -m experiments.transfer.online_calibration --raw "$snapshot/iros27/calibration"
+python -m experiments.transfer.online_calibration --check
+```

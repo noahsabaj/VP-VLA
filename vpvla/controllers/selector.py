@@ -14,7 +14,7 @@ from vpvla.schema import EpisodeRecord, load_episodes, matched_keys
 
 from .base import Controller, Observation, StepAction
 from .planner import PickAndPlaceController
-from .support import TrainingSupport, geometric_choice
+from .support import PolicyCalibration, TrainingSupport, geometric_choice
 
 PLANNER_FEATURES = ["plan_ok", "plan_path_ratio"]
 VLA_FEATURES = ["grasp_turn_rad", "grasp_reach_m"]
@@ -149,15 +149,35 @@ class TwoModelASM:
         trained_on: dict[str, Any] | None = None,
         *,
         support: TrainingSupport | None = None,
+        calibration: PolicyCalibration | None = None,
     ) -> None:
         if support is not None and (planner.tasks or vla.tasks):
             raise ValueError("Transfer routing requires task-free success models")
+        if calibration is not None and support is None:
+            raise ValueError("An unrecognized request must have a fallback guard")
+        self.calibration = calibration
         self.support = support
         self.planner, self.vla, self.trained_on = planner, vla, dict(trained_on or {})
 
     def probs(self, controller_records: list[dict[str, Any]], tasks: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         t = np.asarray(tasks)
         return self.planner.prob(controller_records, t), self.vla.prob(controller_records, t)
+
+    def _calibrated_choice(self, calibration: PolicyCalibration, instruction: str, data: dict, task: str) -> dict | None:
+        estimate = calibration.estimate(instruction)
+        if estimate is None:
+            return None
+        eligible = geometric_choice(data) == "planner"
+        threshold = None
+        if eligible:
+            threshold = 0.5 if calibration.mode == "request" else float(self.planner.prob([data], np.array([task]))[0])
+        return {
+            "choice": "planner" if threshold is not None and threshold >= estimate else "vla",
+            "calibration": calibration.mode,
+            "p_vla": estimate,
+            "eligible": eligible,
+            "planner_threshold": threshold,
+        }
 
     def decide(
         self,
@@ -174,6 +194,12 @@ class TwoModelASM:
             if instruction is None:
                 raise ValueError("Transfer routing needs the episode instruction")
             support = self.support.match(instruction, controller_data)
+            if self.calibration is not None:
+                if energy_lambda:
+                    raise ValueError("Calibrated routing uses unweighted task success")
+                calibrated = self._calibrated_choice(self.calibration, instruction, controller_data, task)
+                if calibrated is not None:
+                    return {**calibrated, "support": support}
             if support == "none":
                 return {"choice": geometric_choice(controller_data), "support": support, "reason": "geometry"}
         if (gate := vlm_plan_gate(controller_data)) is not None:
@@ -190,6 +216,8 @@ class TwoModelASM:
 
     def describe(self) -> list[str]:
         lines = []
+        if self.calibration is not None:
+            lines.append(f"{self.calibration.mode} calibration. The models below describe the fallback guard.")
         for name, model in (("planner", self.planner), ("VLA", self.vla)):
             intercepts, slopes = model.plain()
             slope_str = " + ".join(f"{v:.3f}*{f}" for f, v in slopes.items())
@@ -199,7 +227,12 @@ class TwoModelASM:
 
     def to_json(self) -> dict[str, Any]:
         return {
-            "rule": "supported-two-model" if self.support else "two-model",
+            "rule": "calibrated-two-model"
+            if self.calibration
+            else "supported-two-model"
+            if self.support
+            else "two-model",
+            **({"calibration": self.calibration.to_json()} if self.calibration else {}),
             **({"support": self.support.to_json()} if self.support else {}),
             "planner": self.planner.to_json(),
             "vla": self.vla.to_json(),
@@ -215,14 +248,17 @@ class TwoModelASM:
     @classmethod
     def load(cls, path: str | Path) -> TwoModelASM:
         data = json.loads(Path(path).read_text(encoding="utf-8"))
-        if data.get("rule") not in ("two-model", "supported-two-model"):
+        if data.get("rule") not in ("two-model", "supported-two-model", "calibrated-two-model"):
             raise ValueError(f"{path}: unknown selector rule {data.get('rule')!r}")
-        support = TrainingSupport.from_json(data["support"]) if data["rule"] == "supported-two-model" else None
+        if ("calibration" in data) != (data["rule"] == "calibrated-two-model"):
+            raise ValueError("Expected matching calibration and selector rule")
+        support = TrainingSupport.from_json(data["support"]) if data["rule"] != "two-model" else None
         return cls(
             SuccessModel.from_json(data["planner"]),
             SuccessModel.from_json(data["vla"]),
             data.get("trained_on"),
             support=support,
+            calibration=PolicyCalibration.from_json(data["calibration"]) if "calibration" in data else None,
         )
 
 
@@ -370,6 +406,10 @@ class SelectorController:
         vla_confidence_probe: bool = False,
     ) -> None:
         self.planner, self.policy, self.asm = planner, policy, asm
+        if getattr(asm, "calibration", None) is not None and (
+            handoff_first_look or per_subtask_routing or escalate_on_failure or energy_lambda
+        ):
+            raise ValueError("Calibrated full-request routing needs independent controllers and one initial decision")
         self.handoff_first_look = bool(handoff_first_look)
         self.energy_lambda = float(energy_lambda)
         self.energy_planner_kj, self.energy_vla_kj = float(energy_planner_kj), float(energy_vla_kj)

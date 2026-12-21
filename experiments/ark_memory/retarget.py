@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import math
 import os
 from dataclasses import replace
@@ -17,7 +18,7 @@ from vpvla.sim.adapter import SimplerAdapter, ensure_headless_env
 from vpvla.sim.evaluator import evaluate_episode
 from vpvla.training.demos import action_from_label, scene_object_xyz
 
-from .placement import TASK, Prefix, examples
+from .placement import TASK, Prefix, examples, read_prefix
 
 GOALS = ("far", "near")
 
@@ -87,13 +88,38 @@ class Replay:
         )
 
 
-def run(data: Path, out: Path):
+def history_examples(data: Path, *, test: bool):
+    begin, end, n = (600, 700, 32) if test else (410, 600, 96)
+    root = data / "selector_dev/demos_vp_harder_iid100" / TASK / "demos" / TASK / "e100"
+    items = []
+    for i in range(begin, end):
+        path = root / str(i)
+        if not json.loads((path / "meta.json").read_text())["success"]:
+            continue
+        p = read_prefix(path, i)
+        if p is None or p.handoff < 5:
+            continue
+        try:
+            commands(p, "near")
+        except ValueError:
+            continue
+        items.append(p)
+        if len(items) == n:
+            return items
+    raise ValueError(f"Expected {n} successful matched prefixes, found {len(items)}")
+
+
+def run(data: Path, out: Path, *, history=False):
     machine = MachineConfig.resolve()
     if 0 in machine.off_limits_gpus or os.environ.get("CUDA_VISIBLE_DEVICES") != "0":
         raise ValueError("Use the guarded simulator launcher")
     ensure_headless_env()
-    cohort = examples(data)
-    config = {"experiment": "retarget_control", "indices": [p.index for p in cohort], "goals": list(GOALS)}
+    cohort = history_examples(data, test=True) if history else examples(data)
+    config = {
+        "experiment": "history_control" if history else "retarget_control",
+        "indices": [p.index for p in cohort],
+        "goals": list(GOALS),
+    }
     meta = provenance(
         machine, extra_packages=["experiments/ark_memory"], files={f"prefix_{p.index}": p.path for p in cohort}
     )
@@ -141,9 +167,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--data", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--history", action="store_true", help="Use the 32 reserved single-history layouts")
     args = parser.parse_args()
     with run_lock(args.out):
-        run(args.data, args.out)
+        run(args.data, args.out, history=args.history)
 
 
 if __name__ == "__main__":

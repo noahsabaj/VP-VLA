@@ -324,3 +324,67 @@ def test_frozen_change_pairs_by_demo_not_by_row_order():
     comparisons[0]["input_sha256"] = "changed"
     with pytest.raises(ValueError, match="Changed matched"):
         translation_change(rows + comparisons, "archive", "start", "end")
+
+
+def test_single_history_does_not_compare_two_test_goals():
+    import numpy as np
+
+    from experiments.ark_memory.single_history import gain, ridge, summary
+
+    train = np.array([[[-1, 0], [1, 0]], [[-2, 3], [2, 3]]], float)
+    test = np.array([[-1, 1], [2, 1], [0, 5]], float)
+    scores = ridge(train, test)
+    assert scores[0] < 0 < scores[1]
+    assert scores[0] == pytest.approx(ridge(train, test[:1])[0])
+    assert np.allclose(ridge(np.zeros_like(train), test), 0)
+    # Two correct choices on layout 0, an always-near decision on layout 1.
+    output = np.array([[-1, 1], [-1, -1.0]])
+    paths = np.array([[[1, 0], [0, 1]], [[0, 0], [0, 1]]])
+    r = summary(output, paths)
+    assert (r["both_correct"], r["individual_correct"], r["same_choice"], r["ranked"]) == (1, 3, 1, 1.5)
+    assert (r["oracle_execution_both"], r["oracle_execution_successes"]) == (1, 2)
+    assert gain(output, np.zeros_like(output))["diff_pp"] == 25.0
+    with pytest.raises(ValueError, match="teacher"):
+        summary(output, np.ones_like(paths))
+
+
+def test_recompute_single_history_results_with_disjoint_layouts(tmp_path):
+    import numpy as np
+
+    from experiments.ark_memory.single_history import CUE, score
+    from vpvla.provenance import file_digest
+
+    ids = np.array([*range(410, 506), *range(600, 632)])
+    goals = np.tile(np.array([[0.5, 0.75], [0.5, 0.25]])[None], (128, 1, 1))
+    empty = np.zeros_like(goals)
+    csv_path = tmp_path / "paths.csv"
+    csv_path.write_text(
+        "index,goal,near,far\n"
+        + "".join(f"{i},{g},{int(g == 'near')},{int(g == 'far')}\n" for i in ids[96:] for g in ("near", "far"))
+    )
+    inputs = {f"prefix_{i}": "paired" for i in ids[96:]}
+    (tmp_path / "paths.json").write_text(json.dumps(dict(inputs=inputs, paths=file_digest(csv_path))))
+    for i, model in enumerate(CUE):
+        p = tmp_path / f"{model}.npz"
+        np.savez(p, indices=ids, single=empty, difference=goals if i else empty, visible=goals, coordinates=goals)
+        p.with_suffix(".json").write_text(
+            json.dumps(
+                dict(
+                    features=file_digest(p),
+                    inputs=inputs,
+                    code="same",
+                    recordings="same",
+                    grad_steps=12,
+                    grad_steps_at_probe_start=12,
+                    policy_type="ark" if i else "markov",
+                )
+            )
+        )
+    report = score(tmp_path)
+    assert report["oracle_both"] == 32
+    assert report["arms"][CUE[0]]["single"]["oracle_execution_both"] == 0
+    assert report["arms"][CUE[1]]["difference"]["oracle_execution_both"] == 32
+    assert report["arms"][CUE[1]]["difference_minus_single"]["diff_pp"] == 50
+    csv_path.write_text(csv_path.read_text()[:-3])
+    with pytest.raises(ValueError, match="Unexpected physical"):
+        score(tmp_path)

@@ -20,3 +20,19 @@ Use the same training-only standardization and dual ridge estimator as the origi
 ## Separating memory from execution
 
 On every test layout, execute both physical continuations in the simulator as a feasibility check. These are privileged paths based on previously successful recordings. The readout chooses one of the two paths on each request. Use both measured plate predicates for the selected path, even if that path misses its designated target. This measures what the decoded decision could do with a supplied executor. It does not measure an autonomous pickup or the original diffusion policy. Keep all failed trials. No exposure to the test outcomes enters fitting.
+
+## Reproduction
+
+Set `DATA_ROOT` to the lab data root and `NEW` to a separate folder outside the code checkout. With the recorded checkpoints, run these commands in a pinned checkout. Each CPU replay keeps only the frozen state vectors needed to refit the probes, the normalized marker coordinates, and file fingerprints.
+
+```bash
+for arm in p1_cue_markov p1_cue_ark_15pct p1_cue_linear_0pct p1_cue_allkv_100pct; do
+  CUDA_VISIBLE_DEVICES="" OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 \
+    "$STARVLA_PYTHON" -m experiments.ark_memory.single_history \
+    --data "$DATA_ROOT" --run "$arm" --out "$NEW/features" || exit 1
+done
+scripts/gpu0.sh retarget --history --data "$DATA_ROOT" --out "$NEW/execution"
+python -m experiments.ark_memory.single_history --paths "$NEW/execution" --out "$NEW/features"
+```
+
+Recheck the compact output with `python -m experiments.ark_memory.single_history --check --out "$NEW/features"`. The paired histories share exactly the same observations after the initial marker. If the training features match for every pair, the true ridge solution is identically zero because the signed labels cancel. We resolve this case exactly to keep floating point rounding from deciding ties.

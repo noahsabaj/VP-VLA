@@ -40,6 +40,23 @@ class Prefix:
     path: Path
 
 
+def read_prefix(path: Path, index: int) -> Prefix | None:
+    meta = json.loads((path / "meta.json").read_text())
+    if meta["episode_key"] != f"{TASK}/e100/{index}" or meta["goals"] != [[0, 1]]:
+        raise ValueError("Wrong layout metadata")
+    with np.load(path / "episode.npz", allow_pickle=False) as z:
+        actions, xyz, mask = z["actions"], z["object_xyz"], z["object_map"][0]
+    lift = np.flatnonzero(xyz[:, 0, 2] - xyz[0, 0, 2] > 0.04)
+    centers = {}
+    for goal, label in (("near", 3), ("far", 2)):
+        ys, xs = np.where(mask == label)
+        if len(xs) >= 15:
+            centers[goal] = (float(xs.mean() / (mask.shape[1] - 1)), float(ys.mean() / (mask.shape[0] - 1)))
+    if len(centers) == 2 and len(lift):
+        return Prefix(index, xyz[0], actions, int(lift[0]), centers, path / "episode.npz")
+    return None
+
+
 def examples(data: Path):
     """Fix the paired layouts without reading learned-policy outcomes."""
     manifest = data / "marriage/data/planner_demos_reworded/meta/sources.jsonl"
@@ -53,19 +70,9 @@ def examples(data: Path):
             available[int(num)] = path
     result = []
     for index, path in sorted(available.items()):
-        meta = json.loads((path / "meta.json").read_text())
-        if meta["episode_key"] != f"{TASK}/e100/{index}" or meta["goals"] != [[0, 1]]:
-            raise ValueError("Wrong layout metadata")
-        with np.load(path / "episode.npz", allow_pickle=False) as z:
-            actions, xyz, mask = z["actions"], z["object_xyz"], z["object_map"][0]
-        lift = np.flatnonzero(xyz[:, 0, 2] - xyz[0, 0, 2] > 0.04)
-        centers = {}
-        for goal, label in (("near", 3), ("far", 2)):
-            ys, xs = np.where(mask == label)
-            if len(xs) >= 15:
-                centers[goal] = (float(xs.mean() / (mask.shape[1] - 1)), float(ys.mean() / (mask.shape[0] - 1)))
-        if len(centers) == 2 and len(lift):
-            result.append(Prefix(index, xyz[0], actions, int(lift[0]), centers, path / "episode.npz"))
+        prefix = read_prefix(path, index)
+        if prefix is not None:
+            result.append(prefix)
         if len(result) == COUNT:
             break
     if len(result) != COUNT:

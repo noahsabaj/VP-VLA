@@ -7,9 +7,13 @@ For each layout, denote the standard outcomes by A and A′ and the synonym outc
 ```
 [(A−B)² + (A−B′)² + (A′−B)² + (A′−B′)²] / 4
     − [(A−A′)² + (B−B′)²] / 2
-  = (A−B)(A′−B′).
+  = [(A−B)(A′−B′) + (A−B′)(A′−B)] / 2.
 ```
 
-The right side counts a repeated difference in the same direction as +1, a reversed difference as −1 and anything else as zero. Its mean can be negative. Under independent repeated executions of each pair with stable success probabilities, it estimates the average squared change in success probability. That interpretation is conditional. These simulations reuse model weights, seeds and a shared machine. The observed contrast is descriptive, even when the independence assumption fails.
+Each product on the right counts a repeated difference in the same direction as +1, a reversed difference as −1 and anything else as zero. Average the two possible pairings. The sample contrast can be negative. With independent draws for all four executions and stable per-layout success probabilities, its expectation is the average squared change in success probability. That interpretation is conditional. These simulations reuse model weights, seeds and a shared machine. The observed contrast is descriptive, even when the independence assumption fails.
 
 Report both direction counts in each pass, both marginal success rates, within- and cross-wording disagreement and the difference in percentage points. Give a paired percentile interval for the contrast with 10,000 bootstrap draws of the 32 layout indices and seed zero, keeping all four tasks for an index together. Include per-task counts. The robot's language system also generates visual prompts. A consistent difference would implicate the whole pipeline, without isolating semantic understanding in the action head.
+
+## Algebra correction before the repeat runs
+
+The first written version kept only the first product on the right. We corrected the equality while the repeats were waiting in the GPU queue. The comparison on the left, the runs, the budget and the resampling procedure are unchanged. A unit test checks the identity for all 16 combinations of binary outcomes. Counts of repeated and reversed differences under the original chronological pairing are reported separately.

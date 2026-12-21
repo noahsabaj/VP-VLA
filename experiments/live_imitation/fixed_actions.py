@@ -274,6 +274,33 @@ def run(root: Path, name: str, out: Path):
     (out / (name + ".json")).write_text(json.dumps(meta, indent=2, sort_keys=True, allow_nan=False) + "\n")
 
 
+def translation_change(rows, cohort, baseline, last):
+    """Resample demonstrations jointly, keeping all windows from one trajectory together."""
+
+    def extract(tag):
+        subset = [r for r in rows if r["cohort"] == cohort and r["probe"] == tag]
+        subset.sort(key=lambda x: int(x["episode"]))
+        if len(subset) != COUNT or len({r["episode"] for r in subset}) != COUNT:
+            raise ValueError("Incomplete matched trajectories")
+        return [(int(r["episode"]), r["input_sha256"]) for r in subset], np.array(
+            [float(r["translation_mm"]) for r in subset]
+        )
+
+    old, before = extract(baseline)
+    new, after = extract(last)
+    if new != old:
+        raise ValueError("Changed matched trajectories")
+    pick = np.random.default_rng(0).integers(0, COUNT, (10000, COUNT))
+    distribution = np.median(after[pick], axis=1) - np.median(before[pick], axis=1)
+    return {
+        "reference": baseline,
+        "comparison": last,
+        "improved": int((after < before).sum()),
+        "median_difference_mm": round(float(np.median(after) - np.median(before)), 5),
+        "interval_mm": [round(float(x), 5) for x in np.quantile(distribution, [0.025, 0.975])],
+    }
+
+
 def verify(out: Path):
     common = {}
     reference = json.loads((out.parent / "runs.json").read_text())
@@ -298,6 +325,10 @@ def verify(out: Path):
         cohort = {r["episode"]: r["input_sha256"] for r in rows if r["cohort"] == "archive"}
         if common.setdefault(report["task"], cohort) != cohort:
             raise ValueError("Different held-out recordings across runs")
+        trained = [p["probe"] for p in curve["curve"] if p["train_n"] > 0]
+        if len(trained) > 1:
+            for tag in dict.fromkeys((trained[0], trained[-2])):
+                print(name, "archive", translation_change(rows, "archive", tag, trained[-1]))
     print("Verified fixed windows and action summaries for all four learning runs.")
 
 

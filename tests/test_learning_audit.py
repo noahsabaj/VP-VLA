@@ -310,3 +310,17 @@ def test_action_probe_freezes_inputs_and_noise():
     assert result == measure(Model(), sample)
     assert result["translation_mm"] == pytest.approx(5) and result["grip_errors"] == 4
     assert torch.equal(torch.random.get_rng_state(), before)
+
+
+def test_frozen_change_pairs_by_demo_not_by_row_order():
+    from experiments.live_imitation.fixed_actions import translation_change
+
+    rows = [
+        dict(episode=i, input_sha256=str(i), translation_mm=i + 1, cohort="archive", probe="start") for i in range(24)
+    ]
+    comparisons = [{**row, "translation_mm": row["translation_mm"] - 1, "probe": "end"} for row in reversed(rows)]
+    out = translation_change(rows + comparisons, "archive", "start", "end")
+    assert out["improved"] == 24 and out["interval_mm"] == [-1, -1]
+    comparisons[0]["input_sha256"] = "changed"
+    with pytest.raises(ValueError, match="Changed matched"):
+        translation_change(rows + comparisons, "archive", "start", "end")

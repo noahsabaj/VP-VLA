@@ -8,3 +8,15 @@ We added this exploratory diagnostic after observing the seven autonomous evalua
 * Average denoising loss across demonstrations. Report median per-demonstration RMS translation error. Use the autonomous probe's scheduled successes as the separate closed-loop outcome. A different action can also accomplish the task. The probe uses CPU arithmetic and frozen observations without any environment transitions.
 
 The training buffer grows, the sampling distribution changes, and there is only one run per condition. These curves can show whether fitting a fixed slice and succeeding in the simulator move together. They cannot by themselves establish grokking or epoch-wise double descent.
+
+## Reproduction
+
+From the lab checkout with the original replay buffers and archive, run the following once per arm. The example uses the live carrot model. Other run names are `live_spoon`, `batch_online_carrot` and `offline_matched_carrot`. The full replay checkpoint goes through the restricted PyTorch reader with the NumPy array types used by this project. Use your own recorded checkpoints. A full buffer can require several GiB of CPU memory.
+
+```bash
+CUDA_VISIBLE_DEVICES="" OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 \
+  "$STARVLA_PYTHON" -m experiments.live_imitation.fixed_actions \
+  --data "$DATA_ROOT" --run live_carrot --out "$RUNS_DIR/actions"
+```
+
+After verifying the exported files against the originals, put the CSV and JSON pairs in `experiments/learning_results/actions/` and run `python -m experiments.live_imitation.fixed_actions --check`. This checks the learner journal, checkpoint update numbers and trial identities against the live-history export. A descriptive follow-up compares the final archive errors with the first trained probe and the preceding probe, taking a difference of medians and resampling 24 trajectories jointly 10,000 times with seed zero. We added these intervals after viewing the first carrot curve.

@@ -39,6 +39,10 @@ With just the early marker, the Markov policy finished in the same destination c
 
 The original eight- and twelve-minute training procedures alternated the two requests while advancing the layout index. The same model never trained on both requests at a single index within one run. Success with planner help and a readable memory state left an important gap between retaining a signal and executing both corresponding actions.
 
+### Could the same state support either placement?
+
+We ran a [second control](../ark_memory/RETARGET.md) after seeing the learner results. It replays a successful recording and uses the known relative displacement of the plates to redirect the carry. It reached both goals on **16/16 layouts**. This gives a way to collect examples where only the requested destination and subsequent actions differ. It uses privileged information and cannot establish visual goal inference or generalization. The corresponding learner score was 0/16 for each checkpoint, both with and without a reminder.
+
 ## Rechecking frozen evaluations
 
 With the [snapshot tool](../../docs/yilab.md), collect the completed `iros27/frozen`, `iros27/placement` and archived `ark_memory_runs` folders. Provide the three local folder paths as follows.

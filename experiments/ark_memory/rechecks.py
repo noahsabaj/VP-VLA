@@ -254,6 +254,16 @@ def score_retarget(rows: list[dict]):
 def check(out: Path, name: str, scorer):
     with (out / f"{name}.csv").open() as f:
         rows = list(csv.DictReader(f))
+    if name == "retarget":
+        sources = json.loads((out / "placement_sources.json").read_text())
+        control = json.loads((out / "retarget_sources.json").read_text())
+        hashes = {k: v for k, v in sources["inputs"].items() if k.startswith("prefix_")}
+        if hashes != control["inputs"] or control["simulator"] != sources["simulator"]:
+            raise ValueError("Unmatched pickup inputs")
+        with (out / "placement.csv").open() as handle:
+            pickups = {(r["index"], r["handoff"]) for r in csv.DictReader(handle) if r["arm"] != "reference"}
+        if pickups != {(r["index"], r["handoff"]) for r in rows} or {"prefix_" + i for i, _ in pickups} != hashes.keys():
+            raise ValueError("Mismatch between learner and teacher prefixes")
     report = scorer(rows)
     if json.loads((out / f"{name}.json").read_text()) != report:
         raise ValueError(f"Stale {name} summary")

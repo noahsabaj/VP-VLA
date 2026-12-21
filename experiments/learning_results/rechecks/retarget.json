@@ -1,0 +1,8 @@
+{
+  "both_goals": 16,
+  "far_correct": 16,
+  "layouts": 16,
+  "max_initial_error_m": 0.0,
+  "min_lift_mm": 40.4742956161499,
+  "near_correct": 16
+}

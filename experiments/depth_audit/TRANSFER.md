@@ -1,0 +1,29 @@
+# Does the plane repair survive wrong depth returns?
+
+This exploratory simulation stress test was specified on December 21 after the ClearGrasp availability audit, the iid27 transfer study, the 80% partial-depth and second-view results. The 50% runs and the separate iid33 execution study are under way. We have inspected the paired recordings for the [camera audit](README.md). We have not yet applied their error patterns in simulation. This study leaves the original tests and the iid33 protocol unchanged.
+
+## Inputs and assignment
+
+Use the 113 real test views in the pinned [ClearGrasp evaluation archive](https://sites.google.com/view/cleargrasp/real-world-dataset). The foreground mask, transparent depth and paired opaque reference use the same channel definitions and strict 0.001 to 2 m validity bounds as in [the camera audit](PROTOCOL.md). A view may contain multiple objects. Each foreground pixel carries one of three states.
+
+* A missing raw return removes the simulated depth.
+* A valid raw and valid reference pair supplies its signed axial discrepancy in meters, transparent minus opaque.
+* A valid raw return with unavailable reference retains the simulated depth. This is an optimistic imputation of zero discrepancy. Record its frequency separately.
+
+Use all eight unfamiliar requests on fresh iid34 layouts numbered 0 through 15, unchanged RGB, clean simulated depth before the intervention, the same checkpoint and planner settings as the primary transfer study, and a single pinned revision. The fixed basket's 16 episodes are exempt. Pair the other 112 task and index keys in sorted order with the first 112 test frames from a seed-zero NumPy default generator permutation of the sorted camera and frame identifiers, without replacement. Fix this mapping for all arms and all observations in an episode. No template is selected by its success or failure.
+
+## Transferring a pattern
+
+Within each camera's foreground region, preserve vertical rank by the cumulative count of foreground pixels in image rows. For each row in the current simulator destination silhouette, map its midpoint in cumulative area to a reference row. Map each foreground pixel's horizontal rank within that row to the same quantile of reference foreground pixels in left-to-right order. Use integer midpoint ranks, never interpolate across missing returns. Re-evaluate the destination silhouette as the scene changes.
+
+In **gaps** trials apply the mapped missingness alone. In **signed** trials additionally add the mapped discrepancy to the otherwise clean destination depth. If the sum would lie outside the valid depth interval, mark that pixel missing in both conditions so the intervention preserves the same support for an identical input. Never turn an invalid simulated return into a measurement. Do not alter RGB, the source object or the rest of the scene. Only the fault injector has access to the actor mask. The localization code uses the normal detected RGB mask.
+
+These are measurements transplanted onto new objects. The mapping changes metric scale and distorts gaps, particularly for masks containing multiple objects. A large discrepancy can include reference misregistration or a background return. The intervention does not simulate refraction, realistic material-specific visibility or repeatable views of a real transparent goal. It can test sensitivity to measured error patterns. It cannot estimate performance on the real cameras.
+
+## Execution and analysis
+
+Run the unmodified and plane-corrected planner in each condition and a separate RGB policy on each layout. That makes five independent executions per layout, in order gaps raw, signed plane, RGB, signed raw and gaps plane. Keep all failures. Compare the two planner outcomes under each fault and the change in the value of correction across faults. Report paired rescues and losses, counts of attempted repairs, observed depth validity and median first-view horizontal target error on common measurable cases. Give the number measured. Report masked and unresolved counts, the number of first views with identical mask counts across resets and the exempt task results. Group by source camera for descriptive sensitivity only.
+
+Use the matched RGB outcomes to measure the original guard G on the raw planner inputs and an alternative after repair. This alternative selects the plane-enabled planner when the language plan and pregrasp succeed and either the valid-depth fraction reaches 30% or the horizontal projection returns a center. Otherwise it uses the RGB policy. It has no access to camera identity, pattern assignment or true target position. These two comparisons are offline replays, with neither handoff nor refitting. Show both standalone controllers.
+
+Report percentage point differences on all 112 eligible trials, with paired percentile intervals from 10,000 resamples within task and seed zero. Use each matched task and layout once within a contrast. All comparisons are descriptive. The same recordings are used under the two interventions. Neither those contrasts nor the simulator repeats establish independence between the source camera views.

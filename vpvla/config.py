@@ -303,6 +303,7 @@ class EvalConfig:
     measure_energy: bool = False
     resume: bool = False
     episode_range: tuple[int, int] | None = None
+    spread_tasks: bool = False
 
     def resolved_tasks(self) -> list[str]:
         return list(self.tasks) if self.tasks else list(suite_tasks(self.suite))
@@ -376,6 +377,8 @@ class EvalConfig:
         elif self.takeover_steps is not None:
             raise ValueError("takeover_steps is only valid with controller='takeover'")
         _check_pos(self.workers, "workers")
+        if not isinstance(self.spread_tasks, bool):
+            raise ValueError("spread_tasks must be true or false")
         if self.measure_energy and self.workers != 1:
             raise ValueError("measure_energy=True requires workers=1 for exclusive per-episode GPU readings")
         _check_pos(self.episode_steps, "episode_steps")
@@ -391,6 +394,8 @@ class EvalConfig:
         # Leave previously published configurations byte-for-byte compatible.
         if self.policy.action_aggregation == "legacy":
             data["policy"].pop("action_aggregation")
+        if not self.spread_tasks:
+            data.pop("spread_tasks")
         return data
 
     @classmethod

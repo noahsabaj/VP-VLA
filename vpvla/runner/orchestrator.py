@@ -17,6 +17,7 @@ from typing import Any
 
 from vpvla.config import REPO_ROOT, EvalConfig, MachineConfig
 from vpvla.provenance import check_config, check_identity, eval_provenance, run_lock
+from vpvla.scenes import get_task
 from vpvla.schema import (
     EPISODES_FILE,
     MANIFEST_FILE,
@@ -62,12 +63,19 @@ def plan_work_items(cfg: EvalConfig, run_dir: Path | None = None) -> list[tuple[
     return items
 
 
-def shard_work_items(items: list[tuple[str, int]], workers: int) -> list[list[tuple[str, int]]]:
-    """Split work items across up to `workers` non-empty balanced shards."""
+def shard_work_items(
+    items: list[tuple[str, int]], workers: int, *, spread_tasks: bool = False
+) -> list[list[tuple[str, int]]]:
+    """Balance episode counts, optionally balancing each task's count as well."""
     if not items:
         return []
     k = max(1, min(workers, len(items)))
     shards: list[list[tuple[str, int]]] = [[] for _ in range(k)]
+    if spread_tasks:
+        # The normal item stream interleaves tasks. When the task count is a
+        # multiple of k this can send every long episode to one worker.
+        # Keep each task contiguous before distributing its pending episodes.
+        items = sorted(items, key=lambda item: item[0])
     for idx, item in enumerate(items):
         shards[idx % k].append(item)
     return [s for s in shards if s]
@@ -149,11 +157,13 @@ def run_eval(cfg: EvalConfig, machine: MachineConfig, *, dry_run: bool = False) 
 def _evaluate(cfg: EvalConfig, machine: MachineConfig, run_dir: Path, *, dry_run: bool) -> Path:
     existing = _check_existing(cfg, run_dir)
     items = plan_work_items(cfg, run_dir if cfg.resume else None)
-    shards = shard_work_items(items, cfg.workers)
+    shards = shard_work_items(items, cfg.workers, spread_tasks=cfg.spread_tasks)
 
     if dry_run:
         print(f"DRY RUN: {cfg.name} ({cfg.controller}) -> {run_dir}")
         print(f"  tasks={len(cfg.resolved_tasks())} pending_episodes={len(items)} workers={len(shards)}")
+        limits = [sum(cfg.episode_steps or get_task(name).default_steps for name, _ in s) for s in shards]
+        print(f"  maximum control steps per worker: {limits}")
         print(
             f"  servers: policy={cfg.needs_policy_server()} vp={cfg.needs_vp_servers()} "
             f"planner_sam={cfg.needs_planner_sam()} planner_vlm={cfg.needs_planner_vlm()} mps={cfg.resolved_mps()}"

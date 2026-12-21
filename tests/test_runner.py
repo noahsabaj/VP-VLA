@@ -153,3 +153,74 @@ def test_work_planning_sharding_and_resume(tmp_path) -> None:
     machine = MachineConfig(runs_dir=str(tmp_path))
     out = run_eval(cfg, machine, dry_run=True)
     assert out == run_dir
+
+
+def test_spread_tasks_balances_each_pending_task_and_shows_load(capsys, tmp_path):
+    from vpvla.__main__ import _eval_config, build_parser
+    from vpvla.scenes import get_task
+
+    cfg = _eval_config(
+        build_parser().parse_args(
+            [
+                "eval",
+                "--dry-run",
+                "--name",
+                "test",
+                "--suite",
+                "novel",
+                "--layouts",
+                "iid34",
+                "--episodes",
+                "16",
+                "--workers",
+                "4",
+                "--spread-tasks",
+            ]
+        )
+    )
+    assert cfg.spread_tasks and EvalConfig.from_dict(cfg.to_dict()) == cfg
+    assert "spread_tasks" not in EvalConfig(name="legacy").to_dict()
+    items = plan_work_items(cfg)
+    original = items.copy()
+
+    def budgets(shards):
+        return [sum(get_task(t).default_steps for t, _ in part) for part in shards]
+
+    assert budgets(shard_work_items(items, 4)) == [3840, 3840, 5760, 7680]
+    assert budgets(shard_work_items(items, 4, spread_tasks=True)) == [5280] * 4
+    assert items == original
+    for pending in (items, items[3:55] + items[73:], items[:1]):
+        for workers in (1, 3, 4, 7):
+            groups = shard_work_items(pending, workers, spread_tasks=True)
+            assert sorted(row for group in groups for row in group) == sorted(pending)
+            assert 0 < min(map(len, groups)) and max(map(len, groups)) - min(map(len, groups)) <= 1
+            for name in cfg.resolved_tasks():
+                counts = [sum(t == name for t, _ in group) for group in groups]
+                assert max(counts) - min(counts) <= 1
+    run_eval(cfg, MachineConfig(runs_dir=str(tmp_path)), dry_run=True)
+    assert "[5280, 5280, 5280, 5280]" in capsys.readouterr().out
+    cfg.episode_steps = 5
+    run_eval(cfg, MachineConfig(runs_dir=str(tmp_path)), dry_run=True)
+    assert "[160, 160, 160, 160]" in capsys.readouterr().out
+
+
+def test_logged_cost_redistribution_is_a_replay_of_the_same_jobs():
+    import csv
+    from pathlib import Path
+
+    from vpvla.config import LayoutConfig
+
+    table = Path(__file__).resolve().parents[1] / "experiments/transfer/diagnostics/execution/calls.csv"
+    with table.open() as stream:
+        elapsed = {
+            (r["task"], int(r["index"])): float(r["seconds"]) for r in csv.DictReader(stream) if r["run"] == "t5_vla"
+        }
+    cfg = EvalConfig(name="trace", controller="vla", suite="novel", layouts=LayoutConfig.parse("iid27", episodes=32))
+    items = plan_work_items(cfg)
+    assert set(items) == set(elapsed)
+    for spread, expected, setups in ((False, 9794, 8), (True, 7867, 32)):
+        groups = shard_work_items(items, 4, spread_tasks=spread)
+        totals = [sum(elapsed[k] for k in group) for group in groups]
+        assert sum(totals) == pytest.approx(sum(elapsed.values()))
+        assert round(max(totals)) == expected
+        assert sum(len({t for t, _ in g}) for g in groups) == setups

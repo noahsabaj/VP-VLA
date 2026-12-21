@@ -25,6 +25,17 @@ This checks the Mac against GitHub, fast-forwards a clean lab main when launchin
 
 Remove `--dry-run` to run in the foreground through the same GPU guard. Paths in `--config` and other arguments refer to files on the lab, relative to the pin. The launcher resolves output paths, including symlinks, and requires each evaluation to have its own folder under the personal runs directory. Use the persistent terminal workflow below for jobs that must survive a laptop disconnect.
 
+### Mixed episode lengths
+
+The preview reports the total step limit for each worker. The default order keeps the original assignment for reproducing earlier runs. For new mixed-length runs, `--spread-tasks` distributes each task's pending layouts evenly. Both total count and per-task counts differ by at most one between workers. The setting is recorded in the run configuration. Keep the same assignment when comparing alternatives on the same trials.
+
+```bash
+scripts/yilab.sh eval --dry-run --name preview_mixed --controller vla \
+  --suite novel --layouts iid36 --episodes 16 --workers 4 --spread-tasks
+```
+
+In this example the four worker budgets change from 3,840, 3,840, 5,760 and 7,680 to 5,280 steps each. With the archived [iid27 timings](../experiments/transfer/diagnostics/execution/calls.csv) held fixed, the largest sum of episode times across workers would fall from 9,794 to 7,867 seconds for VP-VLA. Actual elapsed time depends on service contention, early termination and the cost of creating more simulator environments. This calculation does not measure a speedup. The number of worker-task combinations rises from 8 to 32.
+
 ## Sync the checkout separately
 
 Commit edits and push them to GitHub. After a change reaches main, run

@@ -179,13 +179,52 @@ def compact(name, run):
     ]
 
 
-def selection(sweep: Path, profile: dict):
+def evidence(run: Run):
+    stamp = run.manifest.provenance
+    return {
+        "commit": stamp["commit"],
+        "runtime": stamp["source_sha256"],
+        "simulator": stamp["simulator"]["source_sha256"],
+        "inputs": {k: item["sha256"] for k, item in stamp["inputs"].items()},
+        "manifest": file_digest(run.path / "run.json"),
+        "episodes": file_digest(run.path / "episodes.jsonl"),
+    }
+
+
+def selection(sweep: Path, profile: dict, *, sources: dict | None = None):
     rows = []
+    first = {}
     for row in selection_rows(profile):
         name = row["name"]
         if not name.startswith("sweep_") or Path(name).name != name:
             raise ValueError("Invalid sweep setting")
-        rows.extend(compact(name, Run.load(sweep / name)))
+        run = Run.load(sweep / name)
+        stamp = run.manifest
+        if not stamp or run.name != name:
+            raise ValueError("Missing sweep manifest")
+        cfg = EvalConfig.from_dict(stamp.config)
+        if (
+            stamp.provenance.get("dirty") is not False
+            or stamp.provenance.get("commit") != stamp.git_commit
+            or stamp.provenance["simulator"]["dirty"] is not False
+            or cfg.name != name
+            or cfg.layouts.seed != 16
+            or cfg.episode_range != (0, 16)
+            or any(
+                not r.layout_truth or not r.instruction or r.layout_seed != 16 or not r.layout_per_episode
+                for r in run.records
+            )
+        ):
+            raise ValueError(f"Unverified selection inputs for {name}")
+        family = name.split("_")[1]
+        baseline = first.setdefault(family, run)
+        check_identity(baseline.manifest.provenance, stamp.provenance)
+        matched_keys(baseline.by_key, run.by_key, same_instruction=True)
+        if baseline.manifest.git_commit != stamp.git_commit:
+            raise ValueError("Mixed timing revisions within one series")
+        if sources is not None:
+            sources[name] = evidence(run)
+        rows.extend(compact(name, run))
     verify_selection(rows, profile)
     return rows
 
@@ -223,7 +262,8 @@ def summarize(rows: list[dict], profile: dict):
 
 
 def export(sweep: Path, root: Path, out: Path, profile: dict):
-    development = selection(sweep, profile)
+    selection_sources = {}
+    development = selection(sweep, profile, sources=selection_sources)
     configs = inputs(sweep, profile)
     runs = {}
     rows = []
@@ -233,15 +273,10 @@ def export(sweep: Path, root: Path, out: Path, profile: dict):
         check_run(run, cfg)
         runs[name] = run
         rows.extend(compact(name, run))
-        stamp = run.manifest.provenance
-        sources[name] = {
-            "commit": stamp["commit"],
-            "runtime": stamp["source_sha256"],
-            "simulator": stamp["simulator"]["source_sha256"],
-            "inputs": {k: item["sha256"] for k, item in stamp["inputs"].items()},
-            "episodes": file_digest(run.path / "episodes.jsonl"),
-        }
+        sources[name] = evidence(run)
     for _, a, b in comparisons(profile):
+        if sources[a]["commit"] != sources[b]["commit"]:
+            raise ValueError("Mixed validation revisions")
         check_identity(runs[a].manifest.provenance, runs[b].manifest.provenance)
         matched_keys(runs[a].by_key, runs[b].by_key, same_instruction=True)
     result = summarize(rows, profile)
@@ -251,7 +286,12 @@ def export(sweep: Path, root: Path, out: Path, profile: dict):
             w = csv.DictWriter(f, fieldnames=records[0].keys(), lineterminator="\n")
             w.writeheader()
             w.writerows(records)
-    for name, payload in (("winning_profile", profile), ("validation", result), ("sources", sources)):
+    for name, payload in (
+        ("winning_profile", profile),
+        ("validation", result),
+        ("sources", sources),
+        ("selection_sources", selection_sources),
+    ):
         (out / f"{name}.json").write_text(json.dumps(payload, indent=2, sort_keys=True, allow_nan=False) + "\n")
 
 

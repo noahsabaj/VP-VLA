@@ -72,6 +72,15 @@ def test_timing_and_paired_check(tmp_path, monkeypatch):
     assert not result["vlapl"]["within_observed_budget"]
     assert "gain_pp" not in result["mimic"]
     assert result["handoff"]["candidate"] == "sweep_handoff_on"
+    assert len(json.loads((out / "selection_sources.json").read_text())) == 22
+    path = tuning / "sweep_vlapl_s1_sam2" / "run.json"
+    original = path.read_text()
+    changed = json.loads(original)
+    changed["provenance"]["source_sha256"] = "changed-in-one-arm"
+    path.write_text(json.dumps(changed))
+    with pytest.raises(ValueError, match="source_sha256"):
+        speed_check.selection(tuning, expected)
+    path.write_text(original)
     with (out / "selection.csv").open() as f:
         selection = list(csv.DictReader(f))
     speed_check.verify_selection(selection, expected)

@@ -157,6 +157,29 @@ def test_camera_view_and_planner_mask_target_depth() -> None:
     assert stats["features"]["place_valid_depth_frac"] == pytest.approx(0.0)
 
 
+def test_paired_depth_perturbs_destination_without_changing_source_or_original_frame(tmp_path, monkeypatch):
+    key = "NovelEggplantOnPlate-v0/e34/0"
+    path = tmp_path / "patterns.npz"
+    np.savez(path, episodes=[key], frames=["left"], rows0=[2], state0=[0, 2], error0=[0, 0.12])
+    monkeypatch.setenv("VPVLA_DEPTH_BANK", str(path))
+    seg = np.zeros((32, 32), dtype=np.int32)
+    seg[16:28, 16:28] = 42
+    obs = _make_obs(actor_seg=seg, sim_truth=SimTruth(target_actor_ids=(42,)))
+    for mode, returned in (("paired_gaps", 0.5), ("paired_signed", 0.62)):
+        ctrl = PickAndPlaceController(
+            MotionExecutor(_FakePlanner(), robot_spheres=lambda _q: np.zeros((0, 4)), planner_seed=0),
+            ObjectLocalizer(_FakeSAM(), target_source="camera"),
+            missing_depth=MissingDepth(mode, seed=0),
+        )
+        ctrl.reset(key, obs.instruction)
+        observed = ctrl._view(obs)
+        assert np.all(observed.depth[seg != 42] == 0.5)
+        assert np.all(observed.depth[16:28, 16:22] == 0.0)
+        np.testing.assert_allclose(observed.depth[16:28, 22:28], returned)
+        assert ctrl.stats["first_target_dropout"]["removed"] == 72
+        assert np.all(obs.camera.depth == 0.5)
+
+
 def test_gpu_energy_null_controller_and_evaluator_recording(tmp_path, monkeypatch) -> None:
     lib = _FakeNvmlLib([10_000, 12_500, 20_000, 25_000])
     meter = GPUEnergy(0, lib=lib)

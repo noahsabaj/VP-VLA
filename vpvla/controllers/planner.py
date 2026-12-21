@@ -88,7 +88,8 @@ class PickAndPlaceController:
 
     def _view(self, obs: Observation, *, ignore_held: bool = False) -> CameraView:
         ids = obs.sim_truth.target_actor_ids if (self.target_depth_missing and obs.sim_truth is not None) else ()
-        partial = self.target_depth_missing and self.missing_depth.mode in MissingDepth.PARTIAL
+        measured = self.missing_depth.measured
+        partial = self.target_depth_missing and (self.missing_depth.mode in MissingDepth.PARTIAL or measured is not None)
         view = self.motion.obstacle_view(
             obs, self.depth_noise, no_depth_ids=() if partial else ids, ignore_held=ignore_held
         )
@@ -96,6 +97,10 @@ class PickAndPlaceController:
             if not ids or obs.camera.actor_seg is None:
                 raise ValueError("Partial dropout requires target segmentation for fault injection")
             target = np.isin(obs.camera.actor_seg, ids)
+            if measured is not None:
+                audit = measured.apply(view.depth, target, signed=self.missing_depth.mode == "paired_signed")
+                self.stats.setdefault("first_target_dropout", audit)
+                return view
             removed, side = self.missing_depth.partial_mask(target)
             # No consumer has projected the freshly constructed view yet.
             view.depth[removed] = 0.0

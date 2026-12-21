@@ -100,7 +100,11 @@ def model_directory(folder: Path) -> dict[str, Path]:
 
 
 def eval_provenance(cfg: EvalConfig, machine: MachineConfig) -> dict[str, Any]:
+    from vpvla.scenes import measured_depth
+
     files: dict[str, Path] = {}
+    if cfg.noise.missing_depth in measured_depth.MODES:
+        files["depth_bank"] = measured_depth.bank_path()
     args = cfg.policy.policy_extra_args
     if cfg.needs_vp_servers() or cfg.needs_planner_vlm():
         from vpvla.services.vlm import DEFAULT_VLM_PATH

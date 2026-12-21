@@ -14,6 +14,8 @@ from typing import Any, ClassVar
 
 import numpy as np
 
+from . import measured_depth
+
 RGB_STREAM = 1
 MISSING_DEPTH_STREAM = 2
 HARSH_DEPTH: dict[str, float] = {
@@ -190,7 +192,7 @@ class MissingDepth:
         f"target_{pattern}_{pct}": (pattern, pct / 100) for pattern in ("scatter", "side") for pct in (50, 80)
     }
     PARTIAL["target_mixed_80"] = ("mixed", 0.8)
-    MODES: ClassVar[tuple[str, ...]] = ("none", "target", *PARTIAL)
+    MODES: ClassVar[tuple[str, ...]] = ("none", "target", *PARTIAL, *measured_depth.MODES)
     STREAM: ClassVar[int] = MISSING_DEPTH_STREAM
     SCENE_TARGETS: ClassVar[tuple[str, ...]] = ("PutEggplantInBasketScene-v0", "NovelCarrotInBasket-v0")
 
@@ -203,17 +205,28 @@ class MissingDepth:
         self.rng = np.random.default_rng(seed)
         self.missing = False
         self.pattern_seed = None
+        self.bank = measured_depth.load_bank(measured_depth.bank_path()) if mode in measured_depth.MODES else None
+        self.measured = None
 
     def new_episode(self, key: str | None = None) -> bool:
         """Draw full holes as before. Partial stress conditions affect every eligible episode."""
         self.missing = False
         self.pattern_seed = None
+        self.measured = None
         if self.mode == "none":
             return False
         if self.seed is not None and key is not None:
             self.rng = np.random.default_rng([self.seed, zlib.crc32(key.encode()), self.STREAM])
         draw = self.rng.random() < self.p
         task_name = (key or "").split("/")[0]
+        if self.bank is not None:
+            if task_name in self.SCENE_TARGETS:
+                return False
+            if key not in self.bank:
+                raise ValueError(f"Missing depth pattern for {key}")
+            self.measured = self.bank[key]
+            self.missing = True
+            return True
         if self.mode in self.PARTIAL:
             if self.mode == "target_mixed_80":
                 index = int((key or "").split("/")[-1])

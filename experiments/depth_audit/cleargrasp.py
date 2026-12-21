@@ -54,7 +54,7 @@ def regions(foreground: np.ndarray):
             yield "component", c, labels == c
 
 
-def frames(archive: Path):
+def captures(archive: Path):
     """Read only the three named files per real view. OpenCV returns EXR as BGR."""
     if file_digest(archive) != ARCHIVE_SHA256:
         raise ValueError("Use the pinned ClearGrasp validation and test archive")
@@ -88,15 +88,20 @@ def frames(archive: Path):
             mask = decoded["mask.png"] > 0
             if raw.shape != ref.shape or raw.shape != mask.shape or raw.ndim != 2 or not mask.any():
                 raise ValueError(f"Invalid dimensions or mask at {split}/{camera}/{index}")
-            for name, c, area in regions(mask):
-                yield {
-                    "split": split,
-                    "camera": camera,
-                    "frame": index,
-                    "region": name,
-                    "component": c,
-                    **region_counts(raw, ref, area),
-                }
+            yield split, camera, index, raw, ref, mask
+
+
+def frames(archive: Path):
+    for split, camera, index, raw, ref, mask in captures(archive):
+        for name, c, area in regions(mask):
+            yield {
+                "split": split,
+                "camera": camera,
+                "frame": index,
+                "region": name,
+                "component": c,
+                **region_counts(raw, ref, area),
+            }
 
 
 def rates(rows: list[dict]):

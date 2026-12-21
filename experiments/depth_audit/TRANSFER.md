@@ -27,3 +27,26 @@ Run the unmodified and plane-corrected planner in each condition and a separate 
 Use the matched RGB outcomes to measure the original guard G on the raw planner inputs and an alternative after repair. This alternative selects the plane-enabled planner when the language plan and pregrasp succeed and either the valid-depth fraction reaches 30% or the horizontal projection returns a center. Otherwise it uses the RGB policy. It has no access to camera identity, pattern assignment or true target position. These two comparisons are offline replays, with neither handoff nor refitting. Show both standalone controllers.
 
 Report percentage point differences on all 112 eligible trials, with paired percentile intervals from 10,000 resamples within task and seed zero. Use each matched task and layout once within a contrast. All comparisons are descriptive. The same recordings are used under the two interventions. Neither those contrasts nor the simulator repeats establish independence between the source camera views.
+
+## Reproduction
+
+Prepare one local pattern archive from the [official evaluation tar](README.md#reproduce-the-counts). The extractor checks the source digest and compares each selected foreground to the archived pixel counts. Keep the pattern file outside Git. The public source provides the deterministic pairing and the extractor.
+
+```bash
+OPENCV_IO_ENABLE_OPENEXR=1 python -m experiments.depth_audit.patterns \
+    --archive output/cleargrasp/evaluation.tar --out output/cleargrasp/patterns.npz
+```
+
+Place the resulting file in a private study directory on the lab. Provide the same path to all workers and use the original profile in a [pinned checkout](../../docs/yilab.md).
+
+```bash
+export RUNS_DIR="$DATA/iros27/sensor"
+export VPVLA_DEPTH_BANK="$RUNS_DIR/patterns.npz"
+python -m experiments.depth_audit.patterns --data "$DATA" --out "$RUNS_DIR" || exit 1
+for arm in gaps_raw signed_plane rgb signed_raw gaps_plane
+do
+    scripts/gpu0.sh eval --config "$RUNS_DIR/configs/sensor_$arm.json" || exit 1
+done
+```
+
+The gap and signed treatments use exactly the same row and column assignments. Unit tests include the identity transform, the effects of invalid references and edge values, and a planner-level check that leaves RGB, non-target depth and the unmodified input frame intact.

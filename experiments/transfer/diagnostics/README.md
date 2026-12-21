@@ -26,3 +26,9 @@ For the new layouts, add `--fresh paper/data/transfer` and use the matching tran
 ## Sensitivity to fault frequency
 
 The mask generator uses probability 0.5 on the seven eligible unfamiliar tasks. The observed draw rate can change between layout sets. We saw a difference after the new missing-depth planner run finished. As a descriptive check, give the assigned and unassigned groups equal weight inside each eligible task and give the eight tasks equal weight. Keep all of the basket task's weight on its unassigned group. This estimates the rate at the intended mixture while conditioning on the sampled groups. It does not remove differences in layouts or execution, and it leaves the planned tests on the original trial counts unchanged. The camera condition applies to the planner only. We reuse the same RGB outcome in all paired comparisons.
+
+## Changes under rewording
+
+The fresh T1 and T2 runs use the same layout indices and different instructions. The exporter checks initial geometry and verifies the exact synonym prompt used on each T2 episode. After seeing identical overall success rates for these two RGB evaluations we added a descriptive comparison of their joint outcomes.
+
+In the transfer summary, `word_pairs` gives the two directions of change, successes shared by both prompts and failures shared by both. Gains and losses use T1 as the reference. Intervals resample the 32 layout indices across the four tasks. These pairs show that the same average can hide different outcomes. Without repeated runs of each prompt on these same layouts we cannot assign all the differences to language.

@@ -323,3 +323,15 @@ def test_frequency_check_keeps_exempt_baskets_and_reweights_each_task():
     del data[negatives[0]]
     with pytest.raises(ValueError, match="Empty depth"):
         fixed_frequency(data, 27)
+
+
+def test_equal_wording_rates_can_hide_changes_on_individual_layouts():
+    from experiments.transfer.score import word_pairs
+
+    first = {("task", i): x for i, x in enumerate([0, 1, 0, 1])}
+    alternate = {("task", i): x for i, x in enumerate([1, 0, 0, 1])}
+    paired = word_pairs(first, alternate)
+    assert paired["diff_pp"] == 0 and paired["both"] == 1 and paired["neither"] == 1
+    assert paired["gains"] == paired["losses"] == 1
+    with pytest.raises(ValueError, match="matched"):
+        word_pairs(first, {})

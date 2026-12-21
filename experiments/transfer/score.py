@@ -197,6 +197,24 @@ def online_checks(rows: list[OnlineTrial], reference: list[Trial]) -> dict:
     }
 
 
+def word_pairs(first: dict, second: dict):
+    """Exploratory paired turnover. An exact tie in the two margins can conceal changes in both directions."""
+    if not first or first.keys() != second.keys():
+        raise ValueError("Missing matched wording trial")
+
+    def changes(keys):
+        counts = Counter((first[k], second[k]) for k in keys)
+        return {"both": counts[1, 1], "neither": counts[0, 0], "gains": counts[0, 1], "losses": counts[1, 0]}
+
+    stats = _contrast(second, first, clustered=True)
+    return {
+        **changes(first),
+        "diff_pp": stats["diff_pp"],
+        "ci_pp": stats["ci_pp"],
+        "by_task": {t: changes([k for k in first if k[0] == t]) for t in sorted({k[0] for k in first})},
+    }
+
+
 def score(trials: list[Trial], online: list[OnlineTrial] | None = None) -> dict:
     groups = defaultdict(list)
     policies = {}
@@ -214,6 +232,18 @@ def score(trials: list[Trial], online: list[OnlineTrial] | None = None) -> dict:
         cells[name] = summarize(rows, clustered=suite != "t5")
     missing = sorted(set(CELLS) - set(cells))
     result = {"missing": missing, "cells": cells, "primary": {}, "online": None}
+    if all(f"t{s}_{c}" in groups for s in (1, 2) for c in ("clean", "harsh")):
+        result["word_pairs"] = {}
+        for level, arm in (
+            ("clean", "policy"),
+            ("clean", "planner"),
+            ("harsh", "planner"),
+            ("clean", "G"),
+            ("harsh", "G"),
+        ):
+            label = "policy" if arm == "policy" else f"{arm}_{level}"
+            a, b = (_outcomes(groups[f"t{s}_{level}"], arm) for s in (1, 2))
+            result["word_pairs"][label] = word_pairs(a, b)
     if all(cell in cells for cell, _ in PRIMARY):
         parts = [cells[cell]["G_vs"][arm] for cell, arm in PRIMARY]
         ps = [x["p"] for x in parts]

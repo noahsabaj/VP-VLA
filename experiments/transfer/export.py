@@ -13,6 +13,7 @@ from vpvla.analysis import Run
 from vpvla.controllers.selector import TwoModelASM
 from vpvla.controllers.support import geometric_choice
 from vpvla.provenance import check_config, file_digest
+from vpvla.scenes import instruction_for
 from vpvla.schema import EpisodeRecord, matched_keys
 
 from .prepare import SEED, build_selector, configs
@@ -181,6 +182,12 @@ def verified_runs(root: Path) -> tuple[dict[str, Run], dict[str, Any]]:
             "episodes": file_digest(run.path / "episodes.jsonl"),
             "n": len(run.records),
         }
+    canonical, words = (loaded[s + "_vla"].by_key for s in ("t1", "t2"))
+    for task, i in matched_keys(canonical, words):
+        original = canonical[task, i].instruction
+        alternate = words[task, i].instruction
+        if not original or alternate == original or alternate != instruction_for("synonyms", task):
+            raise ValueError(f"Unexpected wording intervention on {(task, i)}")
     return loaded, {"sha256": common, "runs": hashes}
 
 

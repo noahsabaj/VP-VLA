@@ -18,6 +18,23 @@ The result also appears at the scale of connected regions. Of 180 accepted compo
 
 A validity check recognizes conspicuous holes. These recordings show why it is also worth checking whether repeated depth readings or a second view support the geometry. That is a separate test to run on a calibrated arm.
 
+## Would a stricter threshold work?
+
+Raising the cutoff to 50% validity leaves 26 of 113 test frames, with 3–8 accepted regions still below the agreement criterion. A 70% cutoff has zero observed failures but accepts only ten frames, all from the D435. That apparent improvement also changes the camera mix.
+
+We checked every possible cutoff after seeing the original result. The table shows the smallest fraction of unsupported regions among rules that accept at least half of each sample. The final column instead limits the unsupported share to 10% and reports the largest attainable count. In each case the cutoff can be chosen in hindsight and can differ between the two assumptions about missing reference depth.
+
+| Sample | Frames | Best rate if unknown returns agree | Best rate if they disagree | Most accepted at ≤10% failures |
+| --- | ---: | ---: | ---: | ---: |
+| D415 test | 90 | 30/46 | 38/45 | 0–10 |
+| D435 test | 23 | 0/14 | 1/14 | 14–15 |
+| Test, one common cutoff | 113 | 27/57 | 36/57 | 14–24 |
+| D435 validation | 173 | 36/87 | 41/87 | 13–14 |
+
+Even granting all unresolved returns the benefit of the doubt, every shared cutoff that retains half of these test frames leaves at least 27/57 (47.4%) of accepted regions below the criterion. The D435 results differ sharply between validation and test. These measurements use fixed recordings and annotated regions. They do not rank the two cameras.
+
+Run `python -m experiments.depth_audit.thresholds` to verify [all operating points](thresholds.json) including the 25% failure limit. The sweep sorts exact fractions and keeps ties together.
+
 ## Reproduce the counts
 
 The [per-region counts](results/support.csv) contain sufficient statistics for reconstructing the [summary](results/summary.json). Verify them with `python -m experiments.depth_audit.cleargrasp` on CPU. To independently extract the same counts from the authors' original data, download the 1.81 GB evaluation archive. The script checks its SHA-256 before reading the named camera channels. Use an OpenCV build with OpenEXR support. No training data, inference model or GPU is needed.

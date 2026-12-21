@@ -17,3 +17,15 @@ Use all real test and validation views in the authors' [test/validation archive]
 Repeat on masks eroded by two pixels as in the object localizer. Also evaluate individual 8-connected foreground components of at least 200 pixels to reduce the effect of pooling objects. These components can still contain several touching objects or fragments. Treat the area outside the mask and more than five pixels from its boundary as a background check on alignment and sensor disagreement. Give counts for these subsets without treating components or neighboring views as independent replicates.
 
 We use annotated regions in place of a detector. These measurements do not test spatial planning, controller success or the plane correction, and they do not estimate how often this fault would occur on a deployed arm. The 30% check concerns availability and cannot by itself certify geometric accuracy.
+
+## Could a stricter validity threshold fix this?
+
+We added a retrospective check after plotting all three foreground sets. Keep the target criterion fixed at 30% agreement within 20 mm. Examine every attainable nonempty set from the rule that the valid fraction must reach a scalar cutoff. Sort exact integer ratios, retaining ties as a block. A cutoff below 30% can only add failures. Do not count rejection of all frames as a successful gate.
+
+For the D415 and D435 test sets separately, for one shared cutoff on their pooled test frames and for the D435 validation data separately, report the following.
+
+* Count accepted and unsupported frames at 30%, 50%, 70%, 90%, 95%, 99% and 100% validity.
+* At the most favorable cutoff that accepts at least half the frames, what fraction of accepted frames still fail the support criterion?
+* How many frames could a hindsight threshold accept if at most 10% or at most 25% of accepted frames were unsupported? Record zero when no nonempty set qualifies.
+
+Optimize separately at both extremes of reference availability. Apply the half-coverage requirement only to the second check. The coverage and error levels are descriptive operating points. These are sample bounds on a class of rules. They do not establish generalization or specify safe thresholds for a robot.

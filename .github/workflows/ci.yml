@@ -53,6 +53,7 @@ jobs:
           python -m experiments.paper.replay
           python -m experiments.transfer.depth_check
           python -m experiments.depth_audit.cleargrasp
+          python -m experiments.depth_audit.thresholds
           python -m experiments.ark_memory.rechecks placement
           python -m experiments.ark_memory.rechecks retarget
           python -m experiments.paper.frontier

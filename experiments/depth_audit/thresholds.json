@@ -1,0 +1,302 @@
+{
+  "d415_real-test": {
+    "cutoffs": {
+      "100": {
+        "accepted": 0,
+        "unsupported": [
+          0,
+          0
+        ]
+      },
+      "30": {
+        "accepted": 59,
+        "unsupported": [
+          43,
+          52
+        ]
+      },
+      "50": {
+        "accepted": 9,
+        "unsupported": [
+          1,
+          5
+        ]
+      },
+      "70": {
+        "accepted": 0,
+        "unsupported": [
+          0,
+          0
+        ]
+      },
+      "90": {
+        "accepted": 0,
+        "unsupported": [
+          0,
+          0
+        ]
+      },
+      "95": {
+        "accepted": 0,
+        "unsupported": [
+          0,
+          0
+        ]
+      },
+      "99": {
+        "accepted": 0,
+        "unsupported": [
+          0,
+          0
+        ]
+      }
+    },
+    "distinct": 90,
+    "frames": 90,
+    "optimistic": {
+      "fewest_failures_by_rate_covering_half": {
+        "accepted": 46,
+        "unsupported": 30
+      },
+      "max_accepted_by_failure_pct": {
+        "10": 10,
+        "25": 16
+      }
+    },
+    "pessimistic": {
+      "fewest_failures_by_rate_covering_half": {
+        "accepted": 45,
+        "unsupported": 38
+      },
+      "max_accepted_by_failure_pct": {
+        "10": 0,
+        "25": 0
+      }
+    }
+  },
+  "d435_real-test": {
+    "cutoffs": {
+      "100": {
+        "accepted": 0,
+        "unsupported": [
+          0,
+          0
+        ]
+      },
+      "30": {
+        "accepted": 23,
+        "unsupported": [
+          8,
+          9
+        ]
+      },
+      "50": {
+        "accepted": 17,
+        "unsupported": [
+          2,
+          3
+        ]
+      },
+      "70": {
+        "accepted": 10,
+        "unsupported": [
+          0,
+          0
+        ]
+      },
+      "90": {
+        "accepted": 3,
+        "unsupported": [
+          0,
+          0
+        ]
+      },
+      "95": {
+        "accepted": 3,
+        "unsupported": [
+          0,
+          0
+        ]
+      },
+      "99": {
+        "accepted": 2,
+        "unsupported": [
+          0,
+          0
+        ]
+      }
+    },
+    "distinct": 23,
+    "frames": 23,
+    "optimistic": {
+      "fewest_failures_by_rate_covering_half": {
+        "accepted": 14,
+        "unsupported": 0
+      },
+      "max_accepted_by_failure_pct": {
+        "10": 15,
+        "25": 20
+      }
+    },
+    "pessimistic": {
+      "fewest_failures_by_rate_covering_half": {
+        "accepted": 14,
+        "unsupported": 1
+      },
+      "max_accepted_by_failure_pct": {
+        "10": 14,
+        "25": 18
+      }
+    }
+  },
+  "d435_real-val": {
+    "cutoffs": {
+      "100": {
+        "accepted": 1,
+        "unsupported": [
+          0,
+          0
+        ]
+      },
+      "30": {
+        "accepted": 147,
+        "unsupported": [
+          93,
+          100
+        ]
+      },
+      "50": {
+        "accepted": 86,
+        "unsupported": [
+          35,
+          40
+        ]
+      },
+      "70": {
+        "accepted": 60,
+        "unsupported": [
+          14,
+          17
+        ]
+      },
+      "90": {
+        "accepted": 19,
+        "unsupported": [
+          4,
+          6
+        ]
+      },
+      "95": {
+        "accepted": 11,
+        "unsupported": [
+          0,
+          0
+        ]
+      },
+      "99": {
+        "accepted": 4,
+        "unsupported": [
+          0,
+          0
+        ]
+      }
+    },
+    "distinct": 173,
+    "frames": 173,
+    "optimistic": {
+      "fewest_failures_by_rate_covering_half": {
+        "accepted": 87,
+        "unsupported": 36
+      },
+      "max_accepted_by_failure_pct": {
+        "10": 14,
+        "25": 61
+      }
+    },
+    "pessimistic": {
+      "fewest_failures_by_rate_covering_half": {
+        "accepted": 87,
+        "unsupported": 41
+      },
+      "max_accepted_by_failure_pct": {
+        "10": 13,
+        "25": 17
+      }
+    }
+  },
+  "pooled_real-test": {
+    "cutoffs": {
+      "100": {
+        "accepted": 0,
+        "unsupported": [
+          0,
+          0
+        ]
+      },
+      "30": {
+        "accepted": 82,
+        "unsupported": [
+          51,
+          61
+        ]
+      },
+      "50": {
+        "accepted": 26,
+        "unsupported": [
+          3,
+          8
+        ]
+      },
+      "70": {
+        "accepted": 10,
+        "unsupported": [
+          0,
+          0
+        ]
+      },
+      "90": {
+        "accepted": 3,
+        "unsupported": [
+          0,
+          0
+        ]
+      },
+      "95": {
+        "accepted": 3,
+        "unsupported": [
+          0,
+          0
+        ]
+      },
+      "99": {
+        "accepted": 2,
+        "unsupported": [
+          0,
+          0
+        ]
+      }
+    },
+    "distinct": 113,
+    "frames": 113,
+    "optimistic": {
+      "fewest_failures_by_rate_covering_half": {
+        "accepted": 57,
+        "unsupported": 27
+      },
+      "max_accepted_by_failure_pct": {
+        "10": 24,
+        "25": 37
+      }
+    },
+    "pessimistic": {
+      "fewest_failures_by_rate_covering_half": {
+        "accepted": 57,
+        "unsupported": 36
+      },
+      "max_accepted_by_failure_pct": {
+        "10": 14,
+        "25": 24
+      }
+    }
+  }
+}

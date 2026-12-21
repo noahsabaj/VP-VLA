@@ -97,3 +97,20 @@ Each eight-minute cue run tests two requests on the same eight layouts at its fi
 | All key/value | 1,446 | 0/16 | 35/48 | 0.0038 mm | 8.09 mm |
 
 A decoder can recover the ordering of several pairs even when the command barely changes. For learned Ark the median change from resampling the diffusion noise is 4.61 mm. Its mean change projected toward the requested goal is −0.0017 mm [−0.0044, 0.0010] for the early cue. This is poor evidence of useful steering from memory. The run with the Markov model made many more updates in the same time, and the assisted training distributions differ. Comparing these final success rates cannot isolate a memory architecture effect.
+
+### Can the destination be recovered without the opposite request?
+
+The [single-history follow-up](../ark_memory/SINGLE_HISTORY.md) used 96 separate recordings to fit each linear readout, then 32 previously unused recordings for evaluation. On every layout the same actions and scene history are paired with either a near or a far cue. There are 64 individual requests. Single decodes just the final memory state. Difference subtracts the state obtained from those images without the initial marker. Visible decodes the state while the cue is present. The coordinate control receives the marker position directly.
+
+| Frozen model | Single correct / 64 | Single both / 32 | Difference correct / 64 | Difference both / 32 | Visible correct / 64 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Markov | 32 | 0 | 32 | 0 | 58 |
+| Learned Ark | 37 | 5 | 47 | 18 | 42 |
+| All linear | 36 | 5 | 51 | 19 | 45 |
+| All key/value | 40 | 9 | 53 | 21 | 46 |
+
+The learned Ark readout chooses the same destination for both requests on 27 of 32 layouts using a single history. Subtracting the no-marker state adds 15.6 percentage points of individual accuracy [3.1, 26.6]. It requires an extra state stream and the underlying unmarked images. Storing the two marker coordinates gives 64/64 correct decisions under this fixed camera geometry. It receives the requested location explicitly.
+
+We also executed both **privileged** paths in the simulator for every test layout. The two paths both worked on 31 of 32 layouts. On layout 607 neither pickup reproduced the lift, so both failures remain in the evaluation. With this supplied executor, learned Ark's single-state choices would solve 36/64 requests and both requests on 5/32 layouts. Subtraction would give 46/64 and 18/32. Coordinates give 62/64 and 31/32. These numbers measure a readout connected to a recorded pickup and a privileged carry. The original learned policy cannot be credited with these successes.
+
+The [state vectors, trial table and scores](history/) permit refitting with `python -m experiments.ark_memory.single_history --check`. A stronger future control would supply only the observed cue and test what remains useful after the camera moves. Compare a stored image location, a location transformed into robot coordinates and a recurrent state with identical access to observations.

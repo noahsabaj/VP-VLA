@@ -397,3 +397,19 @@ def test_recompute_single_history_results_with_disjoint_layouts(tmp_path):
     csv_path.write_text(csv_path.read_text()[:-3])
     with pytest.raises(ValueError, match="Unexpected physical"):
         score(tmp_path)
+
+
+def test_single_history_uses_same_frozen_policies_and_records_both_failed_pickups():
+    from experiments.learning_audit import CUE
+
+    root = ROOT / "history"
+    for arm in CUE:
+        readout = json.loads((root / f"{arm}.json").read_text())
+        replay = json.loads((ROOT / "cue" / f"{arm}.json").read_text())
+        for k in ("grad_steps", "policy_type", "checkpoint", "sha256"):
+            assert readout[k] == replay[k]
+    with (root / "paths.csv").open() as file:
+        paths = list(csv.DictReader(file))
+    assert {row["goal"] for row in paths if int(row["index"]) == 607 and float(row["rise_mm"]) < 0} == {"near", "far"}
+    failed = [(row["goal"], row["index"]) for row in paths if row["near"] == row["far"] == "0"]
+    assert sorted(failed) == [("far", "607"), ("near", "607")]

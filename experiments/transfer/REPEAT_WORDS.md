@@ -17,3 +17,7 @@ Report both direction counts in each pass, both marginal success rates, within- 
 ## Algebra correction before the repeat runs
 
 The first written version kept only the first product on the right. We corrected the equality while the repeats were waiting in the GPU queue. The comparison on the left, the runs, the budget and the resampling procedure are unchanged. A unit test checks the identity for all 16 combinations of binary outcomes. Counts of repeated and reversed differences under the original chronological pairing are reported separately.
+
+## Reproduce the control
+
+Use the exact original `t2_vla` and `t1_vla` configurations in that order with a separate `RUNS_DIR` called `repeat_words`. Keep the original runtime revision and the same model files. After both runs, collect the original and repeated logs using `scripts/snapshot.py fetch iros27/transfer/t1_vla iros27/transfer/t2_vla iros27/repeat_words`. Run the exporter with `python -m experiments.transfer.repeat_words --snapshot "$snapshot/iros27"`. The compact score is checked with `python -m experiments.transfer.repeat_words --check`.

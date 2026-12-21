@@ -356,3 +356,22 @@ def test_uniform_calibration_counts_are_exact_and_shared_across_test_layouts():
     assert sum(brute.values()) == 36 and len(brute) > 1
     assert allocation_counts(rows, history, 2) == brute
     assert allocation_counts(rows[:2], history, 2) == {0: 1, 2: 5}
+
+
+def test_repeated_wording_contrast_is_symmetric_over_both_pairings():
+    from itertools import product
+
+    from experiments.transfer.repeat_words import disagreements, paired_summary
+
+    for a, b, c, d in product((0, 1), repeat=4):
+        across, within, excess = disagreements(a, b, c, d)
+        assert excess == ((a - b) * (c - d) + (a - d) * (c - b)) / 2
+        assert (across, within, excess) == disagreements(c, b, a, d) == disagreements(a, d, c, b)
+    # A common shift between runs affects both wordings and can give a negative estimate.
+    assert disagreements(1, 1, 0, 0) == (0.5, 1.0, -0.5)
+    assert disagreements(1, 0, 1, 0) == (1.0, 0.0, 1.0)
+    with pytest.raises(ValueError):
+        disagreements(2, 1, 1, 0)
+    rows = {("a", i): v for i, v in enumerate(((1, 0, 1, 0), (0, 1, 1, 0)))}
+    r = paired_summary(rows)
+    assert r["reversed"] == r["same_switch"] == 1 and r["excess_pp"] == 25

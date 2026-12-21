@@ -69,3 +69,62 @@ def test_assignment_is_immutable_and_requires_an_explicit_bank(tmp_path, monkeyp
     monkeypatch.setattr(EvalConfig, "needs_planner_sam", lambda self: False)
     monkeypatch.setattr(EvalConfig, "needs_planner_vlm", lambda self: False)
     assert file_digest(eval_provenance(cfg, None)["inputs"]["depth_bank"]) == file_digest(path)
+
+
+def test_camera_analysis_pairs_each_frame_and_counts_condition_by_repair(tmp_path):
+    from dataclasses import replace
+
+    from experiments.depth_audit.patterns import KEYS, SEED
+    from experiments.depth_audit.transfer import ARMS, SensorTrial, load, summarize
+    from experiments.transfer.export import _csv
+    from vpvla.schema import make_episode_key
+
+    frames = assignment()
+    rows = []
+    for k in ARMS:
+        for task, i in KEYS:
+            name = frames.get(make_episode_key(task, SEED, True, i), "")
+            n = int(bool(name))
+            rows.append(
+                SensorTrial(
+                    k,
+                    task,
+                    i,
+                    int(k == "gaps_plane"),
+                    0,
+                    1,
+                    1,
+                    0.2,
+                    0.4,
+                    0.7,
+                    "none",
+                    "request",
+                    name,
+                    n,
+                    15 * n,
+                    12 * n,
+                    n,
+                    n,
+                    2 * n,
+                    n * int(k.endswith("_plane")),
+                    4.0 if i != 0 else None,
+                )
+            )
+    report = summarize(rows)
+    assert report["gaps"]["repaired_minus_guard"]["diff_pp"] == 100.0
+    assert report["correction_signed_minus_gaps"]["diff_pp"] == -100
+    assert report["same_counts"] == 112 and report["matched_center_n"] == 105
+    assert report["signed"]["by_camera"]["d415"]["n"] == 90
+    assert report["gaps"]["switches"] == {"guard": 112, "repaired": 0}
+    _csv(tmp_path / "table.csv", rows)
+    assert list(load(tmp_path / "table.csv")) == rows
+    with pytest.raises(ValueError, match="Incomplete"):
+        summarize(rows[1:])
+    with pytest.raises(ValueError, match="unmatched"):
+        summarize([replace(rows[0], frame="mismatched"), *rows[1:]])
+    with pytest.raises(ValueError, match="counts"):
+        replace(rows[0], removed=4000)
+    control = next(x for x in rows if x.projected)
+    assert not replace(control, pregrasp=0).after_repair()
+    assert not replace(control, feasible=0).after_repair()
+    assert replace(control, frame="different", planner=0).after_repair()

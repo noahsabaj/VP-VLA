@@ -50,3 +50,5 @@ done
 ```
 
 The gap and signed treatments use exactly the same row and column assignments. Unit tests include the identity transform, the effects of invalid references and edge values, and a planner-level check that leaves RGB, non-target depth and the unmodified input frame intact.
+
+After completion, use `python scripts/snapshot.py fetch iros27/sensor` to collect summaries. Run `python -m experiments.depth_audit.transfer --raw "$snapshot/iros27/sensor"` and `python -m experiments.depth_audit.transfer --check`. The compact rows contain episode keys, camera frame identifiers, counts and controller measurements. The pattern archive and images remain separate.

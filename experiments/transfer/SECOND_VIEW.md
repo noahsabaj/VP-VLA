@@ -31,6 +31,14 @@ Replay the paired outcomes for the following policies. Keep the RGB fallback ide
 
 Repeat the comparisons with S. Report the number of reserves, actual acquisitions, rescues and losses versus no look, expected gain versus random assignment, absolute successes, the difference from the geometric correction and the standalone outcomes. Give descriptive paired 95% intervals using 10,000 task-stratified layout resamples with seed zero. Recompute the matched random baseline inside each draw. The first-frame decision is evaluated by replaying independently executed arms on matched resets. This does not establish closed-loop hardware performance or the value of physically moving a gripped part.
 
+## Sensitivity to shared faults
+
+We added this exploratory calculation on December 21, after the shared-fault run and two partial-depth arms were available but before comparing Q, S, P and C together. The reservation threshold and decisions above stay fixed.
+
+Imagine that exactly k of the R reserved episodes have the same kind of depth failure in both cameras. What can the extra view add beyond using the projected center on the reserved trials? For each reservation take the measured difference S minus Q. Start with the total gain of Q over C. Add the k smallest differences for the minimum possible gain, or the k largest for the maximum. Both extremes are attainable by assigning the shared fault to the corresponding trials. The uniform assignment mean instead adds k/R times the sum of the differences. Count reservations even when a failed pickup prevents acquisition. A run with zero reservations has zero incremental benefit.
+
+Report the endpoints and the quarter, half and three-quarter allocations rounded to the nearest integer. This sensitivity calculation reuses paired execution outcomes. Its range describes which layouts might share a fault. It is neither a sampling interval nor a claim about what a real second camera will observe. Execution variation between arms also enters the differences.
+
 ## Reproduction
 
 From a [pinned lab checkout](../../docs/yilab.md), use `python -m experiments.transfer.view_config --out "$base/views"`. Run each emitted configuration once with `RUNS_DIR="$base/views" scripts/gpu0.sh eval --config "$base/views/configs/$name.json"`. The raw control stores the distance between measured and projected centers in its pre-motion sensor features. The decision code uses the number of usable points instead of a simulator pose to decide if a center could be measured. At least five are needed by the localizer.

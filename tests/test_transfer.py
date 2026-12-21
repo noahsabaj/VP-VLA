@@ -308,6 +308,29 @@ def test_extra_view_value_holds_the_number_of_reservations_fixed_within_tasks():
         summarize(rows[:-1])
 
 
+def test_shared_camera_extremes_match_all_assignments_on_reserved_trials():
+    from itertools import combinations
+
+    from experiments.transfer.views import shared_fault_bounds
+
+    cells = [
+        dict(reserve=1, second=1, shared=0, plane=0),
+        dict(reserve=1, second=1, shared=0, plane=1),
+        dict(reserve=1, second=1, shared=1, plane=0),
+        dict(reserve=1, second=0, shared=1, plane=1),
+        dict(reserve=0, second=1, shared=0, plane=0),
+    ]
+    report = shared_fault_bounds(cells)
+    assert (report["q_only"], report["s_only"], report["reserved"]) == (2, 1, 4)
+    for k, point in enumerate(report["over_plane"]):
+        outcomes = [
+            sum(r["shared" if i in mask else "second"] - r["plane"] for i, r in enumerate(cells) if r["reserve"])
+            for mask in combinations(range(4), k)
+        ]
+        assert point == {"shared": k, "min": min(outcomes), "max": max(outcomes), "uniform_mean": np.mean(outcomes)}
+    assert shared_fault_bounds(cells[-1:])["over_plane"] == [{"shared": 0, "min": 0, "max": 0, "uniform_mean": 0.0}]
+
+
 def test_frequency_check_keeps_exempt_baskets_and_reweights_each_task():
     from experiments.transfer.depth_check import assigned, fixed_frequency
     from experiments.transfer.score import Trial

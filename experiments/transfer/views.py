@@ -41,6 +41,7 @@ def extract(root: Path):
             "points": int(f.get("place_points", 0)),
             "shift_m": float(f.get("place_plane_shift_m", 0.0)),
         }
+        patterns = set()
         for arm, run in planners.items():
             rec = run.by_key[key]
             row[arm] = int(rec.success)
@@ -50,6 +51,8 @@ def extract(root: Path):
                 raise ValueError("Wrong intervention")
             if key in ELIGIBLE and c.get("vlm_plan_feasible") and not observed:
                 raise ValueError(f"No primary fault measurement at {key}")
+            if observed:
+                patterns.add(observed["pattern"])
             extra = c.get("side_view")
             if arm in ("second", "shared"):
                 if extra and (not math.isfinite(extra["seconds"]) or extra["seconds"] <= 0 or extra["filled"] < 0):
@@ -64,12 +67,16 @@ def extract(root: Path):
                 if not mask or "removed" not in mask:
                     continue
                 if (
-                    key not in ELIGIBLE
+                    not observed
+                    or key not in ELIGIBLE
+                    or mask["visible"] < 0
                     or mask["removed"] != round(0.8 * mask["visible"])
                     or mask["pattern"] not in (("left", "right") if i % 2 else ("scatter",))
                     or mask["pattern"] != observed["pattern"]
                 ):
                     raise ValueError("Inconsistent simulated loss")
+        if len(patterns) > 1:
+            raise ValueError(f"Unpaired primary fault at {key}")
         rows.append(row)
     return rows, meta
 
@@ -133,6 +140,25 @@ def outcome(cells, arm):
     return {"all": data(allowed), "targeted": data(bought), **estimate(cells, arm)}
 
 
+def shared_fault_bounds(cells: list[dict]) -> dict:
+    """Extremal gain over using the plane on the same reservations, for fixed shared-fault counts."""
+    group = [r for r in cells if r["reserve"]]
+    n = len(group)
+    start = sum(r["second"] - r["plane"] for r in group)
+    changes = sorted(r["shared"] - r["second"] for r in group)
+    points = []
+    for k in sorted({round(q * n / 4) for q in range(5)}):
+        points.append(
+            {
+                "shared": k,
+                "min": start + sum(changes[:k]),
+                "uniform_mean": round(start + k * sum(changes) / n, 5) if n else 0.0,
+                "max": start + sum(changes[n - k :]),
+            }
+        )
+    return {"reserved": n, "q_only": changes.count(-1), "s_only": changes.count(1), "over_plane": points}
+
+
 def summarize(rows):
     groups = {}
     for row in rows:
@@ -162,6 +188,7 @@ def summarize(rows):
         "exempt": {k: sum(groups[key][k] for key in EXEMPT) for k in ("policy", *MODES)},
         "no_look": sum(r["raw"] if r["can_plan"] else r["policy"] for r in cells),
         "plane_targeted": sum(r["plane"] if r["reserve"] else r["raw"] if r["can_plan"] else r["policy"] for r in cells),
+        "shared_fault_sensitivity": shared_fault_bounds(cells),
     }
     for arm in ("second", "shared"):
         report[arm] = outcome(cells, arm)

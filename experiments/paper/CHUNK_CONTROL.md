@@ -45,3 +45,17 @@ The first 32 iid35 episodes for two_aligned solved 24 against two for two_direct
 Use the same evaluation revision 2ea7d05, unchanged checkpoint, standard RGB tasks and segmentation on every query. Compare one_aligned (the numerically verified one-step implementation) with two_aligned on iid37 indices 0 through 15, 64 episodes per arm. Use four workers. Run one then two steps for indices 0–7, then two followed by one for indices 8–15. Keep all four timed blocks even on poor performance.
 
 Report successes, paired gains and losses, mean episode wall seconds, calls per episode and commands to reopen after a close. Give a paired percentile interval for the success gap and ratio of mean episode times (one divided by two), with 10,000 resamples of 16 complete four-task indices, seed zero. Report each block's result to expose order sensitivity. Treat a loss of at most one percentage point and a smaller mean episode time as an engineering screen only. One fewer success among 64 already exceeds that loss. Statistical noninferiority cannot be assumed from passing this screen. No other variant or validation split will be selected from these runs.
+
+Prepare the confirmation with the current analysis code and execute it on the same inference revision as the seven controls. The action and simulator settings stay fixed. Only the layout seed, index block and output name differ.
+
+```bash
+export RUNS_DIR="$DATA/iros27/confirm"
+python -m experiments.paper.chunk_control --confirmation --prepare "$DATA" --out "$RUNS_DIR" || exit 1
+cd "$DATA/vpvla-revisions/2ea7d05e793b00fa7ef1a7f370a541c81f3718e6" || exit 1
+for name in confirm_0_one confirm_0_two confirm_1_two confirm_1_one
+do
+    scripts/gpu0.sh eval --config "$RUNS_DIR/configs/$name.json" || exit 1
+done
+```
+
+Recover the published inference revision on the Mac with `scripts/yilab.sh pin 2ea7d05` if needed. Use the current analysis code to export with `python -m experiments.paper.chunk_control --confirmation --raw "$snapshot/iros27/confirm"` and reproduce it with `python -m experiments.paper.chunk_control --confirmation --check`.

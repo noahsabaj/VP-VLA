@@ -6,8 +6,11 @@ import argparse
 import csv
 import json
 import math
+from dataclasses import replace
 from pathlib import Path
 from statistics import mean
+
+import numpy as np
 
 from experiments.transfer.export import _json
 from experiments.transfer.prepare import _write_immutable
@@ -28,6 +31,8 @@ CELLS = {
     "two_refresh2": (2, 2, "direct"),
 }
 SEED = 35
+CONFIRM_SEED = 37
+CONFIRM = ("one_aligned", "two_aligned")
 TASKS = suite_tasks("simpler")
 KEYS = {(t, i) for t in TASKS for i in range(8)}
 OUT = Path(__file__).with_name("chunk_results")
@@ -49,14 +54,31 @@ def config(arm: str, checkpoint: str):
     return cfg
 
 
-def measured(arm, record):
+def schedule(checkpoint: str, confirmation: bool = False):
+    if not confirmation:
+        for arm in CELLS:
+            yield 0, arm, config(arm, checkpoint)
+        return
+    for block, sequence in enumerate((CONFIRM, CONFIRM[::-1])):
+        for arm in sequence:
+            cfg = replace(
+                config(arm, checkpoint),
+                name=f"confirm_{block}_{arm.split('_')[0]}",
+                layouts=LayoutConfig.parse(f"iid{CONFIRM_SEED}", episodes=16),
+                episode_range=(8 * block, 8 * (block + 1)),
+            )
+            cfg.validate()
+            yield block, arm, cfg
+
+
+def measured(arm, record, seed=SEED):
     data = record.controller
     changes = data["command_changes"]
     if (
         (data["action_stride"], data["sam_refresh_every"], data["action_aggregation"]) != CELLS[arm]
         or any(state != ("CLOSED" if n % 2 == 0 else "OPEN") for n, (_, state) in enumerate(changes))
         or record.steps != 120
-        or record.layout_seed != SEED
+        or record.layout_seed != seed
         or not record.layout_per_episode
         or not record.layout_truth
         or not record.instruction
@@ -78,16 +100,18 @@ def measured(arm, record):
     )
 
 
-def extract(root: Path):
+def extract(root: Path, confirmation=False):
     rows = []
     first = None
     sources = {}
-    for arm in CELLS:
-        run = Run.load(root / ("chunk_" + arm))
+    blocks = {}
+    for block, arm, cfg in schedule("checkpoint", confirmation):
+        run = Run.load(root / cfg.name)
         stamp = run.manifest
-        if not stamp or run.name != "chunk_" + arm or len(run.records) != len(KEYS) or set(run.by_key) != KEYS:
+        expected = {(task, i + block * 8) for task, i in KEYS}
+        if not stamp or run.name != cfg.name or len(run.records) != len(expected) or set(run.by_key) != expected:
             raise ValueError(f"Expected the full arm {arm}")
-        cfg = config(arm, stamp.config["policy"]["ckpt_path"])
+        cfg.policy.ckpt_path = stamp.config["policy"]["ckpt_path"]
         check_config(stamp.config, cfg.to_dict(), ignore=set())
         meta = stamp.provenance
         if meta["dirty"] is not False or meta["simulator"]["dirty"] is not False or meta["commit"] != stamp.git_commit:
@@ -105,9 +129,9 @@ def extract(root: Path):
         if stamp.git_commit != first.manifest.git_commit:
             raise ValueError("Mixed revisions across arms")
         check_identity(first.manifest.provenance, meta)
-        matched_keys(first.by_key, run.by_key, same_instruction=True)
-        rows.extend(measured(arm, r) for _, r in sorted(run.by_key.items()))
-        sources[arm] = {
+        matched_keys(blocks.setdefault(block, run.by_key), run.by_key, same_instruction=True)
+        rows.extend(measured(arm, r, cfg.layouts.seed) for _, r in sorted(run.by_key.items()))
+        sources[run.name] = {
             "episodes": file_digest(run.path / "episodes.jsonl"),
             "manifest": file_digest(run.path / "run.json"),
         }
@@ -120,8 +144,8 @@ def extract(root: Path):
     )
 
 
-def summarize(records):
-    cells = {arm: {} for arm in CELLS}
+def _cells(records, confirmation):
+    cells = {arm: {} for arm in (CONFIRM if confirmation else CELLS)}
     for row in records:
         arm = row["arm"]
         key = row["task"], int(row["index"])
@@ -152,18 +176,56 @@ def summarize(records):
             "grasp_without_reopen": int(r["grasp"] and len(changes) < 2),
             "deferred": int(r["later_open"] > 0),
         }
-    if any(set(g) != KEYS for g in cells.values()):
+    expected = {(t, i) for t in TASKS for i in range(16)} if confirmation else KEYS
+    if any(set(g) != expected for g in cells.values()):
         raise ValueError("Incomplete matched chunk control")
-    outcomes = {name: {k: r["success"] for k, r in group.items()} for name, group in cells.items()}
+    return cells
+
+
+def _totals(cells):
     report = {}
     for name, group in cells.items():
         result = {k: sum(row[k] for row in group.values()) for k in next(iter(group.values())) if k != "seconds"}
         result.update(
             n=len(group),
             mean_episode_s=round(mean(r["seconds"] for r in group.values()), 4),
-            by_task={task: sum(v for (t, _), v in outcomes[name].items() if task == t) for task in TASKS},
+            by_task={task: sum(v["success"] for (t, _), v in group.items() if task == t) for task in TASKS},
         )
+        for key in ("policy_calls", "sam_calls"):
+            result["mean_" + key] = round(result[key] / len(group), 4)
         report[name] = result
+    return report
+
+
+def _confirmation(cells, outcomes):
+    a, b = CONFIRM
+    left, right = cells[a], cells[b]
+    delta = _contrast(outcomes[b], outcomes[a], clustered=True)
+    times = np.array([[math.fsum(group[t, i]["seconds"] for t in TASKS) for i in range(16)] for group in (left, right)])
+    # Draw complete task groups in the same order for both arms.
+    draw = np.random.default_rng(0).integers(0, 16, size=(10000, 16))
+    samples = times[:, draw].sum(axis=2)
+    ratio = times[0].sum() / times[1].sum()
+    ci = np.quantile(samples[0] / samples[1], [0.025, 0.975])
+    delta.update(
+        episodes_won=sum(outcomes[b][k] > outcomes[a][k] for k in left),
+        episodes_lost=sum(outcomes[b][k] < outcomes[a][k] for k in left),
+        speed_ratio=round(float(ratio), 4),
+        speed_ratio_ci=[round(float(x), 4) for x in ci],
+        passed_screen=bool(delta["diff_pp"] >= -1 and ratio > 1),
+    )
+    blocks = []
+    for i in range(2):
+        part = {name: {k: v for k, v in group.items() if k[1] // 8 == i} for name, group in cells.items()}
+        blocks.append(_totals(part))
+    return {"arms": _totals(cells), "two_vs_one": delta, "blocks": blocks}
+
+
+def summarize(records, confirmation=False):
+    cells = _cells(records, confirmation)
+    outcomes = {name: {k: r["success"] for k, r in group.items()} for name, group in cells.items()}
+    if confirmation:
+        return _confirmation(cells, outcomes)
     comparisons = {}
     for a, b in [
         *((name, "two_direct") for name in CELLS if name not in ("one_aligned", "two_direct")),
@@ -175,7 +237,7 @@ def summarize(records):
             episodes_lost=sum(outcomes[a][k] < outcomes[b][k] for k in KEYS),
         )
         comparisons[a + "_vs_" + b] = diff
-    return dict(arms=report, comparisons=comparisons)
+    return dict(arms=_totals(cells), comparisons=comparisons)
 
 
 def main():
@@ -185,21 +247,21 @@ def main():
     group.add_argument("--raw", type=Path)
     group.add_argument("--check", action="store_true")
     parser.add_argument("--out", type=Path)
+    parser.add_argument("--confirmation", action="store_true", help="Score only the two held-out iid37 settings")
     args = parser.parse_args()
     if args.prepare:
         if not args.out:
             parser.error("Specify an output folder for lab configurations")
         path = args.prepare.resolve() / "marriage/runs/vlapl/checkpoints/steps_20000_pytorch_model.pt"
-        for arm in CELLS:
-            cfg = config(arm, str(path))
+        for _, _, cfg in schedule(str(path), args.confirmation):
             _write_immutable(args.out / "configs" / f"{cfg.name}.json", cfg.to_dict())
             print(cfg.name)
         return
-    out = args.out or OUT
+    out = args.out or (OUT / "confirmation" if args.confirmation else OUT)
     table, meta, summary = out / "trials.csv", out / "sources.json", out / "summary.json"
     if args.raw:
-        rows, evidence = extract(args.raw)
-        result = summarize(rows)
+        rows, evidence = extract(args.raw, args.confirmation)
+        result = summarize(rows, args.confirmation)
         out.mkdir(parents=True, exist_ok=True)
         with table.open("w", newline="") as stream:
             w = csv.DictWriter(stream, fieldnames=rows[0].keys(), lineterminator="\n")
@@ -209,10 +271,14 @@ def main():
         _json(meta, evidence)
         _json(summary, result)
     with table.open() as stream:
-        result = summarize(csv.DictReader(stream))
+        result = summarize(csv.DictReader(stream), args.confirmation)
     if file_digest(table) != json.loads(meta.read_text())["trials"] or result != json.loads(summary.read_text()):
         raise SystemExit("Changed chunk control or result")
-    print("Verified seven matched controls and gripper transition logs.")
+    print(
+        "Verified matched one-step and two-step confirmation."
+        if args.confirmation
+        else "Verified seven matched controls and gripper transition logs."
+    )
 
 
 if __name__ == "__main__":

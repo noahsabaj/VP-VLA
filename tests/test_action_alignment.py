@@ -126,3 +126,43 @@ def test_seven_matched_controls_score_traces_and_resample_whole_layouts():
         summarize(rows[1:])
     with pytest.raises(ValueError, match="cadence"):
         summarize([{**rows[0], "sam_calls": 1}, *rows[1:]])
+
+
+def test_chunk_confirmation_uses_both_order_blocks_and_paired_time_samples():
+    from experiments.paper.chunk_control import schedule, summarize
+    from vpvla.runner import plan_work_items
+
+    rows = []
+    sequence = []
+    for block, arm, cfg in schedule("frozen", confirmation=True):
+        sequence.append(cfg.name)
+        assert cfg.layouts.seed == 37 and cfg.policy.action_aggregation == "aligned"
+        assert cfg.episode_range == (8 * block, 8 * (block + 1))
+        for task, i in plan_work_items(cfg):
+            k = cfg.policy.action_stride
+            rows.append(
+                dict(
+                    arm=arm,
+                    task=task,
+                    index=i,
+                    success=1,
+                    grasp=1,
+                    changes="10|30",
+                    policy_calls=120 // k,
+                    sam_calls=120 // k,
+                    closed_queries=10,
+                    later_open=2,
+                    seconds=(50 + i) / k,
+                )
+            )
+    assert sequence == ["confirm_0_one", "confirm_0_two", "confirm_1_two", "confirm_1_one"]
+    report = summarize(rows, confirmation=True)
+    assert report["two_vs_one"]["passed_screen"] and report["two_vs_one"]["units"] == 16
+    assert report["two_vs_one"]["speed_ratio_ci"] == [2, 2]
+    assert report["blocks"][1]["one_aligned"]["mean_episode_s"] == 61.5
+    next(r for r in rows if r["arm"] == "two_aligned")["success"] = 0
+    report = summarize(rows, True)
+    assert not report["two_vs_one"]["passed_screen"]
+    assert report["two_vs_one"]["episodes_lost"] == 1
+    with pytest.raises(ValueError, match="Incomplete"):
+        summarize(rows[1:], True)

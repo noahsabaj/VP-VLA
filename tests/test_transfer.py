@@ -475,3 +475,23 @@ def test_first_look_recomputes_scores_and_support_without_reading_outcomes():
     verify_one(rejected, replace(view, steps=0, source="", destination=""), model)
     with pytest.raises(ValueError, match="language decision"):
         capture(rejected, record.controller)
+
+
+def test_execution_log_reconciles_the_nonduplicated_outcomes():
+    import csv
+    import json
+
+    from experiments.transfer.profile import DATA, OUT, check_outcomes, summarize
+
+    with (OUT / "calls.csv").open() as file:
+        records = list(csv.DictReader(file))
+    references = json.loads((DATA / "provenance.json").read_text())["runs"]
+    check_outcomes(records)
+    profile = summarize(records, references)
+    assert len(records) == 2176
+    assert profile["t5_guarded"]["controller_choices"] == {"planner": 124, "vla": 4}
+    assert sum(item["success_with_error"] for item in profile.values()) == 18
+    with pytest.raises(ValueError, match="outcomes"):
+        check_outcomes(records[:-1])
+    with pytest.raises(ValueError, match="time"):
+        summarize([{**records[0], "sam_seconds": "nan"}, *records[1:]], references)

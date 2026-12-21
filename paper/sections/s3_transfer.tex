@@ -41,6 +41,11 @@ The two disagreement rates are $13.3\%$ and $7.4\%$. The excess is $5.9\pp$ $[2.
 \subsection{Prompt handling during a move}
 We compared the complete request with a prompt for the current object and destination on the first $16$ indices of each $T_5$ task under harsh depth. Both conditions use per-move selection, the same escalation margin ($0.25$) and a $55$-step budget before moving to the next subtask. We verified the prompt recorded on each of $63$ whole-episode and $65$ atomic policy activations. Atomic prompts solve $75$ trials against $70$, with ten gains and five losses ($+3.9\pp$ $[-1.6,9.4]$). Both the policy and its tracker receive the changed context.
 
+\subsection{Service time and failed trials}
+We matched the timing and service logs to all $2{,}176$ executions. An RGB episode on standard requests averaged $98.3$\,s, of which segmentation requests took $58.8$\,s, language requests $14.5$\,s and action requests $19.3$\,s. These are round-trip times for clients sharing services among four workers. A control frequency of $5$\,Hz refers to simulation time. In the online guard check only four of the $128$ unfamiliar requests invoked the policy. Agreement with replay therefore rests mainly on planning.
+
+Of $32$ standard RGB failures, $19$ occurred in stacking. On $16$ of those the simulator recorded a grasp of the correct object at least once. Under missing depth the planner logged an absent target in $129$ of $151$ unfamiliar failures. Under noise, $54$ of $131$ failed unfamiliar trials had no recorded controller error. Across all arms $18$ successes also carried a diagnostic. We always use the simulator's goal test.
+
 \subsection{How many earlier trials are needed?}
 For each unfamiliar request we store the first eight RGB-only outcomes on \lay{18}, including failures. This uses $64$ labeled trials. We never use the planner outcomes for adaptation. We key the estimate by normalized instruction and use the original guard for an absent key. This is a different problem from serving a request with no prior trials. The distribution of gains is uneven (Fig.~\ref{fig:calibration}a).
 

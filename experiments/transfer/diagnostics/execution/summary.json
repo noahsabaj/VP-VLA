@@ -1,0 +1,502 @@
+{
+  "runs": {
+    "t1_plan_clean": {
+      "controller_s_per_episode": 4.5238,
+      "failures": {
+        "VLM plan: not pick-and-place": 1,
+        "grasp missed": 5,
+        "grasp object not found": 2,
+        "no recorded error": 5,
+        "place target not found": 4
+      },
+      "mean_episode_s": 6.6645,
+      "mean_per_step_ms": 138.4602,
+      "n": 128,
+      "services": {
+        "sam": {
+          "calls": 481,
+          "mean_per_call_ms": 335.0212,
+          "mean_per_episode_s": 1.2589,
+          "mean_per_step_ms": 26.1557
+        },
+        "vla": {
+          "calls": 0,
+          "mean_per_call_ms": null,
+          "mean_per_episode_s": 0.0,
+          "mean_per_step_ms": 0.0
+        },
+        "vlm": {
+          "calls": 128,
+          "mean_per_call_ms": 2810.2731,
+          "mean_per_episode_s": 2.8103,
+          "mean_per_step_ms": 58.3858
+        }
+      },
+      "steps": 6161,
+      "success_with_error": 0,
+      "successful": 111
+    },
+    "t1_plan_harsh": {
+      "controller_s_per_episode": 4.2189,
+      "failures": {
+        "VLM plan: not pick-and-place": 2,
+        "grasp missed": 20,
+        "grasp object not found": 3,
+        "no recorded error": 13,
+        "place plan failed: IK Failed! Cannot find valid solution.": 1,
+        "place target not found": 1,
+        "pregrasp plan failed: IK Failed! Cannot find valid solution.": 18
+      },
+      "mean_episode_s": 6.541,
+      "mean_per_step_ms": 123.7614,
+      "n": 128,
+      "services": {
+        "sam": {
+          "calls": 472,
+          "mean_per_call_ms": 293.8717,
+          "mean_per_episode_s": 1.0837,
+          "mean_per_step_ms": 20.5037
+        },
+        "vla": {
+          "calls": 0,
+          "mean_per_call_ms": null,
+          "mean_per_episode_s": 0.0,
+          "mean_per_step_ms": 0.0
+        },
+        "vlm": {
+          "calls": 128,
+          "mean_per_call_ms": 2689.5702,
+          "mean_per_episode_s": 2.6896,
+          "mean_per_step_ms": 50.8891
+        }
+      },
+      "steps": 6765,
+      "success_with_error": 0,
+      "successful": 70
+    },
+    "t1_vla": {
+      "controller_s_per_episode": 92.9702,
+      "failures": {
+        "no recorded error": 32
+      },
+      "grasp_in_failed_episodes": {
+        "PutCarrotOnPlateInScene-v0": {
+          "failed": 3,
+          "grasp": 1
+        },
+        "PutEggplantInBasketScene-v0": {
+          "failed": 0,
+          "grasp": 0
+        },
+        "PutSpoonOnTableClothInScene-v0": {
+          "failed": 10,
+          "grasp": 7
+        },
+        "StackGreenCubeOnYellowCubeBakedTexInScene-v0": {
+          "failed": 19,
+          "grasp": 16
+        }
+      },
+      "mean_episode_s": 98.307,
+      "mean_per_step_ms": 819.2249,
+      "n": 128,
+      "services": {
+        "sam": {
+          "calls": 15360,
+          "mean_per_call_ms": 489.8812,
+          "mean_per_episode_s": 58.7857,
+          "mean_per_step_ms": 489.8812
+        },
+        "vla": {
+          "calls": 15360,
+          "mean_per_call_ms": 160.965,
+          "mean_per_episode_s": 19.3158,
+          "mean_per_step_ms": 160.965
+        },
+        "vlm": {
+          "calls": 599,
+          "mean_per_call_ms": 3089.2061,
+          "mean_per_episode_s": 14.4565,
+          "mean_per_step_ms": 120.471
+        }
+      },
+      "steps": 15360,
+      "success_with_error": 0,
+      "successful": 96
+    },
+    "t2_plan_clean": {
+      "controller_s_per_episode": 4.4532,
+      "failures": {
+        "VLM plan: not pick-and-place": 2,
+        "grasp missed": 5,
+        "grasp object not found": 2,
+        "no recorded error": 4,
+        "place target not found": 7
+      },
+      "mean_episode_s": 6.4776,
+      "mean_per_step_ms": 138.3956,
+      "n": 128,
+      "services": {
+        "sam": {
+          "calls": 617,
+          "mean_per_call_ms": 278.4083,
+          "mean_per_episode_s": 1.342,
+          "mean_per_step_ms": 28.6727
+        },
+        "vla": {
+          "calls": 0,
+          "mean_per_call_ms": null,
+          "mean_per_episode_s": 0.0,
+          "mean_per_step_ms": 0.0
+        },
+        "vlm": {
+          "calls": 128,
+          "mean_per_call_ms": 2667.5209,
+          "mean_per_episode_s": 2.6675,
+          "mean_per_step_ms": 56.9926
+        }
+      },
+      "steps": 5991,
+      "success_with_error": 0,
+      "successful": 108
+    },
+    "t2_plan_harsh": {
+      "controller_s_per_episode": 4.2134,
+      "failures": {
+        "VLM plan: not pick-and-place": 3,
+        "grasp missed": 18,
+        "grasp object not found": 3,
+        "no recorded error": 13,
+        "place plan failed: IK Failed! Cannot find valid solution.": 1,
+        "place target not found": 4,
+        "pregrasp plan failed: IK Failed! Cannot find valid solution.": 16
+      },
+      "mean_episode_s": 6.4126,
+      "mean_per_step_ms": 123.0797,
+      "n": 128,
+      "services": {
+        "sam": {
+          "calls": 586,
+          "mean_per_call_ms": 256.6253,
+          "mean_per_episode_s": 1.1749,
+          "mean_per_step_ms": 22.5495
+        },
+        "vla": {
+          "calls": 0,
+          "mean_per_call_ms": null,
+          "mean_per_episode_s": 0.0,
+          "mean_per_step_ms": 0.0
+        },
+        "vlm": {
+          "calls": 128,
+          "mean_per_call_ms": 2596.5583,
+          "mean_per_episode_s": 2.5966,
+          "mean_per_step_ms": 49.8365
+        }
+      },
+      "steps": 6669,
+      "success_with_error": 0,
+      "successful": 70
+    },
+    "t2_vla": {
+      "controller_s_per_episode": 94.3298,
+      "failures": {
+        "no recorded error": 32
+      },
+      "grasp_in_failed_episodes": {
+        "PutCarrotOnPlateInScene-v0": {
+          "failed": 4,
+          "grasp": 1
+        },
+        "PutEggplantInBasketScene-v0": {
+          "failed": 2,
+          "grasp": 2
+        },
+        "PutSpoonOnTableClothInScene-v0": {
+          "failed": 7,
+          "grasp": 3
+        },
+        "StackGreenCubeOnYellowCubeBakedTexInScene-v0": {
+          "failed": 19,
+          "grasp": 15
+        }
+      },
+      "mean_episode_s": 99.6733,
+      "mean_per_step_ms": 830.6106,
+      "n": 128,
+      "services": {
+        "sam": {
+          "calls": 15360,
+          "mean_per_call_ms": 478.119,
+          "mean_per_episode_s": 57.3743,
+          "mean_per_step_ms": 478.119
+        },
+        "vla": {
+          "calls": 15360,
+          "mean_per_call_ms": 159.4971,
+          "mean_per_episode_s": 19.1397,
+          "mean_per_step_ms": 159.4971
+        },
+        "vlm": {
+          "calls": 644,
+          "mean_per_call_ms": 3459.8402,
+          "mean_per_episode_s": 17.4073,
+          "mean_per_step_ms": 145.061
+        }
+      },
+      "steps": 15360,
+      "success_with_error": 0,
+      "successful": 96
+    },
+    "t5_guarded": {
+      "controller_choices": {
+        "planner": 124,
+        "vla": 4
+      },
+      "controller_s_per_episode": 7.0789,
+      "failures": {
+        "grasp missed": 17,
+        "grasp object not found": 5,
+        "no recorded error": 27,
+        "place target not found": 1,
+        "pregrasp plan failed: IK Failed! Cannot find valid solution.": 12
+      },
+      "mean_episode_s": 10.9882,
+      "mean_per_step_ms": 113.5003,
+      "n": 128,
+      "services": {
+        "sam": {
+          "calls": 1036,
+          "mean_per_call_ms": 249.5918,
+          "mean_per_episode_s": 2.0201,
+          "mean_per_step_ms": 20.8665
+        },
+        "vla": {
+          "calls": 480,
+          "mean_per_call_ms": 111.0131,
+          "mean_per_episode_s": 0.4163,
+          "mean_per_step_ms": 4.3001
+        },
+        "vlm": {
+          "calls": 145,
+          "mean_per_call_ms": 3520.3139,
+          "mean_per_episode_s": 3.9879,
+          "mean_per_step_ms": 41.1915
+        }
+      },
+      "steps": 12392,
+      "success_with_error": 2,
+      "successful": 66
+    },
+    "t5_plan_clean": {
+      "controller_s_per_episode": 5.1656,
+      "failures": {
+        "grasp missed": 1,
+        "grasp object not found": 3,
+        "no recorded error": 46
+      },
+      "mean_episode_s": 8.1921,
+      "mean_per_step_ms": 109.2391,
+      "n": 256,
+      "services": {
+        "sam": {
+          "calls": 1128,
+          "mean_per_call_ms": 271.4486,
+          "mean_per_episode_s": 1.1961,
+          "mean_per_step_ms": 15.9493
+        },
+        "vla": {
+          "calls": 0,
+          "mean_per_call_ms": null,
+          "mean_per_episode_s": 0.0,
+          "mean_per_step_ms": 0.0
+        },
+        "vlm": {
+          "calls": 256,
+          "mean_per_call_ms": 3347.246,
+          "mean_per_episode_s": 3.3472,
+          "mean_per_step_ms": 44.6346
+        }
+      },
+      "steps": 19198,
+      "success_with_error": 0,
+      "successful": 206
+    },
+    "t5_plan_harsh": {
+      "controller_s_per_episode": 4.994,
+      "failures": {
+        "grasp missed": 47,
+        "grasp object not found": 5,
+        "no recorded error": 54,
+        "place target not found": 1,
+        "pregrasp plan failed: IK Failed! Cannot find valid solution.": 24
+      },
+      "mean_episode_s": 8.5713,
+      "mean_per_step_ms": 95.1742,
+      "n": 256,
+      "services": {
+        "sam": {
+          "calls": 1076,
+          "mean_per_call_ms": 262.6375,
+          "mean_per_episode_s": 1.1039,
+          "mean_per_step_ms": 12.2576
+        },
+        "vla": {
+          "calls": 0,
+          "mean_per_call_ms": null,
+          "mean_per_episode_s": 0.0,
+          "mean_per_step_ms": 0.0
+        },
+        "vlm": {
+          "calls": 256,
+          "mean_per_call_ms": 3272.0773,
+          "mean_per_episode_s": 3.2721,
+          "mean_per_step_ms": 36.3328
+        }
+      },
+      "steps": 23055,
+      "success_with_error": 0,
+      "successful": 125
+    },
+    "t5_plan_miss": {
+      "controller_s_per_episode": 5.1756,
+      "failures": {
+        "grasp missed": 1,
+        "grasp object not found": 2,
+        "no recorded error": 19,
+        "place target not found": 129
+      },
+      "mean_episode_s": 7.3068,
+      "mean_per_step_ms": 143.6334,
+      "n": 256,
+      "services": {
+        "sam": {
+          "calls": 989,
+          "mean_per_call_ms": 317.1392,
+          "mean_per_episode_s": 1.2252,
+          "mean_per_step_ms": 24.0844
+        },
+        "vla": {
+          "calls": 0,
+          "mean_per_call_ms": null,
+          "mean_per_episode_s": 0.0,
+          "mean_per_step_ms": 0.0
+        },
+        "vlm": {
+          "calls": 256,
+          "mean_per_call_ms": 3531.7064,
+          "mean_per_episode_s": 3.5317,
+          "mean_per_step_ms": 69.4246
+        }
+      },
+      "steps": 13023,
+      "success_with_error": 0,
+      "successful": 105
+    },
+    "t5_prompt_atomic": {
+      "controller_s_per_episode": 41.0104,
+      "failures": {
+        "grasp missed": 7,
+        "grasp object not found": 3,
+        "no recorded error": 36,
+        "place plan failed: IK Failed! Cannot find valid solution.": 1,
+        "pregrasp plan failed: IK Failed! Cannot find valid solution.": 6
+      },
+      "mean_episode_s": 45.8512,
+      "mean_per_step_ms": 398.8141,
+      "n": 128,
+      "services": {
+        "sam": {
+          "calls": 6901,
+          "mean_per_call_ms": 397.9036,
+          "mean_per_episode_s": 21.4526,
+          "mean_per_step_ms": 186.595
+        },
+        "vla": {
+          "calls": 6317,
+          "mean_per_call_ms": 136.0924,
+          "mean_per_episode_s": 6.7164,
+          "mean_per_step_ms": 58.4191
+        },
+        "vlm": {
+          "calls": 337,
+          "mean_per_call_ms": 4587.9421,
+          "mean_per_episode_s": 12.0792,
+          "mean_per_step_ms": 105.065
+        }
+      },
+      "steps": 14716,
+      "success_with_error": 10,
+      "successful": 75
+    },
+    "t5_prompt_episode": {
+      "controller_s_per_episode": 43.8898,
+      "failures": {
+        "grasp missed": 5,
+        "grasp object not found": 4,
+        "no recorded error": 39,
+        "place plan failed: IK Failed! Cannot find valid solution.": 1,
+        "pregrasp plan failed: IK Failed! Cannot find valid solution.": 9
+      },
+      "mean_episode_s": 48.7373,
+      "mean_per_step_ms": 424.5814,
+      "n": 128,
+      "services": {
+        "sam": {
+          "calls": 7110,
+          "mean_per_call_ms": 411.4925,
+          "mean_per_episode_s": 22.8571,
+          "mean_per_step_ms": 199.1228
+        },
+        "vla": {
+          "calls": 6529,
+          "mean_per_call_ms": 138.0511,
+          "mean_per_episode_s": 7.0417,
+          "mean_per_step_ms": 61.3446
+        },
+        "vlm": {
+          "calls": 369,
+          "mean_per_call_ms": 4589.6271,
+          "mean_per_episode_s": 13.231,
+          "mean_per_step_ms": 115.2639
+        }
+      },
+      "steps": 14693,
+      "success_with_error": 6,
+      "successful": 70
+    },
+    "t5_vla": {
+      "controller_s_per_episode": 114.655,
+      "failures": {
+        "no recorded error": 179
+      },
+      "mean_episode_s": 121.6877,
+      "mean_per_step_ms": 737.5011,
+      "n": 256,
+      "services": {
+        "sam": {
+          "calls": 42240,
+          "mean_per_call_ms": 404.3048,
+          "mean_per_episode_s": 66.7103,
+          "mean_per_step_ms": 404.3048
+        },
+        "vla": {
+          "calls": 42240,
+          "mean_per_call_ms": 139.1235,
+          "mean_per_episode_s": 22.9554,
+          "mean_per_step_ms": 139.1235
+        },
+        "vlm": {
+          "calls": 1922,
+          "mean_per_call_ms": 3250.656,
+          "mean_per_episode_s": 24.4053,
+          "mean_per_step_ms": 147.911
+        }
+      },
+      "steps": 42240,
+      "success_with_error": 0,
+      "successful": 77
+    }
+  },
+  "sha256": "bbf7c4f46311d81720ac28b08e32ceac20ff89e15f7425e970d821dc1c39a313"
+}

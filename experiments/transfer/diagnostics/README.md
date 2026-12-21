@@ -31,4 +31,28 @@ The mask generator uses probability 0.5 on the seven eligible unfamiliar tasks. 
 
 The fresh T1 and T2 runs use the same layout indices and different instructions. The exporter checks initial geometry and verifies the exact synonym prompt used on each T2 episode. After seeing identical overall success rates for these two RGB evaluations we added a descriptive comparison of their joint outcomes.
 
-In the transfer summary, `word_pairs` gives the two directions of change, successes shared by both prompts and failures shared by both. Gains and losses use T1 as the reference. Intervals resample the 32 layout indices across the four tasks. These pairs show that the same average can hide different outcomes. Without repeated runs of each prompt on these same layouts we cannot assign all the differences to language.
+In the transfer summary, `word_pairs` gives the two directions of change, successes shared by both prompts and failures shared by both. Gains and losses use T1 as the reference. Intervals resample the 32 layout indices across the four tasks. These pairs show that the same average can hide different outcomes. The initial pairs alone cannot separate wording from execution variability.
+
+The [repetition study](../REPEAT_WORDS.md) now includes two executions per wording. The repeat rates are 97/128 standard and 94/128 reworded after an initial 96/128 on each. The four cross-wording comparisons average 13.28% disagreement versus 7.42% for same-wording reruns. The paired difference is 5.86 percentage points [2.34, 9.77], conditional on these four tasks and their shared deployment stack. See [all repeat outcomes](rewording/trials.csv).
+
+## Time and observed failure stages
+
+The [execution table](execution/calls.csv) contains all 2,176 executed iid27 episodes. It counts each measured RGB trial once even if the same outcome enters several depth comparisons. The [summary](execution/summary.json) links the diagnostic fields to actual simulator success. Reproduce it with `python -m experiments.transfer.profile --check`. Use `--raw "$snapshot/iros27/transfer"` to regenerate it from the same verified logs as the transfer study.
+
+| Run | Mean episode, s | SAM, s | Language, s | Action model, s |
+| --- | ---: | ---: | ---: | ---: |
+| Standard RGB | 98.31 | 58.79 | 14.46 | 19.32 |
+| Reworded RGB | 99.67 | 57.37 | 17.41 | 19.14 |
+| Unfamiliar RGB | 121.69 | 66.71 | 24.41 | 22.96 |
+| Standard clean planner | 6.66 | 1.26 | 2.81 | 0 |
+| Unfamiliar noisy planner | 8.57 | 1.10 | 3.27 | 0 |
+| Unfamiliar missing-depth planner | 7.31 | 1.23 | 3.53 | 0 |
+| Unfamiliar noisy guard, first 16 per task | 10.99 | 2.02 | 3.99 | 0.42 |
+
+Service columns show mean total client round-trip time per episode. They include queueing from four concurrent workers, exclude service startup and leave simulation and other controller work outside these columns. On standard RGB runs the 15,360 control steps generated 15,360 segmentation calls, 15,360 action calls and 599 language calls. Average latency was 490, 161 and 3,089 ms per call respectively. Caching a stable mask could save substantial time, but stale masks can change actions. See the [held-out timing study](../../paper/SPEED.md) before changing refresh rates.
+
+Of the 32 failures of the RGB policy on the four standard tasks, 19 involve stacking. The simulator reports a grasp of the correct object at least once in 16 of those 19. These recordings make release, transport and alignment useful places to inspect. They cannot determine the cause of every failed placement.
+
+On the unfamiliar planner, 129 of 151 failures in the missing condition explicitly report a missing destination. With noise, 47 of 131 failures report a missed grasp, 24 report an unsuccessful pregrasp plan and 54 report no controller error. A recorded error is not a task label. There are also 18 successes with a recorded diagnostic across all 13 arms. The simulator goal predicate decides the result in every case.
+
+In the online G check 124 of 128 episodes ran the planner. The choice agreement with replay therefore covers only four actual policy starts. This limits conclusions about the effect of switching.

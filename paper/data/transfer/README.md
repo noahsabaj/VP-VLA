@@ -31,7 +31,7 @@ The choice of baseline matters. On noisy unfamiliar requests, G gains 43 over A 
 
 ## Actual execution and diagnostic controls
 
-On the first 16 unfamiliar layouts per task in harsh noise, all 128 online G choices match paired replay. Both solve 66 of 128, with one win and one loss relative to each other. With per-move rerouting and escalation, atomic prompts solve 75 compared with 70 for whole-episode prompts. Ten trials improve and five regress. The 3.91-point gap has a paired interval of −1.56 to 9.38. We verified all 65 atomic and 63 full-instruction activations. The comparison changes language context for the policy and its visual tracker.
+On the first 16 unfamiliar layouts per task in harsh noise, all 128 online G choices match paired replay. Only four select the RGB policy. Both solve 66 of 128, with one win and one loss relative to each other. With per-move rerouting and escalation, atomic prompts solve 75 compared with 70 for whole-episode prompts. Ten trials improve and five regress. The 3.91-point gap has a paired interval of −1.56 to 9.38. We verified all 65 atomic and 63 full-instruction activations. The comparison changes language context for the policy and its visual tracker.
 
 The [repeat control](../../../experiments/transfer/REPEAT_WORDS.md) addresses an apparent tie of 96/128 under both standard and reworded RGB requests. Across two passes the outcomes disagree on 13.28% of cross-wording pairs versus 7.42% of same-wording pairs. The difference is 5.86 points [2.34, 9.77]. Differences can arise anywhere in the pipeline.
 

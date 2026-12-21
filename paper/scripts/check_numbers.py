@@ -203,6 +203,12 @@ def main() -> int:
         _ledger_numbers(json.loads((data / (name + ".json")).read_text()), values)
     for name in ("depth_iid27", "rewording/results", "second_view/summary"):
         _ledger_numbers(json.loads((experiments / f"transfer/diagnostics/{name}.json").read_text()), values)
+    traces = json.loads((experiments / "transfer/diagnostics/execution/summary.json").read_text())["runs"]
+    _ledger_numbers(traces, values)
+    count("Executed transfer trials", sum(v["n"] for v in traces.values()))
+    count("Successes with diagnostics", sum(v["success_with_error"] for v in traces.values()))
+    for name, v in traces.items():
+        count(f"Failed executions {name}", v["n"] - v["successful"])
     _ledger_numbers(json.loads((experiments / "transfer/diagnostics/partial/primary/summary.json").read_text()), values)
     study = json.loads((data / "transfer/summary.json").read_text())
     for k, cell in study["cells"].items():

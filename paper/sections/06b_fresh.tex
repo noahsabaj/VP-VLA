@@ -26,7 +26,7 @@ Comparison & G & Base & $\Delta$, pp [$95\%$ CI] & Holm $p$\\
 
 All four comparisons favor G (Table~\ref{tab:guards}). On noisy $T_1$, G delegates $124$ trials and ties the policy at $96$ successes. On noisy $T_2$, only eggplant in basket meets the move test. This one request supplies the entire eight-trial gain over L. G solves $89$ trials, fewer than A ($95$) or the policy ($96$).
 
-Every $T_5$ request falls outside the guard's support, so G reduces to F. Under harsh noise it solves $128$ trials against $85$ for A and $125$ for the planner. Most of the improvement over A comes from avoiding poor switches. Under missing depth A and G both solve $140$ trials. The threshold alone solves $139$. In a separate end-to-end test on $128$ noisy $T_5$ trials, all G decisions match replay. Both solve $66$ trials, with two outcomes changing in opposite directions.
+Every $T_5$ request falls outside the guard's support, so G reduces to F. Under harsh noise it solves $128$ trials against $85$ for A and $125$ for the planner. Most of the improvement over A comes from avoiding poor switches. Under missing depth A and G both solve $140$ trials. The threshold alone solves $139$. In a separate end-to-end test on $128$ noisy $T_5$ trials, all G decisions match replay, but only four select the policy. Both solve $66$ trials, with two outcomes changing in opposite directions.
 
 The change in the value of switching with A repeats. It loses $40$ net successes with harsh noise and gains $35$ with missing depth. The paired difference is $29.3\pp$ ($95\%$ interval $[22.7,35.9]$), close to $29.9\pp$ on \lay{18}. We reuse the same RGB outcome under both depth interventions.
 

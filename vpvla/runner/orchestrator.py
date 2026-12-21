@@ -136,6 +136,10 @@ def run_eval(cfg: EvalConfig, machine: MachineConfig, *, dry_run: bool = False) 
     if cfg.gpu < 0 or cfg.gpu in machine.off_limits_gpus:
         raise ValueError(f"GPU {cfg.gpu} unavailable or off limits")
     run_dir = machine.run_dir(cfg.name).resolve()
+    if scope := os.environ.get("VPVLA_OUTPUT_ROOT"):
+        root = Path(scope).resolve()
+        if run_dir == root or not run_dir.is_relative_to(root):
+            raise ValueError(f"Choose a run directory below {root}")
     if dry_run:
         return _evaluate(cfg, machine, run_dir, dry_run=True)
     with run_lock(run_dir):

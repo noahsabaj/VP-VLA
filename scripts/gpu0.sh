@@ -6,10 +6,16 @@ cd "$(dirname "$0")/.."
 root=${VPVLA_ROOT:-/data2/noah}
 queue=${MAIN_QUEUE:-$root/gpu0_queue}
 runs=${RUNS_DIR:-$root/runs}
+[[ -O "$root" && -O "$root/vpvla-env.sh" ]] || { echo 'Expected a personal lab profile.' >&2; exit 1; }
+root=$(realpath "$root")
+queue=$(realpath -m "$queue")
+runs=$(realpath -m "$runs")
+[[ "$runs" == "$root/"* && "$queue" == "$root/"* ]] || { echo 'Keep runs and locks under the lab profile.' >&2; exit 1; }
 [[ ",${OFF_LIMITS_GPUS:-}," != *,0,* ]] || { echo 'GPU 0 is off limits' >&2; exit 1; }
 # shellcheck disable=SC1091
 source "$root/vpvla-env.sh" >/dev/null
 export RUNS_DIR="$runs" PYTHONPATH="$PWD" PYTHONUNBUFFERED=1
+export VPVLA_OUTPUT_ROOT="$runs"
 export CUDA_VISIBLE_DEVICES=0 OFF_LIMITS_GPUS=1
 export SIMPLER_PYTHON="${SIMPLER_PYTHON:-$root/envs/simpler_env/bin/python}"
 export STARVLA_PYTHON="${STARVLA_PYTHON:-$root/envs/starVLA/bin/python}"
@@ -21,6 +27,11 @@ if [[ "${1:-}" == environment ]]; then
     shift
     export CUDA_VISIBLE_DEVICES=""
     exec "$SIMPLER_PYTHON" -m vpvla.environment "$@"
+fi
+if [[ "${1:-}" == eval && "${2:-}" == --dry-run ]]; then
+    shift
+    export CUDA_VISIBLE_DEVICES=""
+    exec "$SIMPLER_PYTHON" -m vpvla eval "$@"
 fi
 mkdir -p "$queue/paper" "$TMPDIR"
 

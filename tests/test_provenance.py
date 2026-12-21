@@ -24,6 +24,22 @@ from vpvla.schema import (
 )
 
 
+def test_scoped_eval_does_not_escape_output_root(monkeypatch, tmp_path):
+    root = tmp_path / "personal"
+    root.mkdir()
+    other = tmp_path / "other"
+    other.mkdir()
+    (root / "outside").symlink_to(other, target_is_directory=True)
+    machine = MachineConfig(runs_dir=str(root))
+    monkeypatch.setenv("VPVLA_OUTPUT_ROOT", str(root))
+    for name in (".", "../other/test", str(other / "absolute"), "outside/through-link"):
+        with pytest.raises(ValueError, match="below"):
+            orchestrator.run_eval(EvalConfig(name=name), machine)
+    assert not list(other.iterdir())
+    assert orchestrator.run_eval(EvalConfig(name="study/run"), machine, dry_run=True) == root / "study/run"
+    assert not (root / "study").exists()
+
+
 def test_config_overrides_and_typo(tmp_path) -> None:
     cfg = EvalConfig(name="x", suite="novel", layouts=LayoutConfig.parse("iid18", episodes=48))
     cfg.planner.task_source = "vlm"

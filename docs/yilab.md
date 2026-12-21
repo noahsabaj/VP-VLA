@@ -12,6 +12,21 @@ scripts/yilab.sh status
 
 The status command compares the checked-out branch, HEAD and uncommitted state with GitHub and the canonical lab checkout. It also lists the worktrees used for running jobs. Use `YILAB_HOST` and `YILAB_REPO` to override the SSH alias and checkout path. Connect the university VPN when SSH requires it.
 
+## Run a checked evaluation in one command
+
+From a clean, pushed branch, preview the exact lab launch on the Mac.
+
+```bash
+scripts/yilab.sh eval --dry-run --name planner_preview --controller planner \
+  --task-source vlm --suite simpler --layouts iid30 --episodes 8 --workers 4
+```
+
+This checks the Mac against GitHub, fast-forwards a clean lab main when launching from main, pins the published revision and compares its recorded Python versions with the installed ones. On a feature branch the lab main checkout stays in place. Keep `--dry-run` first to preview pending episodes without waiting for the GPU. The preview can update the checkout and create the worktree. It writes no trials.
+
+Remove `--dry-run` to run in the foreground through the same GPU guard. Paths in `--config` and other arguments refer to files on the lab, relative to the pin. The launcher resolves output paths, including symlinks, and requires each evaluation to have its own folder under the personal runs directory. Use the persistent terminal workflow below for jobs that must survive a laptop disconnect.
+
+## Sync the checkout separately
+
 Commit edits and push them to GitHub. After a change reaches main, run
 
 ```bash

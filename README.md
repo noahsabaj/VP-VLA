@@ -62,7 +62,9 @@ Because `starVLA`, `sam31` (Meta SAM 3.1), `sam3` (Qwen3-VL), `simpler_env` (Man
 
 ### 2. Run Evaluations
 
-The following examples use a configured standalone host. On YiLab use the guarded launcher described above. The CLI validates the configuration, allocates free ports, starts the requested servers and saves a manifest and per-episode records.
+On the Mac, `scripts/yilab.sh eval --dry-run --name preview --episodes 1` checks the published revision and lab packages and previews the pinned run. See the [YiLab workflow](docs/yilab.md) for longer jobs.
+
+The following examples use a configured standalone host. The CLI validates the configuration, allocates free ports, starts the requested servers and saves a manifest and per-episode records.
 
 ```bash
 # Planner-only eval (MPlib + SAM 3.1 + VLM plan) on novel scenes

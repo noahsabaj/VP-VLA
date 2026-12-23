@@ -3,12 +3,8 @@
 from __future__ import annotations
 
 import re
-from collections import Counter, defaultdict
-from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any
-
-from vpvla.schema import EpisodeRecord
 
 
 def normalize_instruction(text: str) -> str:
@@ -69,21 +65,6 @@ class TrainingSupport:
 
     commands: frozenset[str]
     pairs: frozenset[tuple[str, str]]
-
-    @classmethod
-    def build(cls, commands: Iterable[str], planner_records: Iterable[EpisodeRecord]) -> TrainingSupport:
-        # Count all training requests in the denominator, including parse failures.
-        sizes: Counter[str] = Counter()
-        counts: dict[str, Counter[tuple[str, str]]] = defaultdict(Counter)
-        for record in planner_records:
-            sizes[record.task] += 1
-            if (pair := _move(record.controller)) is not None:
-                counts[record.task][pair] += 1
-        pairs = frozenset(pair for task, hist in counts.items() for pair, n in hist.items() if 2 * n >= sizes[task])
-        vocabulary = frozenset(x for word in commands if (x := normalize_instruction(word)))
-        if not vocabulary or not pairs:
-            raise ValueError("Need non-empty training instructions and single-step VLM plans")
-        return cls(vocabulary, pairs)
 
     def match(self, instruction: str, data: dict[str, Any]) -> str:
         """Do not inspect task name, evaluation condition, later motions or outcome."""

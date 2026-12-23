@@ -1,4 +1,4 @@
-"""Pluggable high-level TaskPlanner strategies (rule, VLM plan, VP-VLA VLM marks).
+"""Pluggable high-level TaskPlanner strategies (rule or VLM plan).
 
 Every strategy maps `(episode_key, instruction, image)` -> `TaskPlan(feasible, steps, ...)`, and supplies its
 own failure text. `PickAndPlaceController` moves the same way for all of them: `source` only decides whether
@@ -14,8 +14,7 @@ from typing import Any, Protocol
 
 import numpy as np
 
-from vpvla.services.visual_prompts import extract_place_target, extract_target_from_task, split_subtasks
-from vpvla.services.vlm import clean_mark
+from vpvla.services.visual_prompts import extract_place_target, extract_target_from_task
 
 MAX_VLM_STEPS = 4
 POINT_SCALE = 1000.0
@@ -148,29 +147,6 @@ class RuleTaskPlanner:
         return TaskPlan(source=self.source, feasible=True, steps=[MoveStep(object_name=obj, target_name=tgt)])
 
 
-class MultiStepRuleTaskPlanner:
-    """Multi-clause regex rule splitting compound instructions via `split_subtasks`.
-
-    Handles multi-step instructions such as 'put the spoon on the towel and the carrot on the plate'
-    without requiring a resident VLM server.
-    """
-
-    source = "rule_multistep"
-
-    def plan(self, episode_key: str, instruction: str, image: np.ndarray) -> TaskPlan:
-        steps: list[MoveStep] = []
-        for clause in split_subtasks(instruction):
-            # Strip leading sequence adverbs ("then ", "finally ")
-            clean = re.sub(r"^(then|next|finally)\s+", "", clause, flags=re.IGNORECASE).strip()
-            obj = extract_target_from_task(clean)
-            tgt = extract_place_target(clean) or ""
-            if obj and tgt:
-                steps.append(MoveStep(object_name=obj, target_name=tgt))
-        if not steps:
-            return RuleTaskPlanner().plan(episode_key, instruction, image)
-        return TaskPlan(source=self.source, feasible=True, steps=steps)
-
-
 class VlmTaskPlanner:
     """Queries Qwen3-VL (`VLMClient.generate`) with `vlm_plan_prompt` on the first frame."""
 
@@ -191,65 +167,3 @@ class VlmTaskPlanner:
             "vlm_plan_text": answer["text"],
         }
         return parsed
-
-
-def marks_to_steps(marks: list[dict[str, Any]]) -> list[MoveStep]:
-    """Convert VP-VLA per-subtask marks into ordered MoveSteps."""
-    moves: list[MoveStep] = []
-    last_obj: str | None = None
-    for m in marks:
-        last_obj = m["object"] or last_obj
-        if not (m["target"] and last_obj):
-            continue
-        move = MoveStep(object_name=last_obj, target_name=m["target"])
-        if moves and moves[-1].object_name.lower() == last_obj.lower():
-            moves[-1] = move
-        else:
-            moves.append(move)
-    return moves
-
-
-class VpMarksTaskPlanner:
-    """Uses VP-VLA's VLM subtask decomposition + subtask detection marks on the first frame."""
-
-    source = "vp"
-
-    def __init__(self, vlm_client: Any) -> None:
-        self.vlm = vlm_client
-
-    def plan(self, episode_key: str, instruction: str, image: np.ndarray) -> TaskPlan:
-        parts = self.vlm.decompose_task(instruction)
-        if parts:
-            subtasks, subtasks_from = list(parts), "vlm"
-        else:
-            subtasks, subtasks_from = split_subtasks(instruction.lower()), "rule"
-
-        marks: list[dict[str, Any]] = []
-        for i, part in enumerate(subtasks):
-            answer = self.vlm.detect_subtask(
-                reference_image=None,
-                current_image=image,
-                task_description=instruction,
-                current_subtask=part,
-                next_subtask=subtasks[i + 1] if i + 1 < len(subtasks) else None,
-                gripper_state="OPEN",
-            )
-            if answer.get("error"):
-                raise RuntimeError(f"VLM subtask detection failed: {answer['error']}")
-            marks.append(
-                {
-                    "subtask": part,
-                    "object": clean_mark(answer.get("target_object")),
-                    "target": clean_mark(answer.get("target_location")),
-                    "text": answer.get("raw_response"),
-                }
-            )
-        steps = marks_to_steps(marks)
-        return TaskPlan(
-            source=self.source,
-            feasible=bool(steps),
-            steps=steps,
-            error=None if steps else "no target",
-            failure=None if steps else "VLM marks: no target",
-            metadata={"vp_subtasks": subtasks, "vp_subtasks_from": subtasks_from, "vp_marks": marks},
-        )

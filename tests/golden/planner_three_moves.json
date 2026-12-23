@@ -444,24 +444,21 @@
       "which": "grasp",
       "name": "yellow cube",
       "score": 0.194934,
-      "covers_point": true,
-      "rejected": false
+      "covers_point": true
      },
      {
       "step": 0,
       "which": "place",
       "name": "plate",
       "score": 0.95314,
-      "covers_point": true,
-      "rejected": false
+      "covers_point": true
      },
      {
       "step": 0,
       "which": "grasp",
       "name": "yellow cube",
       "score": 0.194113,
-      "covers_point": false,
-      "rejected": false
+      "covers_point": false
      }
     ],
     "grasp_sam3_score": 0.194113,
@@ -678,56 +675,49 @@
       "which": "grasp",
       "name": "yellow cube",
       "score": 0.19168,
-      "covers_point": true,
-      "rejected": false
+      "covers_point": true
      },
      {
       "step": 0,
       "which": "place",
       "name": "plate",
       "score": 0.919311,
-      "covers_point": true,
-      "rejected": false
+      "covers_point": true
      },
      {
       "step": 0,
       "which": "grasp",
       "name": "yellow cube",
       "score": 0.19168,
-      "covers_point": true,
-      "rejected": false
+      "covers_point": true
      },
      {
       "step": 0,
       "which": "place",
       "name": "plate",
       "score": 0.926579,
-      "covers_point": true,
-      "rejected": false
+      "covers_point": true
      },
      {
       "step": 1,
       "which": "grasp",
       "name": "green cube",
       "score": 0.19,
-      "covers_point": true,
-      "rejected": false
+      "covers_point": true
      },
      {
       "step": 1,
       "which": "grasp",
       "name": "green cube",
       "score": 0.19,
-      "covers_point": true,
-      "rejected": false
+      "covers_point": true
      },
      {
       "step": 1,
       "which": "place",
       "name": "yellow cube",
       "score": 0.173156,
-      "covers_point": false,
-      "rejected": false
+      "covers_point": false
      }
     ],
     "grasp_sam3_score": 0.19,
@@ -907,16 +897,14 @@
       "which": "grasp",
       "name": "yellow cube",
       "score": 0.193946,
-      "covers_point": true,
-      "rejected": false
+      "covers_point": true
      },
      {
       "step": 0,
       "which": "place",
       "name": "plate",
       "score": 0.954737,
-      "covers_point": true,
-      "rejected": false
+      "covers_point": true
      }
     ],
     "grasp_sam3_score": 0.193946,
@@ -1150,64 +1138,56 @@
       "which": "grasp",
       "name": "spoon",
       "score": 0.928876,
-      "covers_point": true,
-      "rejected": false
+      "covers_point": true
      },
      {
       "step": 0,
       "which": "place",
       "name": "towel",
       "score": 0.894589,
-      "covers_point": true,
-      "rejected": false
+      "covers_point": true
      },
      {
       "step": 0,
       "which": "grasp",
       "name": "spoon",
       "score": 0.928876,
-      "covers_point": true,
-      "rejected": false
+      "covers_point": true
      },
      {
       "step": 0,
       "which": "place",
       "name": "towel",
       "score": 0.90689,
-      "covers_point": true,
-      "rejected": false
+      "covers_point": true
      },
      {
       "step": 1,
       "which": "grasp",
       "name": "carrot",
       "score": 0.902025,
-      "covers_point": true,
-      "rejected": false
+      "covers_point": true
      },
      {
       "step": 1,
       "which": "place",
       "name": "plate",
       "score": 0.953718,
-      "covers_point": true,
-      "rejected": false
+      "covers_point": true
      },
      {
       "step": 2,
       "which": "grasp",
       "name": "green cube",
       "score": 0.181193,
-      "covers_point": true,
-      "rejected": false
+      "covers_point": true
      },
      {
       "step": 2,
       "which": "grasp",
       "name": "green cube",
       "score": 0.177326,
-      "covers_point": true,
-      "rejected": false
+      "covers_point": true
      }
     ],
     "grasp_sam3_score": 0.177326,
@@ -1452,56 +1432,49 @@
       "which": "grasp",
       "name": "spoon",
       "score": 0.906484,
-      "covers_point": true,
-      "rejected": false
+      "covers_point": true
      },
      {
       "step": 0,
       "which": "place",
       "name": "towel",
       "score": 0.928435,
-      "covers_point": true,
-      "rejected": false
+      "covers_point": true
      },
      {
       "step": 0,
       "which": "place",
       "name": "towel",
       "score": 0.928435,
-      "covers_point": true,
-      "rejected": false
+      "covers_point": true
      },
      {
       "step": 1,
       "which": "grasp",
       "name": "carrot",
       "score": 0.927361,
-      "covers_point": true,
-      "rejected": false
+      "covers_point": true
      },
      {
       "step": 1,
       "which": "place",
       "name": "plate",
       "score": 0.923974,
-      "covers_point": true,
-      "rejected": false
+      "covers_point": true
      },
      {
       "step": 2,
       "which": "grasp",
       "name": "green cube",
       "score": 0.187811,
-      "covers_point": true,
-      "rejected": false
+      "covers_point": true
      },
      {
       "step": 2,
       "which": "grasp",
       "name": "green cube",
       "score": 0.183628,
-      "covers_point": true,
-      "rejected": false
+      "covers_point": true
      }
     ],
     "grasp_sam3_score": 0.183628,
@@ -1741,56 +1714,49 @@
       "which": "grasp",
       "name": "spoon",
       "score": 0.89339,
-      "covers_point": true,
-      "rejected": false
+      "covers_point": true
      },
      {
       "step": 0,
       "which": "place",
       "name": "towel",
       "score": 0.896266,
-      "covers_point": true,
-      "rejected": false
+      "covers_point": true
      },
      {
       "step": 0,
       "which": "place",
       "name": "towel",
       "score": 0.907121,
-      "covers_point": true,
-      "rejected": false
+      "covers_point": true
      },
      {
       "step": 1,
       "which": "grasp",
       "name": "carrot",
       "score": 0.929011,
-      "covers_point": true,
-      "rejected": false
+      "covers_point": true
      },
      {
       "step": 1,
       "which": "place",
       "name": "plate",
       "score": 0.954407,
-      "covers_point": true,
-      "rejected": false
+      "covers_point": true
      },
      {
       "step": 2,
       "which": "grasp",
       "name": "green cube",
       "score": 0.183036,
-      "covers_point": true,
-      "rejected": false
+      "covers_point": true
      },
      {
       "step": 2,
       "which": "grasp",
       "name": "green cube",
       "score": 0.173156,
-      "covers_point": false,
-      "rejected": false
+      "covers_point": false
      }
     ],
     "grasp_sam3_score": 0.173156,

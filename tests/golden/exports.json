@@ -45,8 +45,7 @@
   "instructions": {
    "pick up the carrot and put it on the plate": 1,
    "put the spoon on the towel and the carrot on the plate": 1
-  },
-  "visual_prompts": false
+  }
  },
  "files": {
   "mimic/PutCarrotOnPlateInScene-v0__e1__0.safetensors": {

@@ -1,4 +1,4 @@
-"""Start, stop and interrupt real child processes through the evaluation and live runners."""
+"""Start, stop and interrupt real child processes through the evaluation runner."""
 
 from __future__ import annotations
 
@@ -20,7 +20,6 @@ import pytest
 from vpvla.config import REPO_ROOT, EvalConfig, LayoutConfig, MachineConfig, PlannerConfig
 from vpvla.provenance import run_lock
 from vpvla.runner import orchestrator, servers
-from vpvla.runner.live_runs import launch_live
 from vpvla.schema import load_episodes
 
 # Stands in for every configured interpreter: a model server listens on its socket, a worker writes its episodes.
@@ -95,7 +94,6 @@ def host(tmp_path, monkeypatch):
         return socket_dirs[-1]
 
     monkeypatch.setattr(servers, "make_socket_dir", recorded)
-    monkeypatch.setattr("vpvla.runner.live_runs.make_socket_dir", recorded)
 
     def started() -> list[dict]:
         return [json.loads(p.read_text()) for p in sorted(state.glob("*.json"))]
@@ -362,39 +360,3 @@ def test_gpu_guard_check_works_from_any_folder(host, monkeypatch, tmp_path) -> N
     assert cmd == [host.machine.simpler_python, "-m", "vpvla.runner.gpu_guard", "true"]
     assert kwargs["cwd"] == kwargs["env"]["PYTHONPATH"] == str(REPO_ROOT)
     assert kwargs["env"]["OFF_LIMITS_GPUS"] == "1,2"
-
-
-@pytest.mark.parametrize("fail", [None, "services.vlm", "demo.worker"])
-def test_live_launcher(host, tmp_path, monkeypatch, fail) -> None:
-    if fail:
-        monkeypatch.setenv("STUB_FAIL", fail)
-    cfg = SimpleNamespace(gpu=1, to_dict=lambda: {"name": "live"})
-    machine = host.machine
-
-    def learner(port, sock):
-        return [machine.starvla_python, "-m", "demo.learner", "--port", str(port), "--unix-socket", sock]
-
-    def launch():
-        launch_live(cfg, machine, tmp_path, learner, "demo.worker", need_sam=True, need_vlm=True)
-
-    if fail:
-        with pytest.raises(RuntimeError, match="exited"):
-            launch()
-    else:
-        launch()
-    host.assert_clean()
-    check_env(host.started(), machine, gpu=1)
-    log_dir = tmp_path / "logs/attempt_001"
-    job = json.loads((log_dir / "worker_job.json").read_text())
-    assert job["config"] == {"name": "live"} and job["machine"] == asdict(machine) and job["run_dir"] == str(tmp_path)
-    ends = job["endpoints"]
-    assert set(ends) == {"host"} | {f"{r}_{k}" for r in ("learner", "sam", "vlm") for k in ("port", "socket")}
-    commands = {p["module"]: p["args"] for p in host.started()}
-    assert ("demo.worker" in commands) == (fail != "services.vlm")
-    for role, module, flags in (
-        ("learner", "demo.learner", []),
-        ("sam", "vpvla.services.sam31", ["--tf32"]),
-        ("vlm", "vpvla.services.vlm", ["--attn", "sdpa", "--tf32"]),
-    ):
-        port, sock = str(ends[f"{role}_port"]), ends[f"{role}_socket"]
-        assert commands[module] == ["-m", module, "--port", port, "--unix-socket", sock, *flags]

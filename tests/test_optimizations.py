@@ -471,7 +471,6 @@ def test_geometry_float32_voxel_downsample_and_shared_robot_spheres() -> None:
     mp._mplib = SimpleNamespace(Pose=lambda p, q: (p, q))
     mp.planner = fake_mplib
     mp.planning_time = 0.5
-    mp.cloud_voxel = 0.01
     mp.use_screw_precheck = True
     res = mp.plan(np.zeros(8), np.array([0.2, 0.0, 0.2, 1.0, 0.0, 0.0, 0.0]), view)
     assert res.success and res.status == "Screw"
@@ -877,8 +876,6 @@ def test_t2_order_prompt_smart_retry_and_obstacle_cloud_cache() -> None:
     ctrl = PickAndPlaceController(
         motion=SimpleNamespace(reset_state=lambda: None, planner=SimpleNamespace(name="fake")),  # type: ignore[arg-type]
         localizer=SimpleNamespace(sam_model=None),  # type: ignore[arg-type]
-        retry_perturb_m=0.015,
-        retry_lower_z_m=0.005,
     )
     off1 = ctrl._retry_offset_xy(loc, 1)
     off2 = ctrl._retry_offset_xy(loc, 2)
@@ -937,7 +934,7 @@ def test_monocular_depth_alignment_localizer_and_server_plan(tmp_path: Path) -> 
         instruction="put spoon on towel",
     )
     view = CameraView(cam)
-    loc = ObjectLocalizer(sam_client=FakeSAM(), depth_client=FakeDepthClient(), depth_completion_threshold=0.3)
+    loc = ObjectLocalizer(sam_client=FakeSAM(), depth_client=FakeDepthClient())
     feats: dict[str, Any] = {}
     found = loc.locate(obs, view, "spoon", "grasp", features_out=feats)
     assert found is not None
@@ -970,125 +967,10 @@ def test_monocular_depth_alignment_localizer_and_server_plan(tmp_path: Path) -> 
     assert ep.depth_port == 21003
 
 
-def test_mimic_vp_inference_and_export(tmp_path: Path) -> None:
-    from vpvla.controllers.mimic_policy import MimicPolicyController
-    from vpvla.training.demos import DemoEntry
-    from vpvla.training.export_mimic import export_mimic
-
-    # 1. Server plan starts VP SAM + VLM servers when mimic_visual_prompts=True
-    machine = MachineConfig(
-        sam31_python="/py/sam",
-        vlm_python="/py/vlm",
-        simpler_python="/py/sim",
-        mimic_python="/py/mimic",
-        mimic_checkpoints="/ckpts/mimic",
-    )
-    ep, specs = build_server_plan(
-        EvalConfig(name="mvp", controller="vla", policy=PolicyConfig(kind="mimic", mimic_visual_prompts=True)),
-        machine,
-        tmp_path,
-        ports=[22001, 22002, 22003],
-    )
-    assert [s.name for s in specs] == ["policy", "vp_sam", "vp_vlm"]
-    assert ep.vp_sam_port == 22002 and ep.vp_vlm_port == 22003
-
-    # 2. MimicPolicyController overlays visual prompts when sam_client is attached (and handles blank text)
-    seen_frames: list[np.ndarray] = []
-
-    sessions = set()
-
-    class FakeMimicRpc:
-        def reset_session(self, s, task):
-            sessions.add(s)
-
-        def end_session(self, s):
-            sessions.remove(s)
-
-        def step_session(self, s, image, task, ee_p, ee_q, gripper):
-            seen_frames.append(image.copy())
-            return {
-                "world_vector": np.zeros(3, dtype=np.float32),
-                "rot_axangle": np.zeros(3, dtype=np.float32),
-                "gripper": np.array([1.0], dtype=np.float32),
-                "terminate_episode": np.array([0.0], dtype=np.float32),
-                "new_chunk": True,
-            }
-
-    sam_calls = {"n": 0}
-
-    class FakeSAM:
-        def segment_many(self, image, prompts, threshold=0.5, mask_threshold=0.5):
-            sam_calls["n"] += 1
-            h, w = image.shape[:2]
-            m = np.zeros((1, h, w), dtype=np.uint8)
-            m[0, 10:20, 10:20] = 1
-            box = np.array([[10, 10, 20, 20]], dtype=np.float32)
-            sc = np.array([0.9], dtype=np.float32)
-            return [{"masks": m, "boxes": box, "scores": sc} for _ in prompts]
-
-    ctrl = MimicPolicyController(rpc_client=FakeMimicRpc(), sam_client=FakeSAM(), sam_refresh_every=2)  # type: ignore[arg-type]
-    obs = _dummy_obs("put the spoon on the towel")
-    ctrl.reset("ep/0", obs.instruction)
-    ctrl.step(obs)
-    ctrl.step(obs)
-    assert sam_calls["n"] == 1  # step 1 reused cached overlay onto live RGB!
-    assert seen_frames[0].sum() > 0  # crosshair + red box were drawn onto black RGB frame
-    assert len(sessions) == 1
-    fin = ctrl.finish_episode(True, {})
-    assert fin["policy"] == "mimic_vp" and fin["visual_prompts"] is True and not sessions
-
-    # Blank-text shortcut control runs cleanly without triggering SAM
-    obs_blank = _dummy_obs("")
-    ctrl.reset("ep/1", "")
-    ctrl.step(obs_blank)
-    assert seen_frames[-1].sum() == 0
-
-    # 3. export_mimic(..., visual_prompts=True) burns crosshair + target box onto exported workspace_rgb
-    demo_dir = tmp_path / "demos" / "ep0"
-    demo_dir.mkdir(parents=True)
-    steps = 4
-    h, w = 480, 640
-    actions = np.zeros((steps, 7), dtype=np.float64)
-    actions[:, 6] = 1.0
-    states = np.zeros((steps, 8), dtype=np.float64)
-    states[:, 7] = 1.0
-    obj_map = np.zeros((steps, h, w), dtype=np.uint8)
-    obj_map[:, 100:140, 120:160] = 1  # spoon
-    obj_map[:, 200:260, 300:380] = 2  # towel
-    np.savez(demo_dir / "episode.npz", actions=actions, states=states, object_map=obj_map)
-    entry = DemoEntry(
-        folder=demo_dir,
-        meta={
-            "episode_key": "PutSpoonOnTableClothInScene-v0/e11/0",
-            "env_name": "PutSpoonOnTableClothInScene-v0",
-            "success": True,
-            "steps": steps,
-            "instructions": ["put the spoon on the towel"] * steps,
-            "objects": ["bridge_spoon_generated_modified", "table_cloth_generated_shorter"],
-            "goals": [[0, 1]],
-        },
-    )
-    saved: dict[str, dict[str, np.ndarray]] = {}
-    summary = export_mimic(
-        [entry],
-        tmp_path / "out_vp",
-        tmp_path / "emb.npz",
-        visual_prompts=True,
-        make_encoder=lambda: lambda _t: np.zeros((1, 512, 1024), dtype=np.float32),
-        frames_reader=lambda _p: np.zeros((steps, h, w, 3), dtype=np.uint8),
-        saver=lambda data, path: saved.__setitem__(path, data),
-    )
-    assert summary["written"] == 1 and summary["visual_prompts"] is True
-    rgb_out = next(iter(saved.values()))["workspace_rgb"]
-    assert rgb_out.shape == (steps, h, w, 3) and rgb_out.sum() > 0
-
-
-def test_lagrangian_energy_pareto_rich_asm_and_vla_confidence_probe() -> None:
-    from vpvla.analysis import Run, offline_energy_pareto
-    from vpvla.controllers.selector import RICH_PLANNER_CANDIDATES, fit_two_model
+def test_selector_picks_the_candidate_features_that_separate_noisy_depth() -> None:
+    from vpvla.controllers.selector import fit_two_model
     from vpvla.schema import EpisodeRecord
 
-    # 1. Rich depth-roughness candidates distinguish noisy harsh_x2 episodes (high roughness, valid_depth=1.0)
     rng = np.random.default_rng(0)
     recs: list[EpisodeRecord] = []
     y_vla: list[float] = []
@@ -1128,94 +1010,19 @@ def test_lagrangian_energy_pareto_rich_asm_and_vla_confidence_probe() -> None:
         )
         y_vla.append(0.8)
 
+    plain = ["plan_ok", "plan_path_ratio", "grasp_valid_depth_frac"]
     asm = fit_two_model(
         recs,
         np.array(y_vla, dtype=np.float64),
-        planner_candidates=list(RICH_PLANNER_CANDIDATES),
+        planner_candidates=[plain, [*plain, "grasp_depth_roughness_rel", "place_depth_roughness_rel"]],
         task_columns=[],
     )
-    assert any("roughness" in f or "spread" in f for f in asm.planner.features)
+    assert "grasp_depth_roughness_rel" in asm.planner.features
     assert asm.decide(recs[0].controller, recs[0].task)["choice"] == "planner"
     assert asm.decide(recs[-1].controller, recs[-1].task)["choice"] == "vla"
 
-    # 2. Lagrangian energy_lambda shifts borderline choices toward planner & builds monotonic Pareto frontier
-    d0 = asm.decide(recs[-1].controller, recs[-1].task, energy_lambda=0.0)
-    d_hi = asm.decide(recs[-1].controller, recs[-1].task, energy_lambda=0.15, energy_planner_kj=0.58, energy_vla_kj=9.5)
-    assert d0["choice"] == "vla" and d_hi["choice"] == "planner"
-    assert "utility_planner" in d_hi and "utility_vla" in d_hi
 
-    vla_recs = [
-        EpisodeRecord(
-            episode_key=r.episode_key,
-            task=r.task,
-            episode_id=r.episode_id,
-            layout_seed=11,
-            layout_per_episode=True,
-            instruction=r.instruction,
-            success=True,
-            steps=50,
-            wall_seconds=25.0,
-        )
-        for r in recs
-    ]
-    curve = offline_energy_pareto(
-        Run(Path("p"), None, recs),
-        Run(Path("v"), None, vla_recs),
-        asm,
-        lambdas=(0.0, 0.05, 0.15),
-    )
-    assert curve[0]["planner_share"] <= curve[-1]["planner_share"]
-    assert curve[0]["estimated_kj"] >= curve[-1]["estimated_kj"]
-
-    # 3. Frame-0 VLA confidence & counterfactual VP sensitivity probe
-    calls = {"n": 0}
-
-    class FakePolicyRpc:
-        sees_prompt = True
-
-        def call(self, payload):
-            calls["n"] += 1
-            (example,) = payload["examples"]
-            assert example["lang"].endswith("put spoon on towel")
-            chunk = np.zeros((1, 7, 7), dtype=np.float32)
-            if self.sees_prompt and np.array_equal(*example["image"]):
-                chunk[0, :, 1] = -0.2  # moves sideways without a visual prompt
-            else:
-                chunk[0, :, 0] = 0.2  # moves +x directly toward grasp target
-            return {"data": {"normalized_actions": chunk}}
-
-    class FakeSAM:
-        def segment_many(self, image, prompts, threshold=0.5, mask_threshold=0.5):
-            h, w = image.shape[:2]
-            m = np.zeros((1, h, w), dtype=np.uint8)
-            m[0, 5:10, 5:10] = 1
-            res = {"masks": m, "boxes": np.array([[5, 5, 10, 10]], dtype=np.float32), "scores": np.array([0.9])}
-            return [res for _ in prompts]
-
-    norm_stats = {"q01": np.full(7, -1.0), "q99": np.full(7, 1.0), "mask": np.ones(7, dtype=bool)}
-    pol = VpvlaPolicyController(
-        "unused.pt",
-        policy_rpc=FakePolicyRpc(),  # type: ignore[arg-type]
-        sam_client=FakeSAM(),  # type: ignore[arg-type]
-        action_norm_stats=norm_stats,
-    )
-    obs = _dummy_obs("put spoon on towel")
-    probe = pol.probe_frame0_confidence(obs, "spoon", "towel", np.array([0.4, 0.0, 0.2]), counterfactual=True)
-    assert calls["n"] == 2
-    assert probe["vla_target_align"] == pytest.approx(1.0, abs=1e-5)
-    assert probe["vla_vp_sensitivity"] > 0.1
-    FakePolicyRpc.sees_prompt = False
-    blind = pol.probe_frame0_confidence(obs, "spoon", "towel", None, counterfactual=True)
-    assert blind["vla_vp_sensitivity"] == 0.0
-
-    # A selector fitted on probe features cannot run without the probe
-    probed = TwoModelASM(asm.planner, SuccessModel(["grasp_reach_m", "vla_vp_sensitivity"], tasks=[]))
-    with pytest.raises(ValueError, match="vla_vp_sensitivity"):
-        SelectorController(None, None, probed)  # type: ignore[arg-type]
-    SelectorController(None, None, probed, vla_confidence_probe=True)  # type: ignore[arg-type]
-
-
-def test_online_planner_to_vla_escalation_and_per_subtask_mixed_execution() -> None:
+def test_per_move_routing_hands_over_on_failure_and_goes_back_to_the_planner() -> None:
     from vpvla.controllers.task_planners import MoveStep
 
     pm = SuccessModel(["plan_ok"], tasks=[])
@@ -1224,7 +1031,7 @@ def test_online_planner_to_vla_escalation_and_per_subtask_mixed_execution() -> N
     vm.model.mean, vm.model.std, vm.model.w, vm.model.b = np.array([0.2]), np.array([1.0]), np.array([0.0]), 0.1
     asm = TwoModelASM(pm, vm)
 
-    # 1. Online Planner -> VLA escalation: planner tries first, fails with 'grasp missed', escalates cleanly to VLA!
+    # 1. The planner tries first, fails with 'grasp missed', and the policy continues the move.
     class FailingPlanner:
         def __init__(self) -> None:
             self.pause_between_steps = False
@@ -1232,7 +1039,6 @@ def test_online_planner_to_vla_escalation_and_per_subtask_mixed_execution() -> N
             self.step_index = 0
             self.phase = "transit_pregrasp"
             self.stats: dict[str, Any] = {"mode": "planner", "plans": [{"success": True}], "features": {}}
-            self.min_grip = 0.0165
             self.ticks = 0
 
         @property
@@ -1269,8 +1075,7 @@ def test_online_planner_to_vla_escalation_and_per_subtask_mixed_execution() -> N
         def reset(self, key: str, instr: str) -> None:
             pass
 
-        def reset_for_subtask(self, key, atomic, obj, tgt, frame, *, holding=False, remaining_moves=()):
-            assert not remaining_moves
+        def reset_for_subtask(self, key, atomic, obj, tgt, frame, *, holding=False):
             self.subtask_resets.append((atomic, obj, tgt, holding))
 
         def step(self, obs: Observation) -> StepAction:
@@ -1284,7 +1089,7 @@ def test_online_planner_to_vla_escalation_and_per_subtask_mixed_execution() -> N
 
     obs = _dummy_obs("put spoon on towel")
     pol = RecordingPolicy()
-    sel = SelectorController(FailingPlanner(), pol, asm, escalate_on_failure=True, escalate_margin=0.4)  # type: ignore[arg-type]
+    sel = SelectorController(FailingPlanner(), pol, asm, per_subtask_routing=True)  # type: ignore[arg-type]
     sel.reset("task/0", obs.instruction)
     a1 = sel.step(obs)
     assert sel.choice == "planner" and not a1.terminate
@@ -1302,7 +1107,6 @@ def test_online_planner_to_vla_escalation_and_per_subtask_mixed_execution() -> N
             self.steps = [MoveStep("spoon", "towel"), MoveStep("carrot", "plate")]
             self.step_index = 0
             self.phase = "start"
-            self.min_grip = 0.0165
             self.stats: dict[str, Any] = {}
             self.planner_steps = 0
 
@@ -1338,7 +1142,7 @@ def test_online_planner_to_vla_escalation_and_per_subtask_mixed_execution() -> N
     sel2 = SelectorController(p2, pol2, asm, per_subtask_routing=True)  # type: ignore[arg-type]
     assert p2.pause_between_steps is True
     sel2.reset("novel/0", "put spoon on towel and put carrot on plate")
-    # 4 VLA steps: 1 closed grasp (finger_mean >= min_grip) + 3 open ticks -> hands off to Step 1!
+    # 4 VLA steps: 1 closed grasp + 3 open ticks -> hands off to Step 1!
     for _ in range(4):
         sel2.step(obs)
     assert sel2.choice == "vla"
@@ -1400,7 +1204,6 @@ def test_selector_preserves_handoff_through_real_policy_rpc(mode: str) -> None:
 class _MovesPlanner:
     """Two known moves. `failure` ends the planner on its first step, at move `step_index`."""
 
-    min_grip = 0.0165
     pause_between_steps = False
 
     def __init__(self, *, step_index: int = 0, failure: str | None = None, holding: bool = False) -> None:
@@ -1493,34 +1296,10 @@ def test_missed_grasp_keeps_the_policy_on_its_move() -> None:
 def test_policy_that_takes_over_a_held_object_finishes_the_move_by_releasing_it() -> None:
     planner = _MovesPlanner(failure="place plan failed", holding=True)
     policy = _RecordingServers(1.0).policy()
-    selector = _selector(planner, policy, "planner", per_subtask_routing=True, escalate_on_failure=True)
+    selector = _selector(planner, policy, "planner", per_subtask_routing=True)
     for finger in (0.025, 0.037, 0.037):
         selector.step(make_obs("put a on b and c on d", finger_mean=finger))
     assert selector.policy_segments[0] | {"holding": True, "end": "release", "steps": 3} == selector.policy_segments[0]
-
-
-def test_escalation_keeps_the_rest_of_a_multi_step_plan() -> None:
-    text = "put a on b and c on d"
-    # Holding the first object: the release leads on to the second move.
-    servers = _RecordingServers(1.0, decision="proceed", target_object="c", target_location="d")
-    selector = _selector(
-        _MovesPlanner(failure="place plan failed", holding=True), servers.policy(), "planner", escalate_on_failure=True
-    )
-    for _ in range(2):
-        selector.step(make_obs(text, finger_mean=0.025))
-    assert servers.subtasks == [("place the a on the b", "pick up the c")]
-    assert servers.prompts == [["a", "b"], ["c", "d"]]
-    assert selector.policy._subtasks[selector.policy._current_subtask_idx] == "pick up the c"
-
-    # A failure at the second move does not go back to the first one.
-    servers = _RecordingServers(0.0, decision="continue")
-    selector = _selector(
-        _MovesPlanner(step_index=1, failure="grasp missed"), servers.policy(), "planner", escalate_on_failure=True
-    )
-    for _ in range(2):
-        selector.step(make_obs(text))
-    assert servers.subtasks == [("pick up the c", "place the c on the d")]
-    assert servers.prompts == [["c", "d"], ["c", "d"]]
 
 
 def test_policy_segments_count_every_query_of_the_episode() -> None:
@@ -1538,8 +1317,6 @@ def test_policy_segments_count_every_query_of_the_episode() -> None:
 @pytest.mark.parametrize("missing", ["target_object", "target_location"])
 @pytest.mark.parametrize("absent", ["null", "None", " NULL ", None])
 def test_absent_names_never_reach_sam(absent: str | None, missing: str) -> None:
-    from vpvla.controllers.mimic_policy import MimicPolicyController
-
     text = "put the carrot on the plate"
     answer = {"target_object": "carrot", "target_location": "plate", missing: absent}
     servers = _RecordingServers(1.0, decision="continue", **answer)
@@ -1551,17 +1328,3 @@ def test_absent_names_never_reach_sam(absent: str | None, missing: str) -> None:
     policy.reset_with_first_look("ep/1", text, first_look, make_obs(text).rgb)
     policy.step(make_obs(text))
     assert servers.prompts == [["carrot"] if missing == "target_location" else ["carrot", "plate"]] * 2
-
-    client = SimpleNamespace(
-        reset_session=lambda *_: None,
-        step_session=lambda *_: {
-            "world_vector": np.zeros(3),
-            "rot_axangle": np.zeros(3),
-            "gripper": np.ones(1),
-            "terminate_episode": np.zeros(1),
-        },
-    )
-    mimic = MimicPolicyController(client, sam_client=servers, vlm_client=servers)  # type: ignore[arg-type]
-    mimic.reset("ep/0", text)
-    mimic.step(make_obs(text))
-    assert servers.prompts[2:] == [["carrot", "plate"]]

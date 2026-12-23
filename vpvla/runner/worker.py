@@ -22,13 +22,12 @@ from vpvla.controllers import (
     PickAndPlaceController,
     RuleTaskPlanner,
     SelectorController,
-    TakeoverController,
+    TaskPlanner,
     TwoModelASM,
     VlmTaskPlanner,
-    VpMarksTaskPlanner,
     VpvlaPolicyController,
 )
-from vpvla.scenes import DepthNoise, MissingDepth, RGBNoise
+from vpvla.scenes import NOISE_SEED, DepthNoise, MissingDepth, RGBNoise
 from vpvla.services.depth import DepthClient
 from vpvla.services.sam31 import SAMClient
 from vpvla.services.vlm import VLMClient
@@ -44,39 +43,9 @@ def build_controller(cfg: EvalConfig, endpoints: ServerEndpoints, machine: Machi
     host = endpoints.host
 
     def make_policy() -> Controller:
-        if cfg.policy.kind == "mimic":
-            assert endpoints.policy_port is not None
-            sam = (
-                SAMClient(
-                    host,
-                    endpoints.vp_sam_port,
-                    unix_socket=endpoints.vp_sam_socket,
-                    use_shm=cfg.use_shm,
-                )
-                if cfg.policy.mimic_visual_prompts and endpoints.vp_sam_port is not None
-                else None
-            )
-            vlm = (
-                VLMClient(
-                    host,
-                    endpoints.vp_vlm_port,
-                    unix_socket=endpoints.vp_vlm_socket,
-                    use_shm=cfg.use_shm,
-                )
-                if cfg.policy.mimic_visual_prompts and endpoints.vp_vlm_port is not None
-                else None
-            )
-            return MimicPolicyController(
-                host=host,
-                port=endpoints.policy_port,
-                unix_socket=endpoints.policy_socket,
-                use_shm=cfg.use_shm,
-                sam_client=sam,
-                vlm_client=vlm,
-                sam_refresh_every=cfg.policy.sam_refresh_every,
-                sam_batch_prompts=cfg.policy.fast,
-            )
         assert endpoints.policy_port is not None
+        if cfg.policy.kind == "mimic":
+            return MimicPolicyController(host=host, port=endpoints.policy_port, unix_socket=endpoints.policy_socket)
         return VpvlaPolicyController(
             policy_ckpt_path=str(cfg.checkpoint(machine)),
             host=host,
@@ -86,84 +55,42 @@ def build_controller(cfg: EvalConfig, endpoints: ServerEndpoints, machine: Machi
             unix_socket=endpoints.policy_socket,
             sam_unix_socket=endpoints.vp_sam_socket,
             vlm_unix_socket=endpoints.vp_vlm_socket,
-            use_shm=cfg.use_shm,
             action_stride=cfg.policy.action_stride,
             action_aggregation=cfg.policy.action_aggregation,
             sam_refresh_every=cfg.policy.sam_refresh_every,
-            sam_batch_prompts=cfg.policy.fast,
             action_instruction=cfg.policy.action_instruction,
         )
 
     def make_planner() -> PickAndPlaceController:
         planner = MPlibPlanner(
-            planning_time=cfg.planner.planning_time,
-            cloud_voxel=cfg.planner.cloud_voxel,
-            use_screw_precheck=cfg.planner.use_screw_precheck,
+            planning_time=cfg.planner.planning_time, use_screw_precheck=cfg.planner.use_screw_precheck
         )
-        motion = MotionExecutor(planner=planner, planner_seed=cfg.planner.planner_seed)
-        sam = (
-            SAMClient(
-                host,
-                endpoints.planner_sam_port,
-                unix_socket=endpoints.planner_sam_socket,
-                use_shm=cfg.use_shm,
-            )
-            if cfg.planner.target_source == "camera" and endpoints.planner_sam_port is not None
-            else None
-        )
+        assert endpoints.planner_sam_port is not None
+        sam = SAMClient(host, endpoints.planner_sam_port, unix_socket=endpoints.planner_sam_socket)
         depth_client = (
-            DepthClient(
-                host,
-                endpoints.depth_port,
-                unix_socket=endpoints.depth_socket,
-                use_shm=cfg.use_shm,
-            )
-            if cfg.planner.depth_completion == "monocular" and endpoints.depth_port is not None
+            DepthClient(host, endpoints.depth_port, unix_socket=endpoints.depth_socket)
+            if endpoints.depth_port is not None
             else None
         )
         localizer = ObjectLocalizer(
             sam_client=sam,
-            target_source=cfg.planner.target_source,
-            min_score=cfg.planner.vlm_plan_min_score,
             depth_client=depth_client,
             target_plane=cfg.planner.depth_completion == "target_plane",
             measure_shift=cfg.noise.missing_depth == "target_mixed_80",
-            depth_completion_threshold=cfg.planner.depth_completion_threshold,
         )
-        if cfg.planner.task_source == "rule":
-            task_planner: Any = RuleTaskPlanner()
-        elif cfg.planner.task_source == "vlm":
+        task_planner: TaskPlanner = RuleTaskPlanner()
+        if cfg.planner.task_source == "vlm":
             assert endpoints.planner_vlm_port is not None
             task_planner = VlmTaskPlanner(
-                VLMClient(
-                    host,
-                    endpoints.planner_vlm_port,
-                    unix_socket=endpoints.planner_vlm_socket,
-                    use_shm=cfg.use_shm,
-                )
+                VLMClient(host, endpoints.planner_vlm_port, unix_socket=endpoints.planner_vlm_socket)
             )
-        else:
-            assert endpoints.planner_vlm_port is not None
-            task_planner = VpMarksTaskPlanner(
-                VLMClient(
-                    host,
-                    endpoints.planner_vlm_port,
-                    unix_socket=endpoints.planner_vlm_socket,
-                    use_shm=cfg.use_shm,
-                )
-            )
-
         return PickAndPlaceController(
-            motion=motion,
+            motion=MotionExecutor(planner=planner),
             localizer=localizer,
             task_planner=task_planner,
-            depth_noise=DepthNoise(cfg.noise.depth, cfg.noise.seed),
-            missing_depth=MissingDepth(cfg.noise.missing_depth, cfg.noise.seed),
+            depth_noise=DepthNoise(cfg.noise.depth, NOISE_SEED),
+            missing_depth=MissingDepth(cfg.noise.missing_depth, NOISE_SEED),
             second_view=cfg.planner.depth_completion if cfg.planner.depth_completion.startswith("second_") else "none",
-            pregrasp_height=cfg.planner.pregrasp_height,
-            place_height=cfg.planner.place_height,
-            retry_perturb_m=cfg.planner.retry_perturb_m,
-            retry_lower_z_m=cfg.planner.retry_lower_z_m,
         )
 
     if cfg.controller == "vla":
@@ -179,17 +106,9 @@ def build_controller(cfg: EvalConfig, endpoints: ServerEndpoints, machine: Machi
             make_policy(),
             TwoModelASM.load(cfg.selector_path),
             handoff_first_look=cfg.policy.handoff_first_look,
-            energy_lambda=cfg.energy_lambda,
-            escalate_on_failure=cfg.escalate_on_failure,
-            escalate_margin=cfg.escalate_margin,
             per_subtask_routing=cfg.per_subtask_routing,
             subtask_prompt=cfg.subtask_prompt,
-            subtask_vla_max_steps=cfg.subtask_vla_max_steps,
-            vla_confidence_probe=cfg.vla_confidence_probe,
         )
-    if cfg.controller == "takeover":
-        assert cfg.takeover_steps is not None
-        return TakeoverController(make_policy(), make_planner(), cfg.takeover_steps, seed=cfg.planner.planner_seed)
     raise ValueError(f"Unsupported controller {cfg.controller!r}")
 
 
@@ -203,7 +122,7 @@ def run_worker_job(job: dict[str, Any]) -> list[bool]:
     items: list[list[Any]] = job["items"]
 
     controller = build_controller(cfg, endpoints, machine)
-    rgb_noise = RGBNoise(cfg.noise.resolved_rgb, cfg.noise.seed)
+    rgb_noise = RGBNoise(cfg.noise.resolved_rgb, NOISE_SEED)
     demo_recorder = None
     if cfg.record_demos:
         from vpvla.training.demos import DemoRecorder

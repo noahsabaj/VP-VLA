@@ -105,7 +105,7 @@ def validate_machine_for_config(cfg: EvalConfig, machine: MachineConfig) -> None
         else:
             check_file(machine.starvla_python, "STARVLA_PYTHON")
             check_file(cfg.checkpoint(machine), "VP-VLA checkpoint")
-    if cfg.needs_vp_servers() or cfg.needs_planner_sam():
+    if cfg.needs_vp_servers() or cfg.needs_planner():
         check_file(machine.sam31_python, "SAM31_PYTHON")
     models = eval_models(cfg)
     if models:
@@ -172,7 +172,7 @@ def _evaluate(cfg: EvalConfig, machine: MachineConfig, run_dir: Path, *, dry_run
         print(f"  maximum control steps per worker: {limits}")
         print(
             f"  servers: policy={cfg.needs_policy_server()} vp={cfg.needs_vp_servers()} "
-            f"planner_sam={cfg.needs_planner_sam()} planner_vlm={cfg.needs_planner_vlm()} mps={cfg.resolved_mps()}"
+            f"planner_sam={cfg.needs_planner()} planner_vlm={cfg.needs_planner_vlm()} mps={cfg.resolved_mps()}"
         )
         return run_dir
 
@@ -185,14 +185,8 @@ def _evaluate(cfg: EvalConfig, machine: MachineConfig, run_dir: Path, *, dry_run
     info = eval_provenance(cfg, machine)
     if existing is None:
         write_manifest(run_dir, RunManifest(run_name=cfg.name, config=cfg.to_dict(), provenance=info))
-    elif existing.provenance:
+    else:
         check_identity(existing.provenance, info)
-    elif (
-        existing.git_commit == "unknown"
-        or not info["commit"].startswith(existing.git_commit)
-        or info["dirty"] is not False
-    ):
-        raise ValueError("Legacy manifest cannot verify code for resume. Use the original clean commit or a new run.")
 
     log_dir = new_log_dir(run_dir)
     t0 = time.perf_counter()

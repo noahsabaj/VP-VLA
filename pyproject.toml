@@ -60,7 +60,6 @@ test = [
     "accelerate==1.5.2",
     "av==12.3.0",
     "decord==0.6.0; sys_platform == 'linux' and platform_machine == 'x86_64'",
-    "matplotlib",
     "numpy==1.26.4",
     "numpydantic==1.6.9",
     "omegaconf",

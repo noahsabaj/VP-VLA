@@ -6,7 +6,6 @@ import json
 import logging
 import math
 from collections import deque
-from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
@@ -144,7 +143,6 @@ class VpvlaPolicyController:
         unix_socket: str | Path | None = None,
         sam_unix_socket: str | Path | None = None,
         vlm_unix_socket: str | Path | None = None,
-        use_shm: bool | None = None,
         action_norm_stats: dict[str, Any] | None = None,
         unnorm_key: str = "oxe_bridge",
         image_size: tuple[int, int] = (224, 224),
@@ -157,31 +155,22 @@ class VpvlaPolicyController:
         sam_refresh_every: int = 1,
         sam_threshold: float = 0.5,
         sam_mask_threshold: float = 0.5,
-        sam_batch_prompts: bool = True,
         action_instruction: str = "task",
     ) -> None:
         if action_instruction not in ("task", "subtask"):
             raise ValueError(f"action_instruction must be 'task' or 'subtask', not {action_instruction!r}")
         if action_stride <= 0 or sam_refresh_every <= 0:
             raise ValueError("action_stride and sam_refresh_every must be positive")
-        self.policy_rpc = policy_rpc or RpcClient(host, port, unix_socket=unix_socket, use_shm=use_shm, meter_kind="vla")
+        self.policy_rpc = policy_rpc or RpcClient(host, port, unix_socket=unix_socket, meter_kind="vla")
         self.sam = (
             sam_client
             if sam_client is not None
-            else (
-                SAMClient(host, sam_port, unix_socket=sam_unix_socket, use_shm=use_shm)
-                if (sam_port or sam_unix_socket)
-                else None
-            )
+            else (SAMClient(host, sam_port, unix_socket=sam_unix_socket) if (sam_port or sam_unix_socket) else None)
         )
         self.vlm = (
             vlm_client
             if vlm_client is not None
-            else (
-                VLMClient(host, vlm_port, unix_socket=vlm_unix_socket, use_shm=use_shm)
-                if (vlm_port or vlm_unix_socket)
-                else None
-            )
+            else (VLMClient(host, vlm_port, unix_socket=vlm_unix_socket) if (vlm_port or vlm_unix_socket) else None)
         )
         if action_instruction == "subtask" and not (self.sam and self.vlm):
             raise ValueError("action_instruction='subtask' requires SAM and a VLM")
@@ -207,11 +196,7 @@ class VpvlaPolicyController:
             if (action_aggregation == "legacy" and action_ensemble and self.action_stride == 1)
             else None
         )
-        self.sam_threshold, self.sam_mask_threshold, self.sam_batch_prompts = (
-            sam_threshold,
-            sam_mask_threshold,
-            sam_batch_prompts,
-        )
+        self.sam_threshold, self.sam_mask_threshold = sam_threshold, sam_mask_threshold
         self.action_instruction = action_instruction
         self.episode_key = self.task_description = ""
         self._clear()
@@ -265,18 +250,16 @@ class VpvlaPolicyController:
         frame: np.ndarray,
         *,
         holding: bool = False,
-        remaining_moves: Sequence[tuple[str, str | None]] = (),
     ) -> None:
-        """Start at one move of a known plan, then continue with `remaining_moves` as (object, target) pairs."""
+        """Start at one move of a known plan."""
         self.episode_key, self.task_description = episode_key, instruction
         self._clear()
         self._cached_grasp_object, self._cached_place_target = grasp_object, place_target
         self._is_first_frame, self._reference_image = False, frame.copy()
         self._vlm_queried = self._subtasks_from_vlm = self._handoff_used = True
-        for obj, target in ((grasp_object, place_target), *remaining_moves):
-            self._subtasks.append(f"pick up the {obj}")
-            if target:
-                self._subtasks.append(f"place the {obj} on the {target}")
+        self._subtasks.append(f"pick up the {grasp_object}")
+        if place_target:
+            self._subtasks.append(f"place the {grasp_object} on the {place_target}")
         if holding:
             self._recorded_gripper = self._last_action_gripper = "CLOSED"
             if place_target:
@@ -295,47 +278,7 @@ class VpvlaPolicyController:
             place_target,
             threshold=self.sam_threshold,
             mask_threshold=self.sam_mask_threshold,
-            batch_prompts=self.sam_batch_prompts,
         )
-
-    def probe_frame0_confidence(
-        self,
-        obs: Observation,
-        grasp_object: str,
-        place_target: str | None,
-        grasp_xyz: np.ndarray | None,
-        *,
-        counterfactual: bool = True,
-    ) -> dict[str, float]:
-        """Non-destructive frame-0 VLA grounding probe (target alignment + counterfactual VP sensitivity)."""
-        resized_orig = self._resize(obs.rgb)
-        has_vp = self.sam is not None and bool(grasp_object)
-        if has_vp:
-            overlaid = apply_visual_prompt_overlay(obs.rgb, self._detect_overlay(obs.rgb, grasp_object, place_target))
-            vp_images, null_images = [resized_orig, self._resize(overlaid)], [resized_orig, resized_orig]
-        else:
-            vp_images = null_images = [resized_orig]
-
-        raw_vp = self._call_policy(vp_images, VP_INSTRUCTION_PREFIX + obs.instruction)
-        steps_k = min(3, len(raw_vp))
-        disp_vp = raw_vp[:steps_k, :3].sum(axis=0)
-        move_norm = float(np.linalg.norm(disp_vp))
-        align = 0.0
-        if grasp_xyz is not None and move_norm > 1e-6:
-            to_obj = np.asarray(grasp_xyz, dtype=np.float64) - np.asarray(obs.robot.ee_pose[:3], dtype=np.float64)
-            dist = float(np.linalg.norm(to_obj))
-            if dist > 1e-6:
-                align = float(np.clip(np.dot(disp_vp, to_obj) / (move_norm * dist), -1.0, 1.0))
-
-        out: dict[str, float] = {
-            "vla_target_align": align,
-            "vla_move_norm": move_norm,
-            "vla_chunk_disp_var": float(np.var(raw_vp[:, :3], axis=0).mean()) if len(raw_vp) > 1 else 0.0,
-        }
-        if counterfactual and has_vp:
-            raw_null = self._call_policy(null_images, VP_INSTRUCTION_PREFIX + obs.instruction)
-            out["vla_vp_sensitivity"] = float(np.linalg.norm(raw_vp[:steps_k, :3] - raw_null[:steps_k, :3]))
-        return out
 
     def _resize(self, image: np.ndarray) -> np.ndarray:
         # Training resizes with PIL's bicubic filter (starVLA/dataloader/visual_prompt_datasets.py).

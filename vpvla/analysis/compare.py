@@ -2,7 +2,7 @@
 
 Replaces the 18 one-off legacy `score_*.py` scripts: everyday comparisons run from the CLI
 (`vpvla summarize`, `vpvla compare`), while formal pre-registered studies take ~40 lines on
-top of `Run`, `compare_runs`, `holm_report`, and `offline_asm_eval`.
+top of `Run`, `compare_runs` and `offline_asm_eval`.
 """
 
 from __future__ import annotations
@@ -15,31 +15,31 @@ from typing import Any, Literal
 
 import numpy as np
 
-from vpvla.controllers.selector import ENERGY_PLANNER_KJ, ENERGY_VLA_KJ, TwoModelASM
+from vpvla.controllers.selector import TwoModelASM
 from vpvla.environment import difference
 from vpvla.provenance import require_clean
 from vpvla.scenes import TASKS
 from vpvla.schema import EpisodeRecord, RunManifest, load_episodes, matched_keys, read_manifest
 
-from .stats import bootstrap_interval, cluster_bootstrap_interval, holm, sign_flip, unit_sums
+from .stats import bootstrap_interval, cluster_bootstrap_interval, sign_flip, unit_sums
 
 UnitMode = Literal["episode", "index"]
 
 # The settings that choose each recorded model input. When two runs both load an input, its bytes may differ only if
 # one of these settings does, because that difference is then what the comparison is about.
 _INPUT_SETTINGS: dict[str, tuple[str, ...]] = {
-    "vlm": ("policy.vlm_extra_args",),
+    "vlm": (),
     "vp_sam": ("policy.sam_extra_args",),
     "planner_sam": ("planner.sam_extra_args", "policy.sam_extra_args"),
-    "depth": ("planner.depth_model",),
+    "depth": (),
     "depth_bank": (),
     "selector": ("selector_path",),
     "policy": ("policy.kind", "policy.ckpt_path", "policy.policy_extra_args"),
 }
 # Settings that choose the trials, which are matched one by one, or only how they are executed and recorded.
 _EXECUTION_SETTINGS = set(
-    "name suite tasks layouts episode_range resume gpu workers spread_tasks mps batch_wait_ms use_unix_sockets use_shm "
-    "save_videos record_demos measure_energy".split()
+    "name suite tasks layouts episode_range resume gpu workers spread_tasks mps save_videos record_demos "
+    "measure_energy".split()
 )
 
 
@@ -69,10 +69,6 @@ class Run:
         ordered = [t for t in TASKS if t in present]
         extras = sorted(present - set(ordered))
         return ordered + extras
-
-    def success_rate(self, task: str | None = None) -> float:
-        recs = [r for r in self.records if task is None or r.task == task]
-        return float(np.mean([float(r.success) for r in recs])) if recs else float("nan")
 
     def per_task_rates(self) -> dict[str, tuple[int, int, float]]:
         out: dict[str, tuple[int, int, float]] = {}
@@ -177,8 +173,6 @@ def compare_arms(
     """Compare two outcome dicts `{(task, episode_id): success_float}` with exact sign-flip + bootstrap CI.
 
     Outcomes have no provenance, so nothing here checks that the two arms are comparable. `compare_runs` does.
-    The study scorers call this function on archived trials and make their own checks: `require_clean` and exact
-    settings where a run recorded its provenance, and complete, matched trials for the older paper runs.
     """
     keys = _complete_keys(new_outcomes, base_outcomes, unit_mode)
     if not keys:
@@ -313,23 +307,12 @@ def compare_runs(
     return replace(comparison, n_dropped=dropped, exploratory=tuple(confounds) if exploratory else None)
 
 
-def holm_report(comparisons: list[PairComparison], alpha: float = 0.05) -> tuple[list[bool], list[str]]:
-    """Apply Holm step-down correction to a family of `PairComparison`s and return formatted lines."""
-    flags = holm([c.p_value for c in comparisons], alpha=alpha)
-    lines = [c.format_line(significant=sig) for c, sig in zip(comparisons, flags, strict=True)]
-    return flags, lines
-
-
 def offline_asm_eval(
     planner_run: Run,
     policy_run: Run,
     asm: TwoModelASM,
-    *,
-    energy_lambda: float = 0.0,
-    energy_planner_kj: float = ENERGY_PLANNER_KJ,
-    energy_vla_kj: float = ENERGY_VLA_KJ,
 ) -> dict[str, Any]:
-    """Score a trained TwoModelASM offline on paired planner & policy Runs (optional Lagrangian energy weight)."""
+    """Score a trained TwoModelASM offline on paired planner & policy Runs."""
     keys = matched_keys(planner_run.by_key, policy_run.by_key, same_instruction=True)
     planner_out: dict[tuple[str, int], float] = {}
     policy_out: dict[tuple[str, int], float] = {}
@@ -338,14 +321,7 @@ def offline_asm_eval(
     choices: dict[tuple[str, int], str] = {}
     for k in keys:
         pr, vr = planner_run.by_key[k], policy_run.by_key[k]
-        decision = asm.decide(
-            pr.controller,
-            k[0],
-            instruction=pr.instruction,
-            energy_lambda=energy_lambda,
-            energy_planner_kj=energy_planner_kj,
-            energy_vla_kj=energy_vla_kj,
-        )
+        decision = asm.decide(pr.controller, k[0], instruction=pr.instruction)
         choice = str(decision["choice"])
         choices[k] = choice
         yp, yv = float(pr.success), float(vr.success)
@@ -354,7 +330,6 @@ def offline_asm_eval(
         asm_out[k] = yp if choice == "planner" else yv
         oracle_out[k] = max(yp, yv)
     planner_share = float(np.mean([c == "planner" for c in choices.values()]))
-    est_kj = planner_share * energy_planner_kj + (1.0 - planner_share) * energy_vla_kj
     return {
         "n_episodes": len(keys),
         "planner_rate": float(np.mean(list(planner_out.values()))),
@@ -362,39 +337,6 @@ def offline_asm_eval(
         "asm_rate": float(np.mean(list(asm_out.values()))),
         "oracle_rate": float(np.mean(list(oracle_out.values()))),
         "planner_share": planner_share,
-        "energy_lambda": float(energy_lambda),
-        "estimated_kj": est_kj,
         "outcomes": {"planner": planner_out, "policy": policy_out, "asm": asm_out, "oracle": oracle_out},
         "choices": choices,
     }
-
-
-def offline_energy_pareto(
-    planner_run: Run,
-    policy_run: Run,
-    asm: TwoModelASM,
-    *,
-    lambdas: Sequence[float] = (0.0, 0.005, 0.01, 0.02, 0.035, 0.05, 0.075, 0.1, 0.15),
-    energy_planner_kj: float = ENERGY_PLANNER_KJ,
-    energy_vla_kj: float = ENERGY_VLA_KJ,
-) -> list[dict[str, float]]:
-    """Sweep Lagrangian energy weight `lambda` to trace the accuracy-vs-energy Pareto frontier."""
-    curve: list[dict[str, float]] = []
-    for lam in lambdas:
-        res = offline_asm_eval(
-            planner_run,
-            policy_run,
-            asm,
-            energy_lambda=float(lam),
-            energy_planner_kj=energy_planner_kj,
-            energy_vla_kj=energy_vla_kj,
-        )
-        curve.append(
-            {
-                "lambda": float(lam),
-                "asm_rate": res["asm_rate"],
-                "planner_share": res["planner_share"],
-                "estimated_kj": res["estimated_kj"],
-            }
-        )
-    return curve

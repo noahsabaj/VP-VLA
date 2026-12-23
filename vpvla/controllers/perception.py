@@ -14,6 +14,7 @@ from .geometry import CameraView, depth_roughness, short_width
 from .motion import FINGER_CLOSED, FINGER_OPEN
 
 SAM_THRESHOLDS = (0.5, 0.3, 0.1, 0.03)
+DEPTH_COMPLETION_THRESHOLD = 0.3
 
 
 def mask_contains(mask: np.ndarray, point: tuple[float, float] | list[float]) -> bool:
@@ -54,24 +55,18 @@ class LocatedObject:
 
 
 class ObjectLocalizer:
-    """Finds 3D object poses from SAM 3.1 + CameraView depth (or simulator truth for debugging)."""
+    """Finds 3D object poses from SAM 3.1 + CameraView depth."""
 
     def __init__(
         self,
         sam_client: Any | None = None,
         *,
-        target_source: str = "camera",
-        min_score: float = 0.0,
         depth_client: Any | None = None,
-        depth_completion_threshold: float = 0.3,
         target_plane: bool = False,
         measure_shift: bool = False,
     ) -> None:
         self.sam = sam_client
-        self.target_source = target_source
-        self.min_score = min_score
         self.depth_client = depth_client
-        self.depth_completion_threshold = float(depth_completion_threshold)
         self.target_plane = target_plane
         self.measure_shift = measure_shift
 
@@ -100,11 +95,6 @@ class ObjectLocalizer:
         truth = None
         if step_index == 0 and obs.sim_truth is not None:
             truth = obs.sim_truth.grasp_object if which == "grasp" else obs.sim_truth.place_target
-
-        if self.target_source == "sim":
-            if truth is None:
-                return None
-            return LocatedObject(center=truth["center"], top=truth["top"], bottom=truth["bottom"])
 
         if not name or self.sam is None:
             return None
@@ -137,7 +127,7 @@ class ObjectLocalizer:
 
         # Optional scale-aligned monocular depth completion fallback when object depth is missing
         if self.depth_client is not None:
-            if view.valid_fraction(mask) < self.depth_completion_threshold:
+            if view.valid_fraction(mask) < DEPTH_COMPLETION_THRESHOLD:
                 mono = self.depth_client.predict(image)
                 completed = align_monocular_depth(view.depth, mono, fill_mask=mask.astype(bool))
                 view.fill_missing_depth(completed)
@@ -146,7 +136,6 @@ class ObjectLocalizer:
                     features_out[f"{which}_depth_completed"] = True
                     features_out[f"{which}_completed_points"] = len(pts)
 
-        rejected = bool(self.min_score and score < self.min_score)
         if vlm_sam_log is not None:
             vlm_sam_log.append(
                 {
@@ -155,10 +144,9 @@ class ObjectLocalizer:
                     "name": name,
                     "score": score,
                     "covers_point": point is not None and mask_contains(mask, point),
-                    "rejected": rejected,
                 }
             )
-        if rejected or len(pts) < 5:
+        if len(pts) < 5:
             return None
 
         center = np.median(pts[:, :2], axis=0)

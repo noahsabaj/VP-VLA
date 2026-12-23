@@ -16,8 +16,11 @@ from .motion import WORKSPACE, MotionExecutor
 from .perception import LocatedObject, ObjectLocalizer
 from .task_planners import MoveStep, RuleTaskPlanner, TaskPlanner
 
-# A later move's object counts as held only within this distance of the gripper, as in `obstacle_view`.
-HELD_RADIUS_M = 0.08
+PREGRASP_HEIGHT_M = 0.06
+PLACE_HEIGHT_M = 0.05
+GRASP_RETRIES = 1
+RETRY_PERTURB_M = 0.015
+RETRY_LOWER_Z_M = 0.005
 
 
 class PickAndPlaceController:
@@ -32,25 +35,13 @@ class PickAndPlaceController:
         depth_noise: DepthNoise | None = None,
         missing_depth: MissingDepth | None = None,
         second_view: str = "none",
-        pregrasp_height: float = 0.06,
-        place_height: float = 0.05,
-        min_grip: float = MIN_GRIP_M,
-        grasp_retries: int = 1,
-        retry_perturb_m: float = 0.015,
-        retry_lower_z_m: float = 0.005,
-        pause_between_steps: bool = False,
-        pause_after_lift: bool = False,
     ) -> None:
         self.motion, self.localizer = motion, localizer
         self.task_planner: TaskPlanner = task_planner if task_planner is not None else RuleTaskPlanner()
         self.depth_noise = depth_noise if depth_noise is not None else DepthNoise("none")
         self.missing_depth = missing_depth if missing_depth is not None else MissingDepth("none")
         self.second_view = second_view
-        self.pregrasp_height, self.place_height, self.min_grip = pregrasp_height, place_height, min_grip
-        self.grasp_retries = grasp_retries
-        self.retry_perturb_m, self.retry_lower_z_m = float(retry_perturb_m), float(retry_lower_z_m)
-        self.pause_between_steps = bool(pause_between_steps)
-        self.pause_after_lift = bool(pause_after_lift)
+        self.pause_between_steps = False  # the selector sets it for per-move routing
         self.episode_key = ""
         self._clear()
 
@@ -63,7 +54,7 @@ class PickAndPlaceController:
         self.grasp: LocatedObject | None = None
         self.place: LocatedObject | None = None
         self.hold_offset = self.place_top = 0.0
-        self.retries_left = self.grasp_retries
+        self.retries_left = GRASP_RETRIES
         self.first_look_done = self.target_depth_missing = self.transit_contact = False
         self.ee_trace: list[np.ndarray] = []
         self.stats: dict[str, Any] = {
@@ -143,24 +134,14 @@ class PickAndPlaceController:
 
     def is_holding(self, obs: Observation) -> bool:
         """Proprioceptive hardware-real check: gripper commanded closed and fingers resting on an object."""
-        return gripper_holds(float(obs.robot.finger_mean), self.motion.gripper, self.min_grip)
-
-    def current_targets(self) -> tuple[np.ndarray | None, np.ndarray | None]:
-        """Return localized 3D `(grasp_xyz, place_xyz)` in robot base frame, or None if unavailable."""
-        grasp_xyz = self.grasp.center3 if self.grasp is not None else None
-        place_xyz = (
-            np.array([self.place.center[0], self.place.center[1], self.place.top], float)
-            if self.place is not None
-            else None
-        )
-        return grasp_xyz, place_xyz
+        return gripper_holds(float(obs.robot.finger_mean), self.motion.gripper)
 
     def inspect_step(self, obs: Observation, step_index: int) -> dict[str, Any]:
         """Inspect and pre-plan MoveStep `step_index` on live frame `obs`, returning step-local ASM stats."""
         self.motion.ensure_home(obs)
         self.motion.discard_motion()
         self.grasp = self.place = None
-        self.step_index, self.retries_left, self.retry_attempt = int(step_index), self.grasp_retries, 0
+        self.step_index, self.retries_left, self.retry_attempt = int(step_index), GRASP_RETRIES, 0
         self.stats["failure"] = None
         step_features: dict[str, Any] = {}
         plans_before = len(self.stats["plans"])
@@ -186,26 +167,6 @@ class PickAndPlaceController:
             first_look_model=METER.snapshot(),
         )
         return self.stats
-
-    def _advance_completed_steps(self, obs: Observation, *, xy_tol_m: float = 0.065) -> int:
-        """Hardware-real multi-step takeover check: skip subtasks whose object is already on its target."""
-        if len(self.steps) <= 1 or self.step_index >= len(self.steps) - 1:
-            return self.step_index
-        view = self._view(obs)
-        while self.step_index < len(self.steps) - 1:
-            move = self.steps[self.step_index]
-            obj = self._locate_grasp(obs, view, self.step_index, point_is_hint=True)
-            tgt = self.localizer.locate(
-                obs, view, move.target_name, "place", point=move.target_point, step_index=self.step_index
-            )
-            if obj is None or tgt is None:
-                break
-            dist_xy = float(np.linalg.norm(obj.center[:2] - tgt.center[:2]))
-            if dist_xy <= xy_tol_m:
-                self.step_index += 1
-            else:
-                break
-        return self.step_index
 
     def _load_plan(self, obs: Observation) -> bool:
         """Plan the task on this frame and store its steps. Records the failure and returns False without a plan."""
@@ -236,72 +197,11 @@ class PickAndPlaceController:
             **log,
         )
 
-    def _find_held(self, obs: Observation, *, point_is_hint: bool) -> LocatedObject | None:
-        """Locate the held object. It belongs to the current move unless a later move's object is nearer and in reach.
-
-        `step_index` moves to that object's move. An earlier move that is still incomplete is not revisited.
-        If the current object is not found and no later one is within `HELD_RADIUS_M`, the result is None.
-        """
-        view = self._view(obs)
-        found = {
-            i: obj
-            for i in range(self.step_index, len(self.steps))
-            if (obj := self._locate_grasp(obs, view, i, point_is_hint=point_is_hint)) is not None
-        }
-        distance = {i: float(np.linalg.norm(obj.center3 - obs.robot.ee_pose[:3])) for i, obj in found.items()}
-        nearest = min(distance, key=distance.__getitem__, default=self.step_index)
-        if nearest != self.step_index and distance[nearest] <= HELD_RADIUS_M:
-            self.step_index, self.place = nearest, None
-        return found.get(self.step_index)
-
-    def begin_takeover(self, obs: Observation, last_policy_gripper: float) -> dict[str, Any]:
-        """DAgger / live-imitation takeover entry point after a policy drove N steps."""
-        self.motion.ensure_home(obs)
-        self.motion.seed_episode(self.episode_key)
-        self.motion.discard_motion()
-        self.stats["failure"] = None
-        self.retries_left, self.retry_attempt = self.grasp_retries, 0
-        grip = float(obs.robot.finger_mean)
-        holding = gripper_holds(grip, last_policy_gripper, self.min_grip)
-        info = {"takeover": "holding" if holding else "grasp", "takeover_grip": grip}
-        self.stats.update(info)
-        if not holding:
-            self.motion.gripper = GRIPPER_OPEN
-            if not self.steps:
-                self._approach(obs, is_first_look=True)
-                if len(self.steps) > 1 and self.phase != "done":
-                    before = self.step_index
-                    after = self._advance_completed_steps(obs)
-                    if after != before:
-                        self._approach(obs, is_first_look=False, locate_place=True)
-            else:
-                self._advance_completed_steps(obs)
-                self._approach(obs, is_first_look=False, locate_place=True)
-            return info
-
-        self.first_look_done, self.motion.gripper = True, GRIPPER_CLOSED
-        planned_earlier = bool(self.steps)
-        if not planned_earlier and not self._load_plan(obs):
-            self._fail("takeover: no feasible plan")
-            return info
-        held = self._find_held(obs, point_is_hint=planned_earlier)
-        if held is None:
-            self._fail("held object not found")
-            return info
-        self.grasp = held
-        self.hold_offset = float(obs.robot.ee_pose[2] - held.bottom)
-        target = obs.robot.target_pose
-        self.motion.start_straight(target, np.r_[target[:2], target[2] + 0.08, target[3:]])
-        self.phase = "lift"
-        return info
-
     def step(self, obs: Observation) -> StepAction:
         if self.phase == "start":
             self.first_look(obs)
         if self.phase == "done":
             return self.motion.command(obs, None, terminate=True)
-        if self.phase == "await_handback":
-            return self.motion.command(obs, None)
 
         if self.phase.startswith("transit"):
             self.ee_trace.append(obs.robot.ee_pose[:3].copy())
@@ -385,9 +285,6 @@ class PickAndPlaceController:
                 self._record_loc_stats("place", place)
                 if is_first_look and place.error_xy is not None:
                     self.stats["initial_place_error_xy"] = place.error_xy
-            if is_first_look and sam_log and any(entry["rejected"] for entry in sam_log):
-                self._fail("VLM plan: SAM score below the minimum")
-                return
 
         if grasp is None:
             self._fail("grasp object not found")
@@ -395,13 +292,13 @@ class PickAndPlaceController:
 
         self.grasp = grasp
         grasp_xy = grasp.center.copy()
-        if self.retry_attempt > 0 and self.retry_perturb_m > 0.0:
+        if self.retry_attempt > 0:
             offset_xy = self._retry_offset_xy(grasp, self.retry_attempt)
             grasp_xy = grasp_xy + offset_xy
             self.stats.setdefault("retry_offsets_xy", []).append(offset_xy.tolist())
         home = self.motion.ensure_home(obs)
         orient = grasp_orientation(home, grasp.points_xy)
-        goal = np.concatenate([[grasp_xy[0], grasp_xy[1], grasp.top + self.pregrasp_height], orient])
+        goal = np.concatenate([[grasp_xy[0], grasp_xy[1], grasp.top + PREGRASP_HEIGHT_M], orient])
 
         if feat_out is not None:
             feat_out["grasp_turn_rad"] = rotation_angle(np.r_[np.zeros(3), home], np.r_[np.zeros(3), orient])
@@ -416,12 +313,12 @@ class PickAndPlaceController:
         sign = 1.0 if attempt % 2 == 1 else -1.0
         pts = grasp.points_xy
         if pts is None or len(pts) < 10:
-            return np.array([sign * self.retry_perturb_m, 0.0], dtype=np.float64)
+            return np.array([sign * RETRY_PERTURB_M, 0.0], dtype=np.float64)
         centered = pts - pts.mean(axis=0)
         major = np.linalg.eigh(centered.T @ centered)[1][:, -1]
         proj = centered @ major
         half_span = 0.5 * float(np.percentile(proj, 90) - np.percentile(proj, 10))
-        return (sign * min(self.retry_perturb_m, max(0.004, 0.45 * half_span))) * np.asarray(major, dtype=np.float64)
+        return (sign * min(RETRY_PERTURB_M, max(0.004, 0.45 * half_span))) * np.asarray(major, dtype=np.float64)
 
     def _advance_phase(self, obs: Observation) -> None:
         phase, target = self.phase, obs.robot.target_pose
@@ -430,8 +327,8 @@ class PickAndPlaceController:
             assert self.grasp is not None and self.motion.active_goal is not None
             self.stats["pregrasp_error"] = self.motion.distance_to(obs, self.motion.active_goal)
             grasp_z = max(0.5 * (self.grasp.top + self.grasp.bottom), self.grasp.bottom + 0.01)
-            if self.retry_attempt > 0 and self.retry_lower_z_m > 0.0:
-                grasp_z = max(grasp_z - self.retry_lower_z_m, self.grasp.bottom + 0.004)
+            if self.retry_attempt > 0:
+                grasp_z = max(grasp_z - RETRY_LOWER_Z_M, self.grasp.bottom + 0.004)
             self.hold_offset = grasp_z - self.grasp.bottom
             self.motion.start_straight(target, np.r_[target[:2], grasp_z, target[3:]])
             self.phase = "descend"
@@ -444,7 +341,7 @@ class PickAndPlaceController:
         elif phase == "lift":
             grip = float(obs.robot.finger_mean)
             self.stats.setdefault("grip_after_lift", []).append(grip)
-            if grip < self.min_grip:
+            if grip < MIN_GRIP_M:
                 if self.retries_left > 0:
                     self.retries_left -= 1
                     self.retry_attempt += 1
@@ -453,9 +350,6 @@ class PickAndPlaceController:
                     self.phase = "reopen"
                     return
                 self._fail("grasp missed")
-                return
-            if self.pause_after_lift:
-                self.phase = "await_handback"
                 return
 
             move = self.steps[self.step_index]
@@ -476,9 +370,7 @@ class PickAndPlaceController:
             self._record_loc_stats("place", place)
             self.place_top = place.top
             home = self.motion.ensure_home(obs)
-            goal = np.concatenate(
-                [[place.center[0], place.center[1], max(place.top + self.place_height, target[2])], home]
-            )
+            goal = np.concatenate([[place.center[0], place.center[1], max(place.top + PLACE_HEIGHT_M, target[2])], home])
             self.phase = "transit_place" if self._plan_move(obs, goal, view, label="place") else "done"
         elif phase == "reopen":
             self._approach(obs, is_first_look=False)
@@ -500,7 +392,7 @@ class PickAndPlaceController:
                 self.phase = "done"
                 return
             self.step_index += 1
-            self.retries_left, self.retry_attempt = self.grasp_retries, 0
+            self.retries_left, self.retry_attempt = GRASP_RETRIES, 0
             self.motion.start_straight(target, np.r_[target[:2], target[2] + 0.06, target[3:]])
             self.phase = "retreat"
         elif phase == "retreat":

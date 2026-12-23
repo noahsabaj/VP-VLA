@@ -9,7 +9,7 @@ from .instructions import (
 from .instructions import (
     NAMES as INSTRUCTION_NAMES,
 )
-from .noise import DepthNoise, MissingDepth, RGBNoise, sweep_level
+from .noise import NOISE_SEED, DepthNoise, MissingDepth, RGBNoise, sweep_level
 from .specs import (
     CUSTOM_TASKS,
     MODEL_SCALES,
@@ -32,6 +32,7 @@ __all__ = [
     "INSTRUCTION_NAMES",
     "INSTRUCTION_SETS",
     "MODEL_SCALES",
+    "NOISE_SEED",
     "PICK_MODELS",
     "SUITES",
     "TASKS",

@@ -9,7 +9,7 @@ import numpy as np
 from vpvla.scenes.noise import rotvec_to_mat
 
 from .base import StepAction
-from .geometry import euler_to_matrix, mat_to_rotvec, matrix_to_euler, pose_to_mat
+from .geometry import matrix_to_euler, pose_to_mat
 
 
 def label_from_action(action: StepAction | dict[str, Any]) -> np.ndarray:
@@ -22,16 +22,6 @@ def label_from_action(action: StepAction | dict[str, Any]) -> np.ndarray:
         grip = float(np.asarray(action["gripper"], dtype=np.float64).reshape(-1)[0])
     rpy = matrix_to_euler(rotvec_to_mat(rot))
     return np.concatenate([np.asarray(wv, dtype=np.float64).reshape(3), rpy, [1.0 if grip > 0.0 else 0.0]])
-
-
-def action_from_label(label: np.ndarray) -> StepAction:
-    """Inverse of `label_from_action` (WidowX Bridge, action_scale=1)."""
-    arr = np.asarray(label, dtype=np.float64)
-    return StepAction(
-        world_vector=arr[:3].copy(),
-        rot_axangle=mat_to_rotvec(euler_to_matrix(arr[3:6])),
-        gripper=1.0 if arr[6] > 0.5 else -1.0,
-    )
 
 
 def state_from_ee_pose(ee_pose: np.ndarray, gripper_open: float) -> np.ndarray:

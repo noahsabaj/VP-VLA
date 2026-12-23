@@ -20,6 +20,7 @@ from helpers import make_obs
 
 from vpvla.__main__ import _eval_config, build_parser
 from vpvla.config import (
+    _READERS,
     REPO_ROOT,
     EvalConfig,
     LayoutConfig,
@@ -30,11 +31,9 @@ from vpvla.config import (
     _setting,
 )
 from vpvla.controllers import (
-    MimicPolicyController,
     MoveStep,
     ObjectLocalizer,
     SelectorController,
-    SimTruth,
     StepAction,
     mimic_policy,
     vpvla_policy,
@@ -118,13 +117,13 @@ def test_allocate_ports_and_server_plans(tmp_path) -> None:
     assert [s.name for s in specs] == ["policy"]
     assert "vpvla.services.mimic_video" in specs[0].cmd
 
-    # Selector (vpvla + task_source=vp) -> 3 servers (policy, vp_sam, vp_vlm; planner reuses BOTH vp_sam and vp_vlm!)
+    # Selector (vpvla + VLM plan) -> 3 servers (policy, vp_sam, vp_vlm; planner reuses BOTH vp_sam and vp_vlm!)
     ep, specs = build_server_plan(
         EvalConfig(
             name="s",
             controller="selector",
             selector_path="asm.json",
-            planner=PlannerConfig(task_source="vp"),
+            planner=PlannerConfig(task_source="vlm"),
         ),
         machine,
         tmp_path,
@@ -142,7 +141,7 @@ def test_allocate_ports_and_server_plans(tmp_path) -> None:
             name="s2",
             controller="selector",
             selector_path="asm.json",
-            planner=PlannerConfig(task_source="vp", sam_extra_args=["--cache-size", "4"]),
+            planner=PlannerConfig(task_source="vlm", sam_extra_args=["--cache-size", "4"]),
         ),
         machine,
         tmp_path,
@@ -163,43 +162,35 @@ def test_allocate_ports_and_server_plans(tmp_path) -> None:
         ["--controller", "vla", "--policy", "mimic"],
         ["--controller", "planner", "--task-source", "vlm"],
         ["--controller", "planner", "--task-source", "vlm", "--monocular"],
-        ["--controller", "planner", "--task-source", "vp"],
         ["--controller", "selector", "--selector", "asm.json"],
     ],
 )
-def test_no_fast_reaches_every_server_but_keeps_seeding(tmp_path, flags) -> None:
+def test_every_server_gets_the_flags_of_the_recorded_runs(tmp_path, flags) -> None:
     machine = MachineConfig(default_ckpt="/ckpt.pt", mimic_checkpoints="/mimic")
     seed = [] if "mimic" in flags else ["--vlm-seed-offset", "3"]
 
-    def commands(*extra):
-        args = [f for f in flags if f != "--monocular"]
-        cfg = _eval_config(build_parser().parse_args(["eval", "--name", "x", *args, *seed, *extra]))
-        if "--monocular" in flags:
-            cfg.planner.depth_completion = "monocular"
-        cfg.validate()
-        return {s.name: s.cmd for s in build_server_plan(cfg, machine, tmp_path)[1]}
-
-    fast, plain = commands(), commands("--no-fast")
-    assert fast.keys() == plain.keys()
-    for name, cmd in fast.items():
-        assert "--tf32" in cmd and not {"--tf32", "--compile"} & set(plain[name])
+    args = [f for f in flags if f != "--monocular"]
+    cfg = _eval_config(build_parser().parse_args(["eval", "--name", "x", *args, *seed]))
+    if "--monocular" in flags:
+        cfg.planner.depth_completion = "monocular"
+    cfg.validate()
+    for spec in build_server_plan(cfg, machine, tmp_path)[1]:
+        name, cmd = spec.name, spec.cmd
+        assert "--tf32" in cmd
         if "vlm" in name:
-            i = cmd.index("--seed-per-query")
-            assert cmd[i - 2 : i + 3] == ["--attn", "sdpa", "--seed-per-query", "--compile", "--tf32"]
-            assert plain[name][-3:] == ["--seed-per-query", "--seed-offset", "3"]
+            i = cmd.index("--attn")
+            assert cmd[i:] == ["--attn", "sdpa", "--seed-per-query", "--compile", "--tf32", "--seed-offset", "3"]
         # SAM answers one frame at a time, so it takes no batching options.
-        assert ("--max-batch-size" in cmd) == ("sam" not in name and name != "depth")
+        if "sam" in name or name == "depth":
+            assert "--max-batch-size" not in cmd
+        else:
+            i = cmd.index("--max-batch-size")
+            assert cmd[i : i + 4] == ["--max-batch-size", "4", "--batch-wait-ms", "6"]
 
 
-def test_planner_speed_setting_does_not_reach_the_vp_servers(tmp_path) -> None:
-    cfg = EvalConfig(name="x", controller="vla", policy=PolicyConfig(fast=False, ckpt_path="/ckpt.pt"))
-    assert cfg.planner.fast
-    assert not [s.name for s in build_server_plan(cfg, MachineConfig(), tmp_path)[1] if "--tf32" in s.cmd]
-
-
-@pytest.mark.parametrize("controller", ["planner", "vla", "selector", "takeover", "null"])
+@pytest.mark.parametrize("controller", ["planner", "vla", "selector", "null"])
 def test_worker_builds_each_controller(monkeypatch, tmp_path, controller) -> None:
-    from vpvla.controllers import PickAndPlaceController, TakeoverController
+    from vpvla.controllers import PickAndPlaceController
     from vpvla.sim.energy import NullController
 
     def fake(kind):
@@ -214,8 +205,6 @@ def test_worker_builds_each_controller(monkeypatch, tmp_path, controller) -> Non
         cfg.planner.task_source = "vlm"
     if controller == "selector":
         cfg.selector_path = "asm.json"
-    if controller == "takeover":
-        cfg.takeover_steps = (3, 9)
     cfg.validate()
     machine = MachineConfig(default_ckpt="weights/a.pt")
     endpoints, _ = build_server_plan(cfg, machine, tmp_path, socket_dir=tmp_path)
@@ -224,7 +213,6 @@ def test_worker_builds_each_controller(monkeypatch, tmp_path, controller) -> Non
     kinds = {
         "planner": PickAndPlaceController,
         "selector": SelectorController,
-        "takeover": TakeoverController,
         "null": NullController,
     }
     if controller != "vla":
@@ -244,7 +232,6 @@ CHANGED = {
     "noise.rgb": "harsh",
     "noise.missing_depth": "target",
     "planner.task_source": "vlm",
-    "planner.target_source": "sim",
     "planner.depth_completion": "target_plane",
     "policy.kind": "mimic",
     "policy.ckpt_path": "b.pt",
@@ -254,23 +241,16 @@ CHANGED = {
     "policy.mimic_action_steps": 3,
     "selector_path": "b.json",
     "subtask_prompt": "episode",
-    "takeover_steps": (4, 5),
-    "use_unix_sockets": False,
-    "use_shm": False,
     "episode_steps": 7,
     "episode_range": (1, 2),
 }
 # The controllers receive these in every run but use them only under the condition in the table of readers, which
 # the two tests called *_settings_matter_only_* check by running them.
 USED_BY_CONTROLLER = (
-    "escalate_margin",
     "subtask_prompt",
-    "subtask_vla_max_steps",
-    "vla_confidence_probe",
     "policy.handoff_first_look",
     "policy.sam_refresh_every",
     "planner.depth_completion",
-    "planner.depth_completion_threshold",
 )
 
 
@@ -300,32 +280,22 @@ def _change(cfg: EvalConfig, name: str) -> EvalConfig:
 
 def _variants() -> Iterator[EvalConfig]:
     """Runs for every way in which the controller, policy and planner decide what is read."""
-    policies = [
-        PolicyConfig(fast=fast, **kind)
-        for kind in ({}, {"kind": "mimic"}, {"kind": "mimic", "mimic_visual_prompts": True})
-        for fast in (True, False)
-    ]
+    policies = [PolicyConfig(), PolicyConfig(kind="mimic")]
     planners = [
-        PlannerConfig(task_source=source, target_source=target, depth_completion=depth, sam_extra_args=args)
-        for source, target, depth, args in product(
-            ("rule", "vlm", "vp"), ("camera", "sim"), ("none", "monocular"), ([], ["--cache-size=4"])
-        )
+        PlannerConfig(task_source=source, depth_completion=depth, sam_extra_args=args)
+        for source, depth, args in product(("rule", "vlm"), ("none", "monocular"), ([], ["--cache-size=4"]))
     ]
     base = EvalConfig("x", layouts=LayoutConfig.parse("iid16", 3))
     yield replace(base, noise=NoiseConfig(depth="realistic", rgb="same"), controller="vla")
     yield replace(base, tasks=["PutSpoonOnTableClothInScene-v0", "PutCarrotOnPlateInScene-v0"])
-    for controller in ("null", "vla", "planner", "takeover", "selector"):
+    for controller in ("null", "vla", "planner", "selector"):
         cfg = replace(base, controller=controller)
         cfg.selector_path = "asm.json" if controller == "selector" else None
-        cfg.takeover_steps = (3, 3) if controller == "takeover" else None
         for policy in policies if cfg.needs_policy_server() else [PolicyConfig()]:
             for planner in planners if cfg.needs_planner() else [PlannerConfig()]:
-                options = [(False, False)]
-                if controller == "selector" and policy.fast and not planner.sam_extra_args:
-                    options += [(True, False), (False, True)]
-                for escalate, per_move in options:
+                for per_move in (False, True) if controller == "selector" else (False,):
                     variant = copy.deepcopy(replace(cfg, policy=policy, planner=planner))
-                    variant.escalate_on_failure, variant.per_subtask_routing = escalate, per_move
+                    variant.per_subtask_routing = per_move
                     try:
                         variant.validate()
                     except ValueError:
@@ -405,6 +375,10 @@ def launch(monkeypatch) -> Callable[[EvalConfig], str]:
     return run
 
 
+def _reads(cfg: EvalConfig, name: str) -> bool:
+    return all(is_read(cfg) for _, is_read, names in _READERS if name in names.split())
+
+
 def test_every_changed_setting_is_used_or_rejected(launch) -> None:
     for cfg in _variants():
         usual = launch(cfg)
@@ -412,16 +386,16 @@ def test_every_changed_setting_is_used_or_rejected(launch) -> None:
         for name in _settings():
             changed = _change(cfg, name)
             used = launch(changed) != usual
-            assert used == cfg.reads(name) or (used and name in USED_BY_CONTROLLER), (name, cfg)
+            assert used == _reads(cfg, name) or (used and name in USED_BY_CONTROLLER), (name, cfg)
             try:
                 changed.reject_ignored_settings()
                 error = ""
             except ValueError as exc:
                 error = str(exc)
-            assert (f"{name}={_setting(changed, name)!r} (" in error) == (not cfg.reads(name)), (name, cfg)
+            assert (f"{name}={_setting(changed, name)!r} (" in error) == (not _reads(cfg, name)), (name, cfg)
 
 
-def _play_selector(*, moves: int = 2, probe: bool = False, **options: Any) -> list[Any]:
+def _play_selector(*, moves: int = 2, **options: Any) -> list[Any]:
     """Every call that a selector makes in six steps when it slightly prefers the policy and its planner fails."""
     calls: list[Any] = []
 
@@ -444,7 +418,6 @@ def _play_selector(*, moves: int = 2, probe: bool = False, **options: Any) -> li
         first_look=log("first_look", look),
         inspect_step=log("inspect_step", look),
         step=log("planner.step", StepAction.hold()),
-        current_targets=lambda: (None, None),
         is_holding=lambda obs: False,
         finish_episode=log("planner.finish", {}),
     )
@@ -456,8 +429,6 @@ def _play_selector(*, moves: int = 2, probe: bool = False, **options: Any) -> li
         stats=dict,
         finish_episode=log("policy.finish", {}),
     )
-    if probe:
-        policy.probe_frame0_confidence = log("probe", {"vla_target_align": 1.0})
     asm = SimpleNamespace(decide=log("decide", {"choice": "vla", "p_planner": 0.5, "p_vla": 0.6}))
     selector = SelectorController(planner, policy, asm, **options)  # type: ignore[arg-type]
     selector.reset("PutSpoonOnTableClothInScene-v0/iid1/0", "tidy the table")
@@ -469,13 +440,8 @@ def _play_selector(*, moves: int = 2, probe: bool = False, **options: Any) -> li
 @pytest.mark.parametrize(
     ("setting", "value", "ignored_with", "used_with"),
     [
-        ("escalate_margin", 0.0, {}, {"escalate_on_failure": True}),
         ("subtask_prompt", "episode", {}, {"per_subtask_routing": True}),
-        ("subtask_vla_max_steps", 1, {}, {"per_subtask_routing": True}),
-        # A rule plan has one move, so there is no next one to route.
-        ("subtask_vla_max_steps", 1, {"per_subtask_routing": True, "moves": 1}, {"per_subtask_routing": True}),
         ("handoff_first_look", False, {"per_subtask_routing": True}, {"moves": 1}),
-        ("vla_confidence_probe", True, {"probe": False}, {"probe": True}),
     ],
 )
 def test_selector_settings_matter_only_with_their_option(setting, value, ignored_with, used_with) -> None:
@@ -483,19 +449,13 @@ def test_selector_settings_matter_only_with_their_option(setting, value, ignored
     assert _play_selector(**used_with) != _play_selector(**used_with, **{setting: value})
 
 
-def test_localizer_and_mimic_settings_matter_only_with_their_service() -> None:
+def test_monocular_and_plane_completion_change_the_place_target() -> None:
     mask = np.zeros((32, 32), dtype=bool)
     mask[8:20, 8:20] = True
-    box = {"center": np.zeros(2), "center3": np.zeros(3), "top": 0.1, "bottom": 0.0}
-    obs = make_obs(sim_truth=SimTruth(place_target=box))
-    obs.camera.depth[8:14, 8:20] = 0.0
-    seen: list[str] = []
-
-    def segment(*args: Any, **kwargs: Any) -> dict[str, Any]:
-        seen.append("sam")
-        return {"masks": np.stack([mask]), "scores": np.array([0.9]), "boxes": np.array([[8.0, 8.0, 20.0, 20.0]])}
-
-    sam = SimpleNamespace(segment=segment, segment_many=lambda *a, **k: [segment(), segment()])
+    obs = make_obs()
+    obs.camera.depth[8:17, 8:20] = 0.0  # a quarter of the target keeps its depth
+    found = {"masks": np.stack([mask]), "scores": np.array([0.9]), "boxes": np.array([[8.0, 8.0, 20.0, 20.0]])}
+    sam = SimpleNamespace(segment=lambda *args, **kwargs: found)
     depth = SimpleNamespace(predict=lambda image: np.full(image.shape[:2], 2.0, dtype=np.float32))
 
     def locate(**options: Any) -> str:
@@ -503,24 +463,7 @@ def test_localizer_and_mimic_settings_matter_only_with_their_service() -> None:
         localizer = ObjectLocalizer(sam, **options)
         return repr((localizer.locate(obs, CameraView(obs.camera), "towel", "place", features_out=features), features))
 
-    assert locate(depth_completion_threshold=0.01) == locate(depth_completion_threshold=0.9)
-    assert locate(depth_client=depth, depth_completion_threshold=0.01) != locate(
-        depth_client=depth, depth_completion_threshold=0.9
-    )
-    assert locate(target_source="sim") == locate(target_source="sim", target_plane=True, depth_client=depth)
-    assert len({locate(), locate(target_plane=True), locate(depth_client=depth, depth_completion_threshold=0.9)}) == 3
-
-    def detections(every: int, detector: Any) -> int:
-        answer = {"world_vector": np.zeros(3), "rot_axangle": np.zeros(3), "gripper": [1.0], "terminate_episode": [0.0]}
-        client = SimpleNamespace(reset_session=print, end_session=print, step_session=lambda *args: answer)
-        policy = MimicPolicyController(client, sam_client=detector, sam_refresh_every=every)  # type: ignore[arg-type]
-        seen.clear()
-        for _ in range(4):
-            policy.step(make_obs())
-        return len(seen)
-
-    assert detections(1, None) == detections(4, None) == 0 and detections(1, sam) > detections(4, sam)
-    assert not hasattr(MimicPolicyController, "probe_frame0_confidence")
+    assert len({locate(), locate(target_plane=True), locate(depth_client=depth)}) == 3
 
 
 def test_documented_eval_commands_are_accepted() -> None:
@@ -603,7 +546,6 @@ def test_spread_tasks_balances_each_pending_task_and_shows_load(capsys, tmp_path
         )
     )
     assert cfg.spread_tasks and EvalConfig.from_dict(cfg.to_dict()) == cfg
-    assert "spread_tasks" not in EvalConfig(name="legacy").to_dict()
     items = plan_work_items(cfg)
     original = items.copy()
 

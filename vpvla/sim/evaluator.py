@@ -119,8 +119,7 @@ def evaluate_episode(
     )
 
     if demo_recorder is not None:
-        demo_extra = controller.demo_metadata() if hasattr(controller, "demo_metadata") else {}
-        demo_recorder.finish(success, episode_stats=ep_stats, **demo_extra)
+        demo_recorder.finish(success, episode_stats=ep_stats)
 
     record = EpisodeRecord(
         episode_key=ep_key,

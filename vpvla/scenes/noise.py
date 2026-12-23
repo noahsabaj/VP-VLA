@@ -17,6 +17,7 @@ import numpy as np
 from . import measured_depth
 from .specs import TASKS
 
+NOISE_SEED = 0  # of every recorded run
 RGB_STREAM = 1
 MISSING_DEPTH_STREAM = 2
 HARSH_DEPTH: dict[str, float] = {

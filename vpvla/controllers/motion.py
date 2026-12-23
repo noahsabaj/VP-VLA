@@ -36,6 +36,8 @@ EE_LINK = "ee_gripper_link"
 ARM_DOF = 6
 FINGER_OPEN = 0.037
 FINGER_CLOSED = 0.015
+CLOUD_VOXEL_M = 0.01
+PLANNER_SEED = 0
 WORKSPACE = ((-0.15, -0.45, -0.05), (0.75, 0.45, 0.55))
 SPHERES_JSON = Path(__file__).with_name("widowx_spheres.json")
 
@@ -115,7 +117,6 @@ class MPlibPlanner:
     def __init__(
         self,
         planning_time: float = 2.0,
-        cloud_voxel: float = 0.01,
         *,
         use_screw_precheck: bool = True,
     ) -> None:
@@ -126,7 +127,6 @@ class MPlibPlanner:
         self.planner = mplib.Planner(urdf=str(urdf), move_group=EE_LINK)
         self._ee_idx = self.planner.user_link_names.index(EE_LINK)
         self.planning_time = float(planning_time)
-        self.cloud_voxel = float(cloud_voxel)
         self.use_screw_precheck = bool(use_screw_precheck)
 
     def seed(self, seed: int) -> None:
@@ -139,9 +139,9 @@ class MPlibPlanner:
         return np.concatenate([pose.p, pose.q])
 
     def plan(self, qpos: np.ndarray, goal_pose: np.ndarray, view: CameraView) -> PlanResult:
-        cloud = view.obstacle_cloud(voxel=self.cloud_voxel, workspace=WORKSPACE)
+        cloud = view.obstacle_cloud(voxel=CLOUD_VOXEL_M, workspace=WORKSPACE)
         t0 = time.perf_counter()
-        self.planner.update_point_cloud(cloud, resolution=self.cloud_voxel)
+        self.planner.update_point_cloud(cloud, resolution=CLOUD_VOXEL_M)
         q = np.concatenate([qpos[:ARM_DOF], [FINGER_OPEN, FINGER_OPEN]])
         goal = self._mplib.Pose(goal_pose[:3], goal_pose[3:])
         if self.use_screw_precheck and hasattr(self.planner, "plan_screw"):
@@ -174,7 +174,6 @@ class MotionExecutor:
         planner: Any | None = None,
         robot_spheres: Any | None = None,
         *,
-        planner_seed: int | None = 0,
         max_step_pos: float = 0.02,
         max_step_rot: float = 0.15,
         settle_steps: int = 3,
@@ -187,7 +186,6 @@ class MotionExecutor:
         else:
             shared_mplib = self.planner.planner if isinstance(self.planner, MPlibPlanner) else None
             self.robot_spheres = RobotSpheres(mplib_planner=shared_mplib)
-        self.planner_seed = planner_seed
         self.max_step_pos = max_step_pos
         self.max_step_rot = max_step_rot
         self.settle_steps = settle_steps
@@ -209,8 +207,8 @@ class MotionExecutor:
 
     def seed_episode(self, episode_key: str) -> None:
         """Deterministically seed MPlib for `episode_key`."""
-        if self.planner_seed is not None and hasattr(self.planner, "seed"):
-            seed_val = zlib.crc32(f"{self.planner_seed}/{episode_key}".encode()) % 2147483647 + 1
+        if hasattr(self.planner, "seed"):
+            seed_val = zlib.crc32(f"{PLANNER_SEED}/{episode_key}".encode()) % 2147483647 + 1
             self.planner.seed(seed_val)
 
     def start_episode(self, episode_key: str, obs: Observation) -> None:

@@ -60,6 +60,4 @@ def test_paired_patterns_need_an_explicit_bank_and_follow_its_assignment(tmp_pat
     cfg = EvalConfig(name="test", noise=NoiseConfig(missing_depth="paired_gaps"))
     # This check only needs to see which data files the orchestrator will fingerprint.
     monkeypatch.setattr("vpvla.provenance.provenance", lambda machine, *, files, **_: {"inputs": files})
-    monkeypatch.setattr(EvalConfig, "needs_planner_sam", lambda self: False)
-    monkeypatch.setattr(EvalConfig, "needs_planner_vlm", lambda self: False)
     assert file_digest(eval_provenance(cfg, None)["inputs"]["depth_bank"]) == file_digest(path)

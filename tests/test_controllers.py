@@ -22,7 +22,6 @@ from vpvla.controllers import (
     MimicPolicyController,
     MotionExecutor,
     MoveStep,
-    MultiStepRuleTaskPlanner,
     ObjectLocalizer,
     Observation,
     PickAndPlaceController,
@@ -31,11 +30,9 @@ from vpvla.controllers import (
     SelectorController,
     SimTruth,
     StepAction,
-    TakeoverController,
     TaskPlan,
     TwoModelASM,
     VlmTaskPlanner,
-    VpMarksTaskPlanner,
     VpvlaPolicyController,
 )
 from vpvla.controllers.base import MIN_GRIP_M, gripper_holds
@@ -57,7 +54,6 @@ from vpvla.controllers.vpvla_policy import (
     load_action_norm_stats,
     unnormalize_actions,
 )
-from vpvla.scenes import TASKS
 from vpvla.schema import EpisodeRecord, append_episode, load_episodes
 from vpvla.services.mimic_video import MimicRpcClient, MimicSessions
 from vpvla.services.rpc import RpcClient, packb, unpackb
@@ -65,7 +61,7 @@ from vpvla.sim.evaluator import evaluate_episode
 from vpvla.sim.timing import ModelMeter
 
 
-@pytest.mark.parametrize("first", ["vpvla.controllers", "vpvla.controllers.live_imitation", "vpvla.training.demos"])
+@pytest.mark.parametrize("first", ["vpvla.controllers", "vpvla.training.demos"])
 def test_controllers_do_not_depend_on_the_training_package(first: str) -> None:
     code = f"import sys, {first}\nassert {first!r}.startswith('vpvla.training') or 'vpvla.training' not in sys.modules"
     root = Path(__file__).resolve().parents[1]
@@ -171,7 +167,6 @@ class _FakeAdapter:
             ee_xyz=tuple(self.pos),
             finger_mean=self.finger,
             instruction=kwargs.get("current_instruction", "put the spoon on the towel"),
-            step_info=info,
             sim_truth=truth,
         )
         return obs, done, truncated, info
@@ -218,23 +213,13 @@ def test_task_planners() -> None:
     assert parsed.feasible and parsed.steps[0].object_name == "carrot"
     assert parsed.steps[0].object_point == pytest.approx((99.5, 49.5))
 
-    fake_vlm = SimpleNamespace(
-        generate=lambda images, prompt: {"text": raw},
-        decompose_task=lambda inst: ["pick up spoon", "place spoon on towel"],
-        detect_subtask=lambda **kw: (
-            {"target_object": "spoon", "target_location": None, "raw_response": "{}"}
-            if "pick" in kw["current_subtask"]
-            else {"target_object": "spoon", "target_location": "towel", "raw_response": "{}"}
-        ),
-    )
+    fake_vlm = SimpleNamespace(generate=lambda images, prompt: {"text": raw})
     assert VlmTaskPlanner(fake_vlm).plan("k", "put carrot on plate", img).feasible
-    vp_plan = VpMarksTaskPlanner(fake_vlm).plan("k", "put spoon on towel", img)
-    assert vp_plan.feasible and len(vp_plan.steps) == 1 and vp_plan.steps[0].target_name == "towel"
 
 
 def test_pick_and_place_end_to_end_via_evaluator(tmp_path) -> None:
     motion = MotionExecutor(planner=_FakePlanner(True), robot_spheres=lambda q: np.zeros((1, 4)))
-    localizer = ObjectLocalizer(sam_client=_FakeSAM(), target_source="sim")
+    localizer = _NamedLocalizer(spoon=(0.2, 0.0, 0.0, 0.04), towel=(0.2, 0.1, 0.0, 0.03))
     ctrl = PickAndPlaceController(motion, localizer, RuleTaskPlanner())
     adapter = _FakeAdapter(max_steps=120)
     videos: list[str] = []
@@ -462,22 +447,11 @@ def test_selector_training_and_meta_controller(tmp_path) -> None:
             return {"policy_steps": self.steps}
 
     motion = MotionExecutor(planner=_FakePlanner(False), robot_spheres=lambda q: np.zeros((1, 4)))
-    planner = PickAndPlaceController(motion, ObjectLocalizer(_FakeSAM(), target_source="sim"), RuleTaskPlanner())
+    planner = PickAndPlaceController(motion, ObjectLocalizer(_FakeSAM()), RuleTaskPlanner())
     policy = _CountingPolicy()
     sel = SelectorController(planner, policy, loaded)
     sel.reset(f"{task}/e11/0", "put the spoon on the towel")
-    sel.step(
-        make_obs(
-            sim_truth=SimTruth(
-                grasp_object={
-                    "center": np.array([0.2, 0.0]),
-                    "center3": np.array([0.2, 0.0, 0.02]),
-                    "top": 0.04,
-                    "bottom": 0.0,
-                }
-            )
-        )
-    )
+    sel.step(make_obs())
     assert sel.choice == "vla" and policy.steps == 1
     records = load_episodes(p_dir)
     assert fit_two_model(records, np.zeros(12)).describe()
@@ -501,37 +475,6 @@ def test_action_statistics_are_read_beside_the_checkpoint(tmp_path: Path) -> Non
         assert load_action_norm_stats(ckpt) == {"q01": value}
 
 
-def test_takeover_controller() -> None:
-    class _StubPolicy:
-        def __init__(self) -> None:
-            self.steps = 0
-
-        def reset(self, k, i) -> None:
-            self.steps = 0
-
-        def step(self, obs) -> StepAction:
-            self.steps += 1
-            return StepAction.hold(gripper=GRIPPER_CLOSED)
-
-        def finish_episode(self, s, info) -> dict[str, Any]:
-            return {"steps": self.steps}
-
-    motion = MotionExecutor(planner=_FakePlanner(True), robot_spheres=lambda q: np.zeros((1, 4)))
-    planner = PickAndPlaceController(motion, ObjectLocalizer(_FakeSAM(), target_source="sim"), RuleTaskPlanner())
-    ctrl = TakeoverController(_StubPolicy(), planner, (2, 2), seed=0)
-    ctrl.reset("PutSpoonOnTableClothInScene-v0/e11/0", "put the spoon on the towel")
-    truth = SimTruth(
-        grasp_object={"center": np.array([0.2, 0.0]), "center3": np.array([0.2, 0.0, 0.02]), "top": 0.04, "bottom": 0.0},
-        place_target={"center": np.array([0.2, 0.1]), "center3": np.array([0.2, 0.1, 0.02]), "top": 0.03, "bottom": 0.0},
-    )
-    ctrl.step(make_obs(finger_mean=0.025, sim_truth=truth))
-    ctrl.step(make_obs(finger_mean=0.025, sim_truth=truth))
-    assert ctrl.phase == "policy"
-    ctrl.step(make_obs(finger_mean=0.025, sim_truth=truth))
-    assert ctrl.phase == "planner" and ctrl.takeover_kind == "holding"
-    assert ctrl.demo_metadata()["first_step"] == 2
-
-
 class _RecordingPlanner(_FakePlanner):
     """Keeps every goal pose handed to the motion planner."""
 
@@ -548,36 +491,8 @@ def _motion(planner: _FakePlanner) -> MotionExecutor:
     return MotionExecutor(planner=planner, robot_spheres=lambda q: np.zeros((1, 4)))
 
 
-@pytest.mark.parametrize(("gripper", "kind"), [(GRIPPER_OPEN, "grasp"), (GRIPPER_CLOSED, "holding")])
-def test_takeover_keeps_the_first_frame_hand_orientation(gripper: float, kind: str) -> None:
-    policy = SimpleNamespace(reset=lambda k, i: None, step=lambda obs: StepAction.hold(gripper=gripper))
-    planner = _RecordingPlanner()
-    ctrl = TakeoverController(
-        policy, PickAndPlaceController(_motion(planner), ObjectLocalizer(target_source="sim")), (2, 2)
-    )
-    ctrl.reset("PutSpoonOnTableClothInScene-v0/e11/0", "put the spoon on the towel")
-    truth = SimTruth(
-        grasp_object={"center": np.array([0.2, 0.0]), "top": 0.04, "bottom": 0.0},
-        place_target={"center": np.array([0.2, 0.1]), "top": 0.03, "bottom": 0.0},
-    )
-    upright = make_obs(finger_mean=0.025, sim_truth=truth)
-    tilted = make_obs(finger_mean=0.025, sim_truth=truth)
-    tilted.robot.target_pose[3:] = [np.cos(0.3), np.sin(0.3), 0.0, 0.0]
-    ctrl.step(upright)
-    ctrl.step(tilted)
-    for _ in range(20):
-        ctrl.step(tilted)
-        if planner.goals:
-            break
-    assert ctrl.takeover_kind == kind
-    np.testing.assert_array_equal(ctrl.planner.motion.home_orientation, upright.robot.target_pose[3:])
-    ctrl.planner.inspect_step(tilted, 0)
-    for goal in (planner.goals[0], planner.goals[-1]):  # of the takeover and of the inspected move
-        np.testing.assert_allclose(goal[3:], upright.robot.target_pose[3:], atol=1e-12)
-
-
 class _NamedLocalizer:
-    """Returns fixed objects by name, each given as (x, y, bottom, top), and keeps each request."""
+    """Returns fixed objects by name, each given as (x, y, bottom, top)."""
 
     sam_model = None
 
@@ -586,79 +501,9 @@ class _NamedLocalizer:
             name: LocatedObject(center=np.array([x, y]), top=top, bottom=bottom)
             for name, (x, y, bottom, top) in objects.items()
         }
-        self.calls: list[tuple[str, str, int]] = []
 
-    def locate(self, obs, view, name, which, *, step_index=0, **_kw) -> LocatedObject | None:
-        self.calls.append((name, which, step_index))
+    def locate(self, obs, view, name, which, **_kw) -> LocatedObject | None:
         return self.objects.get(name)
-
-
-@pytest.mark.parametrize(
-    ("spoon", "carrot", "step", "goal_xy"),
-    [
-        ((0.2, 0.1, 0.03, 0.05), (0.1, 0.0, 0.15, 0.19), 1, (0.3, -0.1)),  # spoon placed, carrot in the hand
-        ((0.2, 0.1, 0.15, 0.19), (0.1, -0.02, 0.0, 0.03), 0, (0.2, 0.1)),  # spoon in the hand, above the towel
-    ],
-)
-def test_takeover_continues_with_the_object_in_the_hand(spoon, carrot, step, goal_xy) -> None:
-    localizer = _NamedLocalizer(spoon=spoon, carrot=carrot, towel=(0.2, 0.1, 0.0, 0.01), plate=(0.3, -0.1, 0.0, 0.02))
-    planner = _RecordingPlanner()
-    ctrl = PickAndPlaceController(_motion(planner), localizer, MultiStepRuleTaskPlanner())
-    text = "put the spoon on the towel and the carrot on the plate"
-    ctrl.reset("TwoStepSpoonAndCarrot-v0/e11/0", text)
-    ctrl.first_look(make_obs(text))
-    planner.goals.clear()
-    hand_xy = (carrot if step else spoon)[:2]
-    held = make_obs(text, ee_xyz=(*hand_xy, 0.17), finger_mean=0.025)
-    assert ctrl.begin_takeover(held, GRIPPER_CLOSED)["takeover"] == "holding"
-    assert ctrl.step_index == step
-    assert (ctrl.place is None) == (step == 1)  # the target of the first move is not that of the second
-    assert ctrl.hold_offset == pytest.approx(0.02)
-    for _ in range(20):
-        ctrl.step(held)
-        if planner.goals:
-            break
-    np.testing.assert_allclose(planner.goals[0][:2], goal_xy)
-
-
-@pytest.mark.parametrize(
-    ("spoon", "failure"),
-    [
-        ({}, "held object not found"),  # hidden by the fingers
-        ({"spoon": (0.4, 0.0, 0.0, 0.02)}, None),  # the current move's object has no distance limit
-    ],
-)
-def test_takeover_never_continues_with_a_distant_later_object(spoon, failure) -> None:
-    localizer = _NamedLocalizer(**spoon, carrot=(0.3, 0.0, 0.0, 0.02))
-    ctrl = PickAndPlaceController(_motion(_FakePlanner()), localizer, MultiStepRuleTaskPlanner())
-    text = "put the spoon on the towel and the carrot on the plate"
-    ctrl.reset("TwoStepSpoonAndCarrot-v0/e11/0", text)
-    ctrl.begin_takeover(make_obs(text, ee_xyz=(0.1, 0.0, 0.17), finger_mean=0.025), GRIPPER_CLOSED)
-    assert (ctrl.step_index, ctrl.runtime_failure) == (0, failure)
-    assert ctrl.grasp is localizer.objects.get("spoon")
-
-
-def test_takeover_of_a_single_move_locates_the_held_object_once() -> None:
-    localizer = _NamedLocalizer(spoon=(0.2, 0.0, 0.15, 0.19))  # accepted at any distance
-    ctrl = PickAndPlaceController(_motion(_FakePlanner()), localizer)
-    ctrl.reset("PutSpoonOnTableClothInScene-v0/e11/0", "put the spoon on the towel")
-    ctrl.begin_takeover(make_obs(ee_xyz=(0.1, 0.0, 0.17), finger_mean=0.025), GRIPPER_CLOSED)
-    assert ctrl.phase == "lift" and ctrl.hold_offset == pytest.approx(0.02)
-    assert localizer.calls == [("spoon", "grasp", 0)]
-
-
-def test_completed_step_check_names_the_step_it_looks_at() -> None:
-    placed = {"spoon": (0.2, 0.1, 0.01, 0.03), "carrot": (0.3, 0.0, 0.01, 0.03)}
-    localizer = _NamedLocalizer(**placed, towel=(0.2, 0.1, 0.0, 0.01), plate=(0.3, 0.0, 0.0, 0.01))
-    ctrl = PickAndPlaceController(_motion(_FakePlanner()), localizer)
-    ctrl.steps = [MoveStep("spoon", "towel"), MoveStep("carrot", "plate"), MoveStep("cube", "block")]
-    assert ctrl._advance_completed_steps(make_obs()) == 2
-    assert localizer.calls == [
-        ("spoon", "grasp", 0),
-        ("towel", "place", 0),
-        ("carrot", "grasp", 1),
-        ("plate", "place", 1),
-    ]
 
 
 class _LookalikeSAM:
@@ -687,14 +532,13 @@ def test_later_looks_keep_the_marked_lookalike() -> None:
     np.testing.assert_allclose(ctrl.grasp.center, marked, atol=1e-6)
     ctrl.inspect_step(obs, 0)
     np.testing.assert_allclose([ctrl.grasp.center, ctrl.place.center], [marked, marked], atol=1e-6)
-    ctrl.grasp = ctrl.place = None
-    ctrl.begin_takeover(obs, GRIPPER_OPEN)
-    np.testing.assert_allclose([ctrl.grasp.center, ctrl.place.center], [marked, marked], atol=1e-6)
 
 
 def test_looking_at_a_later_move_starts_without_the_earlier_failure() -> None:
     planner = _FakePlanner(succeed=False)
-    ctrl = PickAndPlaceController(_motion(planner), ObjectLocalizer(_FakeSAM()), MultiStepRuleTaskPlanner())
+    plan = TaskPlan("vlm", True, [MoveStep("spoon", "towel"), MoveStep("carrot", "plate")])
+    task_planner = SimpleNamespace(source="vlm", plan=lambda key, text, image: plan)
+    ctrl = PickAndPlaceController(_motion(planner), ObjectLocalizer(_FakeSAM()), task_planner)
     obs = make_obs("put the spoon on the towel and the carrot on the plate")
     ctrl.reset("TwoStepSpoonAndCarrot-v0/e11/0", obs.instruction)
     assert ctrl.first_look(obs)["failure"] == "pregrasp plan failed: NoPath"
@@ -715,7 +559,7 @@ def test_contact_on_the_way_is_recorded(tmp_path) -> None:
         return obs, *rest
 
     adapter.step = step_with_contact
-    ctrl = PickAndPlaceController(motion, ObjectLocalizer(target_source="sim"), RuleTaskPlanner())
+    ctrl = PickAndPlaceController(motion, ObjectLocalizer(_FakeSAM()), RuleTaskPlanner())
     record = evaluate_episode(adapter, ctrl, "PutSpoonOnTableClothInScene-v0", 0, tmp_path, save_video=False)
     assert record.controller["transit_contact"] is True and set(asked) == {True, False}
 
@@ -734,26 +578,20 @@ def test_only_points_of_the_planned_frame_lower_the_sam_threshold() -> None:
     marks = {"object_point": (23, 23), "target_point": (23, 23)}
     plan = TaskPlan("vlm", True, [MoveStep("cube", "plate", **marks), MoveStep("ball", "bowl", **marks)])
     task_planner = SimpleNamespace(source="vlm", plan=lambda key, text, image: plan)
-    obs, held = make_obs(), make_obs(finger_mean=0.025)
-
-    def start() -> PickAndPlaceController:
-        ctrl = PickAndPlaceController(_motion(_FakePlanner()), ObjectLocalizer(_SAM()), task_planner)
-        ctrl.reset("NovelStackOnPlate-v0/e11/0", "put the cube on the plate and the ball in the bowl")
-        return ctrl
+    obs = make_obs()
+    ctrl = PickAndPlaceController(_motion(_FakePlanner()), ObjectLocalizer(_SAM()), task_planner)
+    ctrl.reset("NovelStackOnPlate-v0/e11/0", "put the cube on the plate and the ball in the bowl")
 
     def prompts_lowered_by(call: Callable[..., Any], *args: Any) -> set[str]:
         lowered.clear()
         call(*args)
         return set(lowered)
 
-    ctrl = start()
     assert prompts_lowered_by(ctrl.first_look, obs) == {"cube", "plate"}
     ctrl.phase = "reopen"
     assert prompts_lowered_by(ctrl._advance_phase, obs) == set()
     assert prompts_lowered_by(ctrl.inspect_step, obs, 0) == set()
-    assert "cube" not in prompts_lowered_by(ctrl.begin_takeover, obs, GRIPPER_OPEN)
-    assert prompts_lowered_by(ctrl.begin_takeover, held, GRIPPER_CLOSED) == set()
-    assert prompts_lowered_by(start().begin_takeover, held, GRIPPER_CLOSED) == {"cube", "ball"}
+    assert prompts_lowered_by(ctrl.inspect_step, obs, 1) == set()
 
 
 def test_point_from_an_earlier_frame_only_breaks_ties() -> None:
@@ -778,36 +616,27 @@ def test_point_from_an_earlier_frame_only_breaks_ties() -> None:
 
 
 def test_each_task_planner_reports_its_own_failure() -> None:
-    def start(task_planner) -> PickAndPlaceController:
+    def failure(task_planner) -> str:
         ctrl = PickAndPlaceController(_motion(_FakePlanner()), ObjectLocalizer(_FakeSAM()), task_planner)
         ctrl.reset("PutSpoonOnTableClothInScene-v0/e11/0", "put the spoon on the towel")
-        return ctrl
-
-    def failure(task_planner) -> str:
-        return start(task_planner).first_look(make_obs())["failure"]
+        return ctrl.first_look(make_obs())["failure"]
 
     def vlm(text: str) -> VlmTaskPlanner:
         return VlmTaskPlanner(SimpleNamespace(generate=lambda images, prompt: {"text": text}))
 
-    marks = SimpleNamespace(decompose_task=lambda text: [text], detect_subtask=lambda **kw: {"target_location": "null"})
     plates = TaskPlan("rule_depth", False, error="plate masks not found")
     depth = SimpleNamespace(source="rule_depth", plan=lambda key, text, image: plates)
     assert failure(vlm('{"feasible": false, "steps": []}')) == "VLM plan: not pick-and-place"
     assert failure(vlm("no")) == "VLM plan: not pick-and-place (no JSON in the answer)"
-    assert failure(VpMarksTaskPlanner(marks)) == "VLM marks: no target"
     assert failure(depth) == "rule_depth: plate masks not found"
 
-    ctrl = start(depth)
-    ctrl.begin_takeover(make_obs(finger_mean=0.025), GRIPPER_CLOSED)
-    assert ctrl.runtime_failure == "takeover: no feasible plan"
 
-
-@pytest.mark.parametrize(
-    ("text", "steps_done"),
-    [("put the spoon on the towel", 1), ("lift the spoon", None)],  # the second falls back to the plain rule
-)
-def test_plain_rule_plans_record_no_step_count(text: str, steps_done: int | None) -> None:
-    ctrl = PickAndPlaceController(_motion(_FakePlanner()), ObjectLocalizer(_FakeSAM()), MultiStepRuleTaskPlanner())
+@pytest.mark.parametrize(("source", "steps_done"), [("vlm", 1), ("rule", None)])
+def test_plain_rule_plans_record_no_step_count(source: str, steps_done: int | None) -> None:
+    plan = TaskPlan("vlm", True, [MoveStep("spoon", "towel")])
+    planners = {"vlm": SimpleNamespace(source="vlm", plan=lambda key, text, image: plan), "rule": RuleTaskPlanner()}
+    ctrl = PickAndPlaceController(_motion(_FakePlanner()), ObjectLocalizer(_FakeSAM()), planners[source])
+    text = "lift the spoon"  # the rule finds no target
     ctrl.reset("PutSpoonOnTableClothInScene-v0/e11/0", text)
     ctrl.first_look(make_obs(text))
     ctrl.phase = "open"
@@ -815,22 +644,27 @@ def test_plain_rule_plans_record_no_step_count(text: str, steps_done: int | None
     assert ctrl.stats.get("steps_done") == steps_done
 
 
-def test_marks_planner_splits_compound_instructions_without_a_vlm_answer() -> None:
-    vlm = SimpleNamespace(decompose_task=lambda text: [], detect_subtask=lambda **kw: {"target_object": "x"})
-    image = np.zeros((8, 8, 3), dtype=np.uint8)
-    parts = {
-        task: VpMarksTaskPlanner(vlm).plan("k", spec.default_instruction, image).metadata["vp_subtasks"]
-        for task, spec in TASKS.items()
-    }
-    assert {task: found for task, found in parts.items() if len(found) > 1} == {
-        "TwoStepSpoonAndCarrot-v0": ["put the spoon on the towel", "the carrot on the plate"],
-        "NovelStackOnPlate-v0": ["put the yellow cube on the plate", "then stack the green cube on it"],
-        "NovelThreeStep-v0": [
-            "put the spoon on the towel",
-            "the carrot on the plate",
-            "the green cube on the yellow cube",
-        ],
-    }
+@pytest.mark.parametrize(("hold_offset", "phase"), [(0.02, "lower"), (0.15, "open")])
+def test_a_high_grasp_is_released_without_lowering(hold_offset: float, phase: str) -> None:
+    ctrl = PickAndPlaceController(_motion(_FakePlanner()), ObjectLocalizer(_FakeSAM()))
+    ctrl.reset("PutSpoonOnTableClothInScene-v0/e11/0", "put the spoon on the towel")
+    ctrl.phase, ctrl.place_top, ctrl.hold_offset = "transit_place", 0.05, hold_offset
+    ctrl._advance_phase(make_obs(ee_xyz=(0.2, 0.0, 0.2)))
+    assert ctrl.phase == phase
+
+
+def test_later_moves_keep_the_first_frame_hand_orientation() -> None:
+    planner = _RecordingPlanner()
+    localizer = _NamedLocalizer(spoon=(0.2, 0.0, 0.0, 0.04), towel=(0.2, 0.1, 0.0, 0.03))
+    ctrl = PickAndPlaceController(_motion(planner), localizer)
+    ctrl.reset("PutSpoonOnTableClothInScene-v0/e11/0", "put the spoon on the towel")
+    upright, tilted = make_obs(), make_obs()
+    tilted.robot.target_pose[3:] = [np.cos(0.3), np.sin(0.3), 0.0, 0.0]  # as a policy may leave it
+    ctrl.first_look(upright)
+    ctrl.inspect_step(tilted, 0)
+    np.testing.assert_array_equal(ctrl.motion.home_orientation, upright.robot.target_pose[3:])
+    for goal in planner.goals:
+        np.testing.assert_allclose(goal[3:], upright.robot.target_pose[3:], atol=1e-12)
 
 
 def test_gripper_holds_from_the_minimum_grip_width() -> None:

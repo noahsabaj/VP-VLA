@@ -122,7 +122,7 @@ class DemoRecorder:
             object_xyz=obj_xyz,
         )
 
-    def finish(self, success: bool, first_step: int | None = 0, **info: Any) -> Path:
+    def finish(self, success: bool, **info: Any) -> Path:
         assert self._episode is not None
         e, self._episode = self._episode, None
         out = self.root / Path(*e["key"].split("/"))
@@ -131,40 +131,33 @@ class DemoRecorder:
         for name in ("fingers", "object_maps", "object_xyz"):
             if e[name] and len(e[name]) != total:
                 raise ValueError(f"{e['key']}: {len(e[name])} {name} entries for {total} steps")
-        start = total if first_step is None else first_step
-        if not 0 <= start <= total:
-            raise ValueError(f"{e['key']}: invalid first_step {first_step} for {total} steps")
-
-        frames = e["frames"][start:]
-        steps = total - start
         arrays: dict[str, np.ndarray] = {
-            "actions": np.array(e["actions"][start:], dtype=np.float32).reshape(steps, 7),
-            "states": np.array(e["states"][start:], dtype=np.float32).reshape(steps, 8),
+            "actions": np.array(e["actions"], dtype=np.float32).reshape(total, 7),
+            "states": np.array(e["states"], dtype=np.float32).reshape(total, 8),
         }
         if e["fingers"]:
-            arrays["fingers"] = np.array(e["fingers"][start:], dtype=np.float32).reshape(steps, 2)
-        if e["object_maps"][start:]:
-            arrays["object_map"] = np.stack(e["object_maps"][start:])
-        if e["object_xyz"][start:]:
-            arrays["object_xyz"] = np.stack(e["object_xyz"][start:])
+            arrays["fingers"] = np.array(e["fingers"], dtype=np.float32).reshape(total, 2)
+        if e["object_maps"]:
+            arrays["object_map"] = np.stack(e["object_maps"])
+        if e["object_xyz"]:
+            arrays["object_xyz"] = np.stack(e["object_xyz"])
         np.savez_compressed(out / "episode.npz", **arrays)
 
-        height, width = frames[0].shape[:2] if steps else (0, 0)
-        if steps:
-            self._write_video(str(out / "frames.mp4"), frames, FPS)
+        height, width = e["frames"][0].shape[:2]
+        self._write_video(str(out / "frames.mp4"), e["frames"], FPS)
 
         meta = {
             **e["info"],
             **info,
             "episode_key": e["key"],
             "success": bool(success),
-            "steps": steps,
-            "first_step": first_step,
+            "steps": total,
+            "first_step": 0,
             "episode_steps": total,
             "fps": FPS,
             "height": int(height),
             "width": int(width),
-            "instructions": e["instructions"][start:],
+            "instructions": e["instructions"],
         }
         (out / "meta.json").write_text(json.dumps(meta, indent=1) + "\n", encoding="utf-8")
         return out
@@ -216,20 +209,17 @@ def discover_demos(roots: list[str | Path]) -> list[DemoEntry]:
 def filter_demos(
     entries: list[DemoEntry],
     *,
-    success_only: bool = True,
     whole_only: bool = False,
     min_steps: int = 1,
-    tasks: set[str] | None = None,
     per_task_limit: int | None = None,
-    total_limit: int | None = None,
 ) -> tuple[list[DemoEntry], dict[str, int]]:
-    """Generic filter/sampler shared by LeRobot and mimic-video exporters. Returns (kept, skipped_counts)."""
+    """The successful demonstrations that an exporter can use. Returns (kept, skipped_counts)."""
     kept: list[DemoEntry] = []
     skipped: Counter[str] = Counter()
     per_task: Counter[str] = Counter()
 
     for entry in entries:
-        if success_only and not entry.success:
+        if not entry.success:
             skipped["not successful"] += 1
             continue
         if whole_only and not entry.is_whole:
@@ -238,14 +228,8 @@ def filter_demos(
         if entry.steps < min_steps:
             skipped[f"fewer than {min_steps} steps"] += 1
             continue
-        if tasks is not None and entry.task not in tasks:
-            skipped["task excluded"] += 1
-            continue
         if per_task_limit is not None and per_task[entry.task] >= per_task_limit:
             skipped["per-task limit"] += 1
-            continue
-        if total_limit is not None and len(kept) >= total_limit:
-            skipped["total limit"] += 1
             continue
         kept.append(entry)
         per_task[entry.task] += 1

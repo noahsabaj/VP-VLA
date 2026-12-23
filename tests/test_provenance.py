@@ -16,7 +16,6 @@ from vpvla.provenance import (
     check_identity,
     checkout,
     eval_provenance,
-    open_run,
     provenance,
     require_clean,
     run_lock,
@@ -54,14 +53,15 @@ def test_config_overrides_and_typo(tmp_path) -> None:
     cfg = EvalConfig(name="x", suite="novel", layouts=LayoutConfig.parse("iid18", episodes=48))
     cfg.planner.task_source = "vlm"
     cfg.planner.planning_time = 0.75
-    cfg.noise.seed = 123
+    cfg.noise.rgb = "realistic"
     path = tmp_path / "run.json"
     path.write_text(json.dumps(cfg.to_dict()))
     args = build_parser().parse_args(
         ["eval", "--config", str(path), "--episode-range", "0", "4", "--depth-noise", "harsh", "--no-videos"]
     )
     actual = _eval_config(args)
-    assert actual == replace(cfg, episode_range=(0, 4), noise=NoiseConfig(seed=123, depth="harsh"), save_videos=False)
+    noise = NoiseConfig(rgb="realistic", depth="harsh")
+    assert actual == replace(cfg, episode_range=(0, 4), noise=noise, save_videos=False)
     assert len(orchestrator.plan_work_items(actual)) == 32
     assert _eval_config(build_parser().parse_args(["eval", "--name", "x"])) == EvalConfig(name="x")
     with pytest.raises(ValueError, match="depht_noise"):
@@ -164,17 +164,12 @@ def test_only_identified_unmodified_checkouts_are_clean(tmp_path, monkeypatch) -
         require_clean(clean, "other")
 
 
-@pytest.mark.parametrize("dirty", [None, True])
-def test_legacy_resume_needs_a_checkout_known_to_be_clean(tmp_path, monkeypatch, dirty) -> None:
-    from contextlib import nullcontext
-
+def test_a_run_without_provenance_cannot_be_resumed(tmp_path, monkeypatch) -> None:
     cfg = EvalConfig(name="legacy", controller="null", layouts=LayoutConfig.parse("iid22", episodes=1), resume=True)
     machine = MachineConfig(runs_dir=str(tmp_path), simpler_python=__file__, simplerenv_path=str(tmp_path))
     write_manifest(tmp_path / "legacy", RunManifest("legacy", cfg.to_dict(), git_commit="abc"))
-    monkeypatch.setattr(orchestrator, "eval_provenance", lambda *_: {"commit": "abc", "dirty": dirty})
-    monkeypatch.setattr(orchestrator, "model_servers", lambda *_: nullcontext(None))
-    monkeypatch.setattr(orchestrator, "_launch_workers", lambda *_: None)
-    with pytest.raises(ValueError, match="Legacy manifest"):
+    monkeypatch.setattr(orchestrator, "_launch_workers", lambda *_: pytest.fail("resumed"))
+    with pytest.raises(ValueError, match="source_sha256 changed"):
         orchestrator.run_eval(cfg, machine)
 
 
@@ -214,7 +209,7 @@ def test_record_only_needed_services_for_evaluation():
     assert set(eval_provenance(cfg, machine)["environment"]) == {"simpler", "sam31", "vlm"}
 
 
-def test_depth_and_vlm_weights_are_inputs_even_without_local_files(tmp_path) -> None:
+def test_depth_and_vlm_weights_are_inputs_even_without_local_files(tmp_path, monkeypatch) -> None:
     from vpvla.config import DEFAULT_DEPTH_MODEL
 
     machine = MachineConfig()
@@ -225,12 +220,12 @@ def test_depth_and_vlm_weights_are_inputs_even_without_local_files(tmp_path) -> 
     inputs = eval_provenance(cfg, machine)["inputs"]
     assert inputs["depth"] == {"model_id": DEFAULT_DEPTH_MODEL, "sha256": None}
     (tmp_path / "model.safetensors").write_bytes(b"depth weights")
-    cfg.planner.depth_model = str(tmp_path)
+    monkeypatch.setattr("vpvla.provenance.DEFAULT_DEPTH_MODEL", str(tmp_path))
     local = eval_provenance(cfg, machine)["inputs"]
     assert local["depth/model.safetensors"]["sha256"] and "depth" not in local
     cfg = EvalConfig(name="hub", controller="vla")
     cfg.policy.ckpt_path = str(tmp_path / "model.safetensors")
-    cfg.policy.vlm_extra_args = ["--model-path", "Qwen/other"]
+    monkeypatch.setattr("vpvla.services.vlm.DEFAULT_VLM_PATH", "Qwen/other")
     assert eval_provenance(cfg, machine)["inputs"]["vlm"] == {"model_id": "Qwen/other", "sha256": None}
 
 
@@ -259,7 +254,7 @@ def test_relative_inputs_start_at_the_repository(tmp_path, monkeypatch) -> None:
     (repo / "p.pt").write_text("repo")
     with pytest.raises(FileNotFoundError, match="vlm model directory not found"):
         validate_machine_for_config(cfg, machine)
-    cfg.policy.vlm_extra_args = ["--model-path=Qwen/hub-id"]
+    monkeypatch.setattr("vpvla.services.vlm.DEFAULT_VLM_PATH", "Qwen/hub-id")
     with pytest.raises(FileNotFoundError, match="Selector"):
         validate_machine_for_config(cfg, machine)
     (repo / "asm.json").write_text("repo")
@@ -282,24 +277,6 @@ def test_an_edit_of_either_package_is_another_source(tmp_path, monkeypatch) -> N
         found.append(provenance(MachineConfig()))
     assert len({info["source_sha256"] for info in found}) == 3
     assert {(info["commit"], info["dirty"]) for info in found} == {("unknown", None)}  # not a git checkout
-
-
-def test_open_run_refuses_a_different_run(tmp_path) -> None:
-    config, meta = {"seed": 1, "gpu": 0}, {"source_sha256": "a", "inputs": {}}
-    root = tmp_path / "study"
-    root.mkdir()
-    open_run(root, "study", config, meta)
-    manifest = (root / "run.json").read_bytes()
-    open_run(root, "study", {**config, "gpu": 1}, meta, ignore={"gpu"})
-    with pytest.raises(ValueError, match="fields gpu"):
-        open_run(root, "study", {**config, "gpu": 1}, meta)
-    with pytest.raises(ValueError, match="holds run 'study'"):
-        open_run(root, "renamed", config, meta)
-    with pytest.raises(ValueError, match="source_sha256 changed"):
-        open_run(root, "study", config, {**meta, "source_sha256": "b"})
-    assert (root / "run.json").read_bytes() == manifest
-    with pytest.raises(FileExistsError, match="Unversioned"):
-        open_run(tmp_path, "study", config, meta)
 
 
 def test_real_launch_path_and_resume_checks(tmp_path, monkeypatch) -> None:
@@ -374,7 +351,7 @@ def test_matching_trials_requires_same_scene(tmp_path) -> None:
     assert compare_runs(partial, base, allow_partial=True, exploratory=True).n_episodes == 1
 
 
-def test_input_digests_cover_both_detectors_and_vlm_shards(tmp_path) -> None:
+def test_input_digests_cover_both_detectors_and_vlm_shards(tmp_path, monkeypatch) -> None:
     from vpvla.config import PolicyConfig
     from vpvla.services.sam31 import SAM31_REVISION, SAM31_SHA256
 
@@ -387,8 +364,9 @@ def test_input_digests_cover_both_detectors_and_vlm_shards(tmp_path) -> None:
     cfg = EvalConfig(
         name="trial",
         controller="selector",
-        policy=PolicyConfig(kind="vpvla", ckpt_path=str(ckpt), vlm_extra_args=[f"--model-path={qwen}"]),
+        policy=PolicyConfig(kind="vpvla", ckpt_path=str(ckpt)),
     )
+    monkeypatch.setattr("vpvla.services.vlm.DEFAULT_VLM_PATH", str(qwen))
     machine = MachineConfig()
     first = eval_provenance(cfg, machine)
     for name in ("vp_sam", "planner_sam"):

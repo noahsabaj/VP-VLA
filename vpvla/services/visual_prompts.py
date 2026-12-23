@@ -146,20 +146,15 @@ def detect_visual_prompt(
     *,
     threshold: float = 0.5,
     mask_threshold: float = 0.5,
-    batch_prompts: bool = True,
 ) -> VisualPromptOverlay:
     """Query SAM for grasp object (+ optional place target) and return reusable overlay geometry."""
-    if batch_prompts and place_target:
+    if place_target:
         grasp_res, place_res = sam_client.segment_many(
             image, [grasp_object, place_target], threshold=threshold, mask_threshold=mask_threshold
         )
     else:
         grasp_res = sam_client.segment(image, grasp_object, threshold=threshold, mask_threshold=mask_threshold)
-        place_res = (
-            sam_client.segment(image, place_target, threshold=threshold, mask_threshold=mask_threshold)
-            if place_target
-            else None
-        )
+        place_res = None
 
     g_masks = grasp_res.get("masks", np.zeros((0, *image.shape[:2]), dtype=np.uint8))
     g_boxes = grasp_res.get("boxes", np.zeros((0, 4), dtype=np.float32))

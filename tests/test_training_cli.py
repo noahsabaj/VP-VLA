@@ -20,14 +20,14 @@ from starVLA.training.trainer_utils.trainer_tools import normalize_dotlist_args
 from vpvla.__main__ import main as cli_main
 from vpvla.config import REPO_ROOT, MachineConfig
 from vpvla.controllers.base import GRIPPER_CLOSED, GRIPPER_OPEN, StepAction
-from vpvla.controllers.takeover import TakeoverController
+from vpvla.controllers.geometry import euler_to_matrix
+from vpvla.scenes.noise import rotvec_to_mat
 from vpvla.schema import EpisodeRecord, RunManifest, append_episode, load_episodes, write_manifest
 from vpvla.services.visual_prompts import split_subtasks
 from vpvla.sim.evaluator import evaluate_episode
 from vpvla.training import (
     DemoRecorder,
     FinetuneConfig,
-    action_from_label,
     build_finetune_command,
     discover_demos,
     export_lerobot,
@@ -74,21 +74,20 @@ def _record_sample_demo(
     return rec.finish(success)
 
 
-def test_action_label_roundtrip_and_demo_discovery(tmp_path) -> None:
+def test_action_label_and_demo_discovery(tmp_path) -> None:
     act = StepAction(
         world_vector=np.array([0.02, -0.01, 0.03]), rot_axangle=np.array([0.05, -0.04, 0.1]), gripper=GRIPPER_CLOSED
     )
-    lbl = label_from_action(act)
-    rt = action_from_label(lbl)
-    np.testing.assert_allclose(rt.world_vector, act.world_vector, atol=1e-12)
-    np.testing.assert_allclose(rt.rot_axangle, act.rot_axangle, atol=1e-6)
-    assert rt.gripper == act.gripper
+    label = label_from_action(act)
+    np.testing.assert_allclose(label[:3], act.world_vector, atol=1e-12)
+    np.testing.assert_allclose(euler_to_matrix(label[3:6]), rotvec_to_mat(act.rot_axangle), atol=1e-6)
+    assert label[6] == 0.0  # closed
 
     _record_sample_demo(tmp_path / "demos", "PutSpoonOnTableClothInScene-v0/e11/0", success=True)
     _record_sample_demo(tmp_path / "demos", "PutSpoonOnTableClothInScene-v0/e11/1", success=False)
     entries = discover_demos([tmp_path / "demos"])
     assert len(entries) == 2
-    kept, skipped = filter_demos(entries, success_only=True, whole_only=True)
+    kept, skipped = filter_demos(entries, whole_only=True)
     assert len(kept) == 1 and skipped == {"not successful": 1}
     assert "PutSpoonOnTableClothInScene-v0" in "\n".join(summarize_demos(entries))
 
@@ -115,8 +114,8 @@ class _TabletopAdapter:
         return None
 
 
-def test_takeover_episode_that_the_policy_solves_is_recorded_with_no_steps(tmp_path) -> None:
-    class Policy:
+def test_evaluated_episode_is_recorded_as_a_whole_demonstration(tmp_path) -> None:
+    class Controller:
         def reset(self, episode_key: str, instruction: str) -> None:
             self.steps = 0
 
@@ -127,15 +126,11 @@ def test_takeover_episode_that_the_policy_solves_is_recorded_with_no_steps(tmp_p
         def finish_episode(self, success: bool, info: dict) -> dict:
             return {}
 
-    planner = SimpleNamespace(
-        reset=lambda key, instruction: None,
-        motion=SimpleNamespace(ensure_home=lambda obs: None),
-        finish_episode=lambda success, info: {},
-    )
-    recorder = DemoRecorder(tmp_path / "demos", write_video=lambda *args: pytest.fail("There is nothing to film"))
+    filmed: list[int] = []
+    recorder = DemoRecorder(tmp_path / "demos", write_video=lambda path, frames, fps: filmed.append(len(frames)))
     record = evaluate_episode(
         _TabletopAdapter(),
-        TakeoverController(Policy(), planner, (5, 5)),
+        Controller(),
         "PutSpoonOnTableClothInScene-v0",
         0,
         tmp_path / "run",
@@ -144,8 +139,10 @@ def test_takeover_episode_that_the_policy_solves_is_recorded_with_no_steps(tmp_p
     )
     assert record.success and [e.episode_key for e in load_episodes(tmp_path / "run")] == [record.episode_key]
     (demo,) = discover_demos([tmp_path / "demos"])
-    assert demo.steps == 0 and demo.meta["episode_steps"] == 2
-    assert filter_demos([demo]) == ([], {"fewer than 1 steps": 1})
+    assert filmed == [2] and demo.steps == demo.meta["episode_steps"] == 2 and demo.is_whole
+    assert demo.meta["objects"] == ["bridge_spoon_generated_modified", "table_cloth_generated_shorter"]
+    assert filter_demos([demo], whole_only=True) == ([demo], {})
+    assert filter_demos([demo], min_steps=3) == ([], {"fewer than 3 steps": 1})
 
 
 def test_rewordings_pass_exclusion_check() -> None:

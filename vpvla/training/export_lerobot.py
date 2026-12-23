@@ -421,12 +421,10 @@ def export_lerobot_from_roots(
     stats: str = "data",
     visual_prompts_dir: str | Path | None = None,
     reword: bool = False,
-    include_failures: bool = False,
     per_task_limit: int | None = None,
 ) -> dict[str, Any]:
     entries, _ = filter_demos(
         discover_demos(roots),
-        success_only=not include_failures,
         per_task_limit=per_task_limit,
     )
     return export_lerobot(entries, out_dir, stats=stats, visual_prompts_dir=visual_prompts_dir, reword=reword)

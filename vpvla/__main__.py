@@ -9,7 +9,7 @@ from dataclasses import fields
 from pathlib import Path
 from typing import Any
 
-from vpvla.analysis import Run, compare_runs, import_legacy_run, offline_asm_eval
+from vpvla.analysis import Run, compare_runs, offline_asm_eval
 from vpvla.config import REPO_ROOT, EvalConfig, LayoutConfig, MachineConfig
 from vpvla.controllers.selector import TrainingPair, TwoModelASM, train_two_model_from_runs
 from vpvla.runner import run_eval
@@ -54,7 +54,7 @@ def _eval_config(args: argparse.Namespace) -> EvalConfig:
             "name controller suite tasks instruction_set gpu workers mps episode_steps",
         ),
         (cfg, "record_demos measure_energy resume spread_tasks"),
-        (cfg.planner, "task_source target_source planner_seed vlm_plan_min_score"),
+        (cfg.planner, "task_source"),
         (cfg.policy, "action_instruction vlm_seed_offset action_stride sam_refresh_every action_aggregation"),
         (cfg.noise, "missing_depth"),
     ):
@@ -71,13 +71,11 @@ def _eval_config(args: argparse.Namespace) -> EvalConfig:
         cfg.layouts = LayoutConfig.parse(args.layouts, episodes=episodes)
     elif args.episodes is not None:
         cfg.layouts.episodes = args.episodes
-    for key in ("episode_range", "takeover_steps"):
-        if (value := getattr(args, key)) is not None:
-            setattr(cfg, key, tuple(value))
+    if args.episode_range is not None:
+        cfg.episode_range = tuple(args.episode_range)
     for obj, field, value in (
         (cfg.noise, "depth", args.depth_noise),
         (cfg.noise, "rgb", args.rgb_noise),
-        (cfg.noise, "seed", args.noise_seed),
         (cfg.policy, "kind", args.policy),
         (cfg.policy, "ckpt_path", _repo_path(args.ckpt)),
         (cfg, "selector_path", _repo_path(args.selector)),
@@ -86,20 +84,11 @@ def _eval_config(args: argparse.Namespace) -> EvalConfig:
             setattr(obj, field, value)
     if args.no_videos:
         cfg.save_videos = False
-    if args.no_fast:
-        # One flag for two settings. A part that this run does not use keeps its default, because validate() rejects
-        # ignored settings. A run without model servers fails there.
-        cfg.policy.fast = False
-        cfg.planner.fast = not cfg.reads("planner.fast")
-        if not cfg.reads("policy.fast") and not cfg.planner.fast:
-            cfg.policy.fast = True
     return cfg
 
 
 def _cmd_eval(args: argparse.Namespace) -> None:
     cfg = _eval_config(args)
-    cfg.validate()
-    cfg.reject_ignored_settings()
     run_eval(cfg, MachineConfig.resolve(args.machine_config), dry_run=args.dry_run)
 
 
@@ -132,11 +121,6 @@ def _cmd_compare(args: argparse.Namespace) -> None:
         exploratory=args.exploratory,
     )
     print(cmp.format_line(significant=cmp.p_value < args.alpha))
-
-
-def _cmd_import_legacy(args: argparse.Namespace) -> None:
-    count = import_legacy_run(args.legacy_dir, args.out_dir, run_name=args.name)
-    print(f"Imported {count} episodes into {args.out_dir}")
 
 
 def _cmd_selector(args: argparse.Namespace) -> None:
@@ -173,7 +157,6 @@ def _cmd_demos(args: argparse.Namespace) -> None:
             stats=args.stats,
             visual_prompts_dir=args.visual_prompts,
             reword=args.reword,
-            include_failures=args.all,
             per_task_limit=args.per_task_limit,
         )
         print(json.dumps(summary, indent=2))
@@ -184,8 +167,6 @@ def _cmd_demos(args: argparse.Namespace) -> None:
             args.embeddings,
             checkpoints=args.checkpoints,
             t5_device=args.t5_device,
-            limit=args.limit,
-            visual_prompts=args.visual_prompts,
         )
         summary.pop("files", None)
         print(json.dumps(summary, indent=2))
@@ -210,7 +191,7 @@ def build_parser() -> argparse.ArgumentParser:
             ("--config", {"type": Path, "default": None}),
             ("--machine-config", {"type": Path, "default": None}),
             ("--name", {"type": str, "default": None}),
-            ("--controller", {"default": None, "choices": ["vla", "planner", "selector", "takeover", "null"]}),
+            ("--controller", {"default": None, "choices": ["vla", "planner", "selector", "null"]}),
             ("--suite", {"default": None, "choices": ["simpler", "harder", "novel", "choice"]}),
             ("--tasks", {"nargs": "+", "default": None}),
             ("--layouts", {"default": None}),
@@ -223,18 +204,12 @@ def build_parser() -> argparse.ArgumentParser:
             ("--depth-noise", {"default": None}),
             ("--rgb-noise", {"default": None}),
             ("--missing-depth", {"default": None, "choices": MissingDepth.MODES}),
-            ("--noise-seed", {"type": int, "default": None}),
-            ("--task-source", {"default": None, "choices": ["rule", "vlm", "vp"]}),
-            ("--target-source", {"default": None, "choices": ["camera", "sim"]}),
-            ("--planner-seed", {"type": int, "default": None}),
-            ("--vlm-plan-min-score", {"type": float, "default": None}),
+            ("--task-source", {"default": None, "choices": ["rule", "vlm"]}),
             ("--policy", {"default": None, "choices": ["vpvla", "mimic"]}),
             ("--ckpt", {"default": None}),
             ("--action-instruction", {"default": None, "choices": ["task", "subtask"]}),
-            ("--no-fast", {"action": "store_true", "default": None}),
             ("--vlm-seed-offset", {"type": int, "default": None}),
             ("--selector", {"default": None}),
-            ("--takeover-steps", {"type": int, "nargs": 2, "default": None, "metavar": ("LO", "HI")}),
             ("--gpu", {"type": int, "default": None}),
             ("--workers", {"type": int, "default": None}),
             (
@@ -281,10 +256,6 @@ def build_parser() -> argparse.ArgumentParser:
     )
     pcmp.set_defaults(func=_cmd_compare)
 
-    pimp = sub.add_parser("import-legacy", help="Convert a legacy $RUNS_DIR folder to v2 schema")
-    _add_args(pimp, [("legacy_dir", {}), ("out_dir", {}), ("--name", {"default": None})])
-    pimp.set_defaults(func=_cmd_import_legacy)
-
     psel = sub.add_parser("selector", help="Train or offline-evaluate a TwoModelASM selector")
     sel_sub = psel.add_subparsers(dest="selector_cmd", required=True)
     pst = sel_sub.add_parser("train", help="Train TwoModelASM from paired runs")
@@ -319,7 +290,6 @@ def build_parser() -> argparse.ArgumentParser:
             ("--stats", {"default": "data"}),
             ("--visual-prompts", {"default": None}),
             ("--reword", {"action": "store_true"}),
-            ("--all", {"action": "store_true"}),
             ("--per-task-limit", {"type": int, "default": None}),
         ],
     )
@@ -333,8 +303,6 @@ def build_parser() -> argparse.ArgumentParser:
             ("--embeddings", {"required": True}),
             ("--checkpoints", {"default": None}),
             ("--t5-device", {"default": "cpu"}),
-            ("--limit", {"type": int, "default": None}),
-            ("--visual-prompts", {"action": "store_true"}),
         ],
     )
     pdm.set_defaults(func=_cmd_demos)

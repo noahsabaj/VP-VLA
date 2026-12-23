@@ -32,7 +32,6 @@ def extract_observation(
     instruction: str,
     *,
     rgb_noise: RGBNoise | None = None,
-    step_info: dict[str, Any] | None = None,
 ) -> Observation:
     """Convert raw ManiSkill2 `(env, obs)` into a typed `Observation` (pure function, easily unit-tested)."""
     from simpler_env.utils.env.observation_utils import get_image_from_maniskill2_obs_dict
@@ -86,7 +85,6 @@ def extract_observation(
         camera=camera,
         robot=robot,
         instruction=instruction,
-        step_info=step_info,
         sim_truth=_build_sim_truth(unwrapped, base_from_world, robot_link_ids),
         acquire_side_view=lambda: side_view(unwrapped._scene, camera, world_from_cam, base_from_world),
     )
@@ -263,7 +261,7 @@ class SimplerAdapter:
         if rgb_noise is not None:
             rgb_noise.new_episode(episode_key)
         instruction = self.env.get_language_instruction() if instruction_override is None else instruction_override
-        return extract_observation(self.env, self.raw_obs, instruction, rgb_noise=rgb_noise, step_info=None)
+        return extract_observation(self.env, self.raw_obs, instruction, rgb_noise=rgb_noise)
 
     def step(
         self,
@@ -275,7 +273,7 @@ class SimplerAdapter:
     ) -> tuple[Observation, bool, bool, dict[str, Any]]:
         self.raw_obs, _reward, done, truncated, info = self.env.step(action.to_env_vector())
         next_inst = self.env.get_language_instruction() if instruction_override is None else current_instruction
-        obs = extract_observation(self.env, self.raw_obs, next_inst, rgb_noise=rgb_noise, step_info=info)
+        obs = extract_observation(self.env, self.raw_obs, next_inst, rgb_noise=rgb_noise)
         return obs, bool(done), bool(truncated), info
 
     def layout_truth(self, episode_id: int) -> dict[str, Any] | None:

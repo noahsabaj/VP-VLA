@@ -130,8 +130,8 @@ def test_camera_view_and_planner_mask_target_depth() -> None:
         if md.new_episode(f"PutSpoonOnTableClothInScene-v0/e16/{i}")
     )
     ctrl = PickAndPlaceController(
-        MotionExecutor(_FakePlanner(), robot_spheres=lambda _q: np.zeros((0, 4)), planner_seed=0),
-        ObjectLocalizer(_FakeSAM(), target_source="camera"),
+        MotionExecutor(_FakePlanner(), robot_spheres=lambda _q: np.zeros((0, 4))),
+        ObjectLocalizer(_FakeSAM()),
         missing_depth=MissingDepth("target", seed=0),
     )
     ctrl.reset(chosen_key, obs.instruction)
@@ -170,8 +170,8 @@ def test_paired_depth_perturbs_destination_without_changing_source_or_original_f
     obs = _make_obs(actor_seg=seg, sim_truth=SimTruth(target_actor_ids=(42,)))
     for mode, returned in (("paired_gaps", 0.5), ("paired_signed", 0.62)):
         ctrl = PickAndPlaceController(
-            MotionExecutor(_FakePlanner(), robot_spheres=lambda _q: np.zeros((0, 4)), planner_seed=0),
-            ObjectLocalizer(_FakeSAM(), target_source="camera"),
+            MotionExecutor(_FakePlanner(), robot_spheres=lambda _q: np.zeros((0, 4))),
+            ObjectLocalizer(_FakeSAM()),
             missing_depth=MissingDepth(mode, seed=0),
         )
         ctrl.reset(key, obs.instruction)
@@ -272,7 +272,7 @@ def test_config_validation_for_missing_depth_energy_and_mimic_vlm_selector(tmp_p
         name="mimic_vlm_sel",
         controller="selector",
         selector_path="asm.json",
-        noise=NoiseConfig(depth="harsh", missing_depth="target", seed=0),
+        noise=NoiseConfig(depth="harsh", missing_depth="target"),
         planner=PlannerConfig(task_source="vlm"),
         policy=PolicyConfig(kind="mimic"),
         measure_energy=True,
@@ -292,15 +292,6 @@ def test_config_validation_for_missing_depth_energy_and_mimic_vlm_selector(tmp_p
     ep, specs = build_server_plan(cfg, machine, tmp_path, ports=[21001, 21002, 21003])
     assert [s.name for s in specs] == ["policy", "planner_sam", "planner_vlm"]
     assert ep.planner_vlm_port == 21003 and ep.vp_vlm_port is None
-
-    with pytest.raises(ValueError, match="task_source='rule' or 'vlm'"):
-        EvalConfig(
-            name="bad_mimic_vp",
-            controller="selector",
-            selector_path="asm.json",
-            planner=PlannerConfig(task_source="vp"),
-            policy=PolicyConfig(kind="mimic"),
-        ).validate()
 
     with pytest.raises(ValueError, match="workers=1"):
         EvalConfig(name="bad_energy", controller="vla", measure_energy=True, workers=4).validate()
@@ -414,7 +405,7 @@ def test_destination_plane_preserves_obstacles_and_partial_pixels():
         actor_seg=seg, sim_truth=SimTruth(target_actor_ids=(42,), place_target={"center": [8, 9], "center3": [8, 9, 10]})
     )
     ctrl = PickAndPlaceController(
-        MotionExecutor(_FakePlanner(), robot_spheres=lambda _q: np.zeros((0, 4)), planner_seed=0),
+        MotionExecutor(_FakePlanner(), robot_spheres=lambda _q: np.zeros((0, 4))),
         ObjectLocalizer(_FakeSAM(), target_plane=True),
         missing_depth=MissingDepth("target_side_50", seed=0),
     )
@@ -500,7 +491,7 @@ def test_spend_one_observation_only_during_the_first_move():
     obs.acquire_side_view = lambda: calls.append(1) or obs.camera
     for mode in ("none", "second_view", "second_shared"):
         ctrl = PickAndPlaceController(
-            MotionExecutor(_FakePlanner(), robot_spheres=lambda _q: np.zeros((0, 4)), planner_seed=0),
+            MotionExecutor(_FakePlanner(), robot_spheres=lambda _q: np.zeros((0, 4))),
             ObjectLocalizer(_FakeSAM(), measure_shift=True),
             missing_depth=MissingDepth("target_mixed_80", seed=0),
             second_view=mode,

@@ -505,7 +505,7 @@ def test_sam31_handler_and_client() -> None:
     assert client.model_name == "SAM31Model"
 
     img = np.zeros((32, 32, 3), dtype=np.uint8)
-    overlay = detect_visual_prompt(client, img, "spoon", "towel", batch_prompts=True)
+    overlay = detect_visual_prompt(client, img, "spoon", "towel")
     rendered = apply_visual_prompt_overlay(img, overlay)
     np.testing.assert_array_equal(
         rendered, overlay_boxes(overlay_crosshair(img, overlay.grasp_masks), overlay.place_boxes)

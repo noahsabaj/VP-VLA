@@ -33,7 +33,6 @@ def make_obs(
     finger_mean: float = 0.037,
     actor_seg: np.ndarray | None = None,
     sim_truth: SimTruth | None = None,
-    step_info: dict[str, Any] | None = None,
 ) -> Observation:
     """A flat gray scene at 0.5 m, seen by a square camera with its principal point in the center."""
     rgb = np.full((size, size, 3), gray, dtype=np.uint8)
@@ -57,7 +56,6 @@ def make_obs(
             control_mode=CONTROL_MODE,
         ),
         instruction=instruction,
-        step_info=step_info,
         sim_truth=sim_truth,
     )
 

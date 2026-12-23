@@ -8,7 +8,7 @@ Wraps mimic-video's `VAMInference` class with per-episode sessions sharing one l
   per-session `step()` otherwise), while serving buffered chunk steps immediately on CPU. The
   upstream checkout supports `B > 1` after scripts/apply_mimic_video_fast_patch.py.
 - Exposes `--execute`, `--action-steps` (updating both `num_denoising_steps` and `dt`),
-  `--tf32`, `--compile`, `--unix-socket`, and `--max-batch-size`.
+  `--tf32`, `--unix-socket`, and `--max-batch-size`.
 """
 
 from __future__ import annotations
@@ -419,7 +419,6 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--stop-step", type=int, default=0)
     parser.add_argument("--execute", type=int, default=5)
     parser.add_argument("--action-steps", type=int, default=None, help="Override action decoder denoising steps")
-    parser.add_argument("--compile", action="store_true", help="torch.compile action decoder DiT")
     args = parser.parse_args(argv)
 
     logging.basicConfig(level=logging.INFO, force=True)
@@ -446,13 +445,6 @@ def main(argv: list[str] | None = None) -> None:
 
     if args.action_steps is not None:
         configure_action_steps(loaded, args.action_steps)
-
-    if args.compile:
-        import torch
-
-        w2a_dit = loaded.model.world2action_pipeline.dit
-        w2a_dit.forward = torch.compile(w2a_dit.forward, dynamic=True)
-        logging.info("Compiled mimic-video world2action DiT")
 
     logging.info(
         "mimic-video %s loaded in %.0f s on port %d (execute=%d, action_steps=%s, max_batch=%d)",

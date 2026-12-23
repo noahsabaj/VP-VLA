@@ -221,7 +221,7 @@ def running_servers(specs: Sequence[ServerSpec], machine: MachineConfig, env: di
 
 def _can_share_sam(cfg: EvalConfig) -> bool:
     """Return True when planner and VP can share a single SAM 3.1 server."""
-    if not (cfg.needs_vp_servers() and cfg.needs_planner_sam()):
+    if not (cfg.needs_vp_servers() and cfg.needs_planner()):
         return False
     p_args = list(cfg.planner.sam_extra_args)
     return not p_args or p_args == list(cfg.policy.sam_extra_args)
@@ -239,7 +239,7 @@ def build_server_plan(
     need_policy = cfg.needs_policy_server()
     need_vp = cfg.needs_vp_servers()
     share_sam = _can_share_sam(cfg)
-    need_separate_planner_sam = cfg.needs_planner_sam() and not share_sam
+    need_separate_planner_sam = cfg.needs_planner() and not share_sam
     need_planner_vlm = cfg.needs_planner_vlm() and not need_vp
     need_depth = cfg.needs_depth_server()
 
@@ -257,13 +257,11 @@ def build_server_plan(
     it = iter(allocated)
     ep = ServerEndpoints()
     specs: list[ServerSpec] = []
-    batch_args = ["--max-batch-size", str(max(1, int(cfg.workers))), "--batch-wait-ms", f"{cfg.batch_wait_ms:g}"]
-    shm_args = ["--no-shm"] if cfg.use_shm is False else []
+    batch_args = ["--max-batch-size", str(max(1, int(cfg.workers))), "--batch-wait-ms", "6"]
 
-    def vlm_flags(fast: bool) -> list[str]:
-        flags = ["--attn", "sdpa", "--seed-per-query", "--compile", "--tf32"] if fast else ["--seed-per-query"]
-        offset = cfg.policy.vlm_seed_offset
-        return [*flags, "--seed-offset", str(offset)] if offset else flags
+    vlm_flags = ["--attn", "sdpa", "--seed-per-query", "--compile", "--tf32"]
+    if cfg.policy.vlm_seed_offset:
+        vlm_flags += ["--seed-offset", str(cfg.policy.vlm_seed_offset)]
 
     def add(
         name: str,
@@ -288,7 +286,6 @@ def build_server_plan(
             str(port),
             *(["--unix-socket", sock] if sock else []),
             *(batch_args if batched else []),
-            *shm_args,
             *post_port,
         ]
         specs.append(ServerSpec(name, port, cmd, log_dir / (log_name or f"{name}.log"), unix_socket=sock))
@@ -300,10 +297,7 @@ def build_server_plan(
                 extra += ["--execute", str(cfg.policy.mimic_execute)]
             if cfg.policy.mimic_action_steps is not None:
                 extra += ["--action-steps", str(cfg.policy.mimic_action_steps)]
-            if cfg.policy.mimic_compile:
-                extra.append("--compile")
-            if cfg.policy.fast:
-                extra.append("--tf32")
+            extra.append("--tf32")
             add(
                 "policy",
                 machine.mimic_python,
@@ -312,13 +306,12 @@ def build_server_plan(
                 [*extra, *cfg.policy.policy_extra_args],
             )
         else:
-            fast = ["--attn", "sdpa", "--compile", "--tf32"] if cfg.policy.fast else []
             add(
                 "policy",
                 machine.starvla_python,
                 "vpvla.services.policy",
                 ["--ckpt_path", str(cfg.checkpoint(machine))],
-                ["--use_bf16", *fast, *cfg.policy.policy_extra_args],
+                ["--use_bf16", "--attn", "sdpa", "--compile", "--tf32", *cfg.policy.policy_extra_args],
             )
             # Keep --use_bf16 immediately after --port for exact CLI parity
             cmd = specs[-1].cmd
@@ -326,13 +319,12 @@ def build_server_plan(
             cmd.insert(cmd.index("--port") + 2, "--use_bf16")
 
     if need_vp:
-        sam_fast = ["--tf32"] if cfg.policy.fast or (share_sam and cfg.planner.fast) else []
         add(
             "vp_sam",
             machine.sam31_python,
             "vpvla.services.sam31",
             [],
-            [*sam_fast, *cfg.policy.sam_extra_args],
+            ["--tf32", *cfg.policy.sam_extra_args],
             log_name="vp_sam31.log",
             batched=False,
         )
@@ -341,20 +333,19 @@ def build_server_plan(
             machine.vlm_python,
             "vpvla.services.vlm",
             [],
-            [*vlm_flags(cfg.policy.fast), *cfg.policy.vlm_extra_args],
+            vlm_flags,
         )
 
-    if cfg.needs_planner_sam():
+    if cfg.needs_planner():
         if share_sam:
             ep.planner_sam_port, ep.planner_sam_socket = ep.vp_sam_port, ep.vp_sam_socket
         else:
-            psam_fast = ["--tf32"] if cfg.planner.fast else []
             add(
                 "planner_sam",
                 machine.sam31_python,
                 "vpvla.services.sam31",
                 [],
-                [*psam_fast, *cfg.planner.sam_extra_args],
+                ["--tf32", *cfg.planner.sam_extra_args],
                 log_name="planner_sam31.log",
                 batched=False,
             )
@@ -368,7 +359,7 @@ def build_server_plan(
                 machine.vlm_python,
                 "vpvla.services.vlm",
                 [],
-                vlm_flags(cfg.planner.fast),
+                vlm_flags,
             )
 
     if need_depth:
@@ -376,8 +367,8 @@ def build_server_plan(
             "depth",
             machine.vlm_python,
             "vpvla.services.depth",
-            ["--model-id", cfg.planner.depth_model],
-            ["--tf32"] if cfg.planner.fast else [],
+            [],
+            ["--tf32"],
             batched=False,
         )
 
@@ -413,10 +404,7 @@ def mps_daemon(machine: MachineConfig, gpu: int, log_dir: Path, env: dict[str, s
 @contextmanager
 def model_servers(cfg: EvalConfig, machine: MachineConfig, log_dir: Path) -> Iterator[ServerEndpoints]:
     """Run the model servers of an evaluation, with a private MPS daemon when requested."""
-    use_unix = (
-        (os.name == "posix" and hasattr(socket, "AF_UNIX")) if cfg.use_unix_sockets is None else cfg.use_unix_sockets
-    )
-    socket_dir = make_socket_dir("vpvla_s_") if use_unix else None
+    socket_dir = make_socket_dir("vpvla_s_")
     try:
         endpoints, specs = build_server_plan(cfg, machine, log_dir, socket_dir=socket_dir)
         env = child_env(machine, cfg.gpu)
@@ -424,5 +412,4 @@ def model_servers(cfg: EvalConfig, machine: MachineConfig, log_dir: Path) -> Ite
         with mps as server_env, running_servers(specs, machine, server_env):
             yield endpoints
     finally:
-        if socket_dir is not None:
-            shutil.rmtree(socket_dir, ignore_errors=True)
+        shutil.rmtree(socket_dir, ignore_errors=True)

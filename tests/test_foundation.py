@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import subprocess
-from dataclasses import replace
 from fnmatch import fnmatchcase
 from pathlib import Path
 from types import SimpleNamespace
@@ -182,12 +181,12 @@ def test_eval_config_validation_and_serialization(tmp_path) -> None:
         controller="planner",
         suite="novel",
         layouts=LayoutConfig.parse("iid18", episodes=12),
-        noise=NoiseConfig(depth="harsh", rgb="same", seed=0),
+        noise=NoiseConfig(depth="harsh", rgb="same"),
         planner=PlannerConfig(task_source="vlm"),
     )
     cfg.validate()
     assert cfg.noise.resolved_rgb == "harsh"
-    assert cfg.needs_planner_sam()
+    assert cfg.needs_planner()
     assert cfg.needs_planner_vlm()
     assert not cfg.needs_policy_server()
 
@@ -201,8 +200,6 @@ def test_eval_config_validation_and_serialization(tmp_path) -> None:
         EvalConfig(name="bad", suite="novel", layouts=LayoutConfig.parse("paper")).validate()
     with pytest.raises(ValueError, match="selector_path"):
         EvalConfig(name="bad", controller="selector").validate()
-    with pytest.raises(ValueError, match="takeover_steps"):
-        EvalConfig(name="bad", controller="takeover").validate()
     with pytest.raises(ValueError, match="action_instruction"):
         EvalConfig(
             name="bad",
@@ -281,8 +278,6 @@ def test_checkpoint_sidecar_prefers_the_run_folder(tmp_path) -> None:
         ({"kind": "mimic", "action_stride": 4}, "action_stride"),
         ({"mimic_execute": 4}, "mimic_execute"),
         ({"mimic_action_steps": 4}, "mimic_action_steps"),
-        ({"mimic_compile": True}, "mimic_compile"),
-        ({"mimic_visual_prompts": True}, "mimic_visual_prompts"),
         ({"policy_extra_args": ["--ckpt_path=/b.pt"]}, "ckpt_path"),
         ({"policy_extra_args": ["--ckpt", "/b.pt"]}, "ckpt_path"),
     ],
@@ -294,60 +289,26 @@ def test_policy_options_that_the_server_would_ignore_are_rejected(options, messa
     EvalConfig(name="x", controller="vla", policy=extra).validate()
 
 
-@pytest.mark.parametrize(
-    "option",
-    [
-        {"selector_path": "/nope"},
-        {"energy_lambda": 5.0},
-        {"escalate_on_failure": True},
-        {"escalate_margin": 0.5, "escalate_on_failure": True},
-        {"vla_confidence_probe": True},
-    ],
-)
+@pytest.mark.parametrize("option", [{"selector_path": "/nope"}, {"per_subtask_routing": True}])
 def test_selector_options_need_the_selector(option) -> None:
     with pytest.raises(ValueError, match=next(iter(option))):
         EvalConfig(name="x", controller="planner", **option).validate()
     EvalConfig(name="x", controller="selector", **{"selector_path": "asm.json", **option}).validate()
 
 
-def test_recorded_policy_runs_keep_planner_settings_that_new_runs_may_not_have() -> None:
+def test_policy_runs_reject_planner_settings() -> None:
     from vpvla.__main__ import main
 
-    recorded = EvalConfig(
+    cfg = EvalConfig(
         name="x",
         controller="vla",
         planner=PlannerConfig(task_source="vlm", planning_time=0.75),
         policy=PolicyConfig(handoff_first_look=False),
     )
-    recorded.validate()
     with pytest.raises(ValueError, match=r"task_source='vlm' .*planning_time=0.75 .*handoff_first_look=False"):
-        recorded.reject_ignored_settings()
-    with pytest.raises(ValueError, match="retry_perturb_m"):
-        replace(recorded, planner=PlannerConfig(retry_perturb_m=0.0)).validate()
+        cfg.validate()
     with pytest.raises(ValueError, match="task_source='vlm'"):
         main(["eval", "--name", "x", "--controller", "vla", "--task-source", "vlm", "--dry-run"])
-
-
-@pytest.mark.parametrize(
-    ("flags", "fast"),
-    [
-        (["--controller", "planner"], (True, False)),
-        (["--controller", "vla"], (False, True)),
-        (["--controller", "selector", "--selector", "asm.json"], (False, False)),
-        (["--controller", "null"], None),
-        (["--controller", "planner", "--target-source", "sim"], None),
-    ],
-)
-def test_no_fast_changes_only_the_parts_that_run(flags, fast) -> None:
-    from vpvla.__main__ import _eval_config, build_parser
-
-    cfg = _eval_config(build_parser().parse_args(["eval", "--name", "x", "--no-fast", *flags]))
-    if fast is None:
-        with pytest.raises(ValueError, match="fast=False"):
-            cfg.validate()
-    else:
-        cfg.validate()
-        assert (cfg.policy.fast, cfg.planner.fast) == fast
 
 
 def test_task_list_replaces_the_suite_of_a_config_file(tmp_path) -> None:
@@ -364,9 +325,9 @@ def test_task_list_replaces_the_suite_of_a_config_file(tmp_path) -> None:
 
 
 def test_ignored_depth_completion_and_empty_tasks_are_rejected() -> None:
-    planner = PlannerConfig(target_source="sim", depth_completion="monocular")
+    planner = PlannerConfig(depth_completion="monocular")
     with pytest.raises(ValueError, match="depth_completion"):
-        EvalConfig(name="x", planner=planner).validate()
+        EvalConfig(name="x", controller="vla", planner=planner).validate()
     empty = EvalConfig.from_dict({"name": "x", "tasks": []})
     assert empty.resolved_tasks() == []
     with pytest.raises(ValueError, match="tasks is empty"):
@@ -376,7 +337,7 @@ def test_ignored_depth_completion_and_empty_tasks_are_rejected() -> None:
 def test_episode_count_cannot_repeat_fixed_layouts() -> None:
     spoon, harder = "PutSpoonOnTableClothInScene-v0", "CarrotOnNearPlate-v0"
     limit = get_task(harder).fixed_episodes
-    for task, layouts, most in ((spoon, "paper", 24), (harder, "paper", limit), (spoon, "heldout", 48)):
+    for task, layouts, most in ((spoon, "paper", 24), (harder, "paper", limit), (spoon, "seed1", 48)):
         LayoutConfig.parse(layouts, most).validate([task])
         with pytest.raises(ValueError, match=f"{task}' has only {most} distinct"):
             LayoutConfig.parse(layouts, most + 1).validate([task])

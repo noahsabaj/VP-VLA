@@ -1,6 +1,6 @@
 """Unified demonstration recording, filtering, LeRobot & mimic-video exporters, rewordings, and fine-tuning."""
 
-from vpvla.controllers.labels import action_from_label, label_from_action
+from vpvla.controllers.labels import label_from_action
 
 from .demos import FPS, DemoEntry, DemoRecorder, discover_demos, filter_demos, summarize_demos
 from .export_lerobot import export_lerobot, export_lerobot_from_roots
@@ -12,7 +12,6 @@ __all__ = [
     "DemoEntry",
     "DemoRecorder",
     "FinetuneConfig",
-    "action_from_label",
     "build_finetune_command",
     "discover_demos",
     "export_lerobot",

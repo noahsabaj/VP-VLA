@@ -13,12 +13,12 @@ GRIPPER_CLOSED = -1.0
 MIN_GRIP_M = 0.0165  # mean finger position below which closed fingers hold nothing
 
 
-def gripper_holds(finger_mean: float, gripper: float, min_grip: float = MIN_GRIP_M) -> bool:
+def gripper_holds(finger_mean: float, gripper: float) -> bool:
     """True when the gripper was commanded closed and the fingers rest on an object.
 
     `gripper` is the last executed command. An action that is only proposed has not moved the fingers yet.
     """
-    return bool(gripper < 0.0 and finger_mean >= min_grip)
+    return bool(gripper < 0.0 and finger_mean >= MIN_GRIP_M)
 
 
 @dataclass
@@ -48,7 +48,7 @@ class RobotState:
 
 @dataclass
 class SimTruth:
-    """Optional simulator ground-truth hooks (debugging target_source='sim', missing depth, and transit contact)."""
+    """Optional simulator ground truth for missing depth, logged errors and transit contact."""
 
     grasp_object: dict[str, Any] | None = None
     place_target: dict[str, Any] | None = None
@@ -64,7 +64,6 @@ class Observation:
     camera: CameraObservation
     robot: RobotState
     instruction: str
-    step_info: dict[str, Any] | None = None  # simulator info from previous step (None at step 0)
     sim_truth: SimTruth | None = None
     acquire_side_view: Callable[[], CameraObservation] | None = None
 

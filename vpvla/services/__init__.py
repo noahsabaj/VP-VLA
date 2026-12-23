@@ -1,6 +1,6 @@
 """Unified WebSocket + msgpack RPC transport and model services.
 
-Services: policy (QwenOFT), SAM 3.1, VLM, monocular depth, mimic-video, and the live imitation learner.
+Services: policy (QwenOFT), SAM 3.1, VLM, monocular depth and mimic-video.
 """
 
 from .rpc import RpcClient, RpcServer, packb, unpackb

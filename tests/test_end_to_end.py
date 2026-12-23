@@ -137,7 +137,6 @@ RUNS: dict[str, dict[str, Any]] = {
         "planner": {"task_source": "vlm"},
         "policy": {"action_stride": 3, "sam_refresh_every": 2, "action_aggregation": "aligned", **SAM},
         "per_subtask_routing": True,
-        "escalate_on_failure": True,
         "workers": 1,
     },
     # The policy makes both moves. In one episode it misses the first object until its steps run out, and the planner
@@ -152,7 +151,6 @@ RUNS: dict[str, dict[str, Any]] = {
         "planner": {"task_source": "vlm"},
         "policy": {"action_stride": 3, "sam_refresh_every": 2, "action_aggregation": "aligned", **SAM},
         "per_subtask_routing": True,
-        "escalate_on_failure": True,
         "workers": 1,
     },
     # The planner fails after a missed grasp or without a path, and the policy finishes the move with an empty gripper.
@@ -164,7 +162,6 @@ RUNS: dict[str, dict[str, Any]] = {
         "planner": {"task_source": "vlm"},
         "policy": {"action_stride": 3, "sam_refresh_every": 2, "action_aggregation": "aligned", **SAM},
         "per_subtask_routing": True,
-        "escalate_on_failure": True,
         "workers": 1,
     },
     # The planner cannot find the target with the object in its gripper, and the policy places it.
@@ -176,7 +173,6 @@ RUNS: dict[str, dict[str, Any]] = {
         "planner": {"task_source": "vlm"},
         "policy": {"action_stride": 3, "sam_refresh_every": 2, "action_aggregation": "aligned", **SAM},
         "per_subtask_routing": True,
-        "escalate_on_failure": True,
         "workers": 1,
     },
     "depth_noise": {
@@ -255,7 +251,6 @@ RUNS: dict[str, dict[str, Any]] = {
         "planner": {"task_source": "vlm"},
         "policy": {"action_stride": 2, **SAM},
         "per_subtask_routing": True,
-        "escalate_on_failure": True,
         "subtask_prompt": "episode",
         "workers": 1,
     },

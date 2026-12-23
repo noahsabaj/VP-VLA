@@ -176,9 +176,7 @@
    "controller": {
     "mode": "vla",
     "policy": "mimic_video",
-    "visual_prompts": false,
-    "chunks": 20,
-    "sam_queries": 0
+    "chunks": 20
    },
    "schema_version": 2
   },
@@ -215,9 +213,7 @@
    "controller": {
     "mode": "vla",
     "policy": "mimic_video",
-    "visual_prompts": false,
-    "chunks": 20,
-    "sam_queries": 0
+    "chunks": 20
    },
    "schema_version": 2
   },
@@ -273,9 +269,7 @@
    "controller": {
     "mode": "vla",
     "policy": "mimic_video",
-    "visual_prompts": false,
-    "chunks": 20,
-    "sam_queries": 0
+    "chunks": 20
    },
    "schema_version": 2
   },
@@ -331,9 +325,7 @@
    "controller": {
     "mode": "vla",
     "policy": "mimic_video",
-    "visual_prompts": false,
-    "chunks": 20,
-    "sam_queries": 0
+    "chunks": 20
    },
    "schema_version": 2
   }

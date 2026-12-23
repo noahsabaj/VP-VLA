@@ -6,13 +6,13 @@ import hashlib
 import json
 import os
 import subprocess
-from collections.abc import Iterable, Iterator, Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
-from vpvla.config import REPO_ROOT, EvalConfig, MachineConfig, checkpoint_sidecar
-from vpvla.schema import MANIFEST_FILE, RunManifest, current_git_commit, read_manifest, write_manifest
+from vpvla.config import DEFAULT_DEPTH_MODEL, REPO_ROOT, EvalConfig, MachineConfig, checkpoint_sidecar
+from vpvla.schema import current_git_commit
 
 _held_locks: list[int] = []
 
@@ -58,7 +58,6 @@ def checkout(root: Path) -> dict[str, Any]:
 def provenance(
     machine: MachineConfig,
     *,
-    extra_packages: Sequence[str] = (),
     files: Mapping[str, Path] | None = None,
     models: Mapping[str, str] | None = None,
     roles: Sequence[str] = ("simpler",),
@@ -79,7 +78,7 @@ def provenance(
     simulator = REPO_ROOT / machine.simplerenv_path
     info = checkout(REPO_ROOT)
     info["environment"] = inventory(machine, roles)
-    info["source_sha256"] = source_digest(REPO_ROOT, ["vpvla", "starVLA", *extra_packages])
+    info["source_sha256"] = source_digest(REPO_ROOT, ["vpvla", "starVLA"])
     if machine.simplerenv_path and simulator.is_dir():
         info["simulator"] = checkout(simulator)
         info["simulator"]["source_sha256"] = source_digest(
@@ -132,10 +131,9 @@ def eval_models(cfg: EvalConfig) -> dict[str, str]:
     if cfg.needs_vp_servers() or cfg.needs_planner_vlm():
         from vpvla.services.vlm import DEFAULT_VLM_PATH
 
-        vlm_args = cfg.policy.vlm_extra_args if cfg.needs_vp_servers() else []
-        models["vlm"] = _option(vlm_args, "--model-path", DEFAULT_VLM_PATH)
+        models["vlm"] = DEFAULT_VLM_PATH
     if cfg.needs_depth_server():
-        models["depth"] = cfg.planner.depth_model
+        models["depth"] = DEFAULT_DEPTH_MODEL
     return models
 
 
@@ -149,7 +147,7 @@ def eval_provenance(cfg: EvalConfig, machine: MachineConfig) -> dict[str, Any]:
     sam_args = {}
     if cfg.needs_vp_servers():
         sam_args["vp_sam"] = cfg.policy.sam_extra_args
-    if cfg.needs_planner_sam():
+    if cfg.needs_planner():
         # An empty planner override shares the VP detector when there is one.
         sam_args["planner_sam"] = cfg.planner.sam_extra_args or sam_args.get("vp_sam", [])
     for name, flags in sam_args.items():
@@ -221,20 +219,6 @@ def check_config(previous: dict[str, Any], current: dict[str, Any], *, ignore: s
     ]
     if diff:
         raise ValueError(f"Cannot resume: changed configuration fields {', '.join(diff)}. Use a new run name.")
-
-
-def open_run(root: Path, name: str, config: dict[str, Any], meta: dict[str, Any], *, ignore: Iterable[str] = ()) -> None:
-    """Start a versioned run in `root`, or check that the run already there has the same name, settings and code."""
-    if (root / MANIFEST_FILE).exists():
-        old = read_manifest(root)
-        if old.run_name != name:
-            raise ValueError(f"{root} holds run {old.run_name!r}, not {name!r}. Do not rename run directories.")
-        check_config(old.config, config, ignore=set(ignore))
-        check_identity(old.provenance, meta)
-    elif any(root.iterdir()):
-        raise FileExistsError(f"Unversioned run in {root}. Preserve it and use a new name.")
-    else:
-        write_manifest(root, RunManifest(name, config, provenance=meta))
 
 
 def held_lock_fds() -> tuple[int, ...]:

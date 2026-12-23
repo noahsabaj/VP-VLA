@@ -319,9 +319,8 @@ def raw_scene(monkeypatch):
 
 
 def test_observation_is_expressed_in_the_robot_base_frame(raw_scene) -> None:
-    info = {"step": 1}
-    obs = extract_observation(raw_scene.env, raw_scene.raw, "put", step_info=info)
-    assert obs.instruction == "put" and obs.step_info is info
+    obs = extract_observation(raw_scene.env, raw_scene.raw, "put")
+    assert obs.instruction == "put"
     np.testing.assert_allclose(obs.camera.base_from_cam[:3, 3], [1.0, 0.0, 0.5], atol=1e-12)
     np.testing.assert_allclose(obs.camera.base_from_cam[:3, :3], [[0, 1, 0], [-1, 0, 0], [0, 0, 1]], atol=1e-12)
     np.testing.assert_allclose(obs.robot.ee_pose, [0.5, 0, 0.3, 1, 0, 0, 0], atol=1e-12)

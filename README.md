@@ -30,10 +30,9 @@ vpvla/               First-class platform package (`python -m vpvla ...`)
   sim/               SimplerAdapter (observation and stepping boundary), evaluator loop, ModelMeter
   services/          Shared WebSocket/msgpack RPC base + policy, SAM 3.1, Qwen3-VL, Depth, mimic-video, visual prompts
   controllers/       Shared MotionExecutor + composable controllers (Planner, VP-VLA, mimic-video,
-                     TwoModelASM Selector, DAgger Takeover, live imitation)
-  runner/            Evaluation orchestrator, model server lifecycle, worker, live runs, Landlock GPU guard
-  live/              Online imitation, replay buffer, diffusion policies and Ark memory
-  analysis/          Exact nonparametric stats, composable Run/Holm comparisons, legacy importer
+                     TwoModelASM Selector)
+  runner/            Evaluation orchestrator, model server lifecycle, worker, Landlock GPU guard
+  analysis/          Exact nonparametric stats, run summaries and paired comparisons
   training/          DemoRecorder (with finger joints), LeRobot & mimic-video exporters, rewordings, 1-GPU finetune
 starVLA/             VP-VLA model & training framework (QwenOFT)
 experiments/         Protocols, write-ups and recorded results of the studies, without their code
@@ -108,9 +107,6 @@ python -m vpvla summarize runs/planner_novel runs/vpvla_novel
 # Exact paired comparison (McNemar / sign-flip + 95% bootstrap CI)
 python -m vpvla compare runs/planner_novel runs/vpvla_novel --unit episode
 
-# Import a pre-refactor $RUNS_DIR folder into v2 format
-python -m vpvla import-legacy /old/runs/vp_novel_iid18_none runs/vp_novel_v2
-
 # Train and offline-score a TwoModelASM selector
 OPENBLAS_NUM_THREADS=1 python -m vpvla selector train --pair runs/planner_train:runs/vla_train --out models/asm.json
 python -m vpvla selector eval --model models/asm.json --planner-run runs/planner_test --policy-run runs/vla_test
@@ -119,7 +115,7 @@ python -m vpvla selector eval --model models/asm.json --planner-run runs/planner
 ### 4. Demonstrations & Fine-Tuning
 
 ```bash
-# Record demonstrations during any planner or DAgger takeover eval
+# Record demonstrations during any evaluation
 python -m vpvla eval --name demos_train --controller planner --suite harder --layouts iid11 --record-demos
 
 # Inspect and export demonstrations to LeRobot v2.0 (VP-VLA) or safetensors (mimic-video)

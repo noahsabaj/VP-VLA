@@ -61,8 +61,7 @@ def test_queue_flushes_only_once_per_closed_transition_and_logs_late_openings():
     assert controller.finish_episode(False, {})["command_changes"] == []
 
 
-def test_explicit_aggregation_roundtrip_leaves_old_configuration_unchanged():
-    assert "action_aggregation" not in EvalConfig(name="original").to_dict()["policy"]
+def test_explicit_aggregation_survives_the_configuration_file():
     cfg = _eval_config(
         build_parser().parse_args(
             [

@@ -1,5 +1,7 @@
 # Does a brief target marker still affect the policy after it disappears?
 
+> The code of this study is not in this checkout. Run the commands on this page at the commits that `scripts/evidence.py --show cue-replay` prints.
+
 This is a separate, exploratory test. Earlier autonomous two-plate evaluations sometimes failed without reaching **either** plate. Their binary success cannot distinguish forgetting the cue from difficulty moving the carrot. This diagnostic changes the marker alone while holding the observed video, state, past commands, task embedding and diffusion noise fixed.
 
 ## Recorded inputs

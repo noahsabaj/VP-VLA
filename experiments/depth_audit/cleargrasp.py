@@ -12,7 +12,6 @@ from pathlib import Path
 
 import numpy as np
 
-from experiments.common import write_csv, write_json
 from vpvla.provenance import file_digest
 
 OUT = Path(__file__).resolve().parent / "results"
@@ -162,9 +161,12 @@ def generate(archive: Path, out: Path):
     rows = list(frames(archive))
     report = summarize(rows)
     out.mkdir(parents=True, exist_ok=True)
-    write_csv(out / "support.csv", rows)
+    with (out / "support.csv").open("w", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=rows[0].keys(), lineterminator="\n")
+        writer.writeheader()
+        writer.writerows(rows)
     data = {"archive_sha256": ARCHIVE_SHA256, "support_sha256": file_digest(out / "support.csv"), "groups": report}
-    write_json(out / "summary.json", data)
+    (out / "summary.json").write_text(json.dumps(data, indent=2, sort_keys=True) + "\n")
 
 
 def check(out: Path):

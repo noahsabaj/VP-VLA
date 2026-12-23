@@ -1,10 +1,12 @@
 # Recovering the timing study
 
+> The code of this study is not in this checkout. Run the commands on this page at the commits that `scripts/evidence.py --show speed` prints.
+
 The older four-worker mimic-video sweep stopped during model execution. The VP-VLA baseline from the same sweep solved 5 of 64 trials. That revision bypassed part of the Qwen forward pass. The corrected baseline solves 54 of the same 64. Its outcomes agree on 62 of 64 layouts with the single-worker energy run, which also solved 54. We preserve the old results as a debugging record and restart every candidate.
 
 ## Selection cohort
 
-Use the historical grid in [sweep_optimizations.py](sweep_optimizations.py). There are seven VLA settings, four planner settings under both clean and harsh depth, two ways of handing off the first observation and five video-policy settings. Each cell uses the same four standard tasks with 16 iid16 layouts per task. Hold the revision and model files fixed within each comparison. Use four simulator workers for the VLA and planner and one for mimic-video. The video runs use the released policy. The fine-tuned mimic-P weights failed their independent training gate.
+Use the historical grid in [sweep_optimizations.py](https://github.com/noahsabaj/VP-VLA/blob/97007ad85819b75459a0bde13d0353f04c86cc71/experiments/paper/sweep_optimizations.py). There are seven VLA settings, four planner settings under both clean and harsh depth, two ways of handing off the first observation and five video-policy settings. Each cell uses the same four standard tasks with 16 iid16 layouts per task. Hold the revision and model files fixed within each comparison. Use four simulator workers for the VLA and planner and one for mimic-video. The video runs use the released policy. The fine-tuned mimic-P weights failed their independent training gate.
 
 For each series choose the lowest mean episode wall time among settings within one percentage point of its reference success rate. The planner must pass the budget both on clean depth alone and averaged over clean and harsh. Fit the handoff comparison **after** choosing the planner and VLA settings. Neither collection nor ranking changes the transfer protocol. Per-episode elapsed time includes service contention within a run and excludes model startup. These values are unsuitable as isolated policy latency.
 

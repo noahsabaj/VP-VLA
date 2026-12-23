@@ -1,0 +1,504 @@
+# One table per study. `scripts/evidence.py` checks this file, and `scripts/evidence.py --verify` reruns the studies.
+#
+# status     finished: results are in Git and frozen. pending: runs or scoring are not complete.
+# code       Full commit that holds the study code. Verification and scoring run from it, never from main.
+# runs_from  Full commits whose code made the raw runs, as the results or the protocol name them. Empty: not recorded.
+#            Where only a file digest was recorded, the first commit with that file.
+#            For a pending study these are the commits that the remaining runs must use.
+# data       Frozen files. Each must be the same Git blob here and at `code`. A trailing slash means the whole folder.
+# docs       Protocol and write-up. Recorded lines stay, new lines and link targets may change.
+# verify     Commands that recompute the results from `data` at `code`, without a GPU, network or raw runs.
+# run        How the results were or will be made. Needs the lab. Run it in a worktree from `scripts/yilab.sh pin`.
+#            In a pending study each command starts with the commit it must run at, because runs and scoring differ.
+# results    Pending only: where the results will go. They must not exist yet.
+# note       What the other fields cannot say.
+#
+# 97007ad is the last commit with the behavior of the recorded studies and holds all scorers and results.
+
+# Code that stays in the evidence folders, byte for byte as in `code`.
+[kept]
+code = "97007ad85819b75459a0bde13d0353f04c86cc71"
+
+[kept.files]
+"experiments/depth_audit/plot.py" = "paper/release.json records its digest and paper/scripts/release.py --build runs it for Figure 5"
+"experiments/depth_audit/cleargrasp.py" = "plot.py imports OUT, SPLITS, check and rates from it"
+
+# ---- Original paper studies, October to December 2026 ----
+
+[study.paper-ledger]
+title = "Results ledger of the original studies, U1-U4, M1-M3 and the exploratory ablations"
+status = "finished"
+code = "97007ad85819b75459a0bde13d0353f04c86cc71"
+runs_from = []
+data = ["paper/data/verified_results.json", "experiments/paper/configs/"]
+docs = ["experiments/paper/SCOPE_FREEZE.md"]
+verify = ["python experiments/paper/score_paper.py --check-verified"]
+run = [
+    "RUNS_DIR=/data2/noah/selector_dev experiments/paper/replay_legacy.sh",
+    "python -m experiments.paper.audit --data SNAPSHOT_ROOT",
+]
+note = "The studies before the v2 refactor used the code in 2cfc3a9f47e66d45e1f81041a6711773bc41c896, which replay_legacy.sh extracts. Raw manifests under paper_runs and paper_runs_final name 43fbb65, 0cbe792, c0c620d and 40da114. 43fbb65 is also the importer of older runs. No tracked file records these commits. M1-M3 have no test, because mimic-P failed its smoke gate."
+
+[study.paper-energy]
+title = "Energy with and without idle subtraction, standalone comparisons and per-move handoff counts"
+status = "finished"
+code = "97007ad85819b75459a0bde13d0353f04c86cc71"
+runs_from = []
+data = [
+    "paper/data/energy.csv",
+    "paper/data/energy.json",
+    "paper/data/historical_handoffs.json",
+    "paper/data/standalone_comparisons.json",
+]
+docs = []
+verify = ["python -m experiments.paper.audit"]
+run = ["python -m experiments.paper.audit --data SNAPSHOT_ROOT --export"]
+note = "The audit without --data recomputes energy.json only. The routing replay checks standalone_comparisons.json. historical_handoffs.json can only be recomputed from the raw runs."
+
+[study.routing]
+title = "Replay of the first-frame selector on 5,120 matched rows"
+status = "finished"
+code = "97007ad85819b75459a0bde13d0353f04c86cc71"
+runs_from = []
+data = ["paper/data/routing/"]
+docs = ["paper/data/routing/README.md"]
+verify = ["python -m experiments.paper.replay"]
+run = ["python -m experiments.paper.replay --snapshot SNAPSHOT_ROOT"]
+
+[study.switching]
+title = "Which switches help, compared with a within-task shuffle"
+status = "finished"
+code = "97007ad85819b75459a0bde13d0353f04c86cc71"
+runs_from = []
+data = []
+docs = ["experiments/transfer/SWITCHING.md"]
+verify = [
+    "python -m experiments.paper.replay",
+    "python -m experiments.transfer.score paper/data/transfer --check",
+]
+run = []
+note = "No files of its own. The numbers are in paper/data/routing/diagnostics.json and paper/data/transfer/summary.json."
+
+[study.demonstrations]
+title = "Coverage and overlap of the two demonstration sets"
+status = "finished"
+code = "97007ad85819b75459a0bde13d0353f04c86cc71"
+runs_from = []
+data = ["paper/data/demonstrations.csv", "paper/data/demonstrations.json"]
+docs = []
+verify = ["python -m experiments.paper.demonstrations"]
+run = ["python -m experiments.paper.demonstrations --data DATA_ROOT --source-root DEMO_ROOT --out OUTPUT_DIR"]
+note = "Described in paper/data/routing/README.md."
+
+[study.scenes]
+title = "Two iid18 example frames with their routing decisions, shown in Figure 1"
+status = "finished"
+code = "97007ad85819b75459a0bde13d0353f04c86cc71"
+runs_from = []
+data = ["paper/data/scenes/"]
+docs = []
+verify = []
+run = []
+note = "Selected by hand from recorded runs. No committed script made these files. paper/release.json also records their digests."
+
+[study.frontier]
+title = "Controller cost and feature checks on the original studies"
+status = "finished"
+code = "97007ad85819b75459a0bde13d0353f04c86cc71"
+runs_from = []
+data = [
+    "experiments/paper/frontier/predictions.csv",
+    "experiments/paper/frontier/selection.json",
+    "experiments/paper/frontier/tradeoffs.csv",
+]
+docs = ["experiments/paper/frontier/README.md"]
+verify = ["python -m experiments.paper.frontier"]
+run = ["python -m experiments.paper.frontier --snapshot SNAPSHOT_ROOT"]
+note = "selection.json can only be recomputed with --snapshot."
+
+# ---- Transfer studies on new layouts ----
+
+[study.transfer]
+title = "Four planned tests of controller choice on iid27, with online checks"
+status = "finished"
+code = "97007ad85819b75459a0bde13d0353f04c86cc71"
+runs_from = ["8f72af9e64fae243ee8c99bbee4142c646ae95e4"]
+data = [
+    "paper/data/transfer/first_look.csv",
+    "paper/data/transfer/guarded.json",
+    "paper/data/transfer/online.csv",
+    "paper/data/transfer/paired.csv",
+    "paper/data/transfer/provenance.json",
+    "paper/data/transfer/summary.json",
+]
+docs = ["experiments/transfer/PROTOCOL.md", "paper/data/transfer/README.md"]
+verify = ["python -m experiments.transfer.score paper/data/transfer --check"]
+run = [
+    "python -m experiments.transfer.prepare --data DATA --out RUNS_DIR",
+    "python -m experiments.transfer.export SNAPSHOT/iros27/transfer --out paper/data/transfer",
+]
+
+[study.label-calibration]
+title = "Eight earlier RGB trials per request, replayed on iid27"
+status = "finished"
+code = "97007ad85819b75459a0bde13d0353f04c86cc71"
+runs_from = ["8f72af9e64fae243ee8c99bbee4142c646ae95e4"]
+data = ["paper/data/transfer/calibration.json"]
+docs = ["experiments/transfer/CALIBRATION.md"]
+verify = ["python -m experiments.transfer.calibration paper/data/transfer --check"]
+run = ["python -m experiments.transfer.calibration paper/data/transfer --paper-runs ARCHIVE/paper_runs"]
+
+[study.depth-threshold]
+title = "One depth threshold against the learned selector, on iid16, iid18 and iid27"
+status = "finished"
+code = "97007ad85819b75459a0bde13d0353f04c86cc71"
+runs_from = ["8f72af9e64fae243ee8c99bbee4142c646ae95e4"]
+data = [
+    "experiments/transfer/diagnostics/depth_historical.json",
+    "experiments/transfer/diagnostics/depth_iid27.json",
+]
+docs = ["experiments/transfer/diagnostics/README.md"]
+verify = [
+    "python -m experiments.transfer.depth_check",
+    "python -m experiments.transfer.depth_check --fresh paper/data/transfer",
+]
+run = []
+
+[study.rewording]
+title = "Repeated runs under standard and reworded instructions"
+status = "finished"
+code = "97007ad85819b75459a0bde13d0353f04c86cc71"
+runs_from = ["8f72af9e64fae243ee8c99bbee4142c646ae95e4"]
+data = ["experiments/transfer/diagnostics/rewording/"]
+docs = ["experiments/transfer/REPEAT_WORDS.md"]
+verify = ["python -m experiments.transfer.repeat_words --check"]
+run = ["python -m experiments.transfer.repeat_words --snapshot SNAPSHOT/iros27"]
+
+[study.execution-times]
+title = "Service times and failure stages of 2,176 iid27 episodes"
+status = "finished"
+code = "97007ad85819b75459a0bde13d0353f04c86cc71"
+runs_from = ["8f72af9e64fae243ee8c99bbee4142c646ae95e4"]
+data = ["experiments/transfer/diagnostics/execution/"]
+docs = []
+verify = [
+    "python -m experiments.transfer.profile --check",
+    "python -m pytest -q tests/test_transfer.py::test_execution_log_reconciles_the_nonduplicated_outcomes",
+]
+run = ["python -m experiments.transfer.profile --raw SNAPSHOT/iros27/transfer"]
+note = "Described in experiments/transfer/diagnostics/README.md. docs/yilab.md also uses calls.csv."
+
+[study.partial-depth]
+title = "Scattered and one-sided depth loss, with and without the plane repair"
+status = "finished"
+code = "97007ad85819b75459a0bde13d0353f04c86cc71"
+runs_from = ["41ba6a51fee937050cb8f6ccebcdca3a9a1fe64a", "8f72af9e64fae243ee8c99bbee4142c646ae95e4"]
+data = ["experiments/transfer/diagnostics/partial/"]
+docs = ["experiments/transfer/PARTIAL.md"]
+verify = ["python -m experiments.transfer.partial --check"]
+run = [
+    "python -m experiments.transfer.partial_config --out BASE/partial",
+    "python -m experiments.transfer.partial --raw SNAPSHOT/iros27",
+]
+note = "41ba6a5 made the planner runs. The RGB outcomes are the t5_vla run of the transfer study at 8f72af9."
+
+[study.second-view]
+title = "Reserving one additional camera view"
+status = "finished"
+code = "97007ad85819b75459a0bde13d0353f04c86cc71"
+runs_from = ["ffb5cb9fed7e46099d284656cbd61a7e8bc0b2be", "8f72af9e64fae243ee8c99bbee4142c646ae95e4"]
+data = ["experiments/transfer/diagnostics/second_view/"]
+docs = ["experiments/transfer/SECOND_VIEW.md"]
+verify = ["python -m experiments.transfer.views --check"]
+run = [
+    "python -m experiments.transfer.view_config --out BASE/views",
+    "python -m experiments.transfer.views --raw SNAPSHOT/iros27",
+]
+note = "ffb5cb9 made the four planner arms. The RGB outcomes are the t5_vla run of the transfer study at 8f72af9."
+
+[study.camera-audit]
+title = "The 30% depth gate on ClearGrasp recordings"
+status = "finished"
+code = "97007ad85819b75459a0bde13d0353f04c86cc71"
+runs_from = []
+data = [
+    "experiments/depth_audit/results/",
+    "experiments/depth_audit/thresholds.json",
+    "experiments/depth_audit/support.png",
+]
+docs = ["experiments/depth_audit/PROTOCOL.md", "experiments/depth_audit/README.md"]
+verify = [
+    "python -m experiments.depth_audit.cleargrasp",
+    "python -m experiments.depth_audit.thresholds",
+]
+run = ["OPENCV_IO_ENABLE_OPENEXR=1 python -m experiments.depth_audit.cleargrasp --archive evaluation.tar --out OUTPUT_DIR"]
+
+[study.measured-depth]
+title = "Measured camera errors transplanted onto iid34 layouts"
+status = "finished"
+code = "97007ad85819b75459a0bde13d0353f04c86cc71"
+runs_from = ["c31e9018bae1a6763af57b6071afe96e2554948d"]
+data = ["experiments/depth_audit/stress/"]
+docs = ["experiments/depth_audit/TRANSFER.md"]
+verify = ["python -m experiments.depth_audit.transfer --check"]
+run = [
+    "OPENCV_IO_ENABLE_OPENEXR=1 python -m experiments.depth_audit.patterns --archive evaluation.tar --out patterns.npz",
+    "python -m experiments.depth_audit.patterns --data DATA --out RUNS_DIR",
+    "python -m experiments.depth_audit.transfer --raw SNAPSHOT/iros27/sensor",
+]
+
+[study.router-dynamics]
+title = "Width and training-time behavior of small routing models on iid16 and iid27"
+status = "finished"
+code = "97007ad85819b75459a0bde13d0353f04c86cc71"
+runs_from = []
+data = ["experiments/dynamics/iid16/", "experiments/dynamics/iid27/"]
+docs = ["experiments/dynamics/README.md"]
+verify = [
+    "python -m pytest -q tests/test_dynamics.py::test_shipped_cohort_and_sweep_tables tests/test_dynamics.py::test_new_layouts_share_training_and_match_the_published_first_looks",
+]
+run = [
+    "python -m experiments.dynamics.run experiments/dynamics/iid16/trials.npz --out OUTPUT_DIR",
+    "python -m experiments.dynamics.report OUTPUT_DIR --out OUTPUT_DIR/summary",
+]
+note = "The tests check the cohorts and the shape of the tables. Only the run commands refit the models, on CPU, and near-singular fits can differ between machines."
+
+# ---- Live imitation and Ark memory ----
+
+[study.learners]
+title = "Four live-imitation and four cue-memory runs trained from scratch"
+status = "finished"
+code = "97007ad85819b75459a0bde13d0353f04c86cc71"
+runs_from = ["8f72af9e64fae243ee8c99bbee4142c646ae95e4", "7523c0c2ae4df86a75a0b8ef1d976a6200804895"]
+data = [
+    "experiments/learning_results/comparisons.json",
+    "experiments/learning_results/evaluation.csv",
+    "experiments/learning_results/runs.json",
+    "experiments/learning_results/training.csv",
+]
+docs = ["experiments/learning_results/README.md"]
+verify = ["python -m experiments.learning_audit --check"]
+run = [
+    "experiments/live_imitation/run_yilab.sh",
+    "experiments/ark_memory/run_yilab.sh cue_flash_ab",
+    "python -m experiments.learning_audit SNAPSHOT/iros27",
+]
+note = "8f72af9 made the four live-imitation runs and 7523c0c the four cue runs."
+
+[study.learner-history]
+title = "Audit of 23 earlier live and memory runs"
+status = "finished"
+code = "97007ad85819b75459a0bde13d0353f04c86cc71"
+runs_from = []
+data = ["experiments/learning_results/historical.json"]
+docs = []
+verify = ["python -m pytest -q tests/test_learning_audit.py::test_interrupted_historical_probes_are_kept_separate"]
+run = ["python -m experiments.learning_audit SNAPSHOT --legacy"]
+note = "The audited runs did not record a commit. Described in experiments/learning_results/README.md."
+
+[study.fixed-actions]
+title = "Fixed action windows on the live checkpoints"
+status = "finished"
+code = "97007ad85819b75459a0bde13d0353f04c86cc71"
+runs_from = ["1f07615f00663df57ee578d39258735ac6438eea"]
+data = ["experiments/learning_results/actions/"]
+docs = ["experiments/live_imitation/FIXED_ACTIONS.md"]
+verify = ["python -m experiments.live_imitation.fixed_actions --check"]
+run = ["python -m experiments.live_imitation.fixed_actions --data DATA_ROOT --run live_carrot --out RUNS_DIR/actions"]
+note = "The recorded source digest dad36e40 is fixed_actions.py at 1f07615, not the later version that the check uses."
+
+[study.cue-replay]
+title = "Effect of a brief marker on six frozen memory models"
+status = "finished"
+code = "97007ad85819b75459a0bde13d0353f04c86cc71"
+runs_from = ["fab96cf9cd093f40479ee8cd8429a04bcb05b5aa"]
+data = ["experiments/learning_results/cue/"]
+docs = ["experiments/ark_memory/CUE_REPLAY.md"]
+verify = [
+    "python -m pytest -q tests/test_learning_audit.py::test_published_cue_measurements_are_matched_and_reproducible",
+]
+run = [
+    "python -m experiments.ark_memory.cue_replay --traces CACHE --collect-from DATA_ROOT",
+    "python -m experiments.ark_memory.cue_replay --traces CACHE --out RESULTS --runs RUN_DIR ...",
+]
+note = "The recorded decoder digest 0aad98d8 is cue_replay.py from fab96cf to 97007ad."
+
+[study.single-history]
+title = "Readout of one history, with both continuations executed"
+status = "finished"
+code = "97007ad85819b75459a0bde13d0353f04c86cc71"
+runs_from = ["a1bf374a5c7d70f2af725bd82974cdd0682b40d6"]
+data = ["experiments/learning_results/history/"]
+docs = ["experiments/ark_memory/SINGLE_HISTORY.md"]
+verify = [
+    "python -m experiments.ark_memory.single_history --check",
+    "python -m pytest -q tests/test_learning_audit.py::test_single_history_uses_same_frozen_policies_and_records_both_failed_pickups",
+]
+run = [
+    "python -m experiments.ark_memory.single_history --data DATA_ROOT --run ARM --out NEW/features",
+    "scripts/gpu0.sh retarget --history --data DATA_ROOT --out NEW/execution",
+    "python -m experiments.ark_memory.single_history --paths NEW/execution --out NEW/features",
+]
+note = "The recorded code digest 37f32951 is single_history.py from b1026d1 to 97007ad."
+
+[study.frozen-memory]
+title = "288 repeated evaluations of saved blackout and two-step models"
+status = "finished"
+code = "97007ad85819b75459a0bde13d0353f04c86cc71"
+runs_from = ["4717657eb94c57a6f39469ef10dfa4ad76081f92"]
+data = [
+    "experiments/learning_results/rechecks/frozen.csv",
+    "experiments/learning_results/rechecks/frozen.json",
+    "experiments/learning_results/rechecks/frozen_sources.json",
+]
+docs = []
+verify = ["python -m experiments.ark_memory.rechecks frozen"]
+run = [
+    "scripts/gpu0.sh ark-frozen STUDY --from-root ARCHIVE --out NEW_RESULTS",
+    "python -m experiments.ark_memory.rechecks frozen --root FROZEN --archive ARCHIVE",
+]
+note = "Described in experiments/learning_results/README.md."
+
+[study.placement]
+title = "Assisted pickup with two conflicting goals"
+status = "finished"
+code = "97007ad85819b75459a0bde13d0353f04c86cc71"
+runs_from = ["7526d0d1761685f1fd2b4085342f9c97c62f6dda"]
+data = [
+    "experiments/learning_results/rechecks/placement.csv",
+    "experiments/learning_results/rechecks/placement.json",
+    "experiments/learning_results/rechecks/placement_sources.json",
+]
+docs = ["experiments/ark_memory/PLACEMENT.md"]
+verify = ["python -m experiments.ark_memory.rechecks placement"]
+run = [
+    "scripts/gpu0.sh placement --data DATA_ROOT --out PLACEMENT",
+    "python -m experiments.ark_memory.rechecks placement --root PLACEMENT",
+]
+
+[study.retarget]
+title = "One recorded pickup redirected to both plates"
+status = "finished"
+code = "97007ad85819b75459a0bde13d0353f04c86cc71"
+runs_from = ["7091c7f725519cd4dd63aac2faf6b1193a31e7ed"]
+data = [
+    "experiments/learning_results/rechecks/retarget.csv",
+    "experiments/learning_results/rechecks/retarget.json",
+    "experiments/learning_results/rechecks/retarget_sources.json",
+]
+docs = ["experiments/ark_memory/RETARGET.md"]
+verify = ["python -m experiments.ark_memory.rechecks retarget"]
+run = [
+    "scripts/gpu0.sh retarget --data DATA_ROOT --out RUNS_DIR/retarget",
+    "python -m experiments.ark_memory.rechecks retarget --root SNAPSHOT/iros27/retarget",
+]
+
+# ---- Side studies ----
+
+[study.counterfactual-jepa]
+title = "Residual reuse in a counterfactual JEPA, outside the paper"
+status = "finished"
+code = "e3679d73ec13a1f1d53f5419d6bc17ff8baa7d25"
+runs_from = []
+data = []
+docs = ["experiments/counterfactual_jepa/README.md"]
+verify = []
+run = ["experiments/counterfactual_jepa/run_yilab.sh"]
+note = "No result is committed. The archived run of 2026-11-26 did not record its commit. The README describes the corrected code of e3679d7. 97007ad has neither the README nor its two gpu0.sh modes."
+
+[study.runtime-profile]
+title = "Original and combined Python environments on iid32"
+status = "finished"
+code = "97007ad85819b75459a0bde13d0353f04c86cc71"
+runs_from = ["ce7f340a800f16c19bab7a75b724577e970cca82"]
+data = ["docs/runtime/comparison.json", "docs/runtime/core-packages.txt", "docs/runtime/paired.csv"]
+docs = []
+verify = ["python -m pytest -q tests/test_yilab.py::test_combined_evaluation_pilot_matches_published_counts"]
+run = []
+note = "Described in docs/yilab.md. The export script was not committed."
+
+[study.worker-schedule]
+title = "Original and spread worker assignment on iid36"
+status = "finished"
+code = "97007ad85819b75459a0bde13d0353f04c86cc71"
+runs_from = ["bb693d8c112f4db9555cab8ee190f7f3735d4cda"]
+data = ["docs/runtime/scheduling.csv", "docs/runtime/scheduling.json"]
+docs = []
+verify = ["python -m pytest -q tests/test_runner.py::test_mixed_scheduler_pilot_reconstructs_both_assignments"]
+run = []
+note = "Described in docs/yilab.md. The export script was not committed."
+
+# ---- Pending. Do not run or score these from main. ----
+
+[study.online-calibration]
+title = "Eight earlier outcomes during execution, on iid33"
+status = "pending"
+code = "97007ad85819b75459a0bde13d0353f04c86cc71"
+runs_from = ["a1bf374a5c7d70f2af725bd82974cdd0682b40d6"]
+data = []
+docs = ["experiments/transfer/ONLINE_CALIBRATION.md"]
+verify = ["python -m experiments.transfer.online_calibration --check"]
+run = [
+    "a1bf374 python -m experiments.transfer.online_setup --data DATA --out RUNS_DIR",
+    "a1bf374 scripts/gpu0.sh eval --config RUNS_DIR/configs/ARM.json",
+    "97007ad python -m experiments.transfer.online_calibration --raw SNAPSHOT/iros27/calibration",
+]
+results = ["paper/data/online_calibration/"]
+note = "The first block (probe_0_*, 3 of 9 arms) exists at a1bf374, and the scorer refuses mixed revisions, so the other six arms must use a1bf374 too. That commit has no paper/data/transfer, which the scorer reads, so score at 97007ad. The scorer and its setup did not change between the two."
+
+[study.speed]
+title = "Timing grid on iid16 and validation of the selected settings on iid28"
+status = "pending"
+code = "97007ad85819b75459a0bde13d0353f04c86cc71"
+runs_from = [
+    "8f72af9e64fae243ee8c99bbee4142c646ae95e4",
+    "0342cd72074051aac27413ba7f532ed01a5dd763",
+    "97007ad85819b75459a0bde13d0353f04c86cc71",
+]
+data = []
+docs = ["experiments/paper/SPEED.md"]
+verify = ["python -m experiments.paper.speed_check verify"]
+run = [
+    "97007ad python -m experiments.paper.sweep_optimizations --score-only --runs-dir BASE/sweep --out-profile BASE/sweep/winning_profile.json",
+    "97007ad python -m experiments.paper.speed_check prepare --sweep BASE/sweep --validation BASE/validation",
+    "97007ad RUNS_DIR=BASE/validation scripts/gpu0.sh eval --config BASE/validation/configs/check_NAME.json",
+    "97007ad python -m experiments.paper.speed_check export --sweep BASE/sweep --validation BASE/validation",
+]
+results = ["experiments/paper/speed/"]
+note = "The remaining grid cells have no committed command, only their settings in sweep_optimizations.py. Grid: 8f72af9 for the policy, planner and handoff cells, 0342cd7 for mimic-video. Validation: any one commit for all arms. The protocol names none, so use 97007ad unless BASE/validation already holds runs. The lab notes had prepared 29ef3a30c25bf14a1068b890987f683305a425ad."
+
+[study.chunk-control]
+title = "Seven controls of command stride and prediction averaging on iid35"
+status = "pending"
+code = "97007ad85819b75459a0bde13d0353f04c86cc71"
+runs_from = ["2ea7d05e793b00fa7ef1a7f370a541c81f3718e6"]
+data = []
+docs = ["experiments/paper/CHUNK_CONTROL.md"]
+verify = ["python -m experiments.paper.chunk_control --check"]
+run = [
+    "2ea7d05 python -m experiments.paper.chunk_control --prepare DATA --out RUNS_DIR",
+    "2ea7d05 scripts/gpu0.sh eval --config RUNS_DIR/configs/chunk_ARM.json",
+    "97007ad python -m experiments.paper.chunk_control --raw SNAPSHOT/iros27/chunks",
+]
+results = [
+    "experiments/paper/chunk_results/trials.csv",
+    "experiments/paper/chunk_results/sources.json",
+    "experiments/paper/chunk_results/summary.json",
+]
+note = "Four of seven arms were collected at 2ea7d05."
+
+[study.chunk-confirmation]
+title = "One-step and two-step aligned policies on iid37"
+status = "pending"
+code = "97007ad85819b75459a0bde13d0353f04c86cc71"
+runs_from = ["2ea7d05e793b00fa7ef1a7f370a541c81f3718e6"]
+data = []
+docs = []
+verify = ["python -m experiments.paper.chunk_control --confirmation --check"]
+run = [
+    "97007ad python -m experiments.paper.chunk_control --confirmation --prepare DATA --out RUNS_DIR",
+    "2ea7d05 scripts/gpu0.sh eval --config RUNS_DIR/configs/confirm_BLOCK_ARM.json",
+    "97007ad python -m experiments.paper.chunk_control --confirmation --raw SNAPSHOT/iros27/confirm",
+]
+results = ["experiments/paper/chunk_results/confirmation/"]
+note = "Second half of experiments/paper/CHUNK_CONTROL.md, which names 2ea7d05 for the runs and the later analysis code for preparation and scoring. --confirmation does not exist at 2ea7d05."

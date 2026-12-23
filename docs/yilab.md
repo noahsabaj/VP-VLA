@@ -53,11 +53,11 @@ Sync fetches the exact published revision and advances clean lab main by fast-fo
 
 Run `scripts/yilab.sh env` on the Mac after synchronizing main. This reads package metadata on the lab with CUDA hidden. It compares the simulator, action policy, SAM, language model and mimic-video environments against the [December 20 inventory](yilab-stack.json). A nonzero exit indicates a changed checkout, an unavailable host or a list of version differences. Different services deliberately use different interpreters.
 
-New evaluation and online learning manifests record the versions for the services they use. A resumed job checks those versions against its own original manifest. Older pinned runs do not acquire this information retroactively. The inventory covers selected dependencies, Python and the host architecture. It cannot establish identical driver versions, binary builds or rendering behavior.
+New evaluation manifests record the versions for the services they use. A resumed job checks those versions against its own original manifest. Older pinned runs do not acquire this information retroactively. The inventory covers selected dependencies, Python and the host architecture. It cannot establish identical driver versions, binary builds or rendering behavior.
 
 To review a deliberate environment change, run `scripts/gpu0.sh environment` on the lab and compare its JSON with the inventory in Git. Keep older environments available for reproducing their jobs. Record a new baseline only after running the relevant validation checks. Neither command installs or upgrades anything.
 
-Batched mimic-video inference (B > 1) needs a patch in the mimic-video checkout, which the package versions do not show. From a YiLab checkout of this repository, `python experiments/paper/patches/apply_mimic_video_fast_patch.py --mimic-root /data2/noah/mimic-video --check` reports whether it is there. `--apply` adds it and `--revert` removes it.
+Batched mimic-video inference (B > 1) needs a patch in the mimic-video checkout, which the package versions do not show. From a YiLab checkout of this repository, `python scripts/apply_mimic_video_fast_patch.py --mimic-root /data2/noah/mimic-video --check` reports whether it is there. `--apply` adds it and `--revert` removes it.
 
 ## Verify model inputs on disk
 
@@ -95,7 +95,7 @@ printf 'YiLab working directory is %s\n' "$revision"
 
 Pin creates or reuses a clean detached worktree at the complete commit ID. It links the same `playground` assets. The canonical checkout can move while the job is running. Use that printed path as the working directory in your lab terminal. A shell example using the standard lab location follows.
 
-To recover a finished experiment's code after retiring its pin, use `scripts/yilab.sh pin 8f72af9` with the commit from the study's provenance. Both machines verify that the requested revision belongs to the current published branch. Use a full commit ID when an abbreviation is ambiguous. This command leaves the editing checkouts at their current revisions. It recovers source code only, so also check the matching environment, inputs and recorded run configuration.
+To recover a finished experiment's code after retiring its pin, use `scripts/yilab.sh pin COMMIT` with the commits that `scripts/evidence.py --show STUDY` prints. Both machines verify that the requested revision belongs to the current published branch. Use a full commit ID when an abbreviation is ambiguous. This command leaves the editing checkouts at their current revisions. It recovers source code only, so also check the matching environment, inputs and recorded run configuration.
 
 ```bash
 # On the Mac, after the pin command above
@@ -106,12 +106,12 @@ ssh -t yilab "cd '$revision' && RUNS_DIR=/data2/noah/runs scripts/gpu0.sh eval \
 
 The command above runs in the foreground. For long jobs, enter a persistent terminal session on the lab host and run the same command there. Start a job in its pinned directory. Use a distinct run name for every changed scientific condition. The guard uses both lab queue locks, observes stop flags before launch, waits for a free GPU 0 and starts model processes with the off-limits GPU blocked. The lock only coordinates cooperating jobs. Energy experiments also need a separate log of GPU utilization. The guard resolves NVIDIA indices to device nodes, which can have different numbers.
 
-The `eval`, `finetune`, `sweep`, `live` and `ark` modes accept their respective CLI arguments. The `counterfactual-collect` and `counterfactual-eval` modes run the two GPU steps of `experiments/counterfactual_jepa/run_yilab.sh`. That script and the live and memory study scripts call this guard themselves. Default lab paths expect a preconfigured environment file at `/data2/noah/vpvla-env.sh`. Run `scripts/gpu0.sh` directly from the selected worktree. Keep GPUs and credentials out of Git configuration.
+The `eval` and `finetune` modes accept the arguments of the same `vpvla` command. The modes of finished studies are in the `scripts/gpu0.sh` of their pinned commit. Default lab paths expect a preconfigured environment file at `/data2/noah/vpvla-env.sh`. Run `scripts/gpu0.sh` directly from the selected worktree. Keep GPUs and credentials out of Git configuration.
 
 ## Resume and verify
 
-- Keep the original worktree while a job or its retries are active. Use the same configuration and `--resume`. Ordinary evaluation writes a manifest, takes a directory lock and skips completed keys. Each launch writes its service and worker logs to a new `logs/attempt_NNN`, so `--resume` keeps the earlier ones. Live training restores the last complete frozen evaluation checkpoint and preserves interrupted suffixes separately.
-- Runtime source and local model fingerprints protect new resumes. They cover the simulator source, the configured action checkpoint and its metadata, the local Qwen directory, the pinned default SAM detector or explicit detector files, and the main mimic-video weights and statistics when applicable. A VLM, depth or vision model that comes from the Hugging Face hub instead of a local folder has `sha256` null in the manifest, which means that its bytes are not identified. Machine-specific packages, nonlocal overrides and hardware can still differ. A single run manifest cannot establish identical numerical behavior.
+- Keep the original worktree while a job or its retries are active. Use the same configuration and `--resume`. Ordinary evaluation writes a manifest, takes a directory lock and skips completed keys. Each launch writes its service and worker logs to a new `logs/attempt_NNN`, so `--resume` keeps the earlier ones.
+- Runtime source and local model fingerprints protect new resumes. They cover the simulator source, the configured action checkpoint and its metadata, the local Qwen directory, the pinned default SAM detector or explicit detector files, and the main mimic-video weights and statistics when applicable. A VLM or depth model that comes from the Hugging Face hub instead of a local folder has `sha256` null in the manifest, which means that its bytes are not identified. Machine-specific packages, nonlocal overrides and hardware can still differ. A single run manifest cannot establish identical numerical behavior.
 - Keep raw logs, videos, demonstration archives and weights on the lab. Transfer the allowlisted metadata of a completed evaluation, study or fine-tuning run into a new, content-addressed snapshot. Run these commands on the Mac.
 
 ```bash
@@ -120,7 +120,7 @@ python scripts/snapshot.py verify "$snapshot"
 python -m vpvla summarize "$snapshot/runs/planner_iid30"
 ```
 
-The snapshot tool checks files before and after collection and verifies the extracted content against a checksum manifest. It does not certify that an experiment has finished. The study scorers check the expected trial counts and pairing. Do not edit a snapshot in place. Recollect after completing a partial run and keep the snapshot identifier with the analysis.
+The snapshot tool checks files before and after collection and verifies the extracted content against a checksum manifest. It does not certify that an experiment has finished. The scorer of a study, at its pinned commit, checks the expected trial counts and pairing. Do not edit a snapshot in place. Recollect after completing a partial run and keep the snapshot identifier with the analysis.
 
 ## Retire a pin
 

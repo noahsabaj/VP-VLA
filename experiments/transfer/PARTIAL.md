@@ -1,5 +1,7 @@
 # Is depth missing, or is the remaining depth misleading?
 
+> The code of this study is not in this checkout. Run the commands on this page at the commits that `scripts/evidence.py --show partial-depth` prints.
+
 On the historical iid18 test, 146 of 384 trials were assigned a complete depth hole over the destination by the simulator. The remaining trials form a mixture of exempt baskets and unassigned episodes. The existing threshold of less than 30% valid depth inside the detected destination identified all 146 assignments, with no false alarms in 238 other trials. A detector that easily sees a complete hole might still miss biased geometry. The original first-frame sensor intervention used the simulated destination actor, even when the planner predicted several moves.
 
 This exploratory protocol was written on December 20, after inspecting iid18 and beginning the iid27 transfer study, before running any partial masks. It leaves the [primary tests](PROTOCOL.md) and their fixed decision rules unchanged. Do not tune on these new outcomes.

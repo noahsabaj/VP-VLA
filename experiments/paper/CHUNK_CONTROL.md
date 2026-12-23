@@ -1,5 +1,7 @@
 # Does the robot stop before a predicted release?
 
+> The code of this study is not in this checkout. Run the commands on this page at the commits that `scripts/evidence.py --show chunk-control` and `scripts/evidence.py --show chunk-confirmation` print.
+
 This is a diagnostic follow-up to the [fixed timing grid](SPEED.md), designed on December 21 before collecting iid35. On iid16 the original policy solved 54 of 64 trials. With two commands per request and a segmentation refresh period of two policy queries it solved 14, although the simulator logged a grasp on 56. Three and four commands per request each solved 45 with their corresponding refresh settings. Changing stride also disables the default cross-query temporal averaging. The original grid cannot identify which change matters.
 
 ## Controls

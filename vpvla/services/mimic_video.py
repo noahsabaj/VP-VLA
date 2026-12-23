@@ -6,7 +6,7 @@ Wraps mimic-video's `VAMInference` class with per-episode sessions sharing one l
 - Dynamically micro-batches concurrent `new_chunk` calls from K workers into one batched
   `Video2World2ActionPipeline` forward pass when `B > 1` is supported (falling back cleanly to
   per-session `step()` otherwise), while serving buffered chunk steps immediately on CPU. The
-  upstream checkout supports `B > 1` after experiments/paper/patches/apply_mimic_video_fast_patch.py.
+  upstream checkout supports `B > 1` after scripts/apply_mimic_video_fast_patch.py.
 - Exposes `--execute`, `--action-steps` (updating both `num_denoising_steps` and `dt`),
   `--tf32`, `--compile`, `--unix-socket`, and `--max-batch-size`.
 """
@@ -323,7 +323,7 @@ class MimicSessions:
         except Exception as exc:
             logging.warning(
                 "mimic-video batched chunk inference failed (%s); falling back to sequential chunks. Batching needs "
-                "experiments/paper/patches/apply_mimic_video_fast_patch.py applied to the mimic-video checkout",
+                "scripts/apply_mimic_video_fast_patch.py applied to the mimic-video checkout",
                 exc,
             )
             self._batch_failed_once = True

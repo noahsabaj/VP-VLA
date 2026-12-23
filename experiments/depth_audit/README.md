@@ -1,5 +1,7 @@
 # Real sensor check
 
+> The code of this study is not in this checkout. Run the commands on this page at the commits that `scripts/evidence.py --show camera-audit` prints.
+
 The test asks how often our 30% depth gate would accept a region with insufficient accurate returns. It uses paired recordings from the ClearGrasp project, with annotated masks. Each recording of a transparent object has a reference capture in which an opaque replica occupies the same position. We apply the simulator rule at the original camera resolution. The [protocol](PROTOCOL.md) specifies the decision, reference uncertainty and sensitivity checks.
 
 ## Results

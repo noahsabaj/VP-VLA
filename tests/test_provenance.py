@@ -111,11 +111,6 @@ def test_gpu_guard_command_line(monkeypatch, args, forwarded) -> None:
     assert calls == [forwarded]
 
 
-def test_all_paper_configs_are_valid() -> None:
-    for path in (Path(__file__).resolve().parents[1] / "experiments/paper/configs").glob("*.json"):
-        EvalConfig.load(path).validate()
-
-
 def test_manifest_commit_belongs_to_package(monkeypatch, tmp_path) -> None:
     expected = current_git_commit()
     monkeypatch.chdir(tmp_path)

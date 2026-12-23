@@ -383,18 +383,11 @@ def test_simpler_adapter_apply_layout_does_not_drift_across_episodes() -> None:
 
 
 def test_fixed_count_partial_depth_and_exempt_static_basket():
-    from experiments.transfer.partial_config import partial_runs
-
-    configs = partial_runs()
-    assert len({c.name for c in configs}) == 8
-    assert all(c.layouts.seed == 27 and c.layouts.episodes == 32 and not c.needs_depth_server() for c in configs)
     target = np.zeros((30, 40), bool)
     target[8:20, 7:32] = True
     key = "NovelSpongeOnPlate-v0/e27/6"
     dropped = {}
-    for cfg in configs:
-        assert cfg.controller == "planner"
-        mode = cfg.noise.missing_depth
+    for mode in ("target_scatter_80", "target_side_80", "target_scatter_50", "target_side_50"):
         pattern, fraction = MissingDepth.PARTIAL[mode]
         fault = MissingDepth(mode, seed=0)
         assert not fault.new_episode("NovelCarrotInBasket-v0/e27/6")
@@ -467,13 +460,9 @@ def test_oblique_plane_uses_world_height_and_rejects_impossible_depth():
 
 
 def test_one_extra_view_is_calibrated_and_depth_only():
-    from experiments.transfer.view_config import view_runs
     from vpvla.controllers.geometry import pose_to_mat
     from vpvla.sim.adapter import side_pose
 
-    cams = view_runs()
-    assert len(cams) == 4 and all(not c.needs_depth_server() for c in cams)
-    assert {c.planner.depth_completion for c in cams} == {"none", "second_view", "second_shared", "target_plane"}
     first = _make_obs()
     second = _make_obs()
     transform = np.eye(4)

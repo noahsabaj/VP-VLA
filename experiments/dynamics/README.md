@@ -1,5 +1,7 @@
 # Does generalization change after interpolation?
 
+> The code of this study is not in this checkout. Run the commands on this page at the commits that `scripts/evidence.py --show router-dynamics` prints.
+
 This exploratory study uses existing SimplerEnv outcomes. It is separate from the iid27 study. The prediction problem is to estimate the two standalone success indicators from the initial observation and pregrasp plan. We keep trials with a feasible path so either controller can be chosen. There are 349 training examples on iid11 and 348 test examples on iid16, all on the four standard tasks with harsh depth. Test outcomes were available during study design. No test example or simulator ground-truth feature enters fitting.
 
 We vary two quantities independently.

@@ -1,5 +1,7 @@
 # Selecting a controller on new layouts
 
+> The code of this study is not in this checkout. Run the commands on this page at the commits that `scripts/evidence.py --show transfer` prints.
+
 We specified [four comparisons](../../../experiments/transfer/PROTOCOL.md) after the earlier studies and before collecting iid27. They use the same models and task families with new layouts. Each row of the table below compares controllers on identical starting layouts. The two standard suites share layouts across wordings, and each suite reuses one RGB outcome per layout across depth conditions.
 
 ## Successful episodes

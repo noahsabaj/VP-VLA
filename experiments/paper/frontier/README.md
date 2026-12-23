@@ -1,5 +1,7 @@
 # Controller cost and feature checks
 
+> The code of this study is not in this checkout. Run the commands on this page at the commits that `scripts/evidence.py --show frontier` prints.
+
 These are retrospective calculations on the completed original studies. They close the offline portion of the interrupted speed study. They do not mix new timings or the new transfer outcomes into the original ledger.
 
 - [selection.json](selection.json) contains the ten-fold grouped training log losses in the order given by the `features` array, with zero-based selected indices. The original predictor compared indices 0–2. The added-feature search compared indices 2–5. Depth validity accounted for the largest improvement. Additional features made little difference in the seen-task fit and were not selected for the task-free fit. At twice harsh depth, both fitted systems chose the policy in every episode at zero energy penalty.

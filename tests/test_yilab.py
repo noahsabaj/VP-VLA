@@ -368,16 +368,6 @@ def test_queue_job_requires_an_identified_clean_checkout(tmp_path):
     assert _command(["git", "rev-parse", "HEAD"], copy, env=env).stdout.strip() in result.stdout
     assert launched.read_text().splitlines()[-1] == "-m vpvla eval --name demo"
 
-    # Both steps of the counterfactual study start under the Landlock guard, each with its own interpreter.
-    study = "-m experiments.counterfactual_jepa"
-    vlm = os.path.realpath(root / "envs/sam3/bin/python")
-    for mode, command in (
-        ("counterfactual-collect", f"{tools}/python {study}.collect_data"),
-        ("counterfactual-eval", f"{vlm} {study}.run_eval"),
-    ):
-        _command(["bash", script, mode, "--seed", "1"], root, env=env, check=True)
-        assert launched.read_text().splitlines()[-1] == f"-m vpvla.runner.gpu_guard {command} --seed 1"
-
     # CUDA must number the GPUs like nvidia-smi, which chose the idle one.
     assert set((root / "devices").read_text().splitlines()) == {"PCI_BUS_ID 0"}
 
@@ -396,34 +386,6 @@ def test_only_the_queue_script_takes_locks():
     assert [name for name in scripts if "flock" in (repo / name).read_text()] == ["scripts/gpu0.sh"]
     source = (repo / "scripts/gpu0.sh").read_text()
     assert 'exec 8>>"$queue/lock"\nexec 9>>"$queue/paper/lock"\nflock 8\nflock 9\n' in source
-
-
-@pytest.mark.skipif(os.name != "posix", reason="YiLab uses bash and symbolic links")
-def test_counterfactual_runner_repeats_every_step_for_a_new_output_folder(tmp_path):
-    copy = tmp_path / "copy"
-    runner = "experiments/counterfactual_jepa/run_yilab.sh"
-    (copy / runner).parent.mkdir(parents=True)
-    (copy / "scripts").mkdir()
-    shutil.copy(Path(__file__).resolve().parents[1] / runner, copy / runner)
-    launched = tmp_path / "launched"
-    for tool in (copy / "scripts/gpu0.sh", tmp_path / "python"):
-        tool.write_text(f'#!/usr/bin/env bash\necho "${{0##*/}} $*" >> "{launched}"\nexit "${{FAIL:-0}}"\n')
-        tool.chmod(0o700)
-    env = {"PATH": os.environ["PATH"], "SIMPLER_PYTHON": str(tmp_path / "python")}
-    for name in ("first", "second"):
-        out = tmp_path / name
-        launched.unlink(missing_ok=True)
-        _command(["bash", copy / runner], tmp_path, env={**env, "CF_JEPA_OUT_DIR": str(out)}, check=True)
-        collect, evaluate, plot = launched.read_text().splitlines()
-        assert collect.startswith(f"gpu0.sh counterfactual-collect --out-dir {out}/data ")
-        assert evaluate.startswith(f"gpu0.sh counterfactual-eval --data-dir {out}/data --out {out}/results_summary")
-        assert plot.startswith(f"python -m experiments.counterfactual_jepa.plot_results --summary {out}/results_summary")
-        assert {log.name for log in (out / "logs").iterdir()} == {"collect_data.log", "run_eval.log", "plot_results.log"}
-
-    launched.unlink()
-    stopped = {**env, "CF_JEPA_OUT_DIR": str(tmp_path / "stopped"), "FAIL": "125"}
-    assert _command(["bash", copy / runner], tmp_path, env=stopped).returncode == 125
-    assert len(launched.read_text().splitlines()) == 1
 
 
 def test_combined_evaluation_pilot_matches_published_counts():

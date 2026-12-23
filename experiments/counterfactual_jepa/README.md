@@ -1,5 +1,7 @@
 # Counterfactual JEPA stress test
 
+> The code of this study is not in this checkout. Run the commands on this page at the commits that `scripts/evidence.py --show counterfactual-jepa` prints.
+
 This exploratory side study reproduces the residual reuse of [arXiv:2611.24778](https://arxiv.org/abs/2611.24778) on SimplerEnv WidowX and looks for the conditions where it fails. It is not part of the paper, and no result from it is reported or committed.
 
 After executing action `a` and observing the outcome, residual reuse predicts another action as `z_obs + f(z_t, a') - f(z_t, a)`. The study compares that prediction with the uncorrected predictor and a paired oracle. It covers four hidden disturbances, horizons of 1, 3, 5 and 10 steps, and three representations (simulator state, frozen DINOv2-base and frozen SigLIP2-base). It also tests one-shot replanning after a failed attempt and a probe that predicts when reuse hurts.

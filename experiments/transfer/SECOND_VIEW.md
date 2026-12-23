@@ -1,5 +1,7 @@
 # When should a robot buy one more observation?
 
+> The code of this study is not in this checkout. Run the commands on this page at the commits that `scripts/evidence.py --show second-view` prints.
+
 [Coumans, Heiden and Birchfield, Metamorphysics](https://arxiv.org/pdf/2612.29337#page=6) report that presenting an occluded grasp to a camera improved pose recovery in simulation. Here the robot can instead reserve a second calibrated depth view of the destination. We test whether a pre-motion decision predicts which trials benefit from the extra information.
 
 This is a separate exploratory experiment specified on December 20, before any partial-depth or second-view rollouts. The primary [transfer study](PROTOCOL.md) had already started and the [real sensor check](../depth_audit/) was complete. Reuse the same eight tasks, RGB-only outcomes and first 32 iid27 layouts per task. No tuning from these trials.

@@ -26,7 +26,7 @@ import numpy as np
 import pytest
 from helpers import make_obs
 
-from experiments.paper.patches.apply_mimic_video_fast_patch import (
+from scripts.apply_mimic_video_fast_patch import (
     V2W_BATCH_OLD,
     V2W_GUIDANCE_OLD,
     VAM_PROC_NEW,
@@ -36,10 +36,6 @@ from experiments.paper.patches.apply_mimic_video_fast_patch import (
     apply_patches,
     check_patches,
     revert_patches,
-)
-from experiments.paper.sweep_optimizations import (
-    CandidateResult,
-    select_winner,
 )
 from vpvla.config import EvalConfig, MachineConfig, PlannerConfig, PolicyConfig
 from vpvla.controllers.base import CameraObservation, Observation, RobotState, StepAction
@@ -824,14 +820,7 @@ def test_failed_mimic_request_does_not_step_the_other_session_twice(enable_batch
     np.testing.assert_array_equal(reply["world_vector"], policy._plan_abs_Ts[1][:3, 3])
 
 
-def test_sweep_winner_selection_and_socket_plan(tmp_path: Path) -> None:
-    base = CandidateResult("base", {"stride": 1}, 64, 82.0, 20.0, 1280.0)
-    c1 = CandidateResult("fast_ok", {"stride": 2}, 64, 81.2, 11.0, 704.0)
-    c2 = CandidateResult("too_bad", {"stride": 4}, 64, 79.0, 6.0, 384.0)
-    win = select_winner(base, [c1, c2], max_drop_pp=1.0)
-    assert win.name == "fast_ok"
-
-    # Verify Unix socket plan wiring
+def test_server_plan_shares_one_detector_socket(tmp_path: Path) -> None:
     ep, specs = build_server_plan(
         EvalConfig(
             name="socktest",
@@ -1576,73 +1565,3 @@ def test_absent_names_never_reach_sam(absent: str | None, missing: str) -> None:
     mimic.reset("ep/0", text)
     mimic.step(make_obs(text))
     assert servers.prompts[2:] == [["carrot", "plate"]]
-
-
-def test_complete_optimization_sweep_can_be_rescored_without_a_gpu(tmp_path, monkeypatch) -> None:
-    import json
-
-    from experiments.paper import sweep_optimizations as sweep
-    from vpvla.schema import EpisodeRecord, RunManifest, append_episode, write_manifest
-
-    launched = []
-
-    def simulate(cfg, machine):
-        cfg.validate()
-        launched.append(cfg.name)
-        root = machine.run_dir(cfg.name)
-        write_manifest(
-            root,
-            RunManifest(
-                cfg.name,
-                cfg.to_dict(),
-                git_commit="abc1234",
-                provenance={
-                    "source_sha256": "fixed",
-                    "dirty": False,
-                    "commit": "abc1234",
-                    "simulator": {"dirty": False, "source_sha256": "same"},
-                },
-            ),
-        )
-        if cfg.policy.kind == "mimic":
-            assert cfg.workers == 1
-        for task in cfg.resolved_tasks():
-            for i in range(16):
-                append_episode(
-                    root,
-                    EpisodeRecord(
-                        f"{task}/e16/{i}",
-                        task,
-                        i,
-                        16,
-                        True,
-                        "lift",
-                        i < 10,
-                        120,
-                        wall_seconds=5.0 / cfg.policy.action_stride,
-                        layout_truth={"source_xy": [0, i]},
-                    ),
-                )
-        return root
-
-    args = [
-        "--out-profile",
-        str(tmp_path / "profile.json"),
-        "--runs-dir",
-        str(tmp_path / "runs"),
-    ]
-    monkeypatch.setattr(sweep, "run_eval", simulate)
-    sweep.main(args)
-    assert len(set(launched)) == 22
-    expected = (tmp_path / "profile.json").read_bytes()
-    assert json.loads(expected)["vlapl"]["winner"]["params"]["action_stride"] == 4
-    monkeypatch.setattr(sweep, "run_eval", lambda *args: pytest.fail("launched a worker while rescoring"))
-    sweep.main([*args, "--score-only"])
-    assert (tmp_path / "profile.json").read_bytes() == expected
-    trial = tmp_path / "runs" / launched[0]
-    with pytest.raises(ValueError, match="policy"):
-        sweep.main([*args, "--score-only", "--vlapl-ckpt", "different.pt"])
-    records = trial / "episodes.jsonl"
-    records.write_text("\n".join(records.read_text().splitlines()[:-1]))
-    with pytest.raises(ValueError, match="64 timed"):
-        sweep.main([*args, "--score-only"])

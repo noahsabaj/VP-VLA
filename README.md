@@ -9,13 +9,13 @@ This project studies when a robot should follow a motion plan and when it should
 - [Imitation and memory checks](experiments/learning_results/) with paired interventions on saved policies
 - [Timing and validation protocol](experiments/paper/SPEED.md) for choosing runtime settings on one layout set and testing on another
 - [A simple depth threshold](experiments/transfer/diagnostics/) and a [real-camera check](experiments/depth_audit/) of how often that rule accepts misleading returns
-- [Partial depth loss](experiments/transfer/PARTIAL.md), [reserving an extra camera view](experiments/transfer/SECOND_VIEW.md) and [online calibration](experiments/transfer/ONLINE_CALIBRATION.md) (protocol and tooling only, no iid33 results are included in this repository)
+- [Partial depth loss](experiments/transfer/PARTIAL.md), [reserving an extra camera view](experiments/transfer/SECOND_VIEW.md) and [online calibration](experiments/transfer/ONLINE_CALIBRATION.md) (protocol only, it is run and scored from its pinned commits)
 - [Counterfactual JEPA stress test](experiments/counterfactual_jepa/), an exploratory side study outside the paper with no reported result
 - [Behavior changes](docs/behavior-changes.md) that separate new runs from the recorded ones
 
-The archived routing study can be checked with Python 3.10+ and NumPy 1.26.4. Run `OPENBLAS_NUM_THREADS=1 python -m experiments.paper.replay` to refit the four predictors and check all four U comparisons on CPU. GPU work on YiLab uses the [guarded launcher](docs/yilab.md).
+The archived routing study can be checked with Python 3.10+ and NumPy 1.26.4. Run `python scripts/evidence.py --verify routing` to refit the four predictors and check all four U comparisons on CPU. GPU work on YiLab uses the [guarded launcher](docs/yilab.md).
 
-> **Older code:** Commit `2cfc3a9f47e6` holds the code before the v2 refactor. [replay_legacy.sh](experiments/paper/replay_legacy.sh) runs it. Pruned upstream `starVLA`/`deployment` models and one-off paper bash runners are preserved in the tag `pre-delete-half-2026-12-07`. Use `python -m vpvla import-legacy` to convert any old `$RUNS_DIR` folder into the unified v2 format.
+> **Code of finished studies:** It is not in this checkout. [evidence/INDEX.toml](evidence/INDEX.toml) names the commit and the commands of each study, and `scripts/evidence.py --show STUDY` prints them. Commit `175e6c0` holds the final live-imitation and Ark code, with the defects of the December 2026 audit fixed. Commit `2cfc3a9f47e6` holds the code before the v2 refactor, and [replay_legacy.sh](https://github.com/noahsabaj/VP-VLA/blob/97007ad85819b75459a0bde13d0353f04c86cc71/experiments/paper/replay_legacy.sh) runs it. Pruned upstream `starVLA`/`deployment` models and one-off paper bash runners are preserved in the tag `pre-delete-half-2026-12-07`. Use `python -m vpvla import-legacy` to convert any old `$RUNS_DIR` folder into the unified v2 format.
 
 ---
 
@@ -36,8 +36,9 @@ vpvla/               First-class platform package (`python -m vpvla ...`)
   analysis/          Exact nonparametric stats, composable Run/Holm comparisons, legacy importer
   training/          DemoRecorder (with finger joints), LeRobot & mimic-video exporters, rewordings, 1-GPU finetune
 starVLA/             VP-VLA model & training framework (QwenOFT)
-experiments/         Historical scoring, transfer, learning curves, live imitation and memory
-scripts/             Host reconciliation, GPU queue guard, result snapshots and checks, environment setup
+experiments/         Protocols, write-ups and recorded results of the studies, without their code
+evidence/            Index of the studies: commits, files and commands
+scripts/             Evidence check, host reconciliation, GPU queue guard, result snapshots, environment setup
 docs/                Architecture, behavior changes and the YiLab workflow
 tests/               CPU unit tests
 ```
@@ -138,7 +139,7 @@ Every launch first checks a few real training steps in a separate process and st
 
 ## Development and CI
 
-[CI](.github/workflows/ci.yml) runs on pushes to main, pull requests and manual dispatch. It lints and formats the whole repository, checks the shell scripts, runs the CPU tests and reproduces the paper checks. For the same tests on your machine, use Python 3.10:
+[CI](.github/workflows/ci.yml) runs on pushes to main, pull requests and manual dispatch. It lints and formats the whole repository, checks the shell scripts, runs the CPU tests, compares the recorded results with their pinned commits and repeats the archived checks there. For the same tests on your machine, use Python 3.10:
 
 ```bash
 pip install torch==2.6.0 torchvision==0.21.0 --index-url https://download.pytorch.org/whl/cpu
@@ -152,15 +153,21 @@ ruff check . && ruff format --check .
 The original [results ledger](paper/data/verified_results.json) is preserved. The companion evidence under `paper/data/` includes disaggregated outcome pairs, training-set coverage and energy measurements. The study-specific scorers regenerate the additional analyses. The build checks the manuscript and supplement against a checksum manifest. Both documents are in the same source ZIP. Compile `main.tex` and `supplement.tex` separately from its root. The release script fixes the source date at the start of this revision cycle to keep repeated builds on the same toolchain byte-identical. PDF and ZIP timestamps identify the source epoch. Use Git for the edit history.
 
 ```bash
-# Check the paper numbers and the archived studies, as CI does. Needs no GPU, simulator or network access.
-scripts/verify_results.sh
+# Check the recorded files and recompute the finished studies from their pinned commits, as CI does.
+# Needs the full Git history, but no GPU, simulator or network access.
+python scripts/evidence.py --verify
+
+# Check the tables, numbers and PDFs of the paper against the recorded files
+python paper/scripts/make_tables.py --check
+python paper/scripts/check_numbers.py
+python paper/scripts/release.py
 
 # Regenerate the tables and figures, build in a fresh directory and verify the source ZIP.
 # Requires Matplotlib, Pillow and Tectonic with the IEEEtran bundle.
 python paper/scripts/release.py --build --zip output/VP-VLA-IROS-2027.zip
 ```
 
-For a full audit against the original snapshot, run `python -m experiments.paper.audit --data SNAPSHOT_ROOT`. The [legacy scoring script](experiments/paper/replay_legacy.sh) reconstructs the earlier evaluations from their archived code. The lexical number checker is a final sanity check. The named tests and regenerated tables provide the comparison-specific checks.
+For a full audit against the original snapshot, run `python -m experiments.paper.audit --data SNAPSHOT_ROOT` at commit `97007ad`. The [legacy scoring script](https://github.com/noahsabaj/VP-VLA/blob/97007ad85819b75459a0bde13d0353f04c86cc71/experiments/paper/replay_legacy.sh) reconstructs the earlier evaluations from their archived code. The lexical number checker is a final sanity check. The named tests and regenerated tables provide the comparison-specific checks.
 
 ## Upstream policy citation
 

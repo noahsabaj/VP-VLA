@@ -1,5 +1,7 @@
 # Do eight earlier outcomes help during execution?
 
+> The code of this study is not in this checkout. Run the commands on this page at the commits that `scripts/evidence.py --show online-calibration` prints.
+
 We chose this follow-up on December 21 after inspecting the paired replay on iid27. The original eight-probe rule gained 14 successes over G on 256 noisy trials. Ten came from eggplant on plate. A fixed choice per request after the geometry gate, even with hindsight, would have trailed the calibrated rule by four. The new experiment asks whether the result holds when the selected controller actually runs. It is separate from the [original four tests](PROTOCOL.md). We specified this document before collecting any iid33 trials.
 
 ## Comparison

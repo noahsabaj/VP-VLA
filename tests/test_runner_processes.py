@@ -20,8 +20,8 @@ import pytest
 from vpvla.config import REPO_ROOT, EvalConfig, LayoutConfig, MachineConfig, PlannerConfig
 from vpvla.provenance import run_lock
 from vpvla.runner import orchestrator, servers
-from vpvla.runner.live_runs import launch_live, live_run
-from vpvla.schema import load_episodes, read_manifest
+from vpvla.runner.live_runs import launch_live
+from vpvla.schema import load_episodes
 
 # Stands in for every configured interpreter: a model server listens on its socket, a worker writes its episodes.
 STUB = """#!{python} -S
@@ -398,26 +398,3 @@ def test_live_launcher(host, tmp_path, monkeypatch, fail) -> None:
     ):
         port, sock = str(ends[f"{role}_port"]), ends[f"{role}_socket"]
         assert commands[module] == ["-m", module, "--port", port, "--unix-socket", sock, *flags]
-
-
-def test_live_run_records_its_inputs_and_rejects_ignored_offline_options(tmp_path, monkeypatch) -> None:
-    from experiments.ark_memory.run_ark_live import ArkLiveRunConfig
-
-    monkeypatch.chdir(tmp_path)  # a relative selector starts at the repository, as it does in the worker
-    cfg = ArkLiveRunConfig(
-        name="a", out_root=str(tmp_path), backbone="dinov2", target_source="sim", selector_path="pyproject.toml"
-    )
-    before = signal.getsignal(signal.SIGTERM)
-    with live_run(cfg, MachineConfig(), "ark_memory") as root:
-        assert signal.getsignal(signal.SIGTERM) is not before
-    inputs = read_manifest(root).provenance["inputs"]
-    assert inputs.pop("selector")["path"] == str(REPO_ROOT / "pyproject.toml")
-    assert inputs == {"vision": {"model_id": "facebook/dinov2-base", "sha256": None}}
-    for option in (
-        {"handback_mode": "after_lift"},
-        {"trigger_mode": "curriculum_random"},
-        {"selector_path": "pyproject.toml"},
-    ):
-        offline = ArkLiveRunConfig(name="b", out_root=str(tmp_path), update_mode="offline", **option)
-        with pytest.raises(ValueError, match="Offline"), live_run(offline, MachineConfig(), "ark_memory"):
-            pytest.fail("ignored option accepted")

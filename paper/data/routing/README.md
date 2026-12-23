@@ -1,5 +1,7 @@
 # Replaying the historical first-frame selector
 
+> The code of this study is not in this checkout. Run the commands on this page at the commits that `scripts/evidence.py --show routing` prints.
+
 Run `python -m experiments.paper.replay` at the repository root. NumPy is sufficient in the scoring environment. No model weights, videos, simulator or network access are needed. The command refits both logistic predictors twice, with and without task columns, using the historically selected features. It checks all parameters against the original fits, the 13 standard and exploratory cells including pooled T2, both standalone comparisons, the four original U tests including their Holm decisions, and the grouped U3 sensitivity calculation. Energy uses the separate `../energy.csv` measurements. The script recomputes the additional diagnostic in [the switching analysis](../../../experiments/transfer/SWITCHING.md).
 
 The compressed CSV contains 1,904 training and 3,216 test **rows**. Counts include repeat measurements. Each row holds the planner and RGB policy outcomes from separate resets. Chosen outcomes can be replayed only for a decision taken before any motion. The table contains no intermediate actions or evidence for an alternative handoff trajectory.

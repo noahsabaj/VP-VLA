@@ -4,7 +4,7 @@ Prompts, response parsing, per-query seeding, and generation parameters are pres
 bit-for-bit from VP-VLA's SimplerEnv VLM server, accelerated with:
 - Deterministic LRU caching for text-only `decompose_task(instruction)` queries.
 - Dynamic micro-batching for concurrent greedy `generate()` calls across K workers.
-- `torch.inference_mode()` + optional TF32, Unix domain sockets, and POSIX shared memory.
+- `torch.inference_mode()`, TF32, compiled layers, Unix domain sockets, and POSIX shared memory.
 """
 
 from __future__ import annotations
@@ -152,12 +152,7 @@ class VLMModel:
 
     def __init__(
         self,
-        model_path: str = DEFAULT_VLM_PATH,
-        device: str = "auto",
-        attn_implementation: str = "sdpa",
-        seed_per_query: bool = True,
-        compile_layers: bool = False,
-        seed_offset: int = 0,
+        model_path: str,
         decompose_cache_size: int = 256,
     ) -> None:
         import torch
@@ -165,8 +160,6 @@ class VLMModel:
         from transformers import AutoProcessor, Qwen3VLForConditionalGeneration
 
         self.Image = Image
-        self.seed_per_query = seed_per_query
-        self.seed_offset = seed_offset
         self._decompose_cache_size = max(0, int(decompose_cache_size))
         self._decompose_cache: collections.OrderedDict[tuple[str, int], dict[str, Any]] = collections.OrderedDict()
 
@@ -174,15 +167,14 @@ class VLMModel:
         self.model = Qwen3VLForConditionalGeneration.from_pretrained(
             model_path,
             torch_dtype=torch.bfloat16,
-            attn_implementation=attn_implementation,
-            device_map=device,
+            attn_implementation="sdpa",
+            device_map="auto",
         )
         self.processor = AutoProcessor.from_pretrained(model_path)
         if hasattr(self.processor, "tokenizer"):
             self.processor.tokenizer.padding_side = "left"
         self.model.eval()
-        if compile_layers:
-            self._compile()
+        self._compile()
 
     def _compile(self) -> None:
         import torch
@@ -207,13 +199,9 @@ class VLMModel:
             torch.cuda.set_rng_state_all(cuda_state)
 
     def _seed(self, inputs: dict[str, Any]) -> None:
-        if not self.seed_per_query:
-            return
         import torch
 
         h = hashlib.blake2b(digest_size=8)
-        if self.seed_offset:
-            h.update(f"seed offset {self.seed_offset}".encode())
         for key in sorted(inputs.keys()):
             value = inputs[key]
             if torch.is_tensor(value):
@@ -310,7 +298,7 @@ class VLMModel:
 
     def decompose_task(self, task_description: str, max_new_tokens: int = 256) -> dict[str, Any]:
         cache_key = (task_description, int(max_new_tokens))
-        if self.seed_per_query and self._decompose_cache_size > 0 and cache_key in self._decompose_cache:
+        if self._decompose_cache_size > 0 and cache_key in self._decompose_cache:
             self._decompose_cache.move_to_end(cache_key)
             cached = self._decompose_cache[cache_key]
             return {"subtasks": list(cached["subtasks"]), "raw_response": cached["raw_response"]}
@@ -318,7 +306,7 @@ class VLMModel:
         prompt = build_task_decomposition_prompt(task_description)
         output_text = self._run_chat([], prompt, max_new_tokens=max_new_tokens, greedy=False)
         result = {"subtasks": parse_task_decomposition_response(output_text), "raw_response": output_text}
-        if self.seed_per_query and self._decompose_cache_size > 0:
+        if self._decompose_cache_size > 0:
             self._decompose_cache[cache_key] = {
                 "subtasks": list(result["subtasks"]),
                 "raw_response": result["raw_response"],
@@ -465,26 +453,10 @@ def main(argv: list[str] | None = None) -> None:
     parser = add_rpc_args(
         argparse.ArgumentParser(description="Qwen3-VL RPC server"), default_port=VLMClient._DEFAULT_PORT
     )
-    parser.add_argument("--model-path", type=str, default=DEFAULT_VLM_PATH)
-    parser.add_argument("--device", type=str, default="auto", help="Device map passed to from_pretrained")
-    parser.add_argument("--attn", type=str, default="sdpa", choices=["flash_attention_2", "sdpa"])
-    parser.add_argument("--seed-per-query", action="store_true", default=False)
-    parser.add_argument("--seed-offset", type=int, default=0)
-    parser.add_argument("--compile", action="store_true", default=False)
     args = parser.parse_args(argv)
-    if args.seed_offset and not args.seed_per_query:
-        parser.error("--seed-offset requires --seed-per-query")
-
     logging.basicConfig(level=logging.INFO, force=True)
-    enable_tf32(args.tf32)
-    model = VLMModel(
-        model_path=args.model_path,
-        device=args.device,
-        attn_implementation=args.attn,
-        seed_per_query=args.seed_per_query,
-        compile_layers=args.compile,
-        seed_offset=args.seed_offset,
-    )
+    enable_tf32()
+    model = VLMModel(DEFAULT_VLM_PATH)
     serve_rpc(
         args,
         handler=make_vlm_handler(model),

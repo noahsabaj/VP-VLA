@@ -257,21 +257,10 @@ def build_server_plan(
     it = iter(allocated)
     ep = ServerEndpoints()
     specs: list[ServerSpec] = []
-    batch_args = ["--max-batch-size", str(max(1, int(cfg.workers))), "--batch-wait-ms", "6"]
-
-    vlm_flags = ["--attn", "sdpa", "--seed-per-query", "--compile", "--tf32"]
-    if cfg.policy.vlm_seed_offset:
-        vlm_flags += ["--seed-offset", str(cfg.policy.vlm_seed_offset)]
+    batch_args = ["--max-batch-size", str(max(1, int(cfg.workers)))]
 
     def add(
-        name: str,
-        py: str,
-        mod: str,
-        pre_port: list[str],
-        post_port: list[str],
-        *,
-        log_name: str | None = None,
-        batched: bool = True,
+        name: str, py: str, mod: str, options: Sequence[str] = (), *, log_name: str | None = None, batched: bool = True
     ) -> None:
         port = next(it)
         sock = str(socket_dir / f"{name}.sock") if socket_dir is not None else None
@@ -281,60 +270,37 @@ def build_server_plan(
             py,
             "-m",
             mod,
-            *pre_port,
             "--port",
             str(port),
             *(["--unix-socket", sock] if sock else []),
             *(batch_args if batched else []),
-            *post_port,
+            *options,
         ]
         specs.append(ServerSpec(name, port, cmd, log_dir / (log_name or f"{name}.log"), unix_socket=sock))
 
     if need_policy:
         if cfg.policy.kind == "mimic":
-            extra: list[str] = []
+            options = ["--checkpoints", machine.mimic_checkpoints]
             if cfg.policy.mimic_execute is not None:
-                extra += ["--execute", str(cfg.policy.mimic_execute)]
+                options += ["--execute", str(cfg.policy.mimic_execute)]
             if cfg.policy.mimic_action_steps is not None:
-                extra += ["--action-steps", str(cfg.policy.mimic_action_steps)]
-            extra.append("--tf32")
-            add(
-                "policy",
-                machine.mimic_python,
-                "vpvla.services.mimic_video",
-                ["--checkpoints", machine.mimic_checkpoints],
-                [*extra, *cfg.policy.policy_extra_args],
-            )
+                options += ["--action-steps", str(cfg.policy.mimic_action_steps)]
+            python, module = machine.mimic_python, "vpvla.services.mimic_video"
         else:
-            add(
-                "policy",
-                machine.starvla_python,
-                "vpvla.services.policy",
-                ["--ckpt_path", str(cfg.checkpoint(machine))],
-                ["--use_bf16", "--attn", "sdpa", "--compile", "--tf32", *cfg.policy.policy_extra_args],
-            )
-            # Keep --use_bf16 immediately after --port for exact CLI parity
-            cmd = specs[-1].cmd
-            cmd.remove("--use_bf16")
-            cmd.insert(cmd.index("--port") + 2, "--use_bf16")
+            options = ["--ckpt_path", str(cfg.checkpoint(machine))]
+            python, module = machine.starvla_python, "vpvla.services.policy"
+        add("policy", python, module, [*options, *cfg.policy.policy_extra_args])
 
     if need_vp:
         add(
             "vp_sam",
             machine.sam31_python,
             "vpvla.services.sam31",
-            [],
-            ["--tf32", *cfg.policy.sam_extra_args],
+            cfg.policy.sam_extra_args,
             log_name="vp_sam31.log",
             batched=False,
         )
-        add(
-            "vp_vlm",
-            machine.vlm_python,
-            "vpvla.services.vlm",
-            [],
-            vlm_flags,
-        )
+        add("vp_vlm", machine.vlm_python, "vpvla.services.vlm")
 
     if cfg.needs_planner():
         if share_sam:
@@ -344,8 +310,7 @@ def build_server_plan(
                 "planner_sam",
                 machine.sam31_python,
                 "vpvla.services.sam31",
-                [],
-                ["--tf32", *cfg.planner.sam_extra_args],
+                cfg.planner.sam_extra_args,
                 log_name="planner_sam31.log",
                 batched=False,
             )
@@ -354,23 +319,10 @@ def build_server_plan(
         if need_vp:
             ep.planner_vlm_port, ep.planner_vlm_socket = ep.vp_vlm_port, ep.vp_vlm_socket
         else:
-            add(
-                "planner_vlm",
-                machine.vlm_python,
-                "vpvla.services.vlm",
-                [],
-                vlm_flags,
-            )
+            add("planner_vlm", machine.vlm_python, "vpvla.services.vlm")
 
     if need_depth:
-        add(
-            "depth",
-            machine.vlm_python,
-            "vpvla.services.depth",
-            [],
-            ["--tf32"],
-            batched=False,
-        )
+        add("depth", machine.vlm_python, "vpvla.services.depth", batched=False)
 
     return ep, specs
 
@@ -403,12 +355,12 @@ def mps_daemon(machine: MachineConfig, gpu: int, log_dir: Path, env: dict[str, s
 
 @contextmanager
 def model_servers(cfg: EvalConfig, machine: MachineConfig, log_dir: Path) -> Iterator[ServerEndpoints]:
-    """Run the model servers of an evaluation, with a private MPS daemon when requested."""
+    """Run the model servers of an evaluation. Those of VP-VLA share the GPU through a private MPS daemon."""
     socket_dir = make_socket_dir("vpvla_s_")
     try:
         endpoints, specs = build_server_plan(cfg, machine, log_dir, socket_dir=socket_dir)
         env = child_env(machine, cfg.gpu)
-        mps = mps_daemon(machine, cfg.gpu, log_dir, env) if specs and cfg.resolved_mps() else nullcontext(env)
+        mps = mps_daemon(machine, cfg.gpu, log_dir, env) if cfg.needs_vp_servers() else nullcontext(env)
         with mps as server_env, running_servers(specs, machine, server_env):
             yield endpoints
     finally:

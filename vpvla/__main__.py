@@ -51,11 +51,11 @@ def _eval_config(args: argparse.Namespace) -> EvalConfig:
     for obj, options in (
         (
             cfg,
-            "name controller suite tasks instruction_set gpu workers mps episode_steps",
+            "name controller suite tasks instruction_set gpu workers episode_steps",
         ),
         (cfg, "record_demos measure_energy resume spread_tasks"),
         (cfg.planner, "task_source"),
-        (cfg.policy, "action_instruction vlm_seed_offset action_stride sam_refresh_every action_aggregation"),
+        (cfg.policy, "action_stride sam_refresh_every action_aggregation"),
         (cfg.noise, "missing_depth"),
     ):
         for field in options.split():
@@ -207,8 +207,6 @@ def build_parser() -> argparse.ArgumentParser:
             ("--task-source", {"default": None, "choices": ["rule", "vlm"]}),
             ("--policy", {"default": None, "choices": ["vpvla", "mimic"]}),
             ("--ckpt", {"default": None}),
-            ("--action-instruction", {"default": None, "choices": ["task", "subtask"]}),
-            ("--vlm-seed-offset", {"type": int, "default": None}),
             ("--selector", {"default": None}),
             ("--gpu", {"type": int, "default": None}),
             ("--workers", {"type": int, "default": None}),
@@ -216,7 +214,6 @@ def build_parser() -> argparse.ArgumentParser:
                 "--spread-tasks",
                 {"action": "store_true", "default": None, "help": "Share long tasks across evaluation workers"},
             ),
-            ("--mps", {"action": argparse.BooleanOptionalAction, "default": None}),
             ("--episode-steps", {"type": int, "default": None}),
             ("--no-videos", {"action": "store_true", "default": None}),
             ("--record-demos", {"action": "store_true", "default": None}),

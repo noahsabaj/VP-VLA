@@ -58,7 +58,6 @@ def build_controller(cfg: EvalConfig, endpoints: ServerEndpoints, machine: Machi
             action_stride=cfg.policy.action_stride,
             action_aggregation=cfg.policy.action_aggregation,
             sam_refresh_every=cfg.policy.sam_refresh_every,
-            action_instruction=cfg.policy.action_instruction,
         )
 
     def make_planner() -> PickAndPlaceController:
@@ -122,7 +121,7 @@ def run_worker_job(job: dict[str, Any]) -> list[bool]:
     items: list[list[Any]] = job["items"]
 
     controller = build_controller(cfg, endpoints, machine)
-    rgb_noise = RGBNoise(cfg.noise.resolved_rgb, NOISE_SEED)
+    rgb_noise = RGBNoise(cfg.noise.rgb, NOISE_SEED)
     demo_recorder = None
     if cfg.record_demos:
         from vpvla.training.demos import DemoRecorder
@@ -147,7 +146,6 @@ def run_worker_job(job: dict[str, Any]) -> list[bool]:
                     episode_id=ep_id,
                     run_dir=run_dir,
                     layout_seed=cfg.layouts.seed,
-                    layout_per_episode=cfg.layouts.per_episode,
                     instruction_set=cfg.instruction_set,
                     rgb_noise=rgb_noise,
                     save_video=cfg.save_videos,

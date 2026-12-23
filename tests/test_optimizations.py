@@ -164,8 +164,6 @@ def test_rpc_server_dynamic_batching_and_error_isolation() -> None:
         handler=single_handler,
         batch_handler=batch_handler,
         max_batch_size=4,
-        batch_wait_ms=15.0,
-        use_shm=False,
     )
 
     async def exercise() -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
@@ -304,7 +302,6 @@ def test_vlm_batch_failures_stay_with_their_own_request() -> None:
 
 def test_vlm_decompose_task_lru_cache() -> None:
     vlm = object.__new__(VLMModel)
-    vlm.seed_per_query = True
     vlm._decompose_cache_size = 4
     vlm._decompose_cache = collections.OrderedDict()
     calls = 0

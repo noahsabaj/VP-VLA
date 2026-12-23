@@ -363,12 +363,12 @@ def test_simpler_adapter_apply_layout_does_not_drift_across_episodes() -> None:
     adapter._orig_quat_configs = [np.array(c, copy=True) for c in orig_quat]
 
     for ep in (0, 1, 2, 7, 50):
-        adapter.apply_layout(layout_seed=16, layout_per_episode=True, episode_id=ep)
+        adapter.apply_layout(layout_seed=16, episode_id=ep)
         exp_xy, exp_quat = draw_bridge_layouts(orig_xy, orig_quat, np.random.default_rng([16, ep]), 1, 1)
         np.testing.assert_allclose(fake_unwrapped._xy_configs[0], exp_xy[0], atol=1e-12)
         np.testing.assert_allclose(fake_unwrapped._quat_configs[0], exp_quat[0], atol=1e-12)
 
-    adapter.apply_layout(layout_seed=None, layout_per_episode=False, episode_id=0)
+    adapter.apply_layout(layout_seed=None, episode_id=0)
     assert len(fake_unwrapped._xy_configs) == 2
     np.testing.assert_allclose(fake_unwrapped._xy_configs[1], orig_xy[1], atol=1e-12)
 

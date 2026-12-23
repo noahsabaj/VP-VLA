@@ -33,7 +33,6 @@ def evaluate_episode(
     run_dir: str | Path,
     *,
     layout_seed: int | None = None,
-    layout_per_episode: bool = False,
     instruction_set: str = "default",
     rgb_noise: RGBNoise | None = None,
     save_video: bool = True,
@@ -43,13 +42,13 @@ def evaluate_episode(
     gpu_energy: Any | None = None,
 ) -> EpisodeRecord:
     """Run one episode through `adapter` and `controller`, persist its `EpisodeRecord`, and return it."""
+    layout_per_episode = layout_seed is not None
     ep_key = make_episode_key(task_name, layout_seed, layout_per_episode, episode_id)
     inst_override = instruction_for(instruction_set, task_name)
 
     obs: Observation = adapter.reset(
         episode_id,
         layout_seed=layout_seed,
-        layout_per_episode=layout_per_episode,
         instruction_override=inst_override,
         rgb_noise=rgb_noise,
         episode_key=ep_key,

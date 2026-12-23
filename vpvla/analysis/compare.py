@@ -38,7 +38,7 @@ _INPUT_SETTINGS: dict[str, tuple[str, ...]] = {
 }
 # Settings that choose the trials, which are matched one by one, or only how they are executed and recorded.
 _EXECUTION_SETTINGS = set(
-    "name suite tasks layouts episode_range resume gpu workers spread_tasks mps save_videos record_demos "
+    "name suite tasks layouts episode_range resume gpu workers spread_tasks save_videos record_demos "
     "measure_energy".split()
 )
 

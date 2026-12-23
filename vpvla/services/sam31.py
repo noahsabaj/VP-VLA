@@ -112,7 +112,7 @@ def _cache_text_features(forward_text: Callable[..., Any], max_entries: int = 25
 class SAM31Model:
     """SAM 3.1 detector with LRU image and text encoder caches and multi-prompt segmentation."""
 
-    def __init__(self, checkpoint_path: str | None = None, device: str = "cuda", cache_size: int = 16) -> None:
+    def __init__(self, checkpoint_path: str | None = None, device: str = "cuda") -> None:
         from sam3.model.sam3_image_processor import Sam3Processor
 
         if checkpoint_path is None:
@@ -132,7 +132,7 @@ class SAM31Model:
 
         self.model = detector
         self.processor = Sam3Processor(detector, device=device)
-        self._states = LruCache(cache_size)
+        self._states = LruCache(16)
 
     def _image_state(self, image: np.ndarray) -> dict[str, Any]:
         from PIL import Image
@@ -223,12 +223,10 @@ def main(argv: list[str] | None = None) -> None:
         batch=False,
     )
     parser.add_argument("--checkpoint", type=str, default=None, help="Path to sam3.1_multiplex.pt (default: HF cache)")
-    parser.add_argument("--device", type=str, default="cuda")
-    parser.add_argument("--cache-size", type=int, default=16, help="LRU image-encoder cache size")
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, force=True)
-    enable_tf32(args.tf32)
-    model = SAM31Model(checkpoint_path=args.checkpoint, device=args.device, cache_size=args.cache_size)
+    enable_tf32()
+    model = SAM31Model(args.checkpoint)
     serve_rpc(
         args,
         handler=make_sam_handler(model),

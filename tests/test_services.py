@@ -20,7 +20,7 @@ from helpers import serve_in_thread, socket_path
 from vpvla.runner.servers import allocate_ports
 from vpvla.scenes.instructions import INSTRUCTION_SETS, OWN_INSTRUCTIONS
 from vpvla.scenes.specs import TASKS
-from vpvla.services import sam31, vlm
+from vpvla.services import sam31
 from vpvla.services.cache import LruCache, image_digest
 from vpvla.services.depth import align_monocular_depth
 from vpvla.services.mimic_video import (
@@ -46,7 +46,6 @@ from vpvla.services.visual_prompts import (
 )
 from vpvla.services.vlm import (
     VLMClient,
-    VLMModel,
     build_subtask_detection_prompt,
     build_task_decomposition_prompt,
     clean_mark,
@@ -139,7 +138,8 @@ def _connect(address: dict[str, Any], **kwargs: Any) -> RpcClient:
 @pytest.mark.parametrize("max_batch_size", [1, 4])
 @pytest.mark.parametrize("shm", [True, False])
 @pytest.mark.parametrize("kind", ["tcp", "unix"])
-def test_rpc_transport_round_trip_and_errors(kind, shm, max_batch_size, caplog) -> None:
+def test_rpc_transport_round_trip_and_errors(kind, shm, max_batch_size, caplog, monkeypatch) -> None:
+    monkeypatch.setattr("vpvla.services.rpc.BATCH_WAIT_SECONDS", 0.5)
     batch_sizes: list[int] = []
 
     def echo_batch(reqs: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -151,12 +151,10 @@ def test_rpc_transport_round_trip_and_errors(kind, shm, max_batch_size, caplog) 
             handler=_echo,
             batch_handler=echo_batch,
             max_batch_size=max_batch_size,
-            batch_wait_ms=500.0,
-            use_shm=shm,
             **address,
         )
         with serve_in_thread(server):
-            client = _connect(address)
+            client = _connect(address, use_shm=shm)
             assert client.shm_enabled is shm
             np.testing.assert_array_equal(client.call({"image": LARGE[::-1]})["image"], LARGE[::-1])
 
@@ -170,7 +168,7 @@ def test_rpc_transport_round_trip_and_errors(kind, shm, max_batch_size, caplog) 
             assert "deep failure" in caplog.text and "in _echo" in caplog.text
             np.testing.assert_array_equal(client.call({})["image"], LARGE)  # the connection survives
 
-            other = _connect(address)
+            other = _connect(address, use_shm=shm)
             with ThreadPoolExecutor(2) as pool:
                 replies = list(pool.map(lambda c: c.call({}), (client, other)))
             assert all(np.array_equal(r["image"], LARGE) for r in replies)
@@ -558,43 +556,6 @@ def test_vlm_prompts_parsers_and_client() -> None:
 )
 def test_clean_mark(text, mark) -> None:
     assert clean_mark(text) == mark
-
-
-def test_vlm_device_reaches_the_model(monkeypatch) -> None:
-    pytest.importorskip("torch")
-    device_maps: list[str] = []
-
-    class FakePretrained:
-        @classmethod
-        def from_pretrained(cls, path, device_map=None, **kwargs):
-            if device_map is not None:
-                device_maps.append(device_map)
-            return cls()
-
-        def eval(self) -> None:
-            pass
-
-    fake = SimpleNamespace(Qwen3VLForConditionalGeneration=FakePretrained, AutoProcessor=FakePretrained)
-    monkeypatch.setitem(sys.modules, "transformers", fake)
-    VLMModel("model")
-    VLMModel("model", device="cuda:1")
-    assert device_maps == ["auto", "cuda:1"]
-
-
-def test_vlm_seed_offset_needs_per_query_seeding(monkeypatch, capsys) -> None:
-    built: list[dict[str, Any]] = []
-    monkeypatch.setattr(vlm, "VLMModel", lambda **kwargs: built.append(kwargs))
-    monkeypatch.setattr(vlm, "serve_rpc", lambda *args, **kwargs: None)
-    monkeypatch.setattr(vlm.logging, "basicConfig", lambda **kwargs: None)
-    with pytest.raises(SystemExit):
-        vlm.main(["--seed-offset", "7"])
-    assert "--seed-offset requires --seed-per-query" in capsys.readouterr().err
-    vlm.main(["--seed-offset", "7", "--seed-per-query"])
-    vlm.main([])
-    assert [(b["seed_offset"], b["seed_per_query"], b["device"]) for b in built] == [
-        (7, True, "auto"),
-        (0, False, "auto"),
-    ]
 
 
 def test_mimic_sessions_and_client(tmp_path) -> None:

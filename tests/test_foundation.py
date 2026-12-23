@@ -38,7 +38,6 @@ from vpvla.scenes import (
     get_task,
     instruction_for,
     random_layout,
-    subtask_instruction,
     suite_tasks,
     sweep_level,
 )
@@ -156,8 +155,6 @@ def test_instructions_and_noise_determinism() -> None:
         assert instruction_for(s, "PutSpoonOnTableClothInScene-v0") is not None
     assert instruction_for("default", "PutSpoonOnTableClothInScene-v0") is None
     assert instruction_for("blank", "PutCarrotOnPlateInScene-v0") == ""
-    assert subtask_instruction("orig", ["sub 1"], 0, from_vlm=True) == "sub 1"
-    assert subtask_instruction("orig", ["sub 1"], 0, from_vlm=False) == "orig"
 
     dn1, dn2 = DepthNoise("harsh", seed=0), DepthNoise("harsh", seed=0)
     dn1.new_episode("PutSpoonOnTableClothInScene-v0/e16/0")
@@ -181,11 +178,10 @@ def test_eval_config_validation_and_serialization(tmp_path) -> None:
         controller="planner",
         suite="novel",
         layouts=LayoutConfig.parse("iid18", episodes=12),
-        noise=NoiseConfig(depth="harsh", rgb="same"),
+        noise=NoiseConfig(depth="harsh", rgb="realistic"),
         planner=PlannerConfig(task_source="vlm"),
     )
     cfg.validate()
-    assert cfg.noise.resolved_rgb == "harsh"
     assert cfg.needs_planner()
     assert cfg.needs_planner_vlm()
     assert not cfg.needs_policy_server()
@@ -200,12 +196,6 @@ def test_eval_config_validation_and_serialization(tmp_path) -> None:
         EvalConfig(name="bad", suite="novel", layouts=LayoutConfig.parse("paper")).validate()
     with pytest.raises(ValueError, match="selector_path"):
         EvalConfig(name="bad", controller="selector").validate()
-    with pytest.raises(ValueError, match="action_instruction"):
-        EvalConfig(
-            name="bad",
-            controller="vla",
-            policy=PolicyConfig(kind="mimic", action_instruction="subtask"),
-        ).validate()
 
 
 def test_machine_config_resolution(tmp_path) -> None:
@@ -337,11 +327,13 @@ def test_ignored_depth_completion_and_empty_tasks_are_rejected() -> None:
 def test_episode_count_cannot_repeat_fixed_layouts() -> None:
     spoon, harder = "PutSpoonOnTableClothInScene-v0", "CarrotOnNearPlate-v0"
     limit = get_task(harder).fixed_episodes
-    for task, layouts, most in ((spoon, "paper", 24), (harder, "paper", limit), (spoon, "seed1", 48)):
-        LayoutConfig.parse(layouts, most).validate([task])
+    for task, most in ((spoon, 24), (harder, limit)):
+        LayoutConfig.parse("paper", most).validate([task])
         with pytest.raises(ValueError, match=f"{task}' has only {most} distinct"):
-            LayoutConfig.parse(layouts, most + 1).validate([task])
+            LayoutConfig.parse("paper", most + 1).validate([task])
     LayoutConfig.parse("iid16", 100).validate([spoon])
+    with pytest.raises(ValueError, match="must be paper or iidN"):
+        LayoutConfig.parse("seed16")
 
 
 def test_schema_manifest_episodes_and_resume(tmp_path) -> None:

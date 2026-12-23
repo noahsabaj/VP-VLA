@@ -25,7 +25,6 @@ from vpvla.config import (
     EvalConfig,
     LayoutConfig,
     MachineConfig,
-    NoiseConfig,
     PlannerConfig,
     PolicyConfig,
     _setting,
@@ -141,7 +140,7 @@ def test_allocate_ports_and_server_plans(tmp_path) -> None:
             name="s2",
             controller="selector",
             selector_path="asm.json",
-            planner=PlannerConfig(task_source="vlm", sam_extra_args=["--cache-size", "4"]),
+            planner=PlannerConfig(task_source="vlm", sam_extra_args=["--checkpoint", "b.pt"]),
         ),
         machine,
         tmp_path,
@@ -167,25 +166,18 @@ def test_allocate_ports_and_server_plans(tmp_path) -> None:
 )
 def test_every_server_gets_the_flags_of_the_recorded_runs(tmp_path, flags) -> None:
     machine = MachineConfig(default_ckpt="/ckpt.pt", mimic_checkpoints="/mimic")
-    seed = [] if "mimic" in flags else ["--vlm-seed-offset", "3"]
-
     args = [f for f in flags if f != "--monocular"]
-    cfg = _eval_config(build_parser().parse_args(["eval", "--name", "x", *args, *seed]))
+    cfg = _eval_config(build_parser().parse_args(["eval", "--name", "x", *args]))
     if "--monocular" in flags:
         cfg.planner.depth_completion = "monocular"
     cfg.validate()
     for spec in build_server_plan(cfg, machine, tmp_path)[1]:
-        name, cmd = spec.name, spec.cmd
-        assert "--tf32" in cmd
-        if "vlm" in name:
-            i = cmd.index("--attn")
-            assert cmd[i:] == ["--attn", "sdpa", "--seed-per-query", "--compile", "--tf32", "--seed-offset", "3"]
-        # SAM answers one frame at a time, so it takes no batching options.
-        if "sam" in name or name == "depth":
-            assert "--max-batch-size" not in cmd
-        else:
-            i = cmd.index("--max-batch-size")
-            assert cmd[i : i + 4] == ["--max-batch-size", "4", "--batch-wait-ms", "6"]
+        name, options = spec.name, spec.cmd[5:]
+        assert spec.cmd[3:5] == ["--port", str(spec.port)]
+        # SAM and the depth model answer one frame at a time.
+        batch = [] if "sam" in name or name == "depth" else ["--max-batch-size", "4"]
+        weights = {"policy": ["--checkpoints", "/mimic"] if "mimic" in flags else ["--ckpt_path", "/ckpt.pt"]}
+        assert options == [*batch, *weights.get(name, [])]
 
 
 @pytest.mark.parametrize("controller", ["planner", "vla", "selector", "null"])
@@ -235,7 +227,6 @@ CHANGED = {
     "planner.depth_completion": "target_plane",
     "policy.kind": "mimic",
     "policy.ckpt_path": "b.pt",
-    "policy.action_instruction": "subtask",
     "policy.action_aggregation": "direct",
     "policy.mimic_execute": 3,
     "policy.mimic_action_steps": 3,
@@ -265,10 +256,8 @@ def _settings() -> Iterator[str]:
 
 def _change(cfg: EvalConfig, name: str) -> EvalConfig:
     old, out = _setting(cfg, name), copy.deepcopy(cfg)
-    if name == "mps":
-        new: Any = not cfg.resolved_mps()
-    elif name in CHANGED:
-        new = CHANGED[name] if CHANGED[name] != old else _setting(EvalConfig("x"), name)
+    if name in CHANGED:
+        new: Any = CHANGED[name] if CHANGED[name] != old else _setting(EvalConfig("x"), name)
     elif isinstance(old, bool):
         new = not old
     else:
@@ -283,10 +272,9 @@ def _variants() -> Iterator[EvalConfig]:
     policies = [PolicyConfig(), PolicyConfig(kind="mimic")]
     planners = [
         PlannerConfig(task_source=source, depth_completion=depth, sam_extra_args=args)
-        for source, depth, args in product(("rule", "vlm"), ("none", "monocular"), ([], ["--cache-size=4"]))
+        for source, depth, args in product(("rule", "vlm"), ("none", "monocular"), ([], ["--checkpoint=b.pt"]))
     ]
     base = EvalConfig("x", layouts=LayoutConfig.parse("iid16", 3))
-    yield replace(base, noise=NoiseConfig(depth="realistic", rgb="same"), controller="vla")
     yield replace(base, tasks=["PutSpoonOnTableClothInScene-v0", "PutCarrotOnPlateInScene-v0"])
     for controller in ("null", "vla", "planner", "selector"):
         cfg = replace(base, controller=controller)

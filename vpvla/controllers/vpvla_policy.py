@@ -12,7 +12,6 @@ from typing import Any
 import numpy as np
 
 from vpvla.config import checkpoint_sidecar
-from vpvla.scenes.instructions import subtask_instruction
 from vpvla.services.rpc import RpcClient
 from vpvla.services.sam31 import SAMClient
 from vpvla.services.visual_prompts import (
@@ -155,10 +154,7 @@ class VpvlaPolicyController:
         sam_refresh_every: int = 1,
         sam_threshold: float = 0.5,
         sam_mask_threshold: float = 0.5,
-        action_instruction: str = "task",
     ) -> None:
-        if action_instruction not in ("task", "subtask"):
-            raise ValueError(f"action_instruction must be 'task' or 'subtask', not {action_instruction!r}")
         if action_stride <= 0 or sam_refresh_every <= 0:
             raise ValueError("action_stride and sam_refresh_every must be positive")
         self.policy_rpc = policy_rpc or RpcClient(host, port, unix_socket=unix_socket, meter_kind="vla")
@@ -172,9 +168,6 @@ class VpvlaPolicyController:
             if vlm_client is not None
             else (VLMClient(host, vlm_port, unix_socket=vlm_unix_socket) if (vlm_port or vlm_unix_socket) else None)
         )
-        if action_instruction == "subtask" and not (self.sam and self.vlm):
-            raise ValueError("action_instruction='subtask' requires SAM and a VLM")
-
         self.action_norm_stats = (
             action_norm_stats if action_norm_stats is not None else load_action_norm_stats(policy_ckpt_path, unnorm_key)
         )
@@ -197,7 +190,6 @@ class VpvlaPolicyController:
             else None
         )
         self.sam_threshold, self.sam_mask_threshold = sam_threshold, sam_mask_threshold
-        self.action_instruction = action_instruction
         self.episode_key = self.task_description = ""
         self._clear()
 
@@ -373,15 +365,8 @@ class VpvlaPolicyController:
             self._recorded_gripper = self._last_action_gripper
             image_list = [self._resize(image)]
 
-        lang = (
-            subtask_instruction(
-                self.task_description, self._subtasks, self._current_subtask_idx, self._subtasks_from_vlm
-            )
-            if self.action_instruction == "subtask"
-            else self.task_description
-        )
         self._policy_queries += 1
-        raw_actions = self._call_policy(image_list, VP_INSTRUCTION_PREFIX + lang)
+        raw_actions = self._call_policy(image_list, VP_INSTRUCTION_PREFIX + self.task_description)
         if self.action_aggregation != "legacy" and self._last_action_gripper == "CLOSED":
             self._closed_queries += 1
             opens = raw_actions[:7, 6] > GRIPPER_OPEN_THRESHOLD

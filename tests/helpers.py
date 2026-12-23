@@ -118,7 +118,7 @@ def rpc_server(handler: Callable[..., Any]) -> Iterator[Path]:
     """Serve `handler` from a thread, and yield its Unix socket once it accepts connections."""
     with (
         socket_path() as sock_path,
-        serve_in_thread(RpcServer(handler=handler, unix_socket=sock_path, use_shm=False)),
+        serve_in_thread(RpcServer(handler=handler, unix_socket=sock_path)),
     ):
         deadline = time.monotonic() + 10.0
         while not sock_path.exists() and time.monotonic() < deadline:

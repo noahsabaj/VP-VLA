@@ -323,7 +323,19 @@ def _config(**trainer):
                 "save_interval": 10,
                 **trainer,
             },
-            "datasets": {"vla_data": {"per_device_batch_size": 2, "dataset_py": "visual_prompt_datasets_inline_vp"}},
+            "framework": {
+                "action_model": {"action_dim": 7, "past_action_window_size": 0, "future_action_window_size": 15}
+            },
+            "datasets": {
+                "vla_data": {
+                    "per_device_batch_size": 2,
+                    "dataset_py": "visual_prompt_datasets_inline_vp",
+                    "image_size": [224, 224],
+                    "feed_both_images": True,
+                    "target_object_prompt_type": "crosshair",
+                    "target_location_prompt_type": "box",
+                }
+            },
         }
     )
 
@@ -633,7 +645,6 @@ def _training_config(root: Path, **data):
             "framework": {
                 "name": "QwenOFT",
                 "qwenvl": {"base_vlm": "Qwen/Qwen3-VL-4B-Instruct"},
-                "action_model": {"action_dim": 7, "past_action_window_size": 0, "future_action_window_size": 15},
             },
             "trainer": trainer,
             "datasets": {
@@ -644,7 +655,6 @@ def _training_config(root: Path, **data):
                     "per_device_batch_size": 4,
                     "num_workers": 0,
                     "video_backend": "pyav",
-                    "feed_both_images": True,
                     **data,
                 }
             },

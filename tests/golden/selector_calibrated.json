@@ -21,7 +21,7 @@
    "environment": "starvla",
    "gpu": "0",
    "gpu_order": "PCI_BUS_ID",
-   "mps": false,
+   "mps": true,
    "loaded": [
     {
      "event": "load",
@@ -45,7 +45,7 @@
    "environment": "sam31",
    "gpu": "0",
    "gpu_order": "PCI_BUS_ID",
-   "mps": false,
+   "mps": true,
    "loaded": [
     {
      "event": "load",
@@ -60,7 +60,7 @@
    "environment": "vlm",
    "gpu": "0",
    "gpu_order": "PCI_BUS_ID",
-   "mps": false,
+   "mps": true,
    "loaded": [
     {
      "event": "load",
@@ -71,6 +71,10 @@
     }
    ]
   }
+ ],
+ "mps_daemon": [
+  "start GPU-0",
+  "quit"
  ],
  "calls": {
   "vpvla.runner.worker": [

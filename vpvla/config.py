@@ -25,15 +25,13 @@ from .scenes import (
 ControllerKind = Literal["vla", "planner", "selector", "null"]
 PolicyKind = Literal["vpvla", "mimic"]
 TaskSourceKind = Literal["rule", "vlm"]
-LayoutMode = Literal["paper", "seed", "iid"]
-ActionInstructionKind = Literal["task", "subtask"]
+LayoutMode = Literal["paper", "iid"]
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_VPVLA_CKPT = str(
     REPO_ROOT / "playground" / "Checkpoints" / "VP-VLA-OXE" / "checkpoints" / "steps_70000_pytorch_model.pt"
 )
 DEFAULT_DEPTH_MODEL = "depth-anything/Depth-Anything-V2-Small-hf"
-SEED_LAYOUTS = 48  # seedN draws 12 positions x 4 orientations once for the whole run
 
 
 def _check_in(val: Any, valid: Any, label: str) -> None:
@@ -146,7 +144,7 @@ class MachineConfig:
 
 @dataclass
 class LayoutConfig:
-    """Episode layout specification: paper (fixed), seed (48 random 12x4), or iid (one random layout per episode)."""
+    """Episode layout specification: paper (fixed) or iid (one random layout per episode)."""
 
     mode: LayoutMode = "paper"
     seed: int | None = None
@@ -160,9 +158,9 @@ class LayoutConfig:
     def parse(cls, spec: str, episodes: int | None = None) -> LayoutConfig:
         if spec == "paper":
             return cls(mode="paper", seed=None, episodes=episodes)
-        if m := re.fullmatch(r"(seed|iid)(\d+)", spec):
-            return cls(mode=m.group(1), seed=int(m.group(2)), episodes=episodes)  # type: ignore[arg-type]
-        raise ValueError(f"Layout spec must be paper, seedN, or iidN, not {spec!r}")
+        if m := re.fullmatch(r"iid(\d+)", spec):
+            return cls(mode="iid", seed=int(m.group(1)), episodes=episodes)
+        raise ValueError(f"Layout spec must be paper or iidN, not {spec!r}")
 
     def episodes_for(self, task_name: str) -> int:
         if self.episodes is not None:
@@ -172,26 +170,25 @@ class LayoutConfig:
             if spec.fixed_episodes is None:
                 raise ValueError(f"Task {task_name!r} has no fixed ('paper') layouts; use iidN")
             return spec.fixed_episodes
-        return SEED_LAYOUTS if self.mode == "seed" else 100
+        return 100
 
     def validate(self, tasks: list[str]) -> None:
-        _check_in(self.mode, ("paper", "seed", "iid"), "layout mode")
-        if self.mode in ("seed", "iid") and self.seed is None:
-            raise ValueError(f"Layout mode {self.mode!r} requires a non-None seed")
+        _check_in(self.mode, ("paper", "iid"), "layout mode")
+        if self.mode == "iid" and self.seed is None:
+            raise ValueError("Layout mode 'iid' requires a non-None seed")
         if self.mode == "paper" and self.seed is not None:
             raise ValueError("Layout mode 'paper' cannot have a seed")
         _check_pos(self.episodes, "episodes")
+        if self.mode == "iid":
+            return
         for name in tasks:
             spec = get_task(name)
-            if self.mode == "paper" and not spec.has_fixed_layouts:
+            if spec.fixed_episodes is None:
                 raise ValueError(f"Task {name!r} ({spec.suite} suite) requires iidN layouts, not 'paper'")
-            if self.mode == "seed" and spec.custom:
-                raise ValueError(f"Custom task {name!r} requires iidN (per-episode) random layouts, not seedN")
-            limit = {"paper": spec.fixed_episodes, "seed": SEED_LAYOUTS}.get(self.mode)
-            if self.episodes is not None and limit is not None and self.episodes > limit:
+            if self.episodes is not None and self.episodes > spec.fixed_episodes:
                 raise ValueError(
-                    f"Task {name!r} has only {limit} distinct {self.mode!r} layouts, so {self.episodes} episodes "
-                    "would repeat scenes; use iidN for more"
+                    f"Task {name!r} has only {spec.fixed_episodes} distinct 'paper' layouts, so {self.episodes} "
+                    "episodes would repeat scenes; use iidN for more"
                 )
 
 
@@ -205,15 +202,8 @@ class NoiseConfig:
 
     def validate(self) -> None:
         _check_in(self.depth, DepthNoise.LEVELS, "depth noise")
-        if self.rgb == "same":
-            _check_in(self.depth, RGBNoise.LEVELS, "RGB noise (for rgb='same')")
-        else:
-            _check_in(self.rgb, RGBNoise.LEVELS, "RGB noise")
+        _check_in(self.rgb, RGBNoise.LEVELS, "RGB noise")
         _check_in(self.missing_depth, MissingDepth.MODES, "missing_depth")
-
-    @property
-    def resolved_rgb(self) -> str:
-        return self.depth if self.rgb == "same" else self.rgb
 
 
 @dataclass
@@ -242,8 +232,6 @@ class PolicyConfig:
 
     kind: PolicyKind = "vpvla"
     ckpt_path: str | None = None
-    action_instruction: ActionInstructionKind = "task"
-    vlm_seed_offset: int = 0
     action_stride: int = 1
     sam_refresh_every: int = 1
     handoff_first_look: bool = True
@@ -255,7 +243,6 @@ class PolicyConfig:
 
     def validate(self) -> None:
         _check_in(self.kind, ("vpvla", "mimic"), "policy.kind")
-        _check_in(self.action_instruction, ("task", "subtask"), "action_instruction")
         _check_in(self.action_aggregation, ("legacy", "direct", "aligned", "gripper"), "action_aggregation")
         if self.kind != "vpvla" and self.action_aggregation != "legacy":
             raise ValueError("Temporal aggregation applies only to VP-VLA")
@@ -286,7 +273,6 @@ class EvalConfig:
     subtask_prompt: Literal["atomic", "episode"] = "atomic"
     gpu: int = 0
     workers: int = 4
-    mps: bool | None = None
     episode_steps: int | None = None
     save_videos: bool = True
     record_demos: bool = False
@@ -316,9 +302,6 @@ class EvalConfig:
 
     def needs_depth_server(self) -> bool:
         return self.needs_planner() and self.planner.depth_completion == "monocular"
-
-    def resolved_mps(self) -> bool:
-        return self.mps if self.mps is not None else self.needs_vp_servers()
 
     def validate(self) -> None:
         if not self.name or not self.name.strip():
@@ -428,27 +411,23 @@ def _handoff_matters(cfg: EvalConfig) -> bool:
 # Settings that are not listed are read by every run.
 _READERS: tuple[tuple[str, Callable[[EvalConfig], bool], str], ...] = (
     ("a suite of tasks instead of a task list", lambda c: c.tasks is None, "suite"),
-    ("a model server", lambda c: c.needs_policy_server() or c.needs_planner(), "mps"),
     ("a policy", EvalConfig.needs_policy_server, "policy.kind policy.policy_extra_args"),
     (
         "a VP-VLA policy",
         _vpvla,
-        "policy.ckpt_path policy.action_instruction policy.action_stride policy.action_aggregation "
-        "policy.sam_refresh_every policy.sam_extra_args",
+        "policy.ckpt_path policy.action_stride policy.action_aggregation policy.sam_refresh_every policy.sam_extra_args",
     ),
     (
         "a mimic policy",
         lambda c: c.needs_policy_server() and c.policy.kind == "mimic",
         "policy.mimic_execute policy.mimic_action_steps",
     ),
-    ("a VLM server", lambda c: c.needs_vp_servers() or c.needs_planner_vlm(), "policy.vlm_seed_offset"),
     (
         "a planner",
         EvalConfig.needs_planner,
         "planner.task_source planner.planning_time planner.use_screw_precheck planner.depth_completion "
-        "planner.sam_extra_args noise.missing_depth",
+        "planner.sam_extra_args noise.depth noise.missing_depth",
     ),
-    ("a planner, or noise.rgb='same'", lambda c: c.needs_planner() or c.noise.rgb == "same", "noise.depth"),
     ("controller='selector'", lambda c: c.controller == "selector", "selector_path per_subtask_routing"),
     ("a selector that can start the policy from the first look", _handoff_matters, "policy.handoff_first_look"),
     ("per_subtask_routing", lambda c: c.controller == "selector" and c.per_subtask_routing, "subtask_prompt"),

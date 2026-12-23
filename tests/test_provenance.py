@@ -400,9 +400,9 @@ def test_mimic_inputs_include_video_decoder_and_stats(tmp_path) -> None:
     assert set(first["inputs"]) == {"stats", "video_model", "action_model"}
     override = tmp_path / "replacement.pt"
     override.write_text("new")
-    cfg.policy.policy_extra_args = [f"--video-model={override}"]
+    cfg.policy.policy_extra_args = [f"--action-model={override}"]
     second = eval_provenance(cfg, machine)
-    assert second["inputs"]["video_model"]["path"] == str(override.resolve())
+    assert second["inputs"]["action_model"]["path"] == str(override.resolve())
     with pytest.raises(ValueError, match="inputs changed"):
         check_identity(first, second)
 

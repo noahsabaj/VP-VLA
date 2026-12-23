@@ -105,43 +105,25 @@ def _compile_vla(vla: Any, max_batch_size: int) -> None:
     logging.info("Compiled QwenOFT VLM layers (max_batch_size=%d)", max_batch_size)
 
 
-def build_argparser() -> argparse.ArgumentParser:
+def main(argv: list[str] | None = None) -> None:
     parser = add_rpc_args(
-        argparse.ArgumentParser(description="Unified dynamic-batching QwenOFT policy RPC server"),
-        default_port=10093,
-        batch_wait_ms=6.0,
-        idle_timeout=1800,
+        argparse.ArgumentParser(description="Unified dynamic-batching QwenOFT policy RPC server"), default_port=10093
     )
     parser.add_argument("--ckpt_path", type=str, required=True)
-    parser.add_argument("--use_bf16", action="store_true")
-    parser.add_argument("--attn", type=str, default=None, choices=["flash_attention_2", "sdpa"])
-    parser.add_argument("--compile", action="store_true")
-    return parser
-
-
-def main(argv: list[str] | None = None) -> None:
-    args = build_argparser().parse_args(argv)
+    args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, force=True)
 
     import torch
 
     from starVLA.model.framework.base_framework import baseframework
 
-    enable_tf32(args.tf32)
-    vla = baseframework.from_pretrained(args.ckpt_path)
-    if args.use_bf16:
-        vla = vla.to(torch.bfloat16)
-    vla = vla.to("cuda").eval()
-
-    if args.attn:
-        hf_config = vla.qwen_vl_interface.model.config
-        for cfg in (hf_config, getattr(hf_config, "text_config", None), getattr(hf_config, "vision_config", None)):
-            if cfg is not None:
-                cfg._attn_implementation = args.attn
-        logging.info("Policy attention implementation: %s", args.attn)
-
-    if args.compile:
-        _compile_vla(vla, args.max_batch_size)
+    enable_tf32()
+    vla = baseframework.from_pretrained(args.ckpt_path).to(torch.bfloat16).to("cuda").eval()
+    hf_config = vla.qwen_vl_interface.model.config
+    for cfg in (hf_config, getattr(hf_config, "text_config", None), getattr(hf_config, "vision_config", None)):
+        if cfg is not None:
+            cfg._attn_implementation = "sdpa"
+    _compile_vla(vla, args.max_batch_size)
 
     handle_one, handle_batch = make_policy_handlers(vla)
     serve_rpc(
@@ -149,6 +131,7 @@ def main(argv: list[str] | None = None) -> None:
         handler=handle_one,
         batch_handler=handle_batch,
         metadata={"service": "policy", "env": "simpler_env"},
+        idle_timeout=1800,
     )
 
 

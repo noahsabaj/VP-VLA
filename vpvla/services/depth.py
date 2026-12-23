@@ -79,16 +79,15 @@ def align_monocular_depth(
 class DepthModel:
     """HuggingFace monocular depth estimator with LRU frame cache and bf16 inference."""
 
-    def __init__(self, model_id: str = DEFAULT_DEPTH_MODEL, device: str = "cuda", cache_size: int = 16) -> None:
+    def __init__(self, model_id: str, cache_size: int = 16) -> None:
         import torch
         from transformers import AutoImageProcessor, AutoModelForDepthEstimation
 
-        self.model_id, self.device = model_id, device
         self._cache = LruCache(cache_size)
-        logging.info("Loading monocular depth model %s on %s", model_id, device)
+        logging.info("Loading monocular depth model %s", model_id)
         self.processor = AutoImageProcessor.from_pretrained(model_id)
-        self.model = AutoModelForDepthEstimation.from_pretrained(model_id).to(device).eval()
-        self._use_bf16 = str(device).startswith("cuda") and torch.cuda.is_available()
+        self.model = AutoModelForDepthEstimation.from_pretrained(model_id).to("cuda").eval()
+        self._use_bf16 = torch.cuda.is_available()
 
     def predict(self, image: np.ndarray) -> np.ndarray:
         return self._cache.get_or_compute(image_digest(image), lambda: self._predict(image))
@@ -100,7 +99,7 @@ class DepthModel:
 
         arr = np.ascontiguousarray(image)
         inputs = {
-            k: v.to(self.device)
+            k: v.to("cuda")
             for k, v in self.processor(images=Image.fromarray(arr).convert("RGB"), return_tensors="pt").items()
         }
         with torch.inference_mode():
@@ -140,13 +139,11 @@ def main(argv: list[str] | None = None) -> None:
         default_port=DepthClient._DEFAULT_PORT,
         batch=False,
     )
-    parser.add_argument("--model-id", type=str, default=DEFAULT_DEPTH_MODEL)
-    parser.add_argument("--device", type=str, default="cuda")
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, force=True)
-    enable_tf32(args.tf32)
-    model = DepthModel(model_id=args.model_id, device=args.device)
-    serve_rpc(args, handler=make_depth_handler(model), metadata={"service": "depth", "model": args.model_id})
+    enable_tf32()
+    model = DepthModel(DEFAULT_DEPTH_MODEL)
+    serve_rpc(args, handler=make_depth_handler(model), metadata={"service": "depth", "model": DEFAULT_DEPTH_MODEL})
 
 
 if __name__ == "__main__":

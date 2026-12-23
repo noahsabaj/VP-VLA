@@ -172,7 +172,7 @@ def _evaluate(cfg: EvalConfig, machine: MachineConfig, run_dir: Path, *, dry_run
         print(f"  maximum control steps per worker: {limits}")
         print(
             f"  servers: policy={cfg.needs_policy_server()} vp={cfg.needs_vp_servers()} "
-            f"planner_sam={cfg.needs_planner()} planner_vlm={cfg.needs_planner_vlm()} mps={cfg.resolved_mps()}"
+            f"planner_sam={cfg.needs_planner()} planner_vlm={cfg.needs_planner_vlm()}"
         )
         return run_dir
 

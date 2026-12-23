@@ -8,7 +8,7 @@ Wraps mimic-video's `VAMInference` class with per-episode sessions sharing one l
   per-session `step()` otherwise), while serving buffered chunk steps immediately on CPU. The
   upstream checkout supports `B > 1` after scripts/apply_mimic_video_fast_patch.py.
 - Exposes `--execute`, `--action-steps` (updating both `num_denoising_steps` and `dt`),
-  `--tf32`, `--unix-socket`, and `--max-batch-size`.
+  `--unix-socket`, and `--max-batch-size`.
 """
 
 from __future__ import annotations
@@ -33,6 +33,7 @@ VIDEO_MODEL = "v2w_bridge_lora_rank256_lr1.778e-04_bsz64_iter_000070043_fused"
 EXPERIMENT = f"w2a_bridge_{VIDEO_MODEL}_lr1.000e-04_layer20_bsz256"
 ACTION_ITERATION = "iter_000014112"
 ACTION_KEYS = ("world_vector", "rot_axangle", "gripper", "terminate_episode")
+IMAGE_HORIZON = 5
 CONTROL_MODE = "arm_pd_ee_target_delta_pose_align2_gripper_pd_joint_pos"
 GRIPPER_CLOSED, GRIPPER_OPEN = 0.015, 0.037
 
@@ -359,12 +360,11 @@ class MimicSessions:
 def checkpoint_files(
     checkpoints: Path,
     experiment: str = EXPERIMENT,
-    video_model: str | Path | None = None,
     action_model: str | Path | None = None,
     stats: str | Path | None = None,
 ) -> dict[str, Path]:
     files = {
-        "video_model": Path(video_model or checkpoints / "video_backbone" / f"{VIDEO_MODEL}.pt"),
+        "video_model": checkpoints / "video_backbone" / f"{VIDEO_MODEL}.pt",
         "action_model": Path(action_model or checkpoints / "action_decoder" / f"{experiment}_{ACTION_ITERATION}.pt"),
         "stats": Path(stats or checkpoints / "dataset_statistics" / "bridge.json"),
     }
@@ -403,28 +403,19 @@ class MimicRpcClient(ServiceClient):
 
 
 def main(argv: list[str] | None = None) -> None:
-    parser = add_rpc_args(
-        argparse.ArgumentParser(description="mimic-video policy RPC server"),
-        default_port=None,
-        batch_wait_ms=8.0,
-        idle_timeout=1800,
-    )
+    parser = add_rpc_args(argparse.ArgumentParser(description="mimic-video policy RPC server"))
     parser.add_argument("--checkpoints", type=Path, required=True)
     parser.add_argument("--experiment", default=EXPERIMENT)
-    parser.add_argument("--video-model", default=None)
     parser.add_argument("--action-model", default=None)
     parser.add_argument("--stats", default=None)
-    parser.add_argument("--img-horizon", type=int, default=5)
-    parser.add_argument("--lowdim-horizon", type=int, default=1)
-    parser.add_argument("--stop-step", type=int, default=0)
     parser.add_argument("--execute", type=int, default=5)
     parser.add_argument("--action-steps", type=int, default=None, help="Override action decoder denoising steps")
     args = parser.parse_args(argv)
 
     logging.basicConfig(level=logging.INFO, force=True)
-    enable_tf32(args.tf32)
+    enable_tf32()
 
-    files = checkpoint_files(args.checkpoints, args.experiment, args.video_model, args.action_model, args.stats)
+    files = checkpoint_files(args.checkpoints, args.experiment, args.action_model, args.stats)
     os.environ.setdefault("COSMOS_PREDICT2_ARGS", f"--checkpoints {args.checkpoints}")
 
     from simpler_env.policies.vam.video_action_model import VAMInference
@@ -435,9 +426,9 @@ def main(argv: list[str] | None = None) -> None:
         str(files["video_model"]),
         str(files["action_model"]),
         files["stats"],
-        args.img_horizon,
-        args.lowdim_horizon,
-        args.stop_step,
+        IMAGE_HORIZON,
+        1,  # hand poses in the history
+        0,  # the video model stops before its first denoising step
         args.execute,
         is_hil=False,
     )
@@ -471,6 +462,7 @@ def main(argv: list[str] | None = None) -> None:
         handler=sessions.handle,
         batch_handler=sessions.handle_batch,
         metadata={"service": "mimic_video", "model": args.experiment},
+        idle_timeout=1800,
     )
 
 

@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
-
 from .specs import SUITES, TASKS
 
 # Every tuple in INSTRUCTION_SETS and CONTROL_SETS follows this task order.
@@ -55,8 +53,3 @@ def instruction_for(set_name: str, env_name: str) -> str | None:
     if env_name not in SIMPLER_TASKS:
         raise ValueError(f"Instruction sets apply only to the 4 base SimplerEnv tasks, not {env_name!r}")
     return all_sets[set_name][SIMPLER_TASKS.index(env_name)]
-
-
-def subtask_instruction(instruction: str, subtasks: Sequence[str], current: int, from_vlm: bool) -> str:
-    """Instruction passed to VP-VLA's action head when action_instruction='subtask'."""
-    return subtasks[current] if from_vlm and subtasks[current].strip() else instruction

@@ -214,7 +214,8 @@ class SimplerAdapter:
         self._orig_quat_configs = [np.array(c, copy=True) for c in getattr(u, "_quat_configs", [])]
         self.raw_obs: dict[str, Any] = {}
 
-    def apply_layout(self, layout_seed: int | None, layout_per_episode: bool, episode_id: int) -> None:
+    def apply_layout(self, layout_seed: int | None, episode_id: int) -> None:
+        """The fixed layout of SimplerEnv, or with a seed a random one of its own for each episode."""
         u = self.env.unwrapped
         if layout_seed is None:
             if self._orig_xy_configs:
@@ -222,8 +223,6 @@ class SimplerAdapter:
                 u._quat_configs = [np.array(c, copy=True) for c in self._orig_quat_configs]
             return
         if self.spec.custom:
-            if not layout_per_episode:
-                raise ValueError(f"{self.spec.name}: custom scenes require per-episode random layouts (iidN)")
             xy, quats = random_layout(self.spec.name, layout_seed, episode_id)
             u._xy_configs, u._quat_configs = [xy], [quats]
         else:
@@ -231,24 +230,19 @@ class SimplerAdapter:
             orig_quat = self._orig_quat_configs or getattr(u, "_quat_configs", [])
             if len(orig_xy[0]) != 2:
                 raise ValueError(f"{self.spec.name}: random layouts require 2-object bridge tasks")
-            if layout_per_episode:
-                rng = np.random.default_rng([layout_seed, episode_id])
-                u._xy_configs, u._quat_configs = draw_bridge_layouts(orig_xy, orig_quat, rng, 1, 1)
-            else:
-                rng = np.random.default_rng(layout_seed)
-                u._xy_configs, u._quat_configs = draw_bridge_layouts(orig_xy, orig_quat, rng, 12, 4)
+            rng = np.random.default_rng([layout_seed, episode_id])
+            u._xy_configs, u._quat_configs = draw_bridge_layouts(orig_xy, orig_quat, rng, 1, 1)
 
     def reset(
         self,
         episode_id: int,
         *,
         layout_seed: int | None = None,
-        layout_per_episode: bool = False,
         instruction_override: str | None = None,
         rgb_noise: RGBNoise | None = None,
         episode_key: str = "",
     ) -> Observation:
-        self.apply_layout(layout_seed, layout_per_episode, episode_id)
+        self.apply_layout(layout_seed, episode_id)
         rx, ry = self.spec.robot_init_xy
         options = {
             "robot_init_options": {

@@ -30,6 +30,7 @@ import numpy as np
 
 from vpvla.sim.timing import METER, ModelMeter
 
+BATCH_WAIT_SECONDS = 0.006
 SHM_THRESHOLD_BYTES = 32_768
 # A POSIX shared-memory name: macOS permits 31 characters with the leading slash (PSHMNAMLEN), Linux 255.
 SHM_NAME_MAX = 30
@@ -238,31 +239,22 @@ class RpcServer:
     def __init__(
         self,
         handler: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
-        host: str = "127.0.0.1",
         port: int = 10094,
         metadata: dict[str, Any] | None = None,
         idle_timeout: int = -1,
         *,
         batch_handler: Callable[[list[dict[str, Any]]], list[dict[str, Any] | Exception]] | None = None,
         max_batch_size: int = 1,
-        batch_wait_ms: float = 5.0,
         unix_socket: str | Path | None = None,
-        use_shm: bool | None = None,
     ) -> None:
         if handler is None and batch_handler is None:
             raise ValueError("RpcServer requires either `handler` or `batch_handler`")
         self._handler_fn = handler
         self._batch_handler = batch_handler
         self._max_batch_size = max(1, int(max_batch_size))
-        self._batch_wait_s = max(0.0, float(batch_wait_ms) / 1000.0)
-        self._host = host
         self._port = int(port)
         self._unix_socket = Path(unix_socket) if unix_socket is not None else None
-        self._use_shm = (
-            (os.name == "posix" and (self._unix_socket is not None or is_local_host(self._host)))
-            if use_shm is None
-            else bool(use_shm)
-        )
+        self._use_shm = os.name == "posix"
         self._metadata = dict(metadata or {})
         self._metadata.setdefault("shm", self._use_shm)
         self._metadata.setdefault("max_batch_size", self._max_batch_size if self._batch_handler is not None else 1)
@@ -334,10 +326,10 @@ class RpcServer:
                     break
                 items.append(nxt)
 
-            # Wait up to `batch_wait_s` ONLY when more concurrent connections exist than items collected
+            # Wait ONLY when more concurrent connections exist than items collected
             target = min(self._max_batch_size, max(1, self._active_connections))
-            if self._batch_wait_s > 0.0 and len(items) < target:
-                deadline = time.monotonic() + self._batch_wait_s
+            if len(items) < target:
+                deadline = time.monotonic() + BATCH_WAIT_SECONDS
                 while len(items) < target and (remaining := deadline - time.monotonic()) > 0.0:
                     try:
                         nxt = await asyncio.wait_for(q.get(), timeout=remaining)
@@ -374,8 +366,8 @@ class RpcServer:
             cm = ws_server.unix_serve(self._serve_connection, path=str(self._unix_socket), **_WS_OPTS)
             endpoint_label = f"unix://{self._unix_socket}"
         else:
-            cm = ws_server.serve(self._serve_connection, self._host, self._port, **_WS_OPTS)
-            endpoint_label = f"{self._host}:{self._port}"
+            cm = ws_server.serve(self._serve_connection, "127.0.0.1", self._port, **_WS_OPTS)
+            endpoint_label = f"127.0.0.1:{self._port}"
 
         try:
             async with cm as server:
@@ -570,31 +562,23 @@ def add_rpc_args(
     *,
     default_port: int | None = None,
     batch: bool = True,
-    batch_wait_ms: float = 6.0,
-    idle_timeout: int = -1,
 ) -> argparse.ArgumentParser:
     """Register standard RPC transport CLI flags on a model server parser."""
-    parser.add_argument("--host", type=str, default="127.0.0.1")
     if default_port is None:
         parser.add_argument("--port", type=int, required=True)
     else:
         parser.add_argument("--port", type=int, default=default_port)
     parser.add_argument("--unix-socket", type=str, default=None)
-    parser.add_argument("--tf32", action="store_true")
-    parser.add_argument("--no-shm", action="store_true")
     if batch:
         parser.add_argument("--max-batch-size", type=int, default=1)
-        parser.add_argument("--batch-wait-ms", type=float, default=batch_wait_ms)
-    parser.add_argument("--idle-timeout", type=int, default=idle_timeout)
     return parser
 
 
-def enable_tf32(enabled: bool) -> None:
-    if enabled:
-        import torch
+def enable_tf32() -> None:
+    import torch
 
-        torch.backends.cuda.matmul.allow_tf32 = True
-        torch.backends.cudnn.allow_tf32 = True
+    torch.backends.cuda.matmul.allow_tf32 = True
+    torch.backends.cudnn.allow_tf32 = True
 
 
 def serve_rpc(
@@ -603,16 +587,14 @@ def serve_rpc(
     handler: Callable[[dict[str, Any]], dict[str, Any]],
     metadata: dict[str, Any],
     batch_handler: Callable[[list[dict[str, Any]]], list[dict[str, Any] | Exception]] | None = None,
+    idle_timeout: int = -1,
 ) -> None:
     RpcServer(
         handler=handler,
         batch_handler=batch_handler,
         max_batch_size=getattr(args, "max_batch_size", 1),
-        batch_wait_ms=getattr(args, "batch_wait_ms", 5.0),
-        host=args.host,
         port=args.port,
         unix_socket=args.unix_socket,
-        use_shm=False if args.no_shm else None,
         metadata=metadata,
-        idle_timeout=args.idle_timeout,
+        idle_timeout=idle_timeout,
     ).serve_forever()

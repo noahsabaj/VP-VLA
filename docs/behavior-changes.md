@@ -11,6 +11,12 @@ Archived results, their tables and the published numbers are unchanged, and `scr
 - Study code, live imitation and Ark memory, the DAgger takeover, the planner with VP-VLA marks, the confidence probe of the policy, energy weights in the selector, mimic-video with visual prompts and `vpvla import-legacy`. The published VP-marks and takeover results are older than the v2 refactor and were made with `2cfc3a9f47e6`.
 - A handover to the policy in a run that chooses once per episode. Per-move routing keeps it. All recorded per-move runs had `escalate_on_failure=true` and a margin of 0.25, so both are now a fixed part of `per_subtask_routing`.
 - Settings that had the same value in every recorded v2 run. Their values are now constants, so old `run.json` configurations no longer load. A recorded run resumes only at its own commit.
+  - `seedN` layouts, which drew 48 layouts once for the whole run. `iidN` draws one for each episode.
+  - `--mps` and `--no-mps`. MPS is on in every run with VP-VLA and off in all others, as it was without the option.
+  - `--action-instruction`. VP-VLA always gets the instruction that it was started with, and never that of a VLM subtask.
+  - `--vlm-seed-offset`. The random numbers of a VLM request depend only on its content.
+  - `noise.rgb="same"`. Name the level of the camera noise itself.
+  - Options of the model servers that the launcher always or never passed: `--attn`, `--use_bf16`, `--compile`, `--tf32`, `--seed-per-query`, `--seed-offset`, `--batch-wait-ms`, `--device`, `--cache-size`, `--model-path`, `--model-id`, `--video-model`, `--img-horizon`, `--lowdim-horizon`, `--stop-step`, `--host`, `--no-shm` and `--idle-timeout`. `vpvla serve` now uses the same values as an evaluation.
 - Record fields that were constant in every recorded run: `rejected` in `vlm_plan_sam`, and `visual_prompts` and `sam_queries` of mimic-video.
 
 ## Planner and controllers
@@ -51,5 +57,5 @@ Every `vpvla finetune` launch now runs the [training contract](architecture.md#t
 
 - `vpvla compare --unit index` stops when tasks have different episode counts, unless `--allow-partial` is given.
 - `vpvla compare` and `compare_runs` reject two runs unless both record the same source digest, simulator and package versions from unmodified checkouts. Model files may differ only when a setting such as `--ckpt` names other ones, and instructions only when `--instruction-set` is the only change to the experiment. Runs without provenance are rejected too. `--exploratory` compares such runs anyway. The result then gives the reasons instead of a significance. Runs on different layouts are never paired.
-- `vpvla eval` rejects unknown keys in the machine file, and more `paper` or `seedN` episodes than there are distinct layouts.
+- `vpvla eval` rejects unknown keys in the machine file, and more `paper` episodes than there are distinct layouts.
 - `vpvla eval` rejects every changed setting that the run would not read, such as `--action-stride` without a VP-VLA policy, `--depth-noise` for a policy that sees only RGB, or `--suite` together with `--tasks`. The error names what each setting needs. `--tasks` replaces the suite of a `--config` file.

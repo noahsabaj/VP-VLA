@@ -171,7 +171,6 @@ def eval_provenance(cfg: EvalConfig, machine: MachineConfig) -> dict[str, Any]:
             checkpoint_files(
                 checkpoints,
                 _option(args, "--experiment", EXPERIMENT),
-                override("--video-model"),
                 override("--action-model"),
                 override("--stats"),
             )

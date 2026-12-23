@@ -4,7 +4,6 @@ from .instructions import (
     CONTROL_SETS,
     INSTRUCTION_SETS,
     instruction_for,
-    subtask_instruction,
 )
 from .instructions import (
     NAMES as INSTRUCTION_NAMES,
@@ -47,7 +46,6 @@ __all__ = [
     "instruction_for",
     "layout_label",
     "random_layout",
-    "subtask_instruction",
     "suite_tasks",
     "sweep_level",
 ]

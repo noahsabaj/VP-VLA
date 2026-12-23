@@ -231,7 +231,6 @@ def test_pick_and_place_end_to_end_via_evaluator(tmp_path) -> None:
         0,
         tmp_path,
         layout_seed=16,
-        layout_per_episode=True,
         save_video=True,
         video_writer=lambda p, frames, fps: videos.append(str(p)),
     )

@@ -29,7 +29,7 @@ New runs differ from the recorded studies in several ways. [Behavior changes](be
 5. **Unified RPC transport (`vpvla.services.rpc`)**
    - QwenOFT policy (`policy.py`), SAM 3.1 (`sam31.py`), Qwen3-VL (`vlm.py`), Depth Anything V2 (`depth.py`) and `mimic-video` (`mimic_video.py`) share `RpcServer`, `RpcClient`, and `ServiceClient` (WebSocket + msgpack-numpy with optional Unix/SHM IPC), including retry-connect and automatic `ModelMeter` round-trip timing.
    - Dynamic micro-batching applies to the policy, VLM and mimic-video servers. The other servers answer one request at a time.
-   - RPC connections bypass proxies. With `--idle-timeout`, the idle watchdog stops a server only when no client is connected.
+   - RPC connections bypass proxies. The policy and mimic-video servers stop after 30 minutes without a client.
    - Visual-prompt rendering (`visual_prompts.py`) is pure and decoupled from networking.
 
 6. **Pure-Python orchestration (`vpvla.runner`)**

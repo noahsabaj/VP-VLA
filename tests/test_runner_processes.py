@@ -211,7 +211,7 @@ def test_mps_failure_and_shutdown(host, tmp_path, monkeypatch, caplog, broken) -
     )
     monkeypatch.setenv("PATH", f"{tools}:/bin:/usr/bin" if broken != "nvidia-smi" else str(tools))
     monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
-    cfg = planner_eval(mps=True, gpu=3)
+    cfg = planner_eval(controller="vla", gpu=3)
     if broken:
         with caplog.at_level(logging.WARNING), pytest.raises((FileNotFoundError, subprocess.CalledProcessError)):
             with servers.model_servers(cfg, host.machine, tmp_path):
@@ -220,9 +220,10 @@ def test_mps_failure_and_shutdown(host, tmp_path, monkeypatch, caplog, broken) -
         assert ("may still be running" in caplog.text) == (broken == "nvidia-cuda-mps-control")
     else:
         with servers.model_servers(cfg, host.machine, tmp_path):
-            (server,) = host.started()
-            pipe = server["env"]["CUDA_MPS_PIPE_DIRECTORY"]
-            assert server["env"]["CUDA_VISIBLE_DEVICES"] == "0" and Path(pipe).is_dir()
+            found = host.started()
+            assert len(found) == 3
+            ((pipe, gpu),) = {(p["env"]["CUDA_MPS_PIPE_DIRECTORY"], p["env"]["CUDA_VISIBLE_DEVICES"]) for p in found}
+            assert gpu == "0" and Path(pipe).is_dir()
         assert calls.read_text().splitlines() == [f"-d GPU-uuid {pipe}", f"quit 3 {pipe}"]
         assert "may still be running" not in caplog.text
     assert len(host.socket_dirs) == 1 and not list(tmp_path.glob("vpvla_mps_*"))

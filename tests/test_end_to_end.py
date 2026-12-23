@@ -59,7 +59,7 @@ TIMING_FIELDS = {
 PLANNER_EXPERIMENT = "w2a_bridge_planner"
 TWO_MOVES, CARROT, REASONING = "TwoStepSpoonAndCarrot-v0", "PutCarrotOnPlateInScene-v0", "NovelNotOrangeOnTowel-v0"
 SAM = {"sam_extra_args": ["--checkpoint", "models/sam/detector.pt"]}
-SELECTOR = {"controller": "selector", "selector_path": "models/selector.json", "mps": False, "episode_steps": 115}
+SELECTOR = {"controller": "selector", "selector_path": "models/selector.json", "episode_steps": 115}
 
 
 def layouts(seed: int, episodes: int = 2) -> dict[str, Any]:
@@ -317,9 +317,15 @@ def write_policy(folder: Path, name: str, low: float, high: float, base_vlm: Pat
     checkpoint.parent.mkdir(parents=True)
     torch.save(state, checkpoint)
     head_config = {"action_dim": 7, "future_action_window_size": 7, "past_action_window_size": 0}
+    pictures = {
+        "image_size": [224, 224],
+        "feed_both_images": True,
+        "target_object_prompt_type": "crosshair",
+        "target_location_prompt_type": "box",
+    }
     config = {
         "framework": {"name": "QwenOFT", "qwenvl": {"base_vlm": str(base_vlm)}, "action_model": head_config},
-        "datasets": {"vla_data": {"image_size": [224, 224]}},
+        "datasets": {"vla_data": pictures},
         "trainer": {},
     }
     write_json(folder / "config.yaml", config)  # JSON is YAML
@@ -664,7 +670,7 @@ def test_answers_of_a_vlm_batch_belong_to_their_prompts(tmp_path) -> None:
     write_json(tmp_path / "config.json", {"_name_or_path": "Qwen3-VL-4B-Instruct"})
     folders = [tmp_path, ROOT, ROOT / "tests" / "stubs" / "qwen", ROOT / "tests" / "stubs" / "shared"]
     env = {**os.environ, "PYTHONPATH": os.pathsep.join(map(str, folders)), "E2E_TRACE": str(tmp_path)}
-    env["E2E_ENVIRONMENT"] = "vlm"
+    env |= {"E2E_ENVIRONMENT": "vlm", "TORCHDYNAMO_DISABLE": "1"}  # torch.compile would need a C compiler
     out = subprocess.run([sys.executable, "-m", "ask"], cwd=tmp_path, env=env, check=True, capture_output=True).stdout
     together, alone = json.loads(out.splitlines()[-1])
     assert together == alone and together[0] != together[1]

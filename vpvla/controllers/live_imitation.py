@@ -162,7 +162,7 @@ class InterventionMonitor:
     def check_policy_step(
         self,
         obs: Observation,
-        action: StepAction,
+        last_gripper: float,
         *,
         step_idx: int,
         chunk_std: float,
@@ -170,7 +170,10 @@ class InterventionMonitor:
         grasp_xyz: np.ndarray | None = None,
         place_xyz: np.ndarray | None = None,
     ) -> str | None:
-        """Inspect a live policy step and return a trigger reason if the planner should take over."""
+        """Return a trigger reason if the planner should take over before the policy's next action is sent.
+
+        `last_gripper` is the last executed gripper command, the one that the fingers in `obs` respond to.
+        """
         if not self._can_intervene or self.cfg.mode != "progress_watchdog":
             return None
 
@@ -185,8 +188,8 @@ class InterventionMonitor:
         if self._outside_workspace(ee):
             return "out_of_workspace"
 
-        holding = gripper_holds(float(obs.robot.finger_mean), action.gripper, self.cfg.min_grip)
-        if action.gripper < 0.0 and not holding:
+        holding = gripper_holds(float(obs.robot.finger_mean), last_gripper, self.cfg.min_grip)
+        if last_gripper < 0.0 and not holding:
             self._empty_close_streak += 1
             if self._empty_close_streak >= 2 and not self._in_missed_close:
                 self._missed_grasps += 1
@@ -195,7 +198,7 @@ class InterventionMonitor:
                     return "missed_grasp"
         else:
             self._empty_close_streak = 0
-            if action.gripper > 0.0:
+            if last_gripper > 0.0:
                 self._in_missed_close = False
 
         self._ee_history.append(ee.copy())
@@ -412,6 +415,11 @@ class LiveImitationController:
         # status() raises when the training thread has died, which must stop the run here.
         self._policy_version = self._policy_version_start = int(self.policy.status()["policy_version"])
 
+    @property
+    def _last_gripper(self) -> float:
+        """The last executed gripper command, from the policy or the planner. Episodes start with an open gripper."""
+        return GRIPPER_OPEN if self._last_open > 0.5 else GRIPPER_CLOSED
+
     def _encode_obs_frame(self, obs: Observation) -> np.ndarray:
         base = resize_rgb_chw(obs.rgb, self.image_size)
         if not self.use_visual_prompts:
@@ -435,8 +443,7 @@ class LiveImitationController:
         if self._step_count == 0 and self._first_look_done:
             # Frame-0 first look already planned pregrasp; start executing directly
             return
-        # The proposed action that raised the trigger was never sent, so only the last executed command counts.
-        self.planner.begin_takeover(obs, GRIPPER_OPEN if self._last_open > 0.5 else GRIPPER_CLOSED)
+        self.planner.begin_takeover(obs, self._last_gripper)
 
     def _step_planner(self, obs: Observation) -> StepAction:
         assert self.planner is not None
@@ -552,7 +559,7 @@ class LiveImitationController:
                 grasp_xyz, place_xyz = self.planner.current_targets()
                 reason = self.monitor.check_policy_step(
                     obs,
-                    action,
+                    self._last_gripper,
                     step_idx=step_idx,
                     chunk_std=chunk_std,
                     policy_version=self._policy_version,
@@ -581,7 +588,7 @@ class LiveImitationController:
             )
             self._record_router_step(step_idx, obs_reply, "planner" if intervened else "policy_chunk")
 
-        holding_now = gripper_holds(float(obs.robot.finger_mean), action.gripper, self.monitor.cfg.min_grip)
+        holding_now = gripper_holds(float(obs.robot.finger_mean), self._last_gripper, self.monitor.cfg.min_grip)
         if holding_now and not self._was_holding:
             self._grasp_contact_steps.append(step_idx)
         self._was_holding = holding_now

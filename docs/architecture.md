@@ -44,7 +44,7 @@ New runs differ from the recorded studies in several ways. [Behavior changes](be
 8. **Unified demonstration & training pipeline (`vpvla.training`)**
    - `DemoRecorder` records RGB frames, Bridge 8D states, VP-VLA 7D action labels, measured 2-finger joint positions (`fingers`), object maps, and 3D object trajectories.
    - `discover_demos` + `filter_demos` feed both `export_lerobot` (VP-VLA LeRobot v2.0 + visual prompt `.npz` + `rewordings.py`) and `export_mimic` (mimic-video `.safetensors` + cached T5 embeddings).
-   - `vpvla finetune` replaces `run_finetune_1gpu.sh` with validated 1-GPU DeepSpeed launching. It starts from a checkpoint and cannot continue a stopped run.
+   - `vpvla finetune` replaces `run_finetune_1gpu.sh` with validated 1-GPU DeepSpeed launching. It starts from a checkpoint and cannot continue a stopped run. Before it trains, it checks a few real steps against the [training contract](#the-training-contract).
 
 9. **Run identity and resume (`vpvla.provenance`, `vpvla.environment`)**
    - `provenance.py` records the Git commit and state of this code and of the simulator, digests of their source files, digests of the model and selector files in use, and the package versions from `environment.py`.
@@ -96,3 +96,39 @@ The trainer now stops at startup on a setting that it cannot honor.
 Missing videos and missing visual prompts are errors. For partly annotated Bridge
 data, set `datasets.vla_data.allow_missing_visual_prompts=true` in the training
 YAML. `delete_pause_frame` never had an effect, and setting it prints a warning.
+
+### The training contract
+
+`vpvla finetune` starts the trainer twice with the same arguments. The first
+process has the extra flag `--contract`. It builds everything as training does,
+runs three real training steps and the checks below, writes `contract.json` into
+the run folder and exits. The second process trains. It refuses to start without
+a passed `contract.json` for the same config and code. `launch.txt` holds both
+commands, and `train.log` the output of both.
+
+| Check | What must hold |
+| --- | --- |
+| Weights | Training starts from the weights in `trainer.pretrained_checkpoint`. The first values of every loaded tensor are compared. |
+| Samples | The second epoch draws other samples than the first, and all of them exist. The real loader and its workers list both epochs without decoding them. |
+| Statistics | With the `dataset_statistics.json` that training saves, the policy client turns training targets back into the recorded actions. |
+| Updates | Each batch makes one optimizer update, after the last loss, and one learning-rate step. DeepSpeed's own counters are used, and a skipped update is an error. |
+| Answers | The supervised tokens decode to the declared visual-prompt answers and nothing else. |
+| Losses | Each loss with a weight changes the gradient of a trainable parameter, and twice the weight gives twice the gradient. Parameters under `trainer.freeze_modules` get no gradient. |
+| Served actions | The policy returns as many actions as each training chunk holds, starting at the current step. They are as far from the targets as the action loss says. |
+| Padding | `meta/modality.json` says for every action value whether it is `absolute`. Rows outside an episode hold no motion for a relative value and repeat an absolute one. |
+
+The check is a separate process, so the run that follows has the same weights,
+random states and batches as a run without it, and the GPU never holds two
+models. A CPU test compares both runs bit by bit. The price is a second start.
+Expect two to four minutes per launch, or about a minute more for all of Bridge.
+This is an estimate: nobody has run the contract on a GPU or with the real
+DeepSpeed yet. `contract.json` records the seconds it took.
+
+Exports made before 2026-12-23 have no `absolute` flags, so the contract stops
+them. Export them again to get the new padding. To repeat the old padding on
+purpose, set `"absolute": true` for all action values. If only few episodes have
+visual prompts, the first three batches may contain none. The contract then stops
+too, because it cannot check the visual-prompt loss. Set
+`trainer.loss_scale.visual_prompt` to 0 if you do not need that loss.
+A weight in `trainer.loss_scale` for a loss that this trainer does not have, such
+as `vlm`, is reported in `contract.json` and does not stop the launch.

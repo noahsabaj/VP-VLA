@@ -1,0 +1,1058 @@
+{
+ "inputs": {
+  "planner_sam": "models/sam/detector.pt",
+  "vlm/config.json": "playground/Pretrained_models/Qwen3-VL-4B-Instruct/config.json"
+ },
+ "processes": [
+  {
+   "module": "vpvla.runner.worker",
+   "environment": "simpler",
+   "gpu": "0",
+   "gpu_order": "PCI_BUS_ID",
+   "mps": false
+  },
+  {
+   "module": "vpvla.services.sam31",
+   "environment": "sam31",
+   "gpu": "0",
+   "gpu_order": "PCI_BUS_ID",
+   "mps": false,
+   "loaded": [
+    {
+     "event": "load",
+     "model": "SAM 3.1 detector",
+     "device": "cuda",
+     "tf32": true
+    }
+   ]
+  },
+  {
+   "module": "vpvla.services.vlm",
+   "environment": "vlm",
+   "gpu": "0",
+   "gpu_order": "PCI_BUS_ID",
+   "mps": false,
+   "loaded": [
+    {
+     "event": "load",
+     "model": "Qwen3-VL-4B-Instruct",
+     "attention": "sdpa",
+     "dtype": "torch.bfloat16",
+     "tf32": true
+    }
+   ]
+  }
+ ],
+ "calls": {
+  "vpvla.runner.worker": [
+   {
+    "count": 12,
+    "event": "mplib",
+    "call": "plan_screw",
+    "status": "Success",
+    "resolution": 0.01,
+    "time_step": 0.1
+   },
+   {
+    "count": 1,
+    "event": "mplib",
+    "call": "set_global_seed",
+    "seed": 1134115614
+   },
+   {
+    "count": 1,
+    "event": "mplib",
+    "call": "set_global_seed",
+    "seed": 1519413929
+   },
+   {
+    "count": 1,
+    "event": "mplib",
+    "call": "set_global_seed",
+    "seed": 174419609
+   },
+   {
+    "count": 1,
+    "event": "mplib",
+    "call": "set_global_seed",
+    "seed": 325861166
+   },
+   {
+    "count": 1,
+    "event": "simulator",
+    "env": "CarrotOnFarPlate-v0",
+    "max_episode_steps": 120,
+    "obs_mode": "rgbd",
+    "robot": "widowx",
+    "sim_freq": 500,
+    "control_freq": 5,
+    "scene_name": "bridge_table_1_v1",
+    "camera_cfgs": {
+     "add_segmentation": true
+    }
+   },
+   {
+    "count": 1,
+    "event": "simulator",
+    "env": "NovelStackOnPlate-v0",
+    "max_episode_steps": 240,
+    "obs_mode": "rgbd",
+    "robot": "widowx",
+    "sim_freq": 500,
+    "control_freq": 5,
+    "scene_name": "bridge_table_1_v1",
+    "camera_cfgs": {
+     "add_segmentation": true
+    }
+   },
+   {
+    "count": 1,
+    "event": "video",
+    "name": "CarrotOnFarPlate-v0/ep_0001_success.mp4",
+    "frames": 62,
+    "fps": 5
+   },
+   {
+    "count": 1,
+    "event": "video",
+    "name": "CarrotOnFarPlate-v0/ep_0002_failure.mp4",
+    "frames": 50,
+    "fps": 5
+   },
+   {
+    "count": 1,
+    "event": "video",
+    "name": "NovelStackOnPlate-v0/ep_0001_failure.mp4",
+    "frames": 96,
+    "fps": 5
+   },
+   {
+    "count": 1,
+    "event": "video",
+    "name": "NovelStackOnPlate-v0/ep_0002_success.mp4",
+    "frames": 125,
+    "fps": 5
+   }
+  ],
+  "vpvla.services.sam31": [
+   {
+    "count": 2,
+    "event": "prompt",
+    "text": "carrot",
+    "threshold": 0.5
+   },
+   {
+    "count": 3,
+    "event": "prompt",
+    "text": "green cube",
+    "threshold": 0.1
+   },
+   {
+    "count": 3,
+    "event": "prompt",
+    "text": "green cube",
+    "threshold": 0.3
+   },
+   {
+    "count": 3,
+    "event": "prompt",
+    "text": "green cube",
+    "threshold": 0.5
+   },
+   {
+    "count": 8,
+    "event": "prompt",
+    "text": "plate",
+    "threshold": 0.5
+   },
+   {
+    "count": 1,
+    "event": "prompt",
+    "text": "yellow cube",
+    "threshold": 0.03
+   },
+   {
+    "count": 3,
+    "event": "prompt",
+    "text": "yellow cube",
+    "threshold": 0.1
+   },
+   {
+    "count": 3,
+    "event": "prompt",
+    "text": "yellow cube",
+    "threshold": 0.3
+   },
+   {
+    "count": 3,
+    "event": "prompt",
+    "text": "yellow cube",
+    "threshold": 0.5
+   }
+  ],
+  "vpvla.services.vlm": [
+   {
+    "count": 1,
+    "event": "prompt",
+    "text": "<system> You are a robotic manipulation reasoning assistant. Follow all rules strictly. Output VALID JSON ONLY.\n<user> TASK DESCRIPTION:\nwarm up the compiled layers\n\nDecompose this robotic manipulation task into sequential atomic subtasks.\nEach subtask should be one of:\n- A \"pick\" action (e.g., \"pick up the cup\")\n- A \"place\" action (e.g., \"place the cup on the table\")\n- A manipulation action (e.g., \"close the drawer\", \"open the microwave\")\n\nRules:\n- Keep subtask descriptions short and clear.\n- Preserve the object and location names from the original task description.\n- Output 2-4 subtasks at most.\n\nOUTPUT JSON ONLY:\n{\n  \"subtasks\": [\"subtask 1\", \"subtask 2\", ...]\n}",
+    "images": [],
+    "sampled": true,
+    "seed": 8867686256974183973
+   },
+   {
+    "count": 1,
+    "event": "prompt",
+    "text": "<system> You are a robotic manipulation reasoning assistant. Follow all rules strictly. Output VALID JSON ONLY.\n<user> TASK:\nwarm up\n\nCURRENT SUBTASK:\nwarm up\nNEXT SUBTASK: None (this is the last subtask)\n\nVISUAL CONTEXT:\n- Image A (if provided): the frame when the CURRENT subtask started\n- Image B: the current frame\n\nUse visual differences between Image A and Image B to judge whether the current subtask has been completed.\n\nGRIPPER STATE (GROUND TRUTH):\nGRIPPER = OPEN\n\nYOUR RESPONSIBILITY:\nDecide whether to:\n- CONTINUE with the current subtask \"warm up\" (if it's still in progress)\n- PROCEED to the next subtask (if the current subtask is completed)\n\nIMPORTANT:\n- Only proceed to the next subtask if the current subtask appears to be COMPLETED based on visual evidence.\n- If the current subtask is still in progress, continue with it.\n- Consider the gripper state change (if any) as additional evidence.\n\nOUTPUT FORMAT RULES:\n- target_object: Must be a NOUN only (e.g., \"bottle\", \"drawer\", \"door\", \"cabinet\")\n- target_location: NOUN or NOUN PHRASE with spatial descriptors if applicable (e.g., \"drawer interior\", \"cabinet shelf\", \"countertop surface\")\n- For PICKING tasks: Only specify target_object (the object being picked)\n- For PLACING tasks: Specify both target_object (the object being placed) and target_location (where it's being placed). \n- For OTHER tasks (e.g., close, open, push): Only specify target_object (the object being manipulated)\n\nOUTPUT JSON ONLY:\n{\n  \"reasoning\": \"explain your judgment based on visual evidence\",\n  \"decision\": \"continue\" or \"proceed\",\n  \"target_object\": \"<noun only>\",\n  \"target_location\": \"<location for placing tasks, or null>\"\n}",
+    "images": [
+     "no hand"
+    ],
+    "sampled": true,
+    "seeded": true
+   },
+   {
+    "count": 2,
+    "event": "prompt",
+    "text": "<system> You are a robotic manipulation reasoning assistant. Follow all rules strictly. Output VALID JSON ONLY.\n<user> The robot arm can only do pick-and-place moves. One move: pick up one movable object, put it on or in one destination target, and let go.\n\nInstruction: \"put the carrot on the plate that is farther from the camera\"\n\nRead the grammar carefully before choosing object vs. target: the destination is often mentioned BEFORE the object being moved (e.g., \"the plate should get the carrot\" means pick up \"carrot\" and put it on \"plate\"; \"A should end up under B\" means pick up \"B\" and put it on \"A\"). Always set \"object\" to the item that gets lifted and moved, and \"target\" to the surface, container, or base item where it should land.\n\nLook at the picture. Can the instruction be done with pick-and-place moves only, one after another? If yes, list the moves in order, at most 4. For each move give the object to pick up and the target to put it on or in: a short name (one or two words, such as \"carrot\" or \"yellow basket\") and a point on it in the picture, [x, y] in 0-1000 coordinates. When two objects look alike, the point tells them apart.\n\nIf the instruction cannot be done with pick-and-place moves only, answer {\"feasible\": false, \"steps\": []}.\n\nOUTPUT JSON ONLY:\n{\"feasible\": true, \"summary\": \"<moved object> -> <destination target>\", \"steps\": [{\"object\": \"<moved object>\", \"object_point\": [x, y], \"target\": \"<destination target>\", \"target_point\": [x, y]}]}",
+    "images": [
+     "fingers 100%, height 17.0 cm"
+    ],
+    "sampled": false
+   },
+   {
+    "count": 2,
+    "event": "prompt",
+    "text": "<system> You are a robotic manipulation reasoning assistant. Follow all rules strictly. Output VALID JSON ONLY.\n<user> The robot arm can only do pick-and-place moves. One move: pick up one movable object, put it on or in one destination target, and let go.\n\nInstruction: \"put the yellow cube on the plate, then stack the green cube on it\"\n\nRead the grammar carefully before choosing object vs. target: the destination is often mentioned BEFORE the object being moved (e.g., \"the plate should get the carrot\" means pick up \"carrot\" and put it on \"plate\"; \"A should end up under B\" means pick up \"B\" and put it on \"A\"). Always set \"object\" to the item that gets lifted and moved, and \"target\" to the surface, container, or base item where it should land.\n\nLook at the picture. Can the instruction be done with pick-and-place moves only, one after another? If yes, list the moves in order, at most 4. For each move give the object to pick up and the target to put it on or in: a short name (one or two words, such as \"carrot\" or \"yellow basket\") and a point on it in the picture, [x, y] in 0-1000 coordinates. When two objects look alike, the point tells them apart.\n\nIf the instruction cannot be done with pick-and-place moves only, answer {\"feasible\": false, \"steps\": []}.\n\nOUTPUT JSON ONLY:\n{\"feasible\": true, \"summary\": \"<moved object> -> <destination target>\", \"steps\": [{\"object\": \"<moved object>\", \"object_point\": [x, y], \"target\": \"<destination target>\", \"target_point\": [x, y]}]}",
+    "images": [
+     "fingers 100%, height 17.0 cm"
+    ],
+    "sampled": false
+   }
+  ]
+ },
+ "episodes": {
+  "CarrotOnFarPlate-v0/e16/1": {
+   "episode_key": "CarrotOnFarPlate-v0/e16/1",
+   "task": "CarrotOnFarPlate-v0",
+   "episode_id": 1,
+   "layout_seed": 16,
+   "layout_per_episode": true,
+   "instruction": "put the carrot on the plate that is farther from the camera",
+   "success": true,
+   "steps": 61,
+   "gpu_energy_joules": null,
+   "model_calls": {
+    "sam": {
+     "calls": 3
+    },
+    "vlm": {
+     "calls": 1
+    }
+   },
+   "episode_stats": {
+    "carrot_on_plate": true,
+    "carrot_on_other_plate": false,
+    "moved_other_obj": false
+   },
+   "layout_truth": {
+    "source_xy": [
+     -0.069827,
+     0.085163
+    ],
+    "target_xy": [
+     -0.246678,
+     -0.0843
+    ],
+    "source_yaw": -2.105898,
+    "objects_xy": [
+     [
+      -0.069827,
+      0.085163
+     ],
+     [
+      -0.246678,
+      -0.0843
+     ],
+     [
+      -0.072188,
+      -0.096746
+     ]
+    ]
+   },
+   "controller": {
+    "mode": "planner",
+    "planner": "mplib",
+    "task_source": "vlm",
+    "depth_noise": "none",
+    "missing_depth": "none",
+    "target_depth_missing": false,
+    "sam_model": "SAM31Model",
+    "plans": [
+     {
+      "label": "pregrasp",
+      "success": true,
+      "status": "Screw",
+      "joint_path_length": 1.209305,
+      "ee_path_length": 0.115534,
+      "ee_straight_length": 0.115534
+     },
+     {
+      "label": "place",
+      "success": true,
+      "status": "Screw",
+      "joint_path_length": 1.393201,
+      "ee_path_length": 0.247279,
+      "ee_straight_length": 0.247279
+     }
+    ],
+    "features": {
+     "grasp_sam3_score": 0.923819,
+     "grasp_sam3_count": 1,
+     "grasp_sam3_ambiguity": 0.0,
+     "grasp_mask_px": 1819,
+     "grasp_points": 1333,
+     "grasp_valid_depth_frac": 1.0,
+     "grasp_depth_roughness": 8e-06,
+     "grasp_height": 0.011649,
+     "grasp_extent_long": 0.131341,
+     "grasp_extent_short": 0.03455,
+     "grasp_depth_spread": 0.003824,
+     "grasp_width": 0.025745,
+     "grasp_depth_roughness_rel": 0.000306,
+     "grasp_grip_margin": 0.414887,
+     "place_sam3_score": 0.953213,
+     "place_sam3_count": 2,
+     "place_sam3_ambiguity": 0.965999,
+     "place_mask_px": 1744,
+     "place_points": 1316,
+     "place_valid_depth_frac": 1.0,
+     "place_depth_roughness": 1.8e-05,
+     "place_height": 0.0,
+     "place_extent_long": 0.124463,
+     "place_extent_short": 0.102451,
+     "place_depth_spread": 0.000372,
+     "place_width": 0.08294,
+     "place_depth_roughness_rel": 0.000217,
+     "grasp_turn_rad": 1.040037,
+     "grasp_reach_m": 0.086578,
+     "pregrasp_corridor_points": 0
+    },
+    "failure": null,
+    "vlm_plan": {
+     "feasible": true,
+     "steps": [
+      {
+       "object": "carrot",
+       "target": "plate",
+       "object_point": [
+        173.217,
+        168.495
+       ],
+       "target_point": [
+        147.697,
+        76.241
+       ]
+      }
+     ],
+     "error": null
+    },
+    "vlm_plan_text": "{\"feasible\": true, \"summary\": \"put the carrot on the plate that is farther from the camera\", \"steps\": [{\"object\": \"carrot\", \"object_point\": [543, 705], \"target\": \"plate\", \"target_point\": [463, 319]}]}",
+    "vlm_plan_feasible": true,
+    "steps_done": 1,
+    "vlm_plan_sam": [
+     {
+      "step": 0,
+      "which": "grasp",
+      "name": "carrot",
+      "score": 0.923819,
+      "covers_point": true,
+      "rejected": false
+     },
+     {
+      "step": 0,
+      "which": "place",
+      "name": "plate",
+      "score": 0.920803,
+      "covers_point": true,
+      "rejected": false
+     },
+     {
+      "step": 0,
+      "which": "place",
+      "name": "plate",
+      "score": 0.927396,
+      "covers_point": true,
+      "rejected": false
+     }
+    ],
+    "grasp_sam3_score": 0.923819,
+    "grasp_error_xy": 0.013868,
+    "grasp_error_3d": 0.016628,
+    "place_sam3_score": 0.927396,
+    "place_error_xy": 0.011802,
+    "place_error_3d": 0.013239,
+    "initial_place_error_xy": 0.012364,
+    "first_look_model": {
+     "sam": {
+      "calls": 2
+     },
+     "vlm": {
+      "calls": 1
+     }
+    },
+    "pregrasp_error": 0.001699,
+    "grip_after_lift": [
+     0.031
+    ],
+    "ee_path_length_planner": 0.366508,
+    "transit_contact": false
+   },
+   "schema_version": 2
+  },
+  "CarrotOnFarPlate-v0/e16/2": {
+   "episode_key": "CarrotOnFarPlate-v0/e16/2",
+   "task": "CarrotOnFarPlate-v0",
+   "episode_id": 2,
+   "layout_seed": 16,
+   "layout_per_episode": true,
+   "instruction": "put the carrot on the plate that is farther from the camera",
+   "success": false,
+   "steps": 49,
+   "gpu_energy_joules": null,
+   "model_calls": {
+    "sam": {
+     "calls": 3
+    },
+    "vlm": {
+     "calls": 1
+    }
+   },
+   "episode_stats": {
+    "carrot_on_plate": false,
+    "carrot_on_other_plate": true,
+    "moved_other_obj": false
+   },
+   "layout_truth": {
+    "source_xy": [
+     -0.232686,
+     -0.07656
+    ],
+    "target_xy": [
+     -0.236398,
+     0.071694
+    ],
+    "source_yaw": 1.394112,
+    "objects_xy": [
+     [
+      -0.232686,
+      -0.07656
+     ],
+     [
+      -0.236398,
+      0.071694
+     ],
+     [
+      -0.075884,
+      0.070117
+     ]
+    ]
+   },
+   "controller": {
+    "mode": "planner",
+    "planner": "mplib",
+    "task_source": "vlm",
+    "depth_noise": "none",
+    "missing_depth": "none",
+    "target_depth_missing": false,
+    "sam_model": "SAM31Model",
+    "plans": [
+     {
+      "label": "pregrasp",
+      "success": true,
+      "status": "Screw",
+      "joint_path_length": 1.700226,
+      "ee_path_length": 0.196425,
+      "ee_straight_length": 0.196425
+     },
+     {
+      "label": "place",
+      "success": true,
+      "status": "Screw",
+      "joint_path_length": 1.648181,
+      "ee_path_length": 0.181946,
+      "ee_straight_length": 0.181946
+     }
+    ],
+    "features": {
+     "grasp_sam3_score": 0.866667,
+     "grasp_sam3_count": 1,
+     "grasp_sam3_ambiguity": 0.0,
+     "grasp_mask_px": 975,
+     "grasp_points": 650,
+     "grasp_valid_depth_frac": 1.0,
+     "grasp_depth_roughness": 3.8e-05,
+     "grasp_height": 0.018177,
+     "grasp_extent_long": 0.11919,
+     "grasp_extent_short": 0.032504,
+     "grasp_depth_spread": 0.006415,
+     "grasp_width": 0.022773,
+     "grasp_depth_roughness_rel": 0.001654,
+     "grasp_grip_margin": 0.482429,
+     "place_sam3_score": 0.978061,
+     "place_sam3_count": 1,
+     "place_sam3_ambiguity": 0.0,
+     "place_mask_px": 6687,
+     "place_points": 5499,
+     "place_valid_depth_frac": 1.0,
+     "place_depth_roughness": 9e-06,
+     "place_height": 0.0,
+     "place_extent_long": 0.328495,
+     "place_extent_short": 0.117728,
+     "place_depth_spread": 0.00032,
+     "place_width": 0.091723,
+     "place_depth_roughness_rel": 9.5e-05,
+     "grasp_turn_rad": 1.387805,
+     "grasp_reach_m": 0.180916,
+     "pregrasp_corridor_points": 0
+    },
+    "failure": null,
+    "vlm_plan": {
+     "feasible": true,
+     "steps": [
+      {
+       "object": "carrot",
+       "target": "plate",
+       "object_point": [
+        147.059,
+        77.675
+       ],
+       "target_point": [
+        181.511,
+        142.683
+       ]
+      }
+     ],
+     "error": null
+    },
+    "vlm_plan_text": "{\"feasible\": true, \"summary\": \"put the carrot on the plate that is farther from the camera\", \"steps\": [{\"object\": \"carrot\", \"object_point\": [461, 325], \"target\": \"plate\", \"target_point\": [569, 597]}]}",
+    "vlm_plan_feasible": true,
+    "steps_done": 1,
+    "vlm_plan_sam": [
+     {
+      "step": 0,
+      "which": "grasp",
+      "name": "carrot",
+      "score": 0.866667,
+      "covers_point": true,
+      "rejected": false
+     },
+     {
+      "step": 0,
+      "which": "place",
+      "name": "plate",
+      "score": 0.978061,
+      "covers_point": true,
+      "rejected": false
+     },
+     {
+      "step": 0,
+      "which": "place",
+      "name": "plate",
+      "score": 0.978061,
+      "covers_point": true,
+      "rejected": false
+     }
+    ],
+    "grasp_sam3_score": 0.866667,
+    "grasp_error_xy": 0.020215,
+    "grasp_error_3d": 0.021062,
+    "place_sam3_score": 0.978061,
+    "place_error_xy": 0.137108,
+    "place_error_3d": 0.137239,
+    "initial_place_error_xy": 0.137108,
+    "first_look_model": {
+     "sam": {
+      "calls": 2
+     },
+     "vlm": {
+      "calls": 1
+     }
+    },
+    "pregrasp_error": 0.002889,
+    "grip_after_lift": [
+     0.031
+    ],
+    "ee_path_length_planner": 0.372824,
+    "transit_contact": false
+   },
+   "schema_version": 2
+  },
+  "NovelStackOnPlate-v0/e16/1": {
+   "episode_key": "NovelStackOnPlate-v0/e16/1",
+   "task": "NovelStackOnPlate-v0",
+   "episode_id": 1,
+   "layout_seed": 16,
+   "layout_per_episode": true,
+   "instruction": "put the yellow cube on the plate, then stack the green cube on it",
+   "success": false,
+   "steps": 95,
+   "gpu_energy_joules": null,
+   "model_calls": {
+    "sam": {
+     "calls": 11
+    },
+    "vlm": {
+     "calls": 1
+    }
+   },
+   "episode_stats": {
+    "yellow_cube_on_plate": true,
+    "green_cube_on_yellow_cube": false,
+    "moved_other_obj": false
+   },
+   "layout_truth": {
+    "source_xy": [
+     -0.079658,
+     0.074251
+    ],
+    "target_xy": [
+     -0.236577,
+     -0.086376
+    ],
+    "source_yaw": -2.830704,
+    "objects_xy": [
+     [
+      -0.079658,
+      0.074251
+     ],
+     [
+      -0.236577,
+      -0.086376
+     ],
+     [
+      -0.090198,
+      -0.074705
+     ],
+     [
+      -0.240664,
+      0.084751
+     ]
+    ]
+   },
+   "controller": {
+    "mode": "planner",
+    "planner": "mplib",
+    "task_source": "vlm",
+    "depth_noise": "none",
+    "missing_depth": "none",
+    "target_depth_missing": false,
+    "sam_model": "SAM31Model",
+    "plans": [
+     {
+      "label": "pregrasp",
+      "success": true,
+      "status": "Screw",
+      "joint_path_length": 0.51439,
+      "ee_path_length": 0.104854,
+      "ee_straight_length": 0.104854
+     },
+     {
+      "label": "place",
+      "success": true,
+      "status": "Screw",
+      "joint_path_length": 0.643425,
+      "ee_path_length": 0.222674,
+      "ee_straight_length": 0.222674
+     },
+     {
+      "label": "pregrasp",
+      "success": true,
+      "status": "Screw",
+      "joint_path_length": 1.532977,
+      "ee_path_length": 0.144741,
+      "ee_straight_length": 0.144741
+     },
+     {
+      "label": "pregrasp",
+      "success": true,
+      "status": "Screw",
+      "joint_path_length": 0.052102,
+      "ee_path_length": 0.031353,
+      "ee_straight_length": 0.031353
+     }
+    ],
+    "features": {
+     "grasp_sam3_score": 0.193096,
+     "grasp_sam3_count": 1,
+     "grasp_sam3_ambiguity": 0.0,
+     "grasp_mask_px": 509,
+     "grasp_points": 322,
+     "grasp_valid_depth_frac": 1.0,
+     "grasp_depth_roughness": 2.2e-05,
+     "grasp_height": 0.01915,
+     "grasp_extent_long": 0.032723,
+     "grasp_extent_short": 0.028297,
+     "grasp_depth_spread": 0.006623,
+     "grasp_width": 0.022026,
+     "grasp_depth_roughness_rel": 0.001008,
+     "grasp_grip_margin": 0.49941,
+     "place_sam3_score": 0.921136,
+     "place_sam3_count": 1,
+     "place_sam3_ambiguity": 0.0,
+     "place_mask_px": 1752,
+     "place_points": 1283,
+     "place_valid_depth_frac": 1.0,
+     "place_depth_roughness": 1.8e-05,
+     "place_height": 0.0,
+     "place_extent_long": 0.126288,
+     "place_extent_short": 0.09767,
+     "place_depth_spread": 0.000358,
+     "place_width": 0.078445,
+     "place_depth_roughness_rel": 0.000223,
+     "grasp_turn_rad": 0.310888,
+     "grasp_reach_m": 0.071709,
+     "pregrasp_corridor_points": 0
+    },
+    "failure": "grasp missed",
+    "vlm_plan": {
+     "feasible": true,
+     "steps": [
+      {
+       "object": "yellow cube",
+       "target": "plate",
+       "object_point": [
+        168.751,
+        158.696
+       ],
+       "target_point": [
+        144.507,
+        78.87
+       ]
+      },
+      {
+       "object": "green cube",
+       "target": "yellow cube",
+       "object_point": [
+        101.761,
+        118.783
+       ],
+       "target_point": [
+        168.751,
+        158.696
+       ]
+      }
+     ],
+     "error": null
+    },
+    "vlm_plan_text": "{\"feasible\": true, \"summary\": \"put the yellow cube on the plate, then stack the green cube on it\", \"steps\": [{\"object\": \"yellow cube\", \"object_point\": [529, 664], \"target\": \"plate\", \"target_point\": [453, 330]}, {\"object\": \"green cube\", \"object_point\": [319, 497], \"target\": \"yellow cube\", \"target_point\": [529, 664]}]}",
+    "vlm_plan_feasible": true,
+    "steps_done": 1,
+    "vlm_plan_sam": [
+     {
+      "step": 0,
+      "which": "grasp",
+      "name": "yellow cube",
+      "score": 0.193096,
+      "covers_point": true,
+      "rejected": false
+     },
+     {
+      "step": 0,
+      "which": "place",
+      "name": "plate",
+      "score": 0.921136,
+      "covers_point": true,
+      "rejected": false
+     },
+     {
+      "step": 0,
+      "which": "place",
+      "name": "plate",
+      "score": 0.928944,
+      "covers_point": true,
+      "rejected": false
+     },
+     {
+      "step": 1,
+      "which": "grasp",
+      "name": "green cube",
+      "score": 0.188725,
+      "covers_point": true,
+      "rejected": false
+     },
+     {
+      "step": 1,
+      "which": "grasp",
+      "name": "green cube",
+      "score": 0.185345,
+      "covers_point": true,
+      "rejected": false
+     }
+    ],
+    "grasp_sam3_score": 0.185345,
+    "grasp_error_xy": 0.009784,
+    "grasp_error_3d": 0.011188,
+    "place_sam3_score": 0.928944,
+    "place_error_xy": 0.011753,
+    "place_error_3d": 0.013196,
+    "initial_place_error_xy": 0.014019,
+    "first_look_model": {
+     "sam": {
+      "calls": 4
+     },
+     "vlm": {
+      "calls": 1
+     }
+    },
+    "pregrasp_error": 0.002371,
+    "grip_after_lift": [
+     0.03,
+     0.015,
+     0.015
+    ],
+    "grasp_retries": 1,
+    "retry_offsets_xy": [
+     [
+      -0.004261,
+      0.002969
+     ]
+    ],
+    "ee_path_length_planner": 0.504671,
+    "transit_contact": false
+   },
+   "schema_version": 2
+  },
+  "NovelStackOnPlate-v0/e16/2": {
+   "episode_key": "NovelStackOnPlate-v0/e16/2",
+   "task": "NovelStackOnPlate-v0",
+   "episode_id": 2,
+   "layout_seed": 16,
+   "layout_per_episode": true,
+   "instruction": "put the yellow cube on the plate, then stack the green cube on it",
+   "success": true,
+   "steps": 124,
+   "gpu_energy_joules": null,
+   "model_calls": {
+    "sam": {
+     "calls": 12
+    },
+    "vlm": {
+     "calls": 1
+    }
+   },
+   "episode_stats": {
+    "yellow_cube_on_plate": true,
+    "green_cube_on_yellow_cube": true,
+    "moved_other_obj": false
+   },
+   "layout_truth": {
+    "source_xy": [
+     -0.06957,
+     -0.078844
+    ],
+    "target_xy": [
+     -0.067217,
+     0.088349
+    ],
+    "source_yaw": 2.211879,
+    "objects_xy": [
+     [
+      -0.06957,
+      -0.078844
+     ],
+     [
+      -0.067217,
+      0.088349
+     ],
+     [
+      -0.258368,
+      -0.087882
+     ],
+     [
+      -0.250483,
+      0.078921
+     ]
+    ]
+   },
+   "controller": {
+    "mode": "planner",
+    "planner": "mplib",
+    "task_source": "vlm",
+    "depth_noise": "none",
+    "missing_depth": "none",
+    "target_depth_missing": false,
+    "sam_model": "SAM31Model",
+    "plans": [
+     {
+      "label": "pregrasp",
+      "success": true,
+      "status": "Screw",
+      "joint_path_length": 1.136864,
+      "ee_path_length": 0.111454,
+      "ee_straight_length": 0.111454
+     },
+     {
+      "label": "place",
+      "success": true,
+      "status": "Screw",
+      "joint_path_length": 1.118233,
+      "ee_path_length": 0.166388,
+      "ee_straight_length": 0.166388
+     },
+     {
+      "label": "pregrasp",
+      "success": true,
+      "status": "Screw",
+      "joint_path_length": 1.754514,
+      "ee_path_length": 0.255899,
+      "ee_straight_length": 0.255899
+     },
+     {
+      "label": "place",
+      "success": true,
+      "status": "Screw",
+      "joint_path_length": 1.775806,
+      "ee_path_length": 0.259707,
+      "ee_straight_length": 0.259707
+     }
+    ],
+    "features": {
+     "grasp_sam3_score": 0.187291,
+     "grasp_sam3_count": 1,
+     "grasp_sam3_ambiguity": 0.0,
+     "grasp_mask_px": 448,
+     "grasp_points": 285,
+     "grasp_valid_depth_frac": 1.0,
+     "grasp_depth_roughness": 1.6e-05,
+     "grasp_height": 0.02088,
+     "grasp_extent_long": 0.032151,
+     "grasp_extent_short": 0.029199,
+     "grasp_depth_spread": 0.007312,
+     "grasp_width": 0.023753,
+     "grasp_depth_roughness_rel": 0.000686,
+     "grasp_grip_margin": 0.46015,
+     "place_sam3_score": 0.967434,
+     "place_sam3_count": 1,
+     "place_sam3_ambiguity": 0.0,
+     "place_mask_px": 4456,
+     "place_points": 3758,
+     "place_valid_depth_frac": 1.0,
+     "place_depth_roughness": 7e-06,
+     "place_height": 0.0,
+     "place_extent_long": 0.121019,
+     "place_extent_short": 0.11832,
+     "place_depth_spread": 7.4e-05,
+     "place_width": 0.091741,
+     "place_depth_roughness_rel": 7.5e-05,
+     "grasp_turn_rad": 0.929713,
+     "grasp_reach_m": 0.081055,
+     "pregrasp_corridor_points": 0
+    },
+    "failure": null,
+    "vlm_plan": {
+     "feasible": true,
+     "steps": [
+      {
+       "object": "yellow cube",
+       "target": "plate",
+       "object_point": [
+        92.51,
+        125.236
+       ],
+       "target_point": [
+        172.26,
+        174.231
+       ]
+      },
+      {
+       "object": "green cube",
+       "target": "yellow cube",
+       "object_point": [
+        146.74,
+        68.354
+       ],
+       "target_point": [
+        92.51,
+        125.236
+       ]
+      }
+     ],
+     "error": null
+    },
+    "vlm_plan_text": "{\"feasible\": true, \"summary\": \"put the yellow cube on the plate, then stack the green cube on it\", \"steps\": [{\"object\": \"yellow cube\", \"object_point\": [290, 524], \"target\": \"plate\", \"target_point\": [540, 729]}, {\"object\": \"green cube\", \"object_point\": [460, 286], \"target\": \"yellow cube\", \"target_point\": [290, 524]}]}",
+    "vlm_plan_feasible": true,
+    "steps_done": 2,
+    "vlm_plan_sam": [
+     {
+      "step": 0,
+      "which": "grasp",
+      "name": "yellow cube",
+      "score": 0.187291,
+      "covers_point": true,
+      "rejected": false
+     },
+     {
+      "step": 0,
+      "which": "place",
+      "name": "plate",
+      "score": 0.967434,
+      "covers_point": true,
+      "rejected": false
+     },
+     {
+      "step": 0,
+      "which": "place",
+      "name": "plate",
+      "score": 0.967434,
+      "covers_point": true,
+      "rejected": false
+     },
+     {
+      "step": 1,
+      "which": "grasp",
+      "name": "green cube",
+      "score": 0.169528,
+      "covers_point": true,
+      "rejected": false
+     },
+     {
+      "step": 1,
+      "which": "place",
+      "name": "yellow cube",
+      "score": 0.200331,
+      "covers_point": false,
+      "rejected": false
+     }
+    ],
+    "grasp_sam3_score": 0.169528,
+    "grasp_error_xy": 0.009025,
+    "grasp_error_3d": 0.010111,
+    "place_sam3_score": 0.200331,
+    "place_error_xy": 0.0096,
+    "place_error_3d": 0.011321,
+    "initial_place_error_xy": 0.0096,
+    "first_look_model": {
+     "sam": {
+      "calls": 4
+     },
+     "vlm": {
+      "calls": 1
+     }
+    },
+    "pregrasp_error": 0.001881,
+    "grip_after_lift": [
+     0.03,
+     0.03
+    ],
+    "ee_path_length_planner": 0.787969,
+    "transit_contact": false
+   },
+   "schema_version": 2
+  }
+ },
+ "gripper": {
+  "CarrotOnFarPlate-v0/e16/1": "0 open, 16 close, 54 open",
+  "CarrotOnFarPlate-v0/e16/2": "0 open, 16 close, 42 open",
+  "NovelStackOnPlate-v0/e16/1": "0 open, 10 close, 37 open, 62 close, 72 open, 84 close",
+  "NovelStackOnPlate-v0/e16/2": "0 open, 16 close, 43 open, 80 close, 117 open"
+ }
+}

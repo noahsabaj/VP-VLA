@@ -451,6 +451,25 @@ def test_finetune_paths_are_relative_to_the_caller(tmp_path, monkeypatch) -> Non
         assert _argument(cmd, name) == str(here / expected)
     assert _argument(cmd, "--framework.qwenvl.base_vlm") == cfg.base_vlm
 
+    cfg.max_steps, cfg.warmup_steps, cfg.save_interval, cfg.eval_interval = 400, 30, 200, 50
+    cfg.batch_size, cfg.workers, cfg.frozen_layers, cfg.lr_action, cfg.lr_vlm = 3, 5, 2, 2e-5, 3e-6
+    cmd, _, _ = build_finetune_command(cfg, MachineConfig())
+    model = "qwen_vl_interface.model.model"
+    frozen = ["visual", "language_model.embed_tokens", "language_model.layers.0", "language_model.layers.1"]
+    for name, expected in {
+        "--trainer.max_train_steps": "400",
+        "--trainer.num_warmup_steps": "30",
+        "--trainer.save_interval": "200",
+        "--trainer.eval_interval": "50",
+        "--datasets.vla_data.per_device_batch_size": "3",
+        "--datasets.vla_data.num_workers": "5",
+        "--trainer.freeze_modules": ",".join(f"{model}.{part}" for part in frozen),
+        "--trainer.reload_modules": "qwen_vl_interface,action_model",
+        "--trainer.learning_rate.action_model": "2e-05",
+        "--trainer.learning_rate.qwen_vl_interface": "3e-06",
+    }.items():
+        assert _argument(cmd, name) == expected
+
     # The machine's own checkpoint starts at the repository, as in an evaluation.
     cfg.ckpt = ""
     cmd, _, _ = build_finetune_command(cfg, MachineConfig(default_ckpt="weights/run/checkpoints/a.pt"))
@@ -478,9 +497,12 @@ def test_finetune_launches_from_any_folder(tmp_path, monkeypatch) -> None:
     (tmp_path / "vp" / "planner_demos").mkdir(parents=True)
     run_dir = launch_finetune(cfg, machine)
     assert run_dir == Path.cwd() / "out" / "001"
-    cwd, gpu, order, wandb, *args = json.loads((run_dir / "train.log").read_text())
+    contract, training = map(json.loads, (run_dir / "train.log").read_text().splitlines())
+    assert contract == [*training, "--contract"]
+    cwd, gpu, order, wandb, *args = training
     assert (Path(cwd), gpu, order, wandb) == (REPO_ROOT, "2", "PCI_BUS_ID", "offline")
-    assert shlex.join([str(accelerate), *args]) in (run_dir / "launch.txt").read_text()
+    command = f"CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=2 {shlex.join([str(accelerate), *args])}"
+    assert (run_dir / "launch.txt").read_text().splitlines()[2:] == [f"{command} --contract", command]
     with pytest.raises(FileExistsError, match="choose a new run_id"):
         launch_finetune(cfg, machine)
 
@@ -511,7 +533,10 @@ def test_finetune_command_and_cli_subcommands(tmp_path, capsys) -> None:
     )
     cmd, run_dir, datasets = build_finetune_command(ft_cfg, machine)
     assert datasets == ["planner_demos"]
-    assert "--datasets.vla_data.data_mix" in cmd
+    assert _argument(cmd, "--datasets.vla_data.data_mix") == "vla_p"
+    defaults = ("trainer.max_train_steps", "trainer.num_warmup_steps", "datasets.vla_data.per_device_batch_size")
+    assert [_argument(cmd, f"--{name}") for name in defaults] == ["20000", "1000", "16"]
+    assert _argument(cmd, "--trainer.freeze_modules").endswith("language_model.layers.23")
     assert launch_finetune(ft_cfg, machine, dry_run=True) == run_dir
 
     with pytest.raises(ValueError, match="multiple of save_interval"):
@@ -543,7 +568,7 @@ def test_finetune_command_and_cli_subcommands(tmp_path, capsys) -> None:
             )
     cli_main(["summarize", str(r1)])
     assert "4/4 (100.0%)" in capsys.readouterr().out
-    cli_main(["compare", str(r1), str(r2)])
+    cli_main(["compare", str(r1), str(r2), "--exploratory"])
     assert "+100.0 pp" in capsys.readouterr().out
 
     _record_sample_demo(tmp_path / "cli_demos", "PutSpoonOnTableClothInScene-v0/e11/0", success=True)

@@ -37,7 +37,7 @@ part.write_text(json.dumps({{"pid": os.getpid(), "module": module, "args": args,
 part.rename(part.with_suffix(".json"))
 print("started", module, flush=True)
 if os.environ.get("STUB_FAIL") and os.environ["STUB_FAIL"] in " ".join(args):
-    sys.exit(3)
+    sys.exit(1)
 if "--unix-socket" in args:
     listener = socket.socket(socket.AF_UNIX)
     listener.bind(args[args.index("--unix-socket") + 1])
@@ -157,7 +157,7 @@ def test_worker_threads_keep_explicit_settings(monkeypatch) -> None:
 
 def test_failed_worker_lets_siblings_finish_and_resume_keeps_its_log(host, monkeypatch) -> None:
     monkeypatch.setenv("STUB_FAIL", "worker_0.json")
-    with pytest.raises(RuntimeError, match=r"worker_0 \(exit 3\); see .*attempt_001"):
+    with pytest.raises(RuntimeError, match=r"worker_0 \(exit 1\); see .*attempt_001"):
         orchestrator.run_eval(planner_eval(), host.machine)
     host.assert_clean()
     logs = host.machine.run_dir("demo") / "logs"
@@ -192,7 +192,7 @@ def test_interrupted_startup_leaves_nothing_behind(host, tmp_path, monkeypatch, 
 def test_server_that_dies_early_stops_the_others(host, tmp_path, monkeypatch) -> None:
     monkeypatch.setenv("STUB_FAIL", "services.vlm")
     cfg = planner_eval(planner=PlannerConfig(task_source="vlm"))
-    with pytest.raises(RuntimeError, match="exited early with code 3"):
+    with pytest.raises(RuntimeError, match="exited early with code 1"):
         with servers.model_servers(cfg, host.machine, tmp_path):
             pytest.fail("servers were not ready")
     assert len(host.started()) == 2

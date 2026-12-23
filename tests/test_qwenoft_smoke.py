@@ -77,11 +77,12 @@ class _StubVLInterface(nn.Module):
             input_ids[i, max_len - len(ids) :] = torch.tensor(ids)
             attention_mask[i, max_len - len(ids) :] = 1
 
-        # mean RGB over every view of each sample, so the images actually condition the output
+        # mean RGB of each sample, with a weight for the place of each view, so the images condition the output
         pixel_values = []
         for views in images:
             assert all(isinstance(img, Image.Image) for img in views)
-            pixel_values.append(np.stack([np.asarray(img, dtype=np.float32) / 255.0 for img in views]).mean((0, 1, 2)))
+            means = [(i + 1) * np.asarray(img, dtype=np.float32).mean((0, 1)) / 255.0 for i, img in enumerate(views)]
+            pixel_values.append(np.mean(means, axis=0))
         pixel_values = torch.tensor(np.stack(pixel_values))
 
         weight = self.model.embed.weight
@@ -141,6 +142,15 @@ def test_builds_qwenoft_with_stub_vlm(model):
     assert isinstance(model, qwen_oft.Qwenvl_OFT)
     assert model.action_token_id == ACTION_TOKEN_ID
     assert model.chunk_len == CHUNK_LEN
+
+
+def test_the_loss_compares_the_actions_that_the_policy_serves(model):
+    examples = _make_examples(3)
+    for example in examples:
+        example["image"] = [Image.fromarray(image).resize((64, 64)) for image in example["image"]]  # as in training
+    served = model.predict_action(examples=examples)["normalized_actions"]
+    distance = np.abs(served - np.stack([example["action"] for example in examples])).mean()
+    assert model(examples)["action_loss"].item() == pytest.approx(distance, rel=1e-5)
 
 
 @pytest.mark.parametrize("batch_size", [1, 3])

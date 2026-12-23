@@ -215,11 +215,47 @@ def test_frames_actions_and_prompts_describe_the_same_step(dataset):
     example = data[0]
     assert example["action"].shape == (16, 7)
     assert np.abs(example["action"]).max() <= 1
+    assert (example["action"][:, 6] == 0).all()  # closed, on the scale from 0 to 1 that the policy server expects
     assert example["lang"] == VP_INSTRUCTION_PREFIX + "put carrot on plate"
     assert example["has_vp"]
     marks = json.loads(example["vp_answer"])
     assert marks[0] == {"point_2d": [151, 226], "label": "target_object"}
     assert example["vp_image_overlayed"] is example["image"][1]
+
+
+def test_pictures_show_the_frame_with_the_marks_of_its_step(dataset, monkeypatch):
+    """A frame with one sharp edge tells the resize filter, and whether both pictures show it the same way round."""
+    single, tid, step = _build(dataset).sample_step(0)
+    with np.load(_prompt_file(dataset, int(tid))) as prompts:
+        masks, subtasks = prompts["target_masks"].copy(), json.loads(str(prompts["vlm_results"]))
+    masks[step] = 0
+    masks[step, 4:14, 70:80] = 1
+    [current] = [entry for entry in subtasks if entry["frame"] == 10]  # where the gripper closes
+    current["subtask"] = "lower the carrot"
+    _edit_prompts(_prompt_file(dataset, int(tid)), target_masks=masks, vlm_results=json.dumps(subtasks))
+    frame = np.full((64, 96, 3), 60, np.uint8)
+    frame[:, 48:] = 180
+    data, read = _build(dataset), type(single).get_step_data
+    monkeypatch.setattr(type(single), "get_step_data", lambda *args: {**read(*args), "video.image_0": frame[None]})
+    example = data[0]
+    original, marked = (np.asarray(picture).astype(int) for picture in example["image"])
+    assert original.shape == marked.shape == (224, 224, 3)
+    assert (original[:, 60] == 60).all() and (original[:, 160] == 180).all()
+    for picture in (original, marked[195:]):  # nothing is drawn in the lowest rows
+        # Only a bicubic filter passes the gray levels on both sides of the edge.
+        assert picture.min() < 57 and picture.max() > 183
+
+    assert example["vp_instruction"].startswith("Your task is: lower the carrot. ")
+    marks = {mark["label"]: mark for mark in json.loads(example["vp_answer"])}
+    red, green, _ = np.moveaxis(marked - original > 40, 2, 0)  # the box is red, and the crosshair has a red middle
+    rows, columns = np.nonzero(red[60:])
+    drawn = [columns.min(), rows.min() + 60, columns.max(), rows.max() + 60]
+    lines = 8  # a line is 2 of the 64 rows wide
+    assert drawn == pytest.approx(np.array(marks["target_location"]["bbox_2d"]) * 224 / 1000, abs=lines)
+    rows, columns = np.nonzero(red[:60])
+    x, y = np.array(marks["target_object"]["point_2d"]) * 224 / 1000
+    assert (x, y) == pytest.approx((74.5 * 224 / 96, 8.5 * 224 / 64), abs=1)
+    assert (columns.mean(), rows.mean()) == pytest.approx((x, y), abs=3) and green.any()
 
 
 @pytest.mark.parametrize("absolute", [True, False])

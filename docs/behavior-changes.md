@@ -32,6 +32,8 @@ Archived datasets keep the old padding, because their `meta/modality.json` has n
 
 Fine-tuning stops with an error where it used to continue. This covers missing videos or prompts, missing checkpoint modules, unknown names in `freeze_modules` or `learning_rate`, `is_resume=true` and gradient accumulation other than 1.
 
+Every `vpvla finetune` launch now runs the [training contract](architecture.md#the-training-contract) before it trains, and the trainer refuses to start without it. It rejects a dataset without `absolute` flags, so set them all to `true` to fine-tune with the old padding. It also rejects a `past_action_window_size` other than 0. The training steps themselves do not change.
+
 ## Live imitation and Ark memory
 
 No tracked run was found that used the options in the first four points.
@@ -42,6 +44,7 @@ No tracked run was found that used the options in the first four points.
 - Runs with `after_lift` handback return control at most once per episode.
 - A live run stops at the next request when its learner has died. It used to continue with old weights or the planner.
 - New checkpoints store the replay buffer as tensors. Older checkpoints still load. The fixed action checks read only the older format, and [their page](../experiments/live_imitation/FIXED_ACTIONS.md#reproduction) shows how to convert a new `latest.pt`.
+- The progress watchdog and `grasp_contact_steps` decide whether an object is held from the last executed gripper command, as takeovers do. They used the command that the policy had just proposed. A first close therefore counted as a held object while the fingers were still open, and the last look at an empty close was lost when the policy proposed to reopen. All recorded live and Ark configurations select this watchdog. In new runs `missed_grasp` and `diverging` can trigger at other steps, and contact is recorded at the first frame after the close, only if the fingers are still apart.
 
 ## Records and timing
 
@@ -59,7 +62,9 @@ No tracked run was found that used the options in the first four points.
 
 - Scorers and the frozen, placement and retarget launchers reject a run whose code or simulator checkout is modified or unknown.
 - `vpvla compare --unit index` stops when tasks have different episode counts, unless `--allow-partial` is given.
+- `vpvla compare` and `compare_runs` reject two runs unless both record the same source digest, simulator and package versions from unmodified checkouts. Model files may differ only when a setting such as `--ckpt` names other ones, and instructions only when `--instruction-set` is the only change to the experiment. Old and imported runs have no provenance and are rejected too. `--exploratory` compares such runs anyway. The result then gives the reasons instead of a significance. Runs on different layouts are never paired. The study scorers keep their own checks and their output.
 - `vpvla import-legacy` rejects folders that mix conditions or seeds, or that repeat an episode.
 - The live and Ark runners no longer offer `--new-data-ratio`, which never had an effect. A config that sets it is rejected.
 - Offline live and Ark runs reject a selector and non-default `--trigger-mode` and `--handback-mode` values, because the planner drives all their demonstrations to the end. Ark runs used to ignore all three. Live-imitation runs ignored the two modes, but a selector could hand demonstrations to the untrained policy.
-- `vpvla eval` rejects options that it used to ignore, unknown keys in the machine file, and more `paper` or `seedN` episodes than there are distinct layouts.
+- `vpvla eval` rejects unknown keys in the machine file, and more `paper` or `seedN` episodes than there are distinct layouts.
+- `vpvla eval` rejects every changed setting that the run would not read, such as `--action-stride` without a VP-VLA policy, `--depth-noise` for a policy that sees only RGB, or `--suite` together with `--tasks`. The error names what each setting needs. The policy runs of the transfer and sensor studies recorded three planner settings that they never read. Their scorers still accept them, but those configurations no longer start with the current code. `--no-fast` changes only the parts that a run uses, and `--tasks` replaces the suite of a `--config` file.

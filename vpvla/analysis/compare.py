@@ -16,12 +16,31 @@ from typing import Any, Literal
 import numpy as np
 
 from vpvla.controllers.selector import ENERGY_PLANNER_KJ, ENERGY_VLA_KJ, TwoModelASM
+from vpvla.environment import difference
+from vpvla.provenance import require_clean
 from vpvla.scenes import TASKS
 from vpvla.schema import EpisodeRecord, RunManifest, load_episodes, matched_keys, read_manifest
 
 from .stats import bootstrap_interval, cluster_bootstrap_interval, holm, sign_flip, unit_sums
 
 UnitMode = Literal["episode", "index"]
+
+# The settings that choose each recorded model input. When two runs both load an input, its bytes may differ only if
+# one of these settings does, because that difference is then what the comparison is about.
+_INPUT_SETTINGS: dict[str, tuple[str, ...]] = {
+    "vlm": ("policy.vlm_extra_args",),
+    "vp_sam": ("policy.sam_extra_args",),
+    "planner_sam": ("planner.sam_extra_args", "policy.sam_extra_args"),
+    "depth": ("planner.depth_model",),
+    "depth_bank": (),
+    "selector": ("selector_path",),
+    "policy": ("policy.kind", "policy.ckpt_path", "policy.policy_extra_args"),
+}
+# Settings that choose the trials, which are matched one by one, or only how they are executed and recorded.
+_EXECUTION_SETTINGS = set(
+    "name suite tasks layouts episode_range resume gpu workers spread_tasks mps batch_wait_ms use_unix_sockets use_shm "
+    "save_videos record_demos measure_energy".split()
+)
 
 
 class Run:
@@ -110,9 +129,15 @@ class PairComparison:
     units_down: int
     unit_mode: UnitMode = "episode"
     n_dropped: int = 0
+    # Set for an exploratory comparison: the reasons why the runs are not comparable, or () when none was found.
+    exploratory: tuple[str, ...] | None = None
 
     def format_line(self, *, significant: bool | None = None) -> str:
-        sig = "" if significant is None else (" [SIGNIFICANT]" if significant else " [ns]")
+        if self.exploratory is not None:
+            reasons = "; ".join(self.exploratory) or "requested, although the recorded provenance matches"
+            sig = f" [exploratory, no significance claim: {reasons}]"
+        else:
+            sig = "" if significant is None else (" [SIGNIFICANT]" if significant else " [ns]")
         dropped = f"; {self.n_dropped} matched eps dropped (index not in every task)" if self.n_dropped else ""
         return (
             f"{self.label}: {100 * self.new_rate:.1f}% vs {100 * self.base_rate:.1f}% "
@@ -149,7 +174,12 @@ def compare_arms(
     draws: int = 10000,
     seed: int = 0,
 ) -> PairComparison:
-    """Compare two outcome dicts `{(task, episode_id): success_float}` with exact sign-flip + bootstrap CI."""
+    """Compare two outcome dicts `{(task, episode_id): success_float}` with exact sign-flip + bootstrap CI.
+
+    Outcomes have no provenance, so nothing here checks that the two arms are comparable. `compare_runs` does.
+    The study scorers call this function on archived trials and make their own checks: `require_clean` and exact
+    settings where a run recorded its provenance, and complete, matched trials for the older paper runs.
+    """
     keys = _complete_keys(new_outcomes, base_outcomes, unit_mode)
     if not keys:
         raise ValueError(f"{label}: no matched episodes between {new_name!r} and {base_name!r}")
@@ -183,6 +213,58 @@ def compare_arms(
     )
 
 
+def _setting(config: dict[str, Any], name: str) -> Any:
+    value: Any = config
+    for part in name.split("."):
+        value = (value or {}).get(part)
+    return value
+
+
+def _model_inputs(provenance: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """Recorded identities of the files of each model. Their location is not part of the identity."""
+    models: dict[str, dict[str, Any]] = {}
+    for name, entry in (provenance.get("inputs") or {}).items():
+        model = name.partition("/")[0]
+        identity = {key: value for key, value in entry.items() if key != "path"}
+        models.setdefault(model if model in _INPUT_SETTINGS else "policy", {})[name] = identity
+    return models
+
+
+def _confounds(new_run: Run, base_run: Run, keys: Sequence[tuple[str, int]]) -> list[str]:
+    """Reasons why a difference in success may not come from the settings in which the two runs differ."""
+    found = []
+    for run in (new_run, base_run):
+        if run.manifest is None or not run.manifest.provenance:
+            found.append(f"{run.name} has no provenance")
+            continue
+        try:
+            require_clean(run.manifest.provenance, run.manifest.git_commit, run.name)
+        except ValueError as exc:
+            found.append(str(exc))
+    new_config, base_config = (run.manifest.config if run.manifest else {} for run in (new_run, base_run))
+    new, base = (run.manifest.provenance if run.manifest else {} for run in (new_run, base_run))
+    if new and base:
+        if not new.get("source_sha256") or new.get("source_sha256") != base.get("source_sha256"):
+            found.append("different or unrecorded source digests")
+        if new.get("simulator") != base.get("simulator"):
+            found.append("different simulators")
+        packages, others = new.get("environment") or {}, base.get("environment") or {}
+        roles = packages.keys() & others.keys()
+        if changes := list(difference({r: others[r] for r in roles}, {r: packages[r] for r in roles})):
+            found.append(f"different software ({', '.join(changes)})")
+        new_models, base_models = _model_inputs(new), _model_inputs(base)
+        for model in sorted(new_models.keys() & base_models.keys()):
+            chosen = any(_setting(new_config, s) != _setting(base_config, s) for s in _INPUT_SETTINGS[model])
+            if new_models[model] != base_models[model] and not chosen:
+                found.append(f"different {model} files under the same settings")
+    reworded = sum(new_run.by_key[k].instruction != base_run.by_key[k].instruction for k in keys)
+    if reworded:
+        changed = {s for s in new_config.keys() | base_config.keys() if new_config.get(s) != base_config.get(s)}
+        if changed - _EXECUTION_SETTINGS != {"instruction_set"}:
+            found.append(f"different instructions in {reworded} of {len(keys)} trials, and not as the only change")
+    return found
+
+
 def compare_runs(
     new_run: Run,
     base_run: Run,
@@ -192,13 +274,24 @@ def compare_runs(
     draws: int = 10000,
     seed: int = 0,
     allow_partial: bool = False,
+    exploratory: bool = False,
 ) -> PairComparison:
     """Compare two `Run` objects on their matched episodes.
+
+    The runs must come from the same clean code and simulator and may differ only in their settings. Otherwise, or
+    without provenance, the comparison needs `exploratory`, and the result then states the reasons instead of a
+    significance. Trials on different layouts are never paired.
 
     `unit_mode='index'` can only use episode indices present in every task. Losing matched episodes
     that way is an error unless `allow_partial` is set, and the result then reports how many were lost.
     """
     matched = matched_keys(new_run.by_key, base_run.by_key, allow_partial=allow_partial)
+    confounds = _confounds(new_run, base_run, matched)
+    if confounds and not exploratory:
+        raise ValueError(
+            f"{new_run.name} and {base_run.name} are not comparable: {'; '.join(confounds)}. "
+            "Use --exploratory (exploratory=True) to compare them without a significance claim"
+        )
     new_map = {k: float(r.success) for k, r in new_run.by_key.items()}
     base_map = {k: float(r.success) for k, r in base_run.by_key.items()}
     dropped = len(matched) - len(_complete_keys(new_map, base_map, unit_mode))
@@ -217,7 +310,7 @@ def compare_runs(
         draws=draws,
         seed=seed,
     )
-    return replace(comparison, n_dropped=dropped)
+    return replace(comparison, n_dropped=dropped, exploratory=tuple(confounds) if exploratory else None)
 
 
 def holm_report(comparisons: list[PairComparison], alpha: float = 0.05) -> tuple[list[bool], list[str]]:

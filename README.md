@@ -132,7 +132,7 @@ python -m vpvla demos export-mimic runs/demos_train/demos --out mimic_data/my_ds
 python -m vpvla finetune my_run vla_p --data-root data --vp-dir vp_data --gpu 0
 ```
 
-The last weights are in `playground/Checkpoints/my_run/checkpoints/steps_20000_pytorch_model.pt`, where 20000 is the default `--max-steps`. Use the [fixed validation probe](docs/architecture.md#measuring-learning-on-fixed-examples) to measure learning on separate demonstration layouts. The optional validation tree must have corresponding visual prompts.
+Every launch first checks a few real training steps in a separate process and stops with an error if they do not do what the config and dataset declare. The [training contract](docs/architecture.md#the-training-contract) lists the checks, and `contract.json` in the run folder holds the result. The last weights are in `playground/Checkpoints/my_run/checkpoints/steps_20000_pytorch_model.pt`, where 20000 is the default `--max-steps`. Use the [fixed validation probe](docs/architecture.md#measuring-learning-on-fixed-examples) to measure learning on separate demonstration layouts. The optional validation tree must have corresponding visual prompts.
 
 ---
 

@@ -94,7 +94,7 @@ def test_fixed_probe_leaves_stream_and_model_mode_unchanged(tmp_path):
 
     cfg = OmegaConf.create(
         {
-            "trainer": {"loss_scale": {}},
+            "trainer": {"loss_scale": {"vla": 1.0}},
             "datasets": {"vla_data": {"per_device_batch_size": 1}},
             "framework": {"action_model": {"past_action_window_size": 0, "future_action_window_size": 1}},
             "output_dir": str(tmp_path),

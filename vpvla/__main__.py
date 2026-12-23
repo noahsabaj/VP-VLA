@@ -61,8 +61,11 @@ def _eval_config(args: argparse.Namespace) -> EvalConfig:
         for field in options.split():
             if (value := getattr(args, field)) is not None:
                 setattr(obj, field, value)
+    # Tasks and a suite are alternatives, so a new one replaces the other from the file.
     if args.suite is not None and args.tasks is None:
         cfg.tasks = None
+    elif args.tasks is not None and args.suite is None:
+        cfg.suite = EvalConfig.suite
     if args.layouts is not None:
         episodes = args.episodes if args.episodes is not None else cfg.layouts.episodes
         cfg.layouts = LayoutConfig.parse(args.layouts, episodes=episodes)
@@ -84,12 +87,20 @@ def _eval_config(args: argparse.Namespace) -> EvalConfig:
     if args.no_videos:
         cfg.save_videos = False
     if args.no_fast:
-        cfg.policy.fast = cfg.planner.fast = False
+        # One flag for two settings. A part that this run does not use keeps its default, because validate() rejects
+        # ignored settings. A run without model servers fails there.
+        cfg.policy.fast = False
+        cfg.planner.fast = not cfg.reads("planner.fast")
+        if not cfg.reads("policy.fast") and not cfg.planner.fast:
+            cfg.policy.fast = True
     return cfg
 
 
 def _cmd_eval(args: argparse.Namespace) -> None:
-    run_eval(_eval_config(args), MachineConfig.resolve(args.machine_config), dry_run=args.dry_run)
+    cfg = _eval_config(args)
+    cfg.validate()
+    cfg.reject_ignored_settings()
+    run_eval(cfg, MachineConfig.resolve(args.machine_config), dry_run=args.dry_run)
 
 
 def _cmd_energy_idle(args: argparse.Namespace) -> None:
@@ -114,7 +125,11 @@ def _cmd_summarize(args: argparse.Namespace) -> None:
 
 def _cmd_compare(args: argparse.Namespace) -> None:
     cmp = compare_runs(
-        Run.load(args.new_run), Run.load(args.base_run), unit_mode=args.unit, allow_partial=args.allow_partial
+        Run.load(args.new_run),
+        Run.load(args.base_run),
+        unit_mode=args.unit,
+        allow_partial=args.allow_partial,
+        exploratory=args.exploratory,
     )
     print(cmp.format_line(significant=cmp.p_value < args.alpha))
 
@@ -254,6 +269,14 @@ def build_parser() -> argparse.ArgumentParser:
             ("--unit", {"default": "episode", "choices": ["episode", "index"]}),
             ("--allow-partial", {"action": "store_true", "help": "Compare only the intersection of episode IDs"}),
             ("--alpha", {"type": float, "default": 0.05}),
+            (
+                "--exploratory",
+                {
+                    "action": "store_true",
+                    "help": "Compare runs of different or modified code, simulators, model files or instructions, "
+                    "or without provenance. The result says why and claims no significance",
+                },
+            ),
         ],
     )
     pcmp.set_defaults(func=_cmd_compare)

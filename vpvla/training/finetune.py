@@ -178,12 +178,22 @@ def build_finetune_command(cfg: FinetuneConfig, machine: MachineConfig) -> tuple
     return cmd, run_dir, datasets
 
 
+def _stages(cmd: list[str]) -> dict[str, list[str]]:
+    """The two trainer processes, in order. starVLA/training/contract.py says why the check is a process of its own."""
+    return {"The training contract": [*cmd, "--contract"], "Fine-tuning": cmd}
+
+
+def _command_line(cmd: list[str], gpu: int) -> str:
+    return f"CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES={gpu} {shlex.join(cmd)}"
+
+
 def launch_finetune(cfg: FinetuneConfig, machine: MachineConfig, *, dry_run: bool = False) -> Path:
-    """Validate inputs, check GPU availability, and run 1-GPU VP-VLA fine-tuning."""
+    """Validate inputs, check GPU availability and the training contract, and run 1-GPU VP-VLA fine-tuning."""
     cmd, run_dir, datasets = build_finetune_command(cfg, machine)
     if dry_run:
         print(f"DRY RUN finetune {cfg.run_id} (sets: {' '.join(datasets)})")
-        print(f"CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES={cfg.gpu} {shlex.join(cmd)}")
+        for stage in _stages(cmd).values():
+            print(_command_line(stage, cfg.gpu))
         return run_dir
 
     if not os.path.isfile(cmd[0]):
@@ -213,25 +223,24 @@ def launch_finetune(cfg: FinetuneConfig, machine: MachineConfig, *, dry_run: boo
         if pids:
             raise RuntimeError(f"GPU {cfg.gpu} is busy (PIDs: {pids}); pass --allow-busy-gpu to override")
 
-    cmd = wrap_command(cmd, machine.starvla_python, machine.off_limits_gpus)
+    stages = _stages(wrap_command(cmd, machine.starvla_python, machine.off_limits_gpus))
+    lines = "\n".join(_command_line(stage, cfg.gpu) for stage in stages.values())
     run_dir.mkdir(parents=True, exist_ok=False)
     (run_dir / "launch.txt").write_text(
-        f"git {current_git_commit(REPO_ROOT)}\n"
-        f"sets: {' '.join(datasets)}\n"
-        f"CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES={cfg.gpu} {shlex.join(cmd)}\n",
+        f"git {current_git_commit(REPO_ROOT)}\nsets: {' '.join(datasets)}\n{lines}\n",
         encoding="utf-8",
     )
     env = {**child_env(machine, cfg.gpu), "WANDB_MODE": "offline"}
 
     with (run_dir / "train.log").open("w", encoding="utf-8") as log_fh:
-        proc = subprocess.Popen(
-            cmd, cwd=str(REPO_ROOT), env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True
-        )
-        assert proc.stdout is not None
-        for line in proc.stdout:
-            print(line, end="", flush=True)
-            log_fh.write(line)
-        rc = proc.wait()
-    if rc != 0:
-        raise RuntimeError(f"Fine-tuning exited with code {rc}; see {run_dir / 'train.log'}")
+        for name, stage in stages.items():
+            proc = subprocess.Popen(
+                stage, cwd=str(REPO_ROOT), env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True
+            )
+            assert proc.stdout is not None
+            for line in proc.stdout:
+                print(line, end="", flush=True)
+                log_fh.write(line)
+            if rc := proc.wait():
+                raise RuntimeError(f"{name} exited with code {rc}; see train.log and contract.json in {run_dir}")
     return run_dir

@@ -14,7 +14,10 @@ MIN_GRIP_M = 0.0165  # mean finger position below which closed fingers hold noth
 
 
 def gripper_holds(finger_mean: float, gripper: float, min_grip: float = MIN_GRIP_M) -> bool:
-    """True when the gripper is commanded closed and the fingers rest on an object."""
+    """True when the gripper was commanded closed and the fingers rest on an object.
+
+    `gripper` is the last executed command. An action that is only proposed has not moved the fingers yet.
+    """
     return bool(gripper < 0.0 and finger_mean >= min_grip)
 
 

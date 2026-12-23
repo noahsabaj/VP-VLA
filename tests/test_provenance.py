@@ -17,6 +17,7 @@ from vpvla.provenance import (
     checkout,
     eval_provenance,
     open_run,
+    provenance,
     require_clean,
     run_lock,
     source_digest,
@@ -275,6 +276,19 @@ def test_relative_inputs_start_at_the_repository(tmp_path, monkeypatch) -> None:
     assert inputs["checkpoint"]["path"] == str((repo / "p.pt").resolve())
 
 
+def test_an_edit_of_either_package_is_another_source(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr("vpvla.provenance.REPO_ROOT", tmp_path)
+    monkeypatch.setattr("vpvla.environment.inventory", lambda *_: {})
+    found = []
+    for edited in ("vpvla/a.py", "starVLA/b.py", "vpvla/a.py"):
+        (tmp_path / edited).parent.mkdir(exist_ok=True)
+        with (tmp_path / edited).open("a") as code:
+            code.write("x = 1\n")
+        found.append(provenance(MachineConfig()))
+    assert len({info["source_sha256"] for info in found}) == 3
+    assert {(info["commit"], info["dirty"]) for info in found} == {("unknown", None)}  # not a git checkout
+
+
 def test_open_run_refuses_a_different_run(tmp_path) -> None:
     config, meta = {"seed": 1, "gpu": 0}, {"source_sha256": "a", "inputs": {}}
     root = tmp_path / "study"
@@ -318,6 +332,10 @@ def test_real_launch_path_and_resume_checks(tmp_path, monkeypatch) -> None:
         orchestrator.run_eval(replace(resume, noise=NoiseConfig(depth="harsh")), machine, dry_run=True)
     with pytest.raises(ValueError, match="layouts"):
         orchestrator.run_eval(replace(resume, layouts=LayoutConfig.parse("iid23")), machine)
+    with monkeypatch.context() as patch:
+        patch.setattr("vpvla.provenance.source_digest", lambda *_: "edited")
+        with pytest.raises(ValueError, match="Cannot resume: source_sha256 changed"):
+            orchestrator.run_eval(resume, machine)
     assert orchestrator.run_eval(resume, machine) == result
     assert orchestrator.run_eval(resume, machine) == result
     assert len(calls) == len(set(calls)) == 8
@@ -354,11 +372,11 @@ def test_matching_trials_requires_same_scene(tmp_path) -> None:
     changed = Run(tmp_path, None, [replace(a, instruction="push")])
     with pytest.raises(ValueError, match="Instruction"):
         matched_keys(base.by_key, changed.by_key, same_instruction=True)
-    assert compare_runs(changed, base).n_episodes == 1
+    assert compare_runs(changed, base, exploratory=True).n_episodes == 1
     partial = Run(tmp_path, None, [a, replace(a, episode_id=1)])
     with pytest.raises(ValueError, match="Unpaired"):
         compare_runs(partial, base)
-    assert compare_runs(partial, base, allow_partial=True).n_episodes == 1
+    assert compare_runs(partial, base, allow_partial=True, exploratory=True).n_episodes == 1
 
 
 def test_input_digests_cover_both_detectors_and_vlm_shards(tmp_path) -> None:

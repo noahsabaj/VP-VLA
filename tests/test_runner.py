@@ -2,10 +2,54 @@
 
 from __future__ import annotations
 
-import pytest
+import copy
+import json
+import re
+import shlex
+from collections.abc import Callable, Iterator
+from contextlib import nullcontext
+from dataclasses import asdict, fields, replace
+from itertools import product
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
 
-from vpvla.config import REPO_ROOT, EvalConfig, LayoutConfig, MachineConfig, PlannerConfig, PolicyConfig
-from vpvla.runner import allocate_ports, build_server_plan, plan_work_items, run_eval, shard_work_items
+import numpy as np
+import pytest
+from helpers import make_obs
+
+from vpvla.__main__ import _eval_config, build_parser
+from vpvla.config import (
+    REPO_ROOT,
+    EvalConfig,
+    LayoutConfig,
+    MachineConfig,
+    NoiseConfig,
+    PlannerConfig,
+    PolicyConfig,
+    _setting,
+)
+from vpvla.controllers import (
+    MimicPolicyController,
+    MoveStep,
+    ObjectLocalizer,
+    SelectorController,
+    SimTruth,
+    StepAction,
+    mimic_policy,
+    vpvla_policy,
+)
+from vpvla.controllers.geometry import CameraView
+from vpvla.runner import (
+    allocate_ports,
+    build_server_plan,
+    orchestrator,
+    plan_work_items,
+    run_eval,
+    servers,
+    shard_work_items,
+    worker,
+)
 from vpvla.runner.gpu_guard import allowed, gpu_nodes, off_limits, wrap_command
 from vpvla.schema import EpisodeRecord, RunManifest, append_episode, write_manifest
 
@@ -124,13 +168,12 @@ def test_allocate_ports_and_server_plans(tmp_path) -> None:
     ],
 )
 def test_no_fast_reaches_every_server_but_keeps_seeding(tmp_path, flags) -> None:
-    from vpvla.__main__ import _eval_config, build_parser
-
     machine = MachineConfig(default_ckpt="/ckpt.pt", mimic_checkpoints="/mimic")
+    seed = [] if "mimic" in flags else ["--vlm-seed-offset", "3"]
 
     def commands(*extra):
         args = [f for f in flags if f != "--monocular"]
-        cfg = _eval_config(build_parser().parse_args(["eval", "--name", "x", *args, "--vlm-seed-offset", "3", *extra]))
+        cfg = _eval_config(build_parser().parse_args(["eval", "--name", "x", *args, *seed, *extra]))
         if "--monocular" in flags:
             cfg.planner.depth_completion = "monocular"
         cfg.validate()
@@ -156,10 +199,7 @@ def test_planner_speed_setting_does_not_reach_the_vp_servers(tmp_path) -> None:
 
 @pytest.mark.parametrize("controller", ["planner", "vla", "selector", "takeover", "null"])
 def test_worker_builds_each_controller(monkeypatch, tmp_path, controller) -> None:
-    from types import SimpleNamespace
-
-    from vpvla.controllers import PickAndPlaceController, SelectorController, TakeoverController
-    from vpvla.runner import worker
+    from vpvla.controllers import PickAndPlaceController, TakeoverController
     from vpvla.sim.energy import NullController
 
     def fake(kind):
@@ -169,12 +209,13 @@ def test_worker_builds_each_controller(monkeypatch, tmp_path, controller) -> Non
         monkeypatch.setattr(worker, name, fake(name))
     monkeypatch.setattr("vpvla.controllers.motion.RobotSpheres", fake("spheres"))
     monkeypatch.setattr(worker.TwoModelASM, "load", fake("asm"))
-    cfg = EvalConfig(name="x", controller=controller, planner=PlannerConfig(task_source="vlm"))
+    cfg = EvalConfig(name="x", controller=controller)
+    if controller in ("planner", "selector"):
+        cfg.planner.task_source = "vlm"
     if controller == "selector":
         cfg.selector_path = "asm.json"
     if controller == "takeover":
         cfg.takeover_steps = (3, 9)
-        cfg.planner.task_source = "rule"
     cfg.validate()
     machine = MachineConfig(default_ckpt="weights/a.pt")
     endpoints, _ = build_server_plan(cfg, machine, tmp_path, socket_dir=tmp_path)
@@ -192,6 +233,307 @@ def test_worker_builds_each_controller(monkeypatch, tmp_path, controller) -> Non
         policy = built if controller == "vla" else built.policy
         assert policy.kwargs["policy_ckpt_path"] == str(REPO_ROOT / "weights/a.pt")
         assert policy.kwargs["unix_socket"] == str(tmp_path / "policy.sock")
+
+
+# Changed values for settings that take only certain ones. Other settings get a value of the same type.
+CHANGED = {
+    "suite": "novel",
+    "tasks": ["PutCarrotOnPlateInScene-v0"],
+    "instruction_set": "synonyms",
+    "noise.depth": "harsh",
+    "noise.rgb": "harsh",
+    "noise.missing_depth": "target",
+    "planner.task_source": "vlm",
+    "planner.target_source": "sim",
+    "planner.depth_completion": "target_plane",
+    "policy.kind": "mimic",
+    "policy.ckpt_path": "b.pt",
+    "policy.action_instruction": "subtask",
+    "policy.action_aggregation": "direct",
+    "policy.mimic_execute": 3,
+    "policy.mimic_action_steps": 3,
+    "selector_path": "b.json",
+    "subtask_prompt": "episode",
+    "takeover_steps": (4, 5),
+    "use_unix_sockets": False,
+    "use_shm": False,
+    "episode_steps": 7,
+    "episode_range": (1, 2),
+}
+# The controllers receive these in every run but use them only under the condition in the table of readers, which
+# the two tests called *_settings_matter_only_* check by running them.
+USED_BY_CONTROLLER = (
+    "escalate_margin",
+    "subtask_prompt",
+    "subtask_vla_max_steps",
+    "vla_confidence_probe",
+    "policy.handoff_first_look",
+    "policy.sam_refresh_every",
+    "planner.depth_completion",
+    "planner.depth_completion_threshold",
+)
+
+
+def _settings() -> Iterator[str]:
+    cfg = EvalConfig("x")
+    for f in fields(cfg):
+        if f.name in ("noise", "planner", "policy"):
+            yield from (f"{f.name}.{sub.name}" for sub in fields(getattr(cfg, f.name)))
+        elif f.name not in ("name", "controller", "layouts", "resume"):  # read by every run
+            yield f.name
+
+
+def _change(cfg: EvalConfig, name: str) -> EvalConfig:
+    old, out = _setting(cfg, name), copy.deepcopy(cfg)
+    if name == "mps":
+        new: Any = not cfg.resolved_mps()
+    elif name in CHANGED:
+        new = CHANGED[name] if CHANGED[name] != old else _setting(EvalConfig("x"), name)
+    elif isinstance(old, bool):
+        new = not old
+    else:
+        new = old + {int: 1, float: 0.01, str: "-b", list: ["--b"]}[type(old)]
+    part, _, field = name.rpartition(".")
+    setattr(getattr(out, part) if part else out, field, new)
+    return out
+
+
+def _variants() -> Iterator[EvalConfig]:
+    """Runs for every way in which the controller, policy and planner decide what is read."""
+    policies = [
+        PolicyConfig(fast=fast, **kind)
+        for kind in ({}, {"kind": "mimic"}, {"kind": "mimic", "mimic_visual_prompts": True})
+        for fast in (True, False)
+    ]
+    planners = [
+        PlannerConfig(task_source=source, target_source=target, depth_completion=depth, sam_extra_args=args)
+        for source, target, depth, args in product(
+            ("rule", "vlm", "vp"), ("camera", "sim"), ("none", "monocular"), ([], ["--cache-size=4"])
+        )
+    ]
+    base = EvalConfig("x", layouts=LayoutConfig.parse("iid16", 3))
+    yield replace(base, noise=NoiseConfig(depth="realistic", rgb="same"), controller="vla")
+    yield replace(base, tasks=["PutSpoonOnTableClothInScene-v0", "PutCarrotOnPlateInScene-v0"])
+    for controller in ("null", "vla", "planner", "takeover", "selector"):
+        cfg = replace(base, controller=controller)
+        cfg.selector_path = "asm.json" if controller == "selector" else None
+        cfg.takeover_steps = (3, 3) if controller == "takeover" else None
+        for policy in policies if cfg.needs_policy_server() else [PolicyConfig()]:
+            for planner in planners if cfg.needs_planner() else [PlannerConfig()]:
+                options = [(False, False)]
+                if controller == "selector" and policy.fast and not planner.sam_extra_args:
+                    options += [(True, False), (False, True)]
+                for escalate, per_move in options:
+                    variant = copy.deepcopy(replace(cfg, policy=policy, planner=planner))
+                    variant.escalate_on_failure, variant.per_subtask_routing = escalate, per_move
+                    try:
+                        variant.validate()
+                    except ValueError:
+                        continue
+                    yield variant
+
+
+@pytest.fixture
+def launch(monkeypatch) -> Callable[[EvalConfig], str]:
+    """Run the real job planning, server plan and worker, and return all that reaches a process or the simulator."""
+    seen: list[Any] = []
+
+    def record(kind: str) -> Callable[..., Any]:
+        def call(*args: Any, **kwargs: Any) -> Any:
+            made = SimpleNamespace(kind=kind, args=args, kwargs=kwargs, calibration=None)
+            seen.append(made)
+            return made
+
+        return call
+
+    def describe(value: Any) -> Any:
+        if isinstance(value, (worker.DepthNoise, worker.RGBNoise)) and not value.active:
+            return "off"
+        if isinstance(value, worker.MissingDepth) and value.mode == "none":
+            return "off"
+        return [type(value).__name__, vars(value)] if hasattr(value, "__dict__") else str(type(value))
+
+    def episode(**kwargs: Any) -> Any:
+        seen.append(kwargs)
+        return SimpleNamespace(success=True, steps=1, wall_seconds=0.0)
+
+    def adapter(*args: Any, **kwargs: Any) -> Any:
+        seen.append([args, kwargs])
+        return SimpleNamespace(close=lambda: None)
+
+    def running(specs: Any, machine: Any, env: dict[str, str]) -> Any:
+        seen.append([[spec.cmd for spec in specs], env["CUDA_VISIBLE_DEVICES"], env.get("MPS")])
+        return nullcontext()
+
+    for module, names in (
+        (worker, "SAMClient VLMClient DepthClient MPlibPlanner GPUEnergy"),
+        (vpvla_policy, "RpcClient SAMClient VLMClient load_action_norm_stats"),
+        (mimic_policy, "MimicRpcClient"),
+    ):
+        for name in names.split():
+            monkeypatch.setattr(module, name, record(name))
+    monkeypatch.setattr("vpvla.controllers.motion.RobotSpheres", record("spheres"))
+    monkeypatch.setattr("vpvla.training.demos.DemoRecorder", record("demos"))
+    monkeypatch.setattr(worker.TwoModelASM, "load", record("asm"))
+    monkeypatch.setattr(worker, "SimplerAdapter", adapter)
+    monkeypatch.setattr(worker, "evaluate_episode", episode)
+    monkeypatch.setattr(worker, "ensure_headless_env", lambda: None)
+    monkeypatch.setattr(servers, "running_servers", running)
+    monkeypatch.setattr(servers, "mps_daemon", lambda machine, gpu, logs, env: nullcontext({**env, "MPS": "on"}))
+    monkeypatch.setattr(servers, "make_socket_dir", lambda prefix: Path("/nonexistent"))
+    monkeypatch.setattr(servers, "allocate_ports", lambda count: list(range(9000, 9000 + count)))
+    machine = MachineConfig(default_ckpt="/a.pt", mimic_checkpoints="/mimic")
+
+    def run(cfg: EvalConfig) -> str:
+        seen.clear()
+        shards = shard_work_items(plan_work_items(cfg), cfg.workers, spread_tasks=cfg.spread_tasks)
+        seen.append([shards, orchestrator.child_env(machine, cfg.gpu, worker=True)["CUDA_VISIBLE_DEVICES"]])
+        with servers.model_servers(cfg, machine, Path("/nonexistent")) as endpoints:
+            job = {
+                "config": cfg.to_dict(),
+                "endpoints": endpoints.to_dict(),
+                "machine": asdict(machine),
+                "run_dir": "/nonexistent",
+                "items": shards[0][:1],
+            }
+            try:
+                worker.run_worker_job(json.loads(json.dumps(job)))
+            except (AssertionError, ValueError) as exc:  # the worker refuses the change, so it has read the setting
+                return repr(exc)
+        return json.dumps(seen, default=describe)
+
+    return run
+
+
+def test_every_changed_setting_is_used_or_rejected(launch) -> None:
+    for cfg in _variants():
+        usual = launch(cfg)
+        assert usual.startswith("[")
+        for name in _settings():
+            changed = _change(cfg, name)
+            used = launch(changed) != usual
+            assert used == cfg.reads(name) or (used and name in USED_BY_CONTROLLER), (name, cfg)
+            try:
+                changed.reject_ignored_settings()
+                error = ""
+            except ValueError as exc:
+                error = str(exc)
+            assert (f"{name}={_setting(changed, name)!r} (" in error) == (not cfg.reads(name)), (name, cfg)
+
+
+def _play_selector(*, moves: int = 2, probe: bool = False, **options: Any) -> list[Any]:
+    """Every call that a selector makes in six steps when it slightly prefers the policy and its planner fails."""
+    calls: list[Any] = []
+
+    def log(name: str, result: Any = None) -> Callable[..., Any]:
+        def call(*args: Any, **kwargs: Any) -> Any:
+            calls.append((name, [a for a in args if isinstance(a, (str, int, dict))], kwargs))
+            return copy.deepcopy(result)
+
+        return call
+
+    steps = [MoveStep("spoon", "towel"), MoveStep("carrot", "plate")][:moves]
+    look = {"plans": [{"success": True}], "features": {}}
+    planner = SimpleNamespace(
+        steps=steps,
+        step_index=0,
+        phase="",
+        stats=look,
+        runtime_failure="grasp missed",
+        reset=log("planner.reset"),
+        first_look=log("first_look", look),
+        inspect_step=log("inspect_step", look),
+        step=log("planner.step", StepAction.hold()),
+        current_targets=lambda: (None, None),
+        is_holding=lambda obs: False,
+        finish_episode=log("planner.finish", {}),
+    )
+    policy = SimpleNamespace(
+        reset=log("reset"),
+        reset_for_subtask=log("reset_for_subtask"),
+        reset_with_first_look=log("reset_with_first_look"),
+        step=lambda obs: calls.append(obs.instruction) or StepAction.hold(),
+        stats=dict,
+        finish_episode=log("policy.finish", {}),
+    )
+    if probe:
+        policy.probe_frame0_confidence = log("probe", {"vla_target_align": 1.0})
+    asm = SimpleNamespace(decide=log("decide", {"choice": "vla", "p_planner": 0.5, "p_vla": 0.6}))
+    selector = SelectorController(planner, policy, asm, **options)  # type: ignore[arg-type]
+    selector.reset("PutSpoonOnTableClothInScene-v0/iid1/0", "tidy the table")
+    for _ in range(6):
+        selector.step(make_obs("tidy the table"))
+    return [*calls, selector.finish_episode(False, {})]
+
+
+@pytest.mark.parametrize(
+    ("setting", "value", "ignored_with", "used_with"),
+    [
+        ("escalate_margin", 0.0, {}, {"escalate_on_failure": True}),
+        ("subtask_prompt", "episode", {}, {"per_subtask_routing": True}),
+        ("subtask_vla_max_steps", 1, {}, {"per_subtask_routing": True}),
+        # A rule plan has one move, so there is no next one to route.
+        ("subtask_vla_max_steps", 1, {"per_subtask_routing": True, "moves": 1}, {"per_subtask_routing": True}),
+        ("handoff_first_look", False, {"per_subtask_routing": True}, {"moves": 1}),
+        ("vla_confidence_probe", True, {"probe": False}, {"probe": True}),
+    ],
+)
+def test_selector_settings_matter_only_with_their_option(setting, value, ignored_with, used_with) -> None:
+    assert _play_selector(**ignored_with) == _play_selector(**ignored_with, **{setting: value})
+    assert _play_selector(**used_with) != _play_selector(**used_with, **{setting: value})
+
+
+def test_localizer_and_mimic_settings_matter_only_with_their_service() -> None:
+    mask = np.zeros((32, 32), dtype=bool)
+    mask[8:20, 8:20] = True
+    box = {"center": np.zeros(2), "center3": np.zeros(3), "top": 0.1, "bottom": 0.0}
+    obs = make_obs(sim_truth=SimTruth(place_target=box))
+    obs.camera.depth[8:14, 8:20] = 0.0
+    seen: list[str] = []
+
+    def segment(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        seen.append("sam")
+        return {"masks": np.stack([mask]), "scores": np.array([0.9]), "boxes": np.array([[8.0, 8.0, 20.0, 20.0]])}
+
+    sam = SimpleNamespace(segment=segment, segment_many=lambda *a, **k: [segment(), segment()])
+    depth = SimpleNamespace(predict=lambda image: np.full(image.shape[:2], 2.0, dtype=np.float32))
+
+    def locate(**options: Any) -> str:
+        features: dict[str, Any] = {}
+        localizer = ObjectLocalizer(sam, **options)
+        return repr((localizer.locate(obs, CameraView(obs.camera), "towel", "place", features_out=features), features))
+
+    assert locate(depth_completion_threshold=0.01) == locate(depth_completion_threshold=0.9)
+    assert locate(depth_client=depth, depth_completion_threshold=0.01) != locate(
+        depth_client=depth, depth_completion_threshold=0.9
+    )
+    assert locate(target_source="sim") == locate(target_source="sim", target_plane=True, depth_client=depth)
+    assert len({locate(), locate(target_plane=True), locate(depth_client=depth, depth_completion_threshold=0.9)}) == 3
+
+    def detections(every: int, detector: Any) -> int:
+        answer = {"world_vector": np.zeros(3), "rot_axangle": np.zeros(3), "gripper": [1.0], "terminate_episode": [0.0]}
+        client = SimpleNamespace(reset_session=print, end_session=print, step_session=lambda *args: answer)
+        policy = MimicPolicyController(client, sam_client=detector, sam_refresh_every=every)  # type: ignore[arg-type]
+        seen.clear()
+        for _ in range(4):
+            policy.step(make_obs())
+        return len(seen)
+
+    assert detections(1, None) == detections(4, None) == 0 and detections(1, sam) > detections(4, sam)
+    assert not hasattr(MimicPolicyController, "probe_frame0_confidence")
+
+
+def test_documented_eval_commands_are_accepted() -> None:
+    commands = []
+    for path in (REPO_ROOT / "README.md", *(REPO_ROOT / "docs").glob("*.md")):
+        text = path.read_text(encoding="utf-8").replace("\\\n", " ")
+        commands += re.findall(r"(?:vpvla|yilab\.sh|gpu0\.sh) eval ([^\n`\"#]*--name[^\n`\"#]*)", text)
+    assert len(commands) >= 9
+    for command in commands:
+        args = [arg for arg in shlex.split(command) if arg != "--core"]
+        cfg = _eval_config(build_parser().parse_args(["eval", *args]))
+        cfg.validate()
+        cfg.reject_ignored_settings()
 
 
 def test_work_planning_sharding_and_resume(tmp_path) -> None:

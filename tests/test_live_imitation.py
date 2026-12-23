@@ -153,8 +153,7 @@ def test_intervention_monitor_triggers() -> None:
 
     # 2. High uncertainty trigger
     obs = _make_obs()
-    act_open = StepAction.hold(GRIPPER_OPEN)
-    assert mon.check_policy_step(obs, act_open, step_idx=1, chunk_std=0.05, policy_version=5) == "high_uncertainty"
+    assert mon.check_policy_step(obs, GRIPPER_OPEN, step_idx=1, chunk_std=0.05, policy_version=5) == "high_uncertainty"
 
     # 3. Stagnation trigger
     mon_stall = InterventionMonitor(
@@ -165,7 +164,7 @@ def test_intervention_monitor_triggers() -> None:
     mon_stall.start_episode("t/stall")
     reasons = [
         mon_stall.check_policy_step(
-            _make_obs(ee_xyz=(0.2, 0.0, 0.15)), act_open, step_idx=i, chunk_std=0.0, policy_version=5
+            _make_obs(ee_xyz=(0.2, 0.0, 0.15)), GRIPPER_OPEN, step_idx=i, chunk_std=0.0, policy_version=5
         )
         for i in range(4)
     ]
@@ -188,7 +187,7 @@ def test_intervention_monitor_triggers() -> None:
     for i in range(5):
         div_reason = mon_div.check_policy_step(
             _make_obs(ee_xyz=(0.2 + 0.03 * i, 0.0, 0.15)),
-            act_open,
+            GRIPPER_OPEN,
             step_idx=i,
             chunk_std=0.0,
             policy_version=5,
@@ -208,13 +207,15 @@ def test_intervention_monitor_triggers() -> None:
         )
     )
     mon_mg.start_episode("t/mg")
-    act_close = StepAction.hold(GRIPPER_CLOSED)
     obs_empty = _make_obs(finger_mean=0.005)
-    assert mon_mg.check_policy_step(obs_empty, act_close, step_idx=0, chunk_std=0.0, policy_version=5) is None
-    assert mon_mg.check_policy_step(obs_empty, act_close, step_idx=1, chunk_std=0.0, policy_version=5) is None
-    assert mon_mg.check_policy_step(obs_empty, act_open, step_idx=2, chunk_std=0.0, policy_version=5) is None
-    assert mon_mg.check_policy_step(obs_empty, act_close, step_idx=3, chunk_std=0.0, policy_version=5) is None
-    assert mon_mg.check_policy_step(obs_empty, act_close, step_idx=4, chunk_std=0.0, policy_version=5) == "missed_grasp"
+    assert mon_mg.check_policy_step(obs_empty, GRIPPER_CLOSED, step_idx=0, chunk_std=0.0, policy_version=5) is None
+    assert mon_mg.check_policy_step(obs_empty, GRIPPER_CLOSED, step_idx=1, chunk_std=0.0, policy_version=5) is None
+    assert mon_mg.check_policy_step(obs_empty, GRIPPER_OPEN, step_idx=2, chunk_std=0.0, policy_version=5) is None
+    assert mon_mg.check_policy_step(obs_empty, GRIPPER_CLOSED, step_idx=3, chunk_std=0.0, policy_version=5) is None
+    assert (
+        mon_mg.check_policy_step(obs_empty, GRIPPER_CLOSED, step_idx=4, chunk_std=0.0, policy_version=5)
+        == "missed_grasp"
+    )
 
     # 6. Deadline rescue, curriculum_random, always_policy, and ASM gate
     assert mon_mg.check_pre_step(55, policy_version=5) == "deadline_rescue"
@@ -302,8 +303,10 @@ class _ScriptedLearner:
         return {"action_chunk": chunk, "chunk_std": self.chunk_std, "policy_version": 1}
 
 
-def _drive(learner: _ScriptedLearner, steps: int, **config: Any) -> tuple[dict[str, Any], list[float]]:
-    """Run a controller whose fingers follow the last command and rest on an object whenever they are closed."""
+def _drive(
+    learner: _ScriptedLearner, steps: int, *, closed_fingers: float = 0.025, **config: Any
+) -> tuple[dict[str, Any], list[float]]:
+    """Run a controller whose fingers follow the last command. By default they rest on an object when closed."""
     planner = _make_planner()
     ctrl = LiveImitationController(
         learner,  # type: ignore[arg-type]
@@ -318,7 +321,7 @@ def _drive(learner: _ScriptedLearner, steps: int, **config: Any) -> tuple[dict[s
     ctrl.reset("PutCarrotOnPlateInScene-v0/iid100/0", "put the carrot on the plate")
     grippers = [GRIPPER_OPEN]
     for _ in range(steps):
-        finger = 0.037 if grippers[-1] > 0.0 else 0.025
+        finger = 0.037 if grippers[-1] > 0.0 else closed_fingers
         grippers.append(ctrl.step(_make_obs(finger_mean=finger, sim_truth=_make_truth())).gripper)
     return ctrl.finish_episode(True, {}), grippers[1:]
 
@@ -334,6 +337,28 @@ def test_takeover_ignores_the_policy_action_it_replaces(opens: tuple[float, ...]
     out, grippers = _drive(_ScriptedLearner(*opens), 3, rescue_step=3)
     assert out["trigger_reasons"] == ["deadline_rescue"] and out["takeover_steps"] == [2]
     assert out["takeover"] == kind and grippers[-1] == gripper
+
+
+@pytest.mark.parametrize(
+    ("closed_fingers", "trigger", "takeovers", "contacts"),
+    [
+        (0.025, ["diverging"], [2], [2]),  # an object is held, so the farther plate becomes the target
+        (0.005, [], [], []),  # the fingers closed on nothing, so the target stays the object
+    ],
+)
+def test_holding_needs_a_close_that_was_executed(
+    closed_fingers: float, trigger: list[str], takeovers: list[int], contacts: list[int]
+) -> None:
+    """The close is proposed at step 1, while the fingers are still open, and shows its effect at step 2."""
+    out, _ = _drive(_ScriptedLearner(1.0, 0.0), 6, closed_fingers=closed_fingers, divergence_steps=1)
+    assert (out["trigger_reasons"], out["takeover_steps"]) == (trigger, takeovers)
+    assert out["grasp_contact_steps"] == contacts
+
+
+def test_empty_close_counts_after_the_policy_proposes_to_reopen() -> None:
+    learner = _ScriptedLearner(1.0, 0.0, 0.0, 1.0)
+    out, _ = _drive(learner, 4, closed_fingers=0.005, max_missed_grasps=1)
+    assert (out["trigger_reasons"], out["takeover_steps"], out["takeover"]) == (["missed_grasp"], [3], "grasp")
 
 
 def test_curriculum_handback_returns_control_to_the_policy() -> None:

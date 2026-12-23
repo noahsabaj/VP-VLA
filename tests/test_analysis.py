@@ -2,11 +2,17 @@
 
 from __future__ import annotations
 
+import copy
 import json
+import re
+from dataclasses import replace
+from functools import reduce
+from typing import Any
 
 import numpy as np
 import pytest
 
+from vpvla.__main__ import main
 from vpvla.analysis import (
     Run,
     compare_runs,
@@ -17,13 +23,26 @@ from vpvla.analysis import (
     offline_asm_eval,
     sign_flip,
 )
+from vpvla.config import EvalConfig
 from vpvla.controllers.selector import fit_two_model
 from vpvla.schema import EpisodeRecord, RunManifest, append_episode, write_manifest
+
+CLEAN = {
+    "commit": "abc",
+    "dirty": False,
+    "source_sha256": "code",
+    "simulator": {"commit": "def", "dirty": False, "source_sha256": "sim"},
+    "environment": {"simpler": {"numpy": "1.26"}},
+    "inputs": {
+        "checkpoint": {"path": "/a.pt", "sha256": "weights"},
+        "vlm/vocab": {"path": "/q", "sha256": "qwen"},
+    },
+}
 
 
 def _write_run(root, name: str, outcomes: list[tuple[str, int, bool]], controller_fn=None) -> Run:
     d = root / name
-    write_manifest(d, RunManifest(run_name=name, config={"controller": "planner"}))
+    write_manifest(d, RunManifest(name, {"controller": "planner"}, git_commit="abc", provenance=CLEAN))
     for task, ep_id, ok in outcomes:
         ctrl = controller_fn(task, ep_id, ok) if controller_fn else {"mode": "planner"}
         append_episode(
@@ -119,6 +138,94 @@ def test_index_comparison_refuses_to_drop_matched_episodes(tmp_path) -> None:
     assert compare_runs(a, b, unit_mode="index", draws=50).format_line() == (
         "a vs b: 100.0% vs 0.0% (+100.0 pp, 95% CI +100.0 to +100.0; 4 eps, 2 units: 2 up, 0 down; exact p = 0.5)"
     )
+
+
+def _with(base: dict[str, Any], path: str, value: Any) -> dict[str, Any]:
+    """A copy of nested settings with one of them changed. A dot separates the levels."""
+    out = copy.deepcopy(base)
+    *parents, last = path.split(".")
+    reduce(dict.__getitem__, parents, out)[last] = value
+    return out
+
+
+WEIGHTS = {"checkpoint": {"path": "/b.pt", "sha256": "other"}, "vlm/vocab": CLEAN["inputs"]["vlm/vocab"]}
+CONFIG = EvalConfig(name="x", controller="vla").to_dict()
+
+
+@pytest.mark.parametrize(
+    ("provenance", "config", "reason"),
+    [
+        (CLEAN, CONFIG, None),
+        ({}, CONFIG, "new has no provenance"),
+        (_with(CLEAN, "source_sha256", "newer"), CONFIG, "source digests"),
+        (_with(CLEAN, "dirty", True), CONFIG, "Modified or unknown source revision in new"),
+        (_with(CLEAN, "dirty", None), CONFIG, "Modified or unknown source revision in new"),
+        (_with(CLEAN, "commit", "unknown"), CONFIG, "Modified or unknown source revision in new"),
+        (_with(CLEAN, "simulator.dirty", True), CONFIG, "Modified or unknown source revision in new"),
+        (_with(CLEAN, "simulator.source_sha256", "newer"), CONFIG, "different simulators"),
+        (_with(CLEAN, "environment.simpler.numpy", "2.0"), CONFIG, "simpler.numpy  1.26 -> 2.0"),
+        (_with(CLEAN, "environment.mimic", {"numpy": "2.0"}), CONFIG, None),  # only the new run uses this service
+        # Other weights are fine when they are what the runs compare, and a defect under one name.
+        (_with(CLEAN, "inputs", WEIGHTS), CONFIG, "different policy files under the same settings"),
+        (_with(CLEAN, "inputs", WEIGHTS), _with(CONFIG, "policy.ckpt_path", "/b.pt"), None),
+        (_with(CLEAN, "inputs.vlm/vocab.sha256", "other"), _with(CONFIG, "policy.ckpt_path", "/b.pt"), "vlm"),
+        (_with(CLEAN, "inputs.vlm/tokens", {"sha256": "added"}), CONFIG, "different vlm files"),
+        (_with(CLEAN, "inputs.checkpoint.path", "/moved.pt"), CONFIG, None),
+        (_with(CLEAN, "inputs", {}), _with(CONFIG, "controller", "planner"), None),
+    ],
+)
+def test_comparison_needs_the_same_code_simulator_and_inputs(tmp_path, capsys, provenance, config, reason) -> None:
+    keys = [("PutSpoonOnTableClothInScene-v0", i) for i in range(12)]
+    for name, success in (("new", True), ("base", False)):
+        _write_run(tmp_path, name, [(t, i, success) for t, i in keys])
+    write_manifest(tmp_path / "base", RunManifest("base", CONFIG, git_commit="abc", provenance=CLEAN))
+    commit = provenance.get("commit", "unknown")
+    write_manifest(tmp_path / "new", RunManifest("new", config, git_commit=commit, provenance=provenance))
+    command = ["compare", str(tmp_path / "new"), str(tmp_path / "base")]
+    if reason is None:
+        main(command)
+        assert capsys.readouterr().out.endswith("exact p = 0.000488) [SIGNIFICANT]\n")
+        reason = "requested, although the recorded provenance matches"
+    else:
+        with pytest.raises(ValueError, match=rf"(?s)not comparable: .*{re.escape(reason)}.*--exploratory"):
+            main(command)
+        assert not capsys.readouterr().out
+    main([*command, "--exploratory"])
+    out = capsys.readouterr().out
+    assert "exploratory, no significance claim: " in out and reason in out and "SIGNIFICANT" not in out
+
+
+@pytest.mark.parametrize(
+    ("changes", "allowed"),
+    [
+        ({}, False),
+        ({"instruction_set": "synonyms"}, True),
+        ({"instruction_set": "synonyms", "workers": 1, "name": "y"}, True),
+        ({"instruction_set": "synonyms", "controller": "planner"}, False),
+    ],
+)
+def test_other_instructions_must_be_the_only_change(tmp_path, changes, allowed) -> None:
+    record = EpisodeRecord("t/iid1/0", "t", 0, 1, True, "put the spoon on the towel", True, 5, 1.0)
+    base = Run(tmp_path, RunManifest("base", CONFIG, git_commit="abc", provenance=CLEAN), [record])
+    manifest = RunManifest("new", {**CONFIG, **changes}, git_commit="abc", provenance=CLEAN)
+    new = Run(tmp_path, manifest, [replace(record, instruction="set the spoon down on the towel")])
+    if allowed:
+        assert compare_runs(new, base, draws=50).exploratory is None
+        return
+    with pytest.raises(ValueError, match="different instructions in 1 of 1 trials"):
+        compare_runs(new, base, draws=50)
+    (reason,) = compare_runs(new, base, draws=50, exploratory=True).exploratory
+    assert "different instructions" in reason
+
+
+def test_exploratory_option_never_pairs_different_layouts(tmp_path) -> None:
+    record = EpisodeRecord("t/iid1/0", "t", 0, 1, True, "put the spoon on the towel", True, 5, 1.0)
+    base, other = Run(tmp_path, None, [record]), Run(tmp_path, None, [replace(record, layout_seed=2)])
+    with pytest.raises(ValueError, match="Layout seed or mode mismatch"):
+        compare_runs(other, base, exploratory=True)
+    unproven = compare_runs(base, base, draws=50, exploratory=True)
+    _, (line,) = holm_report([replace(unproven, p_value=0.0)])
+    assert "SIGNIFICANT" not in line and "no provenance" in line
 
 
 def _write_costs(folder, rows: list[dict]) -> None:

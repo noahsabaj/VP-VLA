@@ -5,11 +5,23 @@ from __future__ import annotations
 import json
 import os
 import re
+from collections.abc import Callable, Collection
 from dataclasses import asdict, dataclass, field, fields
+from functools import reduce
 from pathlib import Path
 from typing import Any, Literal
 
-from .scenes import INSTRUCTION_NAMES, SUITES, TASKS, DepthNoise, MissingDepth, RGBNoise, get_task, suite_tasks
+from .scenes import (
+    INSTRUCTION_NAMES,
+    SUITES,
+    TASKS,
+    DepthNoise,
+    MissingDepth,
+    RGBNoise,
+    get_task,
+    measured_depth,
+    suite_tasks,
+)
 
 ControllerKind = Literal["vla", "planner", "selector", "takeover", "null"]
 PolicyKind = Literal["vpvla", "mimic"]
@@ -244,8 +256,6 @@ class PlannerConfig:
             ("none", "monocular", "target_plane", "second_view", "second_shared"),
             "depth_completion",
         )
-        if self.depth_completion != "none" and self.target_source != "camera":
-            raise ValueError(f"depth_completion={self.depth_completion!r} requires target_source='camera'")
         if not 0.0 < self.depth_completion_threshold <= 1.0:
             raise ValueError(f"depth_completion_threshold must be in (0, 1], got {self.depth_completion_threshold}")
 
@@ -279,27 +289,9 @@ class PolicyConfig:
             raise ValueError("Temporal aggregation applies only to VP-VLA")
         if self.action_aggregation in ("aligned", "gripper") and self.action_stride > 7:
             raise ValueError("The aligned forecast horizon is seven control steps")
-        if self.kind == "mimic" and self.action_instruction != "task":
-            raise ValueError("policy.kind='mimic' does not support action_instruction='subtask'")
-        if self.kind == "mimic":
-            if self.ckpt_path is not None:
-                raise ValueError(
-                    "policy.kind='mimic' does not read ckpt_path; set MIMIC_CHECKPOINTS, or --experiment, "
-                    "--action-model and --stats in policy_extra_args"
-                )
-            if self.action_stride != 1:
-                raise ValueError("policy.kind='mimic' does not read action_stride; use mimic_execute")
-        else:
-            if (
-                self.mimic_execute is not None
-                or self.mimic_action_steps is not None
-                or self.mimic_compile
-                or self.mimic_visual_prompts
-            ):
-                raise ValueError("mimic_* options require policy.kind='mimic'")
-            # argparse in the server also accepts abbreviations such as --ckpt.
-            if any(arg.partition("=")[0].startswith("--ck") for arg in self.policy_extra_args):
-                raise ValueError("Set the checkpoint with policy.ckpt_path (--ckpt), not in policy_extra_args")
+        # argparse in the server also accepts abbreviations such as --ckpt.
+        if self.kind == "vpvla" and any(arg.partition("=")[0].startswith("--ck") for arg in self.policy_extra_args):
+            raise ValueError("Set the checkpoint with policy.ckpt_path (--ckpt), not in policy_extra_args")
         for attr in ("action_stride", "sam_refresh_every", "mimic_execute", "mimic_action_steps"):
             _check_pos(getattr(self, attr), attr)
 
@@ -350,11 +342,14 @@ class EvalConfig:
     def needs_policy_server(self) -> bool:
         return self.controller in ("vla", "selector", "takeover")
 
+    def needs_planner(self) -> bool:
+        return self.controller in ("planner", "selector", "takeover")
+
     def needs_vp_servers(self) -> bool:
         return self.needs_policy_server() and (self.policy.kind == "vpvla" or self.policy.mimic_visual_prompts)
 
     def needs_planner_sam(self) -> bool:
-        return self.controller in ("planner", "selector", "takeover") and self.planner.target_source == "camera"
+        return self.needs_planner() and self.planner.target_source == "camera"
 
     def needs_planner_vlm(self) -> bool:
         return self.controller in ("planner", "selector") and self.planner.task_source in ("vlm", "vp")
@@ -384,7 +379,8 @@ class EvalConfig:
         if self.instruction_set != "default" and any(get_task(t).suite != "simpler" for t in tasks):
             raise ValueError(f"instruction_set={self.instruction_set!r} only applies to suite='simpler'")
         self.noise.validate()
-        if self.controller in ("planner", "selector", "takeover"):
+        self.reject_ignored_settings(allow=_RECORDED_UNREAD if self.controller == "vla" else ())
+        if self.needs_planner():
             self.planner.validate()
             if self.planner.depth_completion.startswith("second_") and (
                 self.noise.missing_depth != "target_mixed_80"
@@ -396,9 +392,7 @@ class EvalConfig:
         if self.needs_policy_server():
             self.policy.validate()
         _check_in(self.subtask_prompt, ("atomic", "episode"), "subtask_prompt")
-        if self.subtask_prompt != "atomic" and not self.per_subtask_routing:
-            raise ValueError("subtask_prompt requires per_subtask_routing")
-        if self.per_subtask_routing and (self.controller != "selector" or self.policy.kind != "vpvla"):
+        if self.per_subtask_routing and self.policy.kind != "vpvla":
             raise ValueError("per_subtask_routing requires a VP-VLA selector")
         if self.subtask_vla_max_steps < 1:
             raise ValueError("subtask_vla_max_steps must be positive")
@@ -410,17 +404,6 @@ class EvalConfig:
                     "policy.kind='mimic' with planner.task_source='vp' has not been validated; "
                     "use planner.task_source='rule' or 'vlm'"
                 )
-        else:
-            selector_only = {
-                "selector_path",
-                "energy_lambda",
-                "escalate_on_failure",
-                "escalate_margin",
-                "vla_confidence_probe",
-            }
-            ignored = [f.name for f in fields(self) if f.name in selector_only and getattr(self, f.name) != f.default]
-            if ignored:
-                raise ValueError(f"{', '.join(ignored)} requires controller='selector'")
         if self.controller == "takeover":
             if self.takeover_steps is None or len(self.takeover_steps) != 2:
                 raise ValueError("controller='takeover' requires takeover_steps=(lo, hi)")
@@ -429,8 +412,6 @@ class EvalConfig:
                 raise ValueError(f"takeover_steps must satisfy 1 <= lo <= hi, got {self.takeover_steps}")
             if self.planner.task_source != "rule":
                 raise ValueError("controller='takeover' only supports planner.task_source='rule'")
-        elif self.takeover_steps is not None:
-            raise ValueError("takeover_steps is only valid with controller='takeover'")
         _check_pos(self.workers, "workers")
         if not isinstance(self.spread_tasks, bool):
             raise ValueError("spread_tasks must be true or false")
@@ -443,6 +424,23 @@ class EvalConfig:
                 raise ValueError(f"episode_range must satisfy 0 <= start < end, got {self.episode_range}")
             if all(lo >= self.layouts.episodes_for(t) for t in tasks):
                 raise ValueError(f"episode_range {self.episode_range} is outside all task layouts")
+
+    def reads(self, name: str) -> bool:
+        """Whether this run uses a setting, such as 'policy.fast'."""
+        return all(is_read(self) for _, is_read, names in _READERS if name in names.split())
+
+    def reject_ignored_settings(self, allow: Collection[str] = ()) -> None:
+        """Raise when a changed setting would never be read by this run, except for the names in `allow`."""
+        unchanged = EvalConfig(self.name)
+        ignored = [
+            f"{name}={value!r} (needs {reader})"
+            for reader, is_read, names in _READERS
+            if not is_read(self)
+            for name in names.split()
+            if name not in allow and (value := _setting(self, name)) != _setting(unchanged, name)
+        ]
+        if ignored:
+            raise ValueError(f"This run would ignore {'; '.join(ignored)}")
 
     def to_dict(self) -> dict[str, Any]:
         data = asdict(self)
@@ -479,3 +477,103 @@ class EvalConfig:
     @classmethod
     def load(cls, path: str | Path) -> EvalConfig:
         return cls.from_dict(_load_structured_file(Path(path)))
+
+
+def _setting(cfg: EvalConfig, name: str) -> Any:
+    return reduce(getattr, name.split("."), cfg)
+
+
+def _vpvla(cfg: EvalConfig) -> bool:
+    return cfg.needs_policy_server() and cfg.policy.kind == "vpvla"
+
+
+def _planner_fast_matters(cfg: EvalConfig) -> bool:
+    """Whether planner.fast changes a server. The policy's servers, which a planner can share, follow policy.fast."""
+    own_sam = cfg.needs_planner_sam() and not (
+        cfg.needs_vp_servers() and cfg.planner.sam_extra_args in ([], cfg.policy.sam_extra_args)
+    )
+    own_vlm = cfg.needs_planner_vlm() and not cfg.needs_vp_servers()
+    return own_sam or own_vlm or cfg.needs_depth_server() or (cfg.needs_planner_sam() and not cfg.policy.fast)
+
+
+def _handoff_matters(cfg: EvalConfig) -> bool:
+    """Whether handoff_first_look matters.
+
+    It reuses a VLM plan for VP-VLA. A calibrated selector also requires False, and refuses escalation and energy
+    weights.
+    """
+    may_be_calibrated = not (cfg.escalate_on_failure or cfg.energy_lambda)
+    reuses_plan = _vpvla(cfg) and cfg.planner.task_source == "vlm"
+    return cfg.controller == "selector" and not cfg.per_subtask_routing and (may_be_calibrated or reuses_plan)
+
+
+# The archived transfer and sensor studies recorded these on policy runs, which never read them. Their scorers rebuild
+# and validate that configuration, so validate() accepts it. `vpvla eval` does not.
+_RECORDED_UNREAD = ("planner.task_source", "planner.planning_time", "policy.handoff_first_look")
+
+# What reads each setting that some runs do not use. A changed setting is rejected in a run that would ignore it.
+# Settings that are not listed are read by every run.
+_READERS: tuple[tuple[str, Callable[[EvalConfig], bool], str], ...] = (
+    ("a suite of tasks instead of a task list", lambda c: c.tasks is None, "suite"),
+    (
+        "a model server",
+        lambda c: c.needs_policy_server() or c.needs_planner_sam() or c.needs_planner_vlm(),
+        "mps use_unix_sockets use_shm",
+    ),
+    ("a policy or VLM server", lambda c: c.needs_policy_server() or c.needs_planner_vlm(), "batch_wait_ms"),
+    ("a policy", EvalConfig.needs_policy_server, "policy.kind policy.fast policy.policy_extra_args"),
+    (
+        "a VP-VLA policy",
+        _vpvla,
+        "policy.ckpt_path policy.action_instruction policy.action_stride policy.action_aggregation",
+    ),
+    (
+        "a mimic policy",
+        lambda c: c.needs_policy_server() and c.policy.kind == "mimic",
+        "policy.mimic_execute policy.mimic_action_steps policy.mimic_compile policy.mimic_visual_prompts",
+    ),
+    (
+        "a policy with visual prompts",
+        EvalConfig.needs_vp_servers,
+        "policy.sam_refresh_every policy.sam_extra_args policy.vlm_extra_args",
+    ),
+    ("a VLM server", lambda c: c.needs_vp_servers() or c.needs_planner_vlm(), "policy.vlm_seed_offset"),
+    (
+        "a planner",
+        EvalConfig.needs_planner,
+        "planner.task_source planner.target_source planner.planner_seed planner.pregrasp_height planner.place_height "
+        "planner.vlm_plan_min_score planner.planning_time planner.cloud_voxel planner.use_screw_precheck "
+        "planner.retry_perturb_m planner.retry_lower_z_m noise.missing_depth",
+    ),
+    ("a planner, or noise.rgb='same'", lambda c: c.needs_planner() or c.noise.rgb == "same", "noise.depth"),
+    (
+        "random noise",
+        lambda c: (
+            {c.noise.depth, c.noise.resolved_rgb} != {"none"}
+            or c.noise.missing_depth not in ("none", *measured_depth.MODES)
+        ),
+        "noise.seed",
+    ),
+    ("a planner that uses the camera", EvalConfig.needs_planner_sam, "planner.depth_completion planner.sam_extra_args"),
+    (
+        "planner.depth_completion='monocular'",
+        EvalConfig.needs_depth_server,
+        "planner.depth_completion_threshold planner.depth_model",
+    ),
+    ("a server that only the planner uses", _planner_fast_matters, "planner.fast"),
+    (
+        "controller='selector'",
+        lambda c: c.controller == "selector",
+        "selector_path energy_lambda escalate_on_failure per_subtask_routing",
+    ),
+    ("escalate_on_failure", lambda c: c.controller == "selector" and c.escalate_on_failure, "escalate_margin"),
+    ("a selector with a VP-VLA policy", lambda c: c.controller == "selector" and _vpvla(c), "vla_confidence_probe"),
+    ("a selector that can start the policy from the first look", _handoff_matters, "policy.handoff_first_look"),
+    ("per_subtask_routing", lambda c: c.controller == "selector" and c.per_subtask_routing, "subtask_prompt"),
+    (
+        "per_subtask_routing and a plan of several moves",
+        lambda c: c.controller == "selector" and c.per_subtask_routing and c.planner.task_source != "rule",
+        "subtask_vla_max_steps",
+    ),
+    ("controller='takeover'", lambda c: c.controller == "takeover", "takeover_steps"),
+)

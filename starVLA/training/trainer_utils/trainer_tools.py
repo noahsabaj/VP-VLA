@@ -5,6 +5,8 @@ from __future__ import annotations
 import torch
 import torch.distributed as dist
 
+IGNORE_INDEX = -100  # the label that the Hugging Face language-model loss skips
+
 
 def normalize_dotlist_args(args):
     """Convert ['--x.y', 'val'] and ['--flag'] to ['x.y=val', 'flag=true']."""

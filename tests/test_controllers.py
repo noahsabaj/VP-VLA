@@ -692,6 +692,34 @@ def test_later_looks_keep_the_marked_lookalike() -> None:
     np.testing.assert_allclose([ctrl.grasp.center, ctrl.place.center], [marked, marked], atol=1e-6)
 
 
+def test_looking_at_a_later_move_starts_without_the_earlier_failure() -> None:
+    planner = _FakePlanner(succeed=False)
+    ctrl = PickAndPlaceController(_motion(planner), ObjectLocalizer(_FakeSAM()), MultiStepRuleTaskPlanner())
+    obs = make_obs("put the spoon on the towel and the carrot on the plate")
+    ctrl.reset("TwoStepSpoonAndCarrot-v0/e11/0", obs.instruction)
+    assert ctrl.first_look(obs)["failure"] == "pregrasp plan failed: NoPath"
+    planner.succeed = True
+    found = ctrl.inspect_step(obs, 1)
+    assert found["failure"] is ctrl.stats["failure"] is None
+    assert [plan["success"] for plan in found["plans"]] == [True]
+
+
+def test_contact_on_the_way_is_recorded(tmp_path) -> None:
+    motion = MotionExecutor(planner=_FakePlanner(True), robot_spheres=lambda q: np.zeros((1, 4)))
+    adapter, asked = _FakeAdapter(max_steps=120), []
+    step = adapter.step
+
+    def step_with_contact(*args, **kwargs):
+        obs, *rest = step(*args, **kwargs)
+        obs.sim_truth.check_transit_contact = lambda holding: asked.append(holding) or holding
+        return obs, *rest
+
+    adapter.step = step_with_contact
+    ctrl = PickAndPlaceController(motion, ObjectLocalizer(target_source="sim"), RuleTaskPlanner())
+    record = evaluate_episode(adapter, ctrl, "PutSpoonOnTableClothInScene-v0", 0, tmp_path, save_video=False)
+    assert record.controller["transit_contact"] is True and set(asked) == {True, False}
+
+
 def test_only_points_of_the_planned_frame_lower_the_sam_threshold() -> None:
     lowered: set[str] = set()
 

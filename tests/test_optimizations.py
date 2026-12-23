@@ -81,6 +81,11 @@ def test_shm_pool_roundtrip_resize_and_cleanup() -> None:
         out2 = unpackb(raw2, shm_cache=recv)
         np.testing.assert_array_equal(out2["huge"], huge)
 
+        # A received array stays the same when the next message reuses its slot
+        kept = unpackb(packb(large1, shm_pool=pool), shm_cache=recv)
+        unpackb(packb(large1 + 1, shm_pool=pool), shm_cache=recv)
+        np.testing.assert_array_equal(kept, large1)
+
         # The transport does not change a 0-d shape or the order of a transposed array
         for arr in (np.array(5.0), large1.T):
             for sender, receiver in ((None, None), (pool, recv)):
@@ -1001,12 +1006,14 @@ def test_mimic_vp_inference_and_export(tmp_path: Path) -> None:
     # 2. MimicPolicyController overlays visual prompts when sam_client is attached (and handles blank text)
     seen_frames: list[np.ndarray] = []
 
+    sessions = set()
+
     class FakeMimicRpc:
         def reset_session(self, s, task):
-            pass
+            sessions.add(s)
 
         def end_session(self, s):
-            pass
+            sessions.remove(s)
 
         def step_session(self, s, image, task, ee_p, ee_q, gripper):
             seen_frames.append(image.copy())
@@ -1037,8 +1044,9 @@ def test_mimic_vp_inference_and_export(tmp_path: Path) -> None:
     ctrl.step(obs)
     assert sam_calls["n"] == 1  # step 1 reused cached overlay onto live RGB!
     assert seen_frames[0].sum() > 0  # crosshair + red box were drawn onto black RGB frame
+    assert len(sessions) == 1
     fin = ctrl.finish_episode(True, {})
-    assert fin["policy"] == "mimic_vp" and fin["visual_prompts"] is True
+    assert fin["policy"] == "mimic_vp" and fin["visual_prompts"] is True and not sessions
 
     # Blank-text shortcut control runs cleanly without triggering SAM
     obs_blank = _dummy_obs("")
@@ -1483,8 +1491,9 @@ def test_missed_grasp_keeps_the_policy_on_its_move() -> None:
     servers = _RecordingServers(1.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0, 0.0, 0.0, 1.0)
     planner = _MovesPlanner()
     selector = _selector(planner, servers.policy(), "vla", per_subtask_routing=True)
-    # The fingers close on nothing, which takes two steps, reopen, then close on the object and release it.
-    for finger in (0.037, 0.037, 0.028, 0.002, 0.002, 0.037, 0.037, 0.037, 0.037, 0.025, 0.025, 0.037, 0.037):
+    # The fingers close on nothing, which only the frame after the last close shows. They reopen, then close on the
+    # object and release it.
+    for finger in (0.037, 0.037, 0.029, 0.021, 0.002, 0.037, 0.037, 0.037, 0.037, 0.025, 0.025, 0.037, 0.037):
         selector.step(make_obs("put a on b and c on d", finger_mean=finger))
         assert planner.step_index == 0
     assert selector.policy_segments[0]["end"] == "release" and selector.policy_segments[0]["steps"] == 13

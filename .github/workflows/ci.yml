@@ -44,6 +44,8 @@ jobs:
           pip install torch==2.6.0 torchvision==0.21.0 --index-url https://download.pytorch.org/whl/cpu
           pip install -e '.[test]'
       - name: Run test suite
-        run: pytest -v
+        run: pytest -v --ignore=tests/test_end_to_end.py
+      - name: Run evaluations end to end with stand-ins for the simulator and the models
+        run: pytest -v --durations=0 tests/test_end_to_end.py
       - name: Verify paper ledger and manuscript numbers
         run: scripts/verify_results.sh

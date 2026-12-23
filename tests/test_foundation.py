@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import subprocess
+from dataclasses import replace
 from fnmatch import fnmatchcase
 from pathlib import Path
 from types import SimpleNamespace
@@ -202,7 +203,7 @@ def test_eval_config_validation_and_serialization(tmp_path) -> None:
         EvalConfig(name="bad", controller="selector").validate()
     with pytest.raises(ValueError, match="takeover_steps"):
         EvalConfig(name="bad", controller="takeover").validate()
-    with pytest.raises(ValueError, match="mimic"):
+    with pytest.raises(ValueError, match="action_instruction"):
         EvalConfig(
             name="bad",
             controller="vla",
@@ -278,10 +279,10 @@ def test_checkpoint_sidecar_prefers_the_run_folder(tmp_path) -> None:
     [
         ({"kind": "mimic", "ckpt_path": "/a.pt"}, "ckpt_path"),
         ({"kind": "mimic", "action_stride": 4}, "action_stride"),
-        ({"mimic_execute": 4}, "mimic_"),
-        ({"mimic_action_steps": 4}, "mimic_"),
-        ({"mimic_compile": True}, "mimic_"),
-        ({"mimic_visual_prompts": True}, "mimic_"),
+        ({"mimic_execute": 4}, "mimic_execute"),
+        ({"mimic_action_steps": 4}, "mimic_action_steps"),
+        ({"mimic_compile": True}, "mimic_compile"),
+        ({"mimic_visual_prompts": True}, "mimic_visual_prompts"),
         ({"policy_extra_args": ["--ckpt_path=/b.pt"]}, "ckpt_path"),
         ({"policy_extra_args": ["--ckpt", "/b.pt"]}, "ckpt_path"),
     ],
@@ -299,7 +300,7 @@ def test_policy_options_that_the_server_would_ignore_are_rejected(options, messa
         {"selector_path": "/nope"},
         {"energy_lambda": 5.0},
         {"escalate_on_failure": True},
-        {"escalate_margin": 0.5},
+        {"escalate_margin": 0.5, "escalate_on_failure": True},
         {"vla_confidence_probe": True},
     ],
 )
@@ -307,6 +308,59 @@ def test_selector_options_need_the_selector(option) -> None:
     with pytest.raises(ValueError, match=next(iter(option))):
         EvalConfig(name="x", controller="planner", **option).validate()
     EvalConfig(name="x", controller="selector", **{"selector_path": "asm.json", **option}).validate()
+
+
+def test_recorded_policy_runs_keep_planner_settings_that_new_runs_may_not_have() -> None:
+    from vpvla.__main__ import main
+
+    recorded = EvalConfig(
+        name="x",
+        controller="vla",
+        planner=PlannerConfig(task_source="vlm", planning_time=0.75),
+        policy=PolicyConfig(handoff_first_look=False),
+    )
+    recorded.validate()
+    with pytest.raises(ValueError, match=r"task_source='vlm' .*planning_time=0.75 .*handoff_first_look=False"):
+        recorded.reject_ignored_settings()
+    with pytest.raises(ValueError, match="retry_perturb_m"):
+        replace(recorded, planner=PlannerConfig(retry_perturb_m=0.0)).validate()
+    with pytest.raises(ValueError, match="task_source='vlm'"):
+        main(["eval", "--name", "x", "--controller", "vla", "--task-source", "vlm", "--dry-run"])
+
+
+@pytest.mark.parametrize(
+    ("flags", "fast"),
+    [
+        (["--controller", "planner"], (True, False)),
+        (["--controller", "vla"], (False, True)),
+        (["--controller", "selector", "--selector", "asm.json"], (False, False)),
+        (["--controller", "null"], None),
+        (["--controller", "planner", "--target-source", "sim"], None),
+    ],
+)
+def test_no_fast_changes_only_the_parts_that_run(flags, fast) -> None:
+    from vpvla.__main__ import _eval_config, build_parser
+
+    cfg = _eval_config(build_parser().parse_args(["eval", "--name", "x", "--no-fast", *flags]))
+    if fast is None:
+        with pytest.raises(ValueError, match="fast=False"):
+            cfg.validate()
+    else:
+        cfg.validate()
+        assert (cfg.policy.fast, cfg.planner.fast) == fast
+
+
+def test_task_list_replaces_the_suite_of_a_config_file(tmp_path) -> None:
+    from vpvla.__main__ import _eval_config, build_parser
+
+    path = tmp_path / "run.json"
+    path.write_text(json.dumps({"name": "x", "suite": "novel", "layouts": "iid18"}))
+    cfg = _eval_config(build_parser().parse_args(["eval", "--config", str(path), "--tasks", "CarrotOnNearPlate-v0"]))
+    cfg.validate()
+    assert cfg.resolved_tasks() == ["CarrotOnNearPlate-v0"]
+    cfg.suite = "novel"
+    with pytest.raises(ValueError, match="suite='novel'"):
+        cfg.validate()
 
 
 def test_ignored_depth_completion_and_empty_tasks_are_rejected() -> None:
@@ -359,11 +413,19 @@ def test_schema_manifest_episodes_and_resume(tmp_path) -> None:
         load_episodes(run_dir)
 
 
-def test_atomic_write_replaces_text_and_bytes(tmp_path) -> None:
+def test_atomic_write_replaces_text_and_bytes(tmp_path, monkeypatch) -> None:
     path = tmp_path / "state.json"
     atomic_write(path, "é\n")
     assert path.read_bytes() == "é\n".encode()
     atomic_write(path, b"\x00\x01")
+    assert path.read_bytes() == b"\x00\x01"
+
+    def fail(*paths):
+        raise OSError("disk full")
+
+    monkeypatch.setattr("vpvla.files.os.replace", fail)
+    with pytest.raises(OSError, match="disk full"):
+        atomic_write(path, "new")
     assert path.read_bytes() == b"\x00\x01"
     assert list(tmp_path.iterdir()) == [path]
 

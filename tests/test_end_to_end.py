@@ -131,11 +131,13 @@ RUNS: dict[str, dict[str, Any]] = {
     },
     "selector_moves": {
         **SELECTOR,
+        "selector_path": "models/per_move.json",
         "tasks": ["ClutteredSpoonOnTowel-v0", TWO_MOVES],
         "layouts": layouts(22),
         "planner": {"task_source": "vlm"},
         "policy": {"action_stride": 3, "sam_refresh_every": 2, "action_aggregation": "aligned", **SAM},
         "per_subtask_routing": True,
+        "escalate_on_failure": True,
         "workers": 1,
     },
     # The policy makes both moves. In one episode it misses the first object until its steps run out, and the planner
@@ -150,6 +152,31 @@ RUNS: dict[str, dict[str, Any]] = {
         "planner": {"task_source": "vlm"},
         "policy": {"action_stride": 3, "sam_refresh_every": 2, "action_aggregation": "aligned", **SAM},
         "per_subtask_routing": True,
+        "escalate_on_failure": True,
+        "workers": 1,
+    },
+    # The planner fails after a missed grasp or without a path, and the policy finishes the move with an empty gripper.
+    "selector_handover": {
+        **SELECTOR,
+        "tasks": ["ClutteredSpoonOnTowel-v0", TWO_MOVES],
+        "layouts": layouts(22, 4),
+        "noise": {"depth": "harsh"},
+        "planner": {"task_source": "vlm"},
+        "policy": {"action_stride": 3, "sam_refresh_every": 2, "action_aggregation": "aligned", **SAM},
+        "per_subtask_routing": True,
+        "escalate_on_failure": True,
+        "workers": 1,
+    },
+    # The planner cannot find the target with the object in its gripper, and the policy places it.
+    "selector_handover_holding": {
+        **SELECTOR,
+        "tasks": ["ClutteredSpoonOnTowel-v0", TWO_MOVES],
+        "layouts": layouts(22, 4),
+        "noise": {"missing_depth": "target"},
+        "planner": {"task_source": "vlm"},
+        "policy": {"action_stride": 3, "sam_refresh_every": 2, "action_aggregation": "aligned", **SAM},
+        "per_subtask_routing": True,
+        "escalate_on_failure": True,
         "workers": 1,
     },
     "depth_noise": {
@@ -228,6 +255,7 @@ RUNS: dict[str, dict[str, Any]] = {
         "planner": {"task_source": "vlm"},
         "policy": {"action_stride": 2, **SAM},
         "per_subtask_routing": True,
+        "escalate_on_failure": True,
         "subtask_prompt": "episode",
         "workers": 1,
     },
@@ -379,16 +407,19 @@ class Lab:
             "vla": {"features": ["grasp_turn_rad", "grasp_reach_m"], "tasks": [], **weights, "w": [-4.0, 1.0], "b": 3.0},
         }
         write_json(models / "selector.json", selector)
+        # Per-move routing tries the planner first unless the policy looks better by more than 0.25.
+        cautious = {**selector, "planner": {**selector["planner"], "b": -1.0}}
+        write_json(models / "per_move.json", cautious)
         # Also trusts the policy with objects that it cannot grasp.
-        write_json(models / "trusting.json", {**selector, "vla": {**selector["vla"], "b": 9.0}})
+        write_json(models / "trusting.json", {**cautious, "vla": {**selector["vla"], "b": 9.0}})
         calibration = {"mode": "request", "observations": {"put carrot on plate": [0, 1, 0]}}
         support = {"commands": ["put the spoon on the towel"], "pairs": [["carrot", "plate"]]}
         rule = {"rule": "calibrated-two-model", "calibration": calibration, "support": support}
         write_json(models / "calibrated.json", {**selector, **rule})
         tasks = {"tasks": [TWO_MOVES, "ClutteredSpoonOnTowel-v0"], "mean": [0.0] * 4, "std": [1.0] * 4}
         for name, weights in (("planner", [2.0, -0.5, 0.0, -3.0]), ("vla", [-4.0, 1.0, 0.0, 1.0])):
-            selector[name] = {**selector[name], **tasks, "w": weights}
-        write_json(models / "per_task.json", selector)
+            cautious[name] = {**cautious[name], **tasks, "w": weights}
+        write_json(models / "per_task.json", cautious)
 
         machine = {
             **pythons,
@@ -670,6 +701,13 @@ def test_golden_runs_cover_the_situations_they_are_for() -> None:
 
     def controllers(run: str) -> list[dict[str, Any]]:
         return [e["controller"] for e in episodes[run]]
+
+    # The planner hands over with and without the object in the gripper, also after it was tried first.
+    empty, holding = controllers("selector_handover"), controllers("selector_handover_holding")
+    for runs, held in ((empty, False), (holding, True)):
+        assert {event["holding"] for c in runs for event in c["escalation_events"]} == {held}
+        assert any(d.get("optimistic_try") for c in runs for d in c["subtask_decisions"])
+        assert any(s.get("end") == "release" and s["step_idx"] == 0 for c in runs for s in c["policy_segments"])
 
     # A point of the first frame no longer lies on a cube that was missed, or that an earlier move took away.
     moves = controllers("planner_three_moves")

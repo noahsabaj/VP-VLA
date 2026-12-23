@@ -524,7 +524,7 @@
     "ee_path_length_planner": 0.0,
     "transit_contact": false,
     "selector": {
-     "p_planner": 0.182426,
+     "p_planner": 0.075858,
      "p_vla": 0.577443,
      "choice": "vla"
     },
@@ -533,7 +533,7 @@
     "subtask_decisions": [
      {
       "step_idx": 0,
-      "p_planner": 0.182426,
+      "p_planner": 0.075858,
       "p_vla": 0.577443,
       "choice": "vla",
       "object": "spoon",
@@ -730,7 +730,7 @@
     "ee_path_length_planner": 0.0,
     "transit_contact": false,
     "selector": {
-     "p_planner": 0.182426,
+     "p_planner": 0.075858,
      "p_vla": 0.98359,
      "choice": "vla"
     },
@@ -739,7 +739,7 @@
     "subtask_decisions": [
      {
       "step_idx": 0,
-      "p_planner": 0.182426,
+      "p_planner": 0.075858,
       "p_vla": 0.98359,
       "choice": "vla",
       "object": "spoon",
@@ -993,7 +993,7 @@
     "ee_path_length_planner": 0.440909,
     "transit_contact": false,
     "selector": {
-     "p_planner": 0.817574,
+     "p_planner": 0.622459,
      "p_vla": 0.334542,
      "choice": "planner"
     },
@@ -1002,7 +1002,7 @@
     "subtask_decisions": [
      {
       "step_idx": 0,
-      "p_planner": 0.817574,
+      "p_planner": 0.622459,
       "p_vla": 0.334542,
       "choice": "planner",
       "object": "spoon",
@@ -1010,7 +1010,7 @@
      },
      {
       "step_idx": 1,
-      "p_planner": 0.817574,
+      "p_planner": 0.622459,
       "p_vla": 0.893745,
       "choice": "vla",
       "object": "carrot",
@@ -1264,7 +1264,7 @@
     "ee_path_length_planner": 0.304802,
     "transit_contact": false,
     "selector": {
-     "p_planner": 0.817574,
+     "p_planner": 0.622459,
      "p_vla": 0.956616,
      "choice": "vla"
     },
@@ -1273,7 +1273,7 @@
     "subtask_decisions": [
      {
       "step_idx": 0,
-      "p_planner": 0.817574,
+      "p_planner": 0.622459,
       "p_vla": 0.956616,
       "choice": "vla",
       "object": "spoon",
@@ -1281,7 +1281,7 @@
      },
      {
       "step_idx": 1,
-      "p_planner": 0.817574,
+      "p_planner": 0.622459,
       "p_vla": 0.35233,
       "choice": "planner",
       "object": "carrot",

@@ -4,7 +4,7 @@
   "config.yaml": "models/policy/config.yaml",
   "dataset_statistics.json": "models/policy/dataset_statistics.json",
   "planner_sam": "models/sam/detector.pt",
-  "selector": "models/selector.json",
+  "selector": "models/per_move.json",
   "vlm/config.json": "playground/Pretrained_models/Qwen3-VL-4B-Instruct/config.json",
   "vp_sam": "models/sam/detector.pt"
  },
@@ -530,7 +530,7 @@
     "ee_path_length_planner": 0.440909,
     "transit_contact": false,
     "selector": {
-     "p_planner": 0.817574,
+     "p_planner": 0.622459,
      "p_vla": 0.334542,
      "choice": "planner"
     },
@@ -539,7 +539,7 @@
     "subtask_decisions": [
      {
       "step_idx": 0,
-      "p_planner": 0.817574,
+      "p_planner": 0.622459,
       "p_vla": 0.334542,
       "choice": "planner",
       "object": "spoon",
@@ -713,7 +713,7 @@
     "ee_path_length_planner": 0.0,
     "transit_contact": false,
     "selector": {
-     "p_planner": 0.817574,
+     "p_planner": 0.622459,
      "p_vla": 0.956616,
      "choice": "vla"
     },
@@ -722,7 +722,7 @@
     "subtask_decisions": [
      {
       "step_idx": 0,
-      "p_planner": 0.817574,
+      "p_planner": 0.622459,
       "p_vla": 0.956616,
       "choice": "vla",
       "object": "spoon",
@@ -989,7 +989,7 @@
     "ee_path_length_planner": 0.440909,
     "transit_contact": false,
     "selector": {
-     "p_planner": 0.817574,
+     "p_planner": 0.622459,
      "p_vla": 0.334542,
      "choice": "planner"
     },
@@ -998,7 +998,7 @@
     "subtask_decisions": [
      {
       "step_idx": 0,
-      "p_planner": 0.817574,
+      "p_planner": 0.622459,
       "p_vla": 0.334542,
       "choice": "planner",
       "object": "spoon",
@@ -1006,7 +1006,7 @@
      },
      {
       "step_idx": 1,
-      "p_planner": 0.817574,
+      "p_planner": 0.622459,
       "p_vla": 0.893745,
       "choice": "vla",
       "object": "carrot",
@@ -1289,7 +1289,7 @@
     "ee_path_length_planner": 0.30084,
     "transit_contact": false,
     "selector": {
-     "p_planner": 0.817574,
+     "p_planner": 0.622459,
      "p_vla": 0.956616,
      "choice": "vla"
     },
@@ -1298,7 +1298,7 @@
     "subtask_decisions": [
      {
       "step_idx": 0,
-      "p_planner": 0.817574,
+      "p_planner": 0.622459,
       "p_vla": 0.956616,
       "choice": "vla",
       "object": "spoon",
@@ -1306,7 +1306,7 @@
      },
      {
       "step_idx": 1,
-      "p_planner": 0.817574,
+      "p_planner": 0.622459,
       "p_vla": 0.35103,
       "choice": "planner",
       "object": "carrot",

@@ -104,7 +104,6 @@ def export_everything(folder: Path) -> dict[str, Any]:
         entries,
         root / "mimic",
         root / "embeddings",
-        visual_prompts=True,
         make_encoder=lambda: lambda text: np.full((1, 512, 1024), len(text), np.float32),
         frames_reader=lambda path: np.repeat(np.load(path), len(np.load(path.with_name("episode.npz"))["actions"]), 0),
         saver=lambda data, path: exported.update({str(Path(path).relative_to(root)): data}),

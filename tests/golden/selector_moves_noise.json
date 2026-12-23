@@ -568,7 +568,7 @@
     "ee_path_length_planner": 0.0,
     "transit_contact": false,
     "selector": {
-     "p_planner": 0.817574,
+     "p_planner": 0.622459,
      "p_vla": 0.964529,
      "choice": "vla"
     },
@@ -577,7 +577,7 @@
     "subtask_decisions": [
      {
       "step_idx": 0,
-      "p_planner": 0.817574,
+      "p_planner": 0.622459,
       "p_vla": 0.964529,
       "choice": "vla",
       "object": "spoon",
@@ -585,7 +585,7 @@
      },
      {
       "step_idx": 1,
-      "p_planner": 0.377541,
+      "p_planner": 0.182426,
       "p_vla": 0.999678,
       "choice": "vla",
       "object": "carrot",
@@ -842,7 +842,7 @@
     "ee_path_length_planner": 0.0,
     "transit_contact": false,
     "selector": {
-     "p_planner": 0.817574,
+     "p_planner": 0.622459,
      "p_vla": 0.999786,
      "choice": "vla"
     },
@@ -851,7 +851,7 @@
     "subtask_decisions": [
      {
       "step_idx": 0,
-      "p_planner": 0.817574,
+      "p_planner": 0.622459,
       "p_vla": 0.999786,
       "choice": "vla",
       "object": "spoon",
@@ -859,7 +859,7 @@
      },
      {
       "step_idx": 1,
-      "p_planner": 0.804929,
+      "p_planner": 0.602859,
       "p_vla": 0.999625,
       "choice": "vla",
       "object": "carrot",

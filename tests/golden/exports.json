@@ -46,7 +46,7 @@
    "pick up the carrot and put it on the plate": 1,
    "put the spoon on the towel and the carrot on the plate": 1
   },
-  "visual_prompts": true
+  "visual_prompts": false
  },
  "files": {
   "mimic/PutCarrotOnPlateInScene-v0__e1__0.safetensors": {
@@ -58,7 +58,7 @@
      640,
      3
     ],
-    "sha256": "8c89956df8a15f91f19dbed0b7a1213f24d8fc4133a4abe5a0cb3dcb2f88e374"
+    "sha256": "4d5dcc4723c543ef9cddad6545157c52fb528ca1e0e274d0cf27d33be587f5e4"
    },
    "eef_pose_lowdim": {
     "dtype": "float64",
@@ -527,7 +527,7 @@
      640,
      3
     ],
-    "sha256": "e29f7724f3c7f2d521f9e9e0a85d5fe100fd51d615039521eb95ab8368a8b62d"
+    "sha256": "5319c5a4fa603cd501927bb6001fa64460eab83705c923c14afec98cf7bfc1bc"
    },
    "eef_pose_lowdim": {
     "dtype": "float64",

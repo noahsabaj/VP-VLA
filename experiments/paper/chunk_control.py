@@ -12,12 +12,9 @@ from statistics import mean
 
 import numpy as np
 
-from experiments.transfer.export import _json
-from experiments.transfer.prepare import _write_immutable
-from experiments.transfer.score import _contrast
-from vpvla.analysis import Run
+from experiments.common import load_verified, paired_contrast, write_csv, write_immutable, write_json
 from vpvla.config import EvalConfig, LayoutConfig, PolicyConfig
-from vpvla.provenance import check_config, check_identity, file_digest
+from vpvla.provenance import check_identity, file_digest
 from vpvla.scenes import suite_tasks
 from vpvla.schema import matched_keys
 
@@ -71,17 +68,13 @@ def schedule(checkpoint: str, confirmation: bool = False):
             yield block, arm, cfg
 
 
-def measured(arm, record, seed=SEED):
+def measured(arm, record):
     data = record.controller
     changes = data["command_changes"]
     if (
         (data["action_stride"], data["sam_refresh_every"], data["action_aggregation"]) != CELLS[arm]
         or any(state != ("CLOSED" if n % 2 == 0 else "OPEN") for n, (_, state) in enumerate(changes))
         or record.steps != 120
-        or record.layout_seed != seed
-        or not record.layout_per_episode
-        or not record.layout_truth
-        or not record.instruction
         or data["policy_queries"] != record.model_calls["vla"]["calls"]
     ):
         raise ValueError("Unmatched trial or invalid command trace")
@@ -106,16 +99,10 @@ def extract(root: Path, confirmation=False):
     sources = {}
     blocks = {}
     for block, arm, cfg in schedule("checkpoint", confirmation):
-        run = Run.load(root / cfg.name)
-        stamp = run.manifest
         expected = {(task, i + block * 8) for task, i in KEYS}
-        if not stamp or run.name != cfg.name or len(run.records) != len(expected) or set(run.by_key) != expected:
-            raise ValueError(f"Expected the full arm {arm}")
-        cfg.policy.ckpt_path = stamp.config["policy"]["ckpt_path"]
-        check_config(stamp.config, cfg.to_dict(), ignore=set())
+        run = load_verified(root / cfg.name, cfg, seed=cfg.layouts.seed, keys=expected)
+        stamp = run.manifest
         meta = stamp.provenance
-        if meta["dirty"] is not False or meta["simulator"]["dirty"] is not False or meta["commit"] != stamp.git_commit:
-            raise ValueError("Unverified source revision")
         if first is None:
             first = run
             origin = json.loads(
@@ -130,7 +117,7 @@ def extract(root: Path, confirmation=False):
             raise ValueError("Mixed revisions across arms")
         check_identity(first.manifest.provenance, meta)
         matched_keys(blocks.setdefault(block, run.by_key), run.by_key, same_instruction=True)
-        rows.extend(measured(arm, r, cfg.layouts.seed) for _, r in sorted(run.by_key.items()))
+        rows.extend(measured(arm, r) for _, r in sorted(run.by_key.items()))
         sources[run.name] = {
             "episodes": file_digest(run.path / "episodes.jsonl"),
             "manifest": file_digest(run.path / "run.json"),
@@ -200,7 +187,7 @@ def _totals(cells):
 def _confirmation(cells, outcomes):
     a, b = CONFIRM
     left, right = cells[a], cells[b]
-    delta = _contrast(outcomes[b], outcomes[a], clustered=True)
+    delta = paired_contrast(outcomes[b], outcomes[a], clustered=True)
     times = np.array([[math.fsum(group[t, i]["seconds"] for t in TASKS) for i in range(16)] for group in (left, right)])
     # Draw complete task groups in the same order for both arms.
     draw = np.random.default_rng(0).integers(0, 16, size=(10000, 16))
@@ -231,7 +218,7 @@ def summarize(records, confirmation=False):
         *((name, "two_direct") for name in CELLS if name not in ("one_aligned", "two_direct")),
         ("two_aligned", "one_aligned"),
     ]:
-        diff = _contrast(outcomes[a], outcomes[b], clustered=True)
+        diff = paired_contrast(outcomes[a], outcomes[b], clustered=True)
         diff.update(
             episodes_won=sum(outcomes[a][k] > outcomes[b][k] for k in KEYS),
             episodes_lost=sum(outcomes[a][k] < outcomes[b][k] for k in KEYS),
@@ -254,7 +241,7 @@ def main():
             parser.error("Specify an output folder for lab configurations")
         path = args.prepare.resolve() / "marriage/runs/vlapl/checkpoints/steps_20000_pytorch_model.pt"
         for _, _, cfg in schedule(str(path), args.confirmation):
-            _write_immutable(args.out / "configs" / f"{cfg.name}.json", cfg.to_dict())
+            write_immutable(args.out / "configs" / f"{cfg.name}.json", cfg.to_dict())
             print(cfg.name)
         return
     out = args.out or (OUT / "confirmation" if args.confirmation else OUT)
@@ -263,13 +250,10 @@ def main():
         rows, evidence = extract(args.raw, args.confirmation)
         result = summarize(rows, args.confirmation)
         out.mkdir(parents=True, exist_ok=True)
-        with table.open("w", newline="") as stream:
-            w = csv.DictWriter(stream, fieldnames=rows[0].keys(), lineterminator="\n")
-            w.writeheader()
-            w.writerows(rows)
+        write_csv(table, rows)
         evidence["trials"] = file_digest(table)
-        _json(meta, evidence)
-        _json(summary, result)
+        write_json(meta, evidence)
+        write_json(summary, result)
     with table.open() as stream:
         result = summarize(csv.DictReader(stream), args.confirmation)
     if file_digest(table) != json.loads(meta.read_text())["trials"] or result != json.loads(summary.read_text()):

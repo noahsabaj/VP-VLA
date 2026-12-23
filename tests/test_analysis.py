@@ -9,11 +9,7 @@ import pytest
 
 from vpvla.analysis import (
     Run,
-    auc,
-    auc_ranks,
     compare_runs,
-    delong,
-    ece,
     holm,
     holm_report,
     import_legacy_run,
@@ -56,13 +52,6 @@ def test_stats_core() -> None:
     assert p_mc == pytest.approx(2 / 2**8)
     assert sign_flip(new - base, scale=1) == pytest.approx(p_mc)
 
-    scores = np.array([0.1, 0.2, 0.8, 0.9, 0.7, 0.3])
-    labels = np.array([0, 0, 1, 1, 1, 0], dtype=float)
-    assert auc(scores, labels) == pytest.approx(1.0)
-    assert auc_ranks(scores, labels) == pytest.approx(1.0)
-    a, b, p_dl = delong(scores, np.full_like(scores, 0.5), labels)
-    assert a == pytest.approx(1.0) and b == pytest.approx(0.5) and p_dl < 0.05
-    assert ece(scores, labels, bins=5) >= 0.0
     assert holm([0.001, 0.03, 0.2], alpha=0.05) == [True, False, False]
 
 
@@ -110,6 +99,66 @@ def test_run_summary_compare_holm_and_offline_asm(tmp_path) -> None:
     assert off["oracle_rate"] == pytest.approx(1.0)
 
 
+def test_index_comparison_refuses_to_drop_matched_episodes(tmp_path) -> None:
+    long, short = "ClutteredSpoonOnTowel-v0", "CarrotOnNearPlate-v0"
+    keys = [(long, i) for i in range(6)] + [(short, i) for i in range(2)]
+    new = _write_run(tmp_path, "new", [(t, i, i >= 2) for t, i in keys])
+    base = _write_run(tmp_path, "base", [(t, i, False) for t, i in keys])
+
+    with pytest.raises(ValueError, match="4 of 8 matched episodes"):
+        compare_runs(new, base, unit_mode="index", draws=50)
+    by_episode = compare_runs(new, base, unit_mode="episode", draws=50)
+    assert (by_episode.n_episodes, by_episode.n_dropped) == (8, 0)
+    partial = compare_runs(new, base, unit_mode="index", draws=50, allow_partial=True)
+    assert (partial.n_episodes, partial.n_dropped) == (4, 4)
+    assert "4 matched eps dropped" in partial.format_line()
+
+    balanced = [k for k in keys if k[1] < 2]
+    a = _write_run(tmp_path, "a", [(t, i, True) for t, i in balanced])
+    b = _write_run(tmp_path, "b", [(t, i, False) for t, i in balanced])
+    assert compare_runs(a, b, unit_mode="index", draws=50).format_line() == (
+        "a vs b: 100.0% vs 0.0% (+100.0 pp, 95% CI +100.0 to +100.0; 4 eps, 2 units: 2 up, 0 down; exact p = 0.5)"
+    )
+
+
+def _write_costs(folder, rows: list[dict]) -> None:
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "episode_costs.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+
+
+def test_legacy_import_refuses_repeated_episodes(tmp_path) -> None:
+    task = "PutSpoonOnTableClothInScene-v0"
+    rows = [{"env_name": task, "obj_episode_id": i, "success": i == 0, "steps": 5} for i in range(2)]
+    for level in ("harsh", "none"):
+        _write_costs(tmp_path / "levels" / level / task / "eps_0_2", rows)
+    with pytest.raises(ValueError, match=r"harsh.*none.*one condition"):
+        import_legacy_run(tmp_path / "levels", tmp_path / "out")
+    assert not (tmp_path / "out").exists()
+    assert import_legacy_run(tmp_path / "levels" / "harsh", tmp_path / "out") == 2
+
+    _write_costs(tmp_path / "repeated" / task, [rows[0], rows[0]])
+    with pytest.raises(ValueError, match="episode 0"):
+        import_legacy_run(tmp_path / "repeated", tmp_path / "out_repeated")
+
+    videos = tmp_path / "videos" / task
+    videos.mkdir(parents=True)
+    for outcome in ("success", "failure"):
+        (videos / f"{outcome}_obj_episode_0.mp4").write_bytes(b"")
+    with pytest.raises(ValueError, match=r"failure_obj_episode_0.*success_obj_episode_0"):
+        import_legacy_run(tmp_path / "videos", tmp_path / "out_videos")
+
+
+def test_legacy_import_keeps_gpu_energy(tmp_path) -> None:
+    task = "PutSpoonOnTableClothInScene-v0"
+    row = {"env_name": task, "success": True, "steps": 5, "seconds": 2.0}
+    metered, unmetered = {**row, "obj_episode_id": 0, "gpu_joules": 5000}, {**row, "obj_episode_id": 1}
+    _write_costs(tmp_path / "run" / task, [metered, unmetered])
+    assert import_legacy_run(tmp_path / "run", tmp_path / "costs_only") == 2
+    records = Run.load(tmp_path / "costs_only").records
+    assert [r.gpu_energy_joules for r in records] == [5000.0, None]
+    assert [r.wall_seconds for r in records] == [2.0, 2.0]
+
+
 def test_import_legacy_run(tmp_path) -> None:
     # Case 1: legacy planner_stats.jsonl + episode_costs.jsonl
     leg_p = tmp_path / "leg_planner"
@@ -140,6 +189,7 @@ def test_import_legacy_run(tmp_path) -> None:
                 "steps": 33,
                 "seconds": 4.2,
                 "model": {"sam": {"calls": 2, "seconds": 0.4}},
+                "gpu_joules": 5000.0,
             }
         )
         + "\n",
@@ -149,6 +199,8 @@ def test_import_legacy_run(tmp_path) -> None:
     assert import_legacy_run(leg_p, out_p) == 1
     loaded_p = Run.load(out_p)
     assert loaded_p.records[0].success is True and loaded_p.records[0].wall_seconds == pytest.approx(4.2)
+    assert loaded_p.records[0].gpu_energy_joules == 5000.0
+    assert loaded_p.records[0].model_calls == {"sam": {"calls": 2, "seconds": 0.4}}
 
     # Case 2: oldest legacy VLA run with .mp4 filenames only
     leg_v = tmp_path / "leg_vla"

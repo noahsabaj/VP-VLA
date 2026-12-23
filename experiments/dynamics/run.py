@@ -11,6 +11,7 @@ import numpy as np
 
 from vpvla.analysis import Run
 from vpvla.controllers.selector import extract_features
+from vpvla.files import atomic_write
 from vpvla.provenance import file_digest
 from vpvla.scenes import suite_tasks
 from vpvla.schema import matched_keys
@@ -205,7 +206,12 @@ def trajectory(data, seed: int, decay: float, steps: int = 16384):
 def delayed(curve: list[dict]) -> dict:
     fit = next((p for p in curve if p["train"]["label_accuracy"] >= 0.99), None)
     if fit is None:
-        return {"step_at_fit": None, "delayed_gain": False}
+        return {
+            "step_at_fit": None,
+            "at_fit": None,
+            "final": curve[-1]["test"]["label_accuracy"],
+            "delayed_gain": False,
+        }
     acc = fit["test"]["label_accuracy"]
     late = curve[-3:]
     return {
@@ -274,12 +280,13 @@ def main():
     n = len(data[0])
     widths = feature_counts(n)
     args.out.mkdir(parents=True, exist_ok=True)
+    cohort = args.out / "trials.npz"
+    if source.resolve() != cohort.resolve():
+        cohort.write_bytes(source.read_bytes())
 
     def write(name, value):
-        path = args.out / name
-        temp = path.with_suffix(".tmp")
-        temp.write_text(json.dumps(value, sort_keys=True, allow_nan=False, separators=(",", ":")) + "\n")
-        temp.replace(path)
+        text = json.dumps(value, sort_keys=True, allow_nan=False, separators=(",", ":"))
+        atomic_write(args.out / name, text + "\n")
 
     print("Matched data", n, len(data[2]), flush=True)
     write("cohort.json", context)

@@ -11,7 +11,7 @@ from vpvla.services.depth import align_monocular_depth
 
 from .base import Observation
 from .geometry import CameraView, depth_roughness, short_width
-from .motion import FINGER_OPEN
+from .motion import FINGER_CLOSED, FINGER_OPEN
 
 SAM_THRESHOLDS = (0.5, 0.3, 0.1, 0.03)
 
@@ -42,13 +42,15 @@ class LocatedObject:
     center: np.ndarray  # (2,) xy meters in base frame
     top: float
     bottom: float
-    prompt: str = ""
     points_xy: np.ndarray | None = None
-    mask: np.ndarray | None = None
     sam_score: float | None = None
-    covers_point: bool = False
     error_xy: float | None = None
     error_3d: float | None = None
+
+    @property
+    def center3(self) -> np.ndarray:
+        """(3,) object center, halfway between top and bottom."""
+        return np.array([self.center[0], self.center[1], 0.5 * (self.top + self.bottom)], dtype=np.float64)
 
 
 class ObjectLocalizer:
@@ -85,11 +87,16 @@ class ObjectLocalizer:
         which: str,
         *,
         point: tuple[float, float] | list[float] | None = None,
+        point_is_hint: bool = False,
         step_index: int = 0,
         features_out: dict[str, Any] | None = None,
         vlm_sam_log: list[dict[str, Any]] | None = None,
     ) -> LocatedObject | None:
-        """Locate object (`which`='grasp' or 'place') and optionally record first-frame features."""
+        """Locate object (`which`='grasp' or 'place') and optionally record first-frame features.
+
+        SAM's threshold drops until a mask covers `point`. Set `point_is_hint` when the point comes from an
+        earlier frame: the object may have moved, so the point only chooses among the first masks found.
+        """
         truth = None
         if step_index == 0 and obs.sim_truth is not None:
             truth = obs.sim_truth.grasp_object if which == "grasp" else obs.sim_truth.place_target
@@ -97,7 +104,7 @@ class ObjectLocalizer:
         if self.target_source == "sim":
             if truth is None:
                 return None
-            return LocatedObject(center=truth["center"], top=truth["top"], bottom=truth["bottom"], prompt="sim")
+            return LocatedObject(center=truth["center"], top=truth["top"], bottom=truth["bottom"])
 
         if not name or self.sam is None:
             return None
@@ -112,7 +119,7 @@ class ObjectLocalizer:
             if len(masks) == 0:
                 continue
             found_any = found_any or (masks, scores)
-            if point is None or any(mask_contains(m, point) for m in masks):
+            if point is None or point_is_hint or any(mask_contains(m, point) for m in masks):
                 break
         else:
             if found_any is None:
@@ -130,11 +137,9 @@ class ObjectLocalizer:
 
         # Optional scale-aligned monocular depth completion fallback when object depth is missing
         if self.depth_client is not None:
-            m_bool = mask.astype(bool)
-            raw_valid_frac = float((m_bool & (view.depth > 1e-3) & (view.depth < 2.0)).sum() / max(int(m_bool.sum()), 1))
-            if raw_valid_frac < self.depth_completion_threshold:
+            if view.valid_fraction(mask) < self.depth_completion_threshold:
                 mono = self.depth_client.predict(image)
-                completed = align_monocular_depth(view.depth, mono, fill_mask=m_bool)
+                completed = align_monocular_depth(view.depth, mono, fill_mask=mask.astype(bool))
                 view.fill_missing_depth(completed)
                 pts = view.object_points(mask)
                 if features_out is not None:
@@ -142,7 +147,6 @@ class ObjectLocalizer:
                     features_out[f"{which}_completed_points"] = len(pts)
 
         rejected = bool(self.min_score and score < self.min_score)
-        covers = point is not None and mask_contains(mask, point)
         if vlm_sam_log is not None:
             vlm_sam_log.append(
                 {
@@ -150,7 +154,7 @@ class ObjectLocalizer:
                     "which": which,
                     "name": name,
                     "score": score,
-                    "covers_point": covers,
+                    "covers_point": point is not None and mask_contains(mask, point),
                     "rejected": rejected,
                 }
             )
@@ -168,24 +172,11 @@ class ObjectLocalizer:
                 center = corrected
         top = float(np.percentile(pts[:, 2], 95))
         bottom = float(np.percentile(pts[:, 2], 5))
-        err_xy, err_3d = None, None
+        found = LocatedObject(center=center, top=top, bottom=bottom, points_xy=pts[:, :2], sam_score=score)
         if truth is not None:
-            center3 = np.r_[center, 0.5 * (top + bottom)]
-            err_xy = float(np.linalg.norm(center - truth["center"]))
-            err_3d = float(np.linalg.norm(center3 - truth["center3"]))
-
-        return LocatedObject(
-            center=center,
-            top=top,
-            bottom=bottom,
-            prompt=name,
-            points_xy=pts[:, :2],
-            mask=mask,
-            sam_score=score,
-            covers_point=covers,
-            error_xy=err_xy,
-            error_3d=err_3d,
-        )
+            found.error_xy = float(np.linalg.norm(center - truth["center"]))
+            found.error_3d = float(np.linalg.norm(found.center3 - truth["center3"]))
+        return found
 
     @staticmethod
     def _record_features(
@@ -198,9 +189,7 @@ class ObjectLocalizer:
         features[f"{which}_sam3_ambiguity"] = float(s_sorted[-2] / max(s_sorted[-1], 1e-6)) if len(s_sorted) > 1 else 0.0
         features[f"{which}_mask_px"] = int(m.sum())
         features[f"{which}_points"] = len(pts)
-        features[f"{which}_valid_depth_frac"] = float(
-            (m & (view.depth > 1e-3) & (view.depth < 2.0)).sum() / max(int(m.sum()), 1)
-        )
+        features[f"{which}_valid_depth_frac"] = view.valid_fraction(m)
         roughness = depth_roughness(view.depth, m)
         features[f"{which}_depth_roughness"] = roughness
         if len(pts) >= 5:
@@ -214,5 +203,5 @@ class ObjectLocalizer:
             features[f"{which}_width"] = width
             features[f"{which}_depth_roughness_rel"] = roughness / max(width, 0.005)
             if which == "grasp":
-                span = 2.0 * (FINGER_OPEN - 0.015)
+                span = 2.0 * (FINGER_OPEN - FINGER_CLOSED)
                 features["grasp_grip_margin"] = (span - width) / span

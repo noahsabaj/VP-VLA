@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import logging
 import os
 import random
 import time
@@ -18,23 +19,62 @@ from omegaconf import OmegaConf
 from tqdm import tqdm
 from transformers import get_scheduler
 
-from starVLA.dataloader import build_dataloader
+from starVLA.dataloader import action_indices, build_dataloader
 from starVLA.model.framework import build_framework
 from starVLA.training.action_probe import action_errors, probe_digest, validation_batch
 from starVLA.training.trainer_utils.trainer_tools import (
     TrainerUtils,
     build_param_lr_groups,
+    is_main_process,
     normalize_dotlist_args,
 )
 
 os.environ["TOKENIZERS_PARALLELISM"] = "false"
 logger = get_logger(__name__)
+IGNORE_INDEX = -100
+
+
+def validate_config(cfg) -> None:
+    """Reject settings that this trainer does not support, before anything is loaded."""
+    if cfg.trainer.get("is_resume", False):
+        raise ValueError("trainer.is_resume is not supported; training only starts from trainer.pretrained_checkpoint")
+    if (steps := cfg.trainer.get("gradient_accumulation_steps", 1)) != 1:
+        raise ValueError(f"trainer.gradient_accumulation_steps must be 1, got {steps}")
+    dataset_py = cfg.datasets.vla_data.dataset_py
+    if not cfg.get("use_inline_vp", True) or dataset_py != "visual_prompt_datasets_inline_vp":
+        raise ValueError(
+            "The visual-prompt loss needs use_inline_vp=true and dataset_py=visual_prompt_datasets_inline_vp, "
+            f"got use_inline_vp={cfg.get('use_inline_vp')} and dataset_py={dataset_py}"
+        )
+
+
+def _answer_span(tokens: list[int], answer: str, tokenizer) -> tuple[int, int]:
+    """Find the shortest token span that spells `answer`, nearest to the end of the prompt."""
+
+    def spells(start: int, end: int) -> bool:
+        return answer in tokenizer.decode(tokens[start:end], clean_up_tokenization_spaces=False)
+
+    start = next((i for i in reversed(range(len(tokens))) if spells(i, len(tokens))), None)
+    if start is None:
+        raise ValueError(f"The tokenized prompt does not contain the answer {answer!r}")
+    return start, next(end for end in range(start + 1, len(tokens) + 1) if spells(start, end))
+
+
+def answer_labels(input_ids: torch.Tensor, attention_mask: torch.Tensor, answers: list[str], tokenizer) -> torch.Tensor:
+    """Supervise only the tokens of each row's answer, not padding, image tokens or the rest of the prompt."""
+    labels = torch.full_like(input_ids, IGNORE_INDEX)
+    for row, answer in enumerate(answers):
+        positions = attention_mask[row].nonzero().flatten()
+        start, end = _answer_span(input_ids[row, positions].tolist(), answer, tokenizer)
+        span = positions[start:end]
+        labels[row, span] = input_ids[row, span]
+    return labels
 
 
 def setup_directories(cfg) -> Path:
     cfg.output_dir = os.path.join(cfg.run_root_dir, cfg.run_id)
     output_dir = Path(cfg.output_dir)
-    if not dist.is_initialized() or dist.get_rank() == 0:
+    if is_main_process():
         (output_dir / "checkpoints").mkdir(parents=True, exist_ok=True)
     if dist.is_initialized():
         dist.barrier()
@@ -63,34 +103,21 @@ def setup_optimizer_and_scheduler(model, cfg):
 
 
 class VisualPromptTrainer(TrainerUtils):
-    """Unified VLA + Visual Prompt trainer (supports inline VP samples from the VLA batch)."""
+    """Trains the action head and the visual-prompt answers, both from the samples of one VLA batch."""
 
-    def __init__(
-        self,
-        cfg,
-        model,
-        vla_train_dataloader,
-        optimizer,
-        lr_scheduler,
-        accelerator,
-        *,
-        vp_train_dataloader=None,
-        inline_vp: bool = True,
-    ):
+    def __init__(self, cfg, model, vla_train_dataloader, optimizer, lr_scheduler, accelerator):
         self.config = cfg
         self.model = model
         self.vla_train_dataloader = vla_train_dataloader
-        self.vp_train_dataloader = vp_train_dataloader
         self.optimizer = optimizer
         self.lr_scheduler = lr_scheduler
         self.accelerator = accelerator
-        self.inline_vp = inline_vp
         self.completed_steps = 0
         self.probes = {}
         self.probe_hashes = {}
-        validation = validation_batch(cfg, vla_train_dataloader.dataset, inline_vp=inline_vp)
+        validation = validation_batch(cfg, vla_train_dataloader.dataset)
         if validation is not None:
-            self.probes["validation"] = (validation, [])
+            self.probes["validation"] = validation
             self.probe_hashes["validation"] = probe_digest(validation)
         self.vp_loss_scale = getattr(cfg.trainer.loss_scale, "visual_prompt", 0.1)
         self.vp_max_samples_per_batch = int(getattr(cfg.datasets.vla_data, "vp_max_samples_per_batch", 8))
@@ -114,16 +141,9 @@ class VisualPromptTrainer(TrainerUtils):
         )
         self.print_trainable_parameters(self.model)
 
-        if self.vp_train_dataloader is not None:
-            self.model, self.optimizer, self.vla_train_dataloader, self.vp_train_dataloader = (
-                self.setup_distributed_training(
-                    self.accelerator, self.model, self.optimizer, self.vla_train_dataloader, self.vp_train_dataloader
-                )
-            )
-        else:
-            self.model, self.optimizer, self.vla_train_dataloader = self.setup_distributed_training(
-                self.accelerator, self.model, self.optimizer, self.vla_train_dataloader
-            )
+        self.model, self.optimizer, self.vla_train_dataloader = self.accelerator.prepare(
+            self.model, self.optimizer, self.vla_train_dataloader
+        )
 
         if self.accelerator.is_main_process:
             import wandb
@@ -140,10 +160,6 @@ class VisualPromptTrainer(TrainerUtils):
             os.makedirs(self.checkpoint_dir, exist_ok=True)
         self.accelerator.wait_for_everyone()
 
-        if pretrained and getattr(self.config.trainer, "is_resume", False):
-            self.accelerator.load_state(self.config.resume_from_checkpoint)
-            self.accelerator.print(f"Resumed from checkpoint: {self.config.resume_from_checkpoint}")
-
     def _save_checkpoint(self):
         try:
             state_dict = self.accelerator.get_state_dict(self.model)
@@ -159,28 +175,16 @@ class VisualPromptTrainer(TrainerUtils):
         finally:
             self.accelerator.wait_for_everyone()
 
-    def _next_from(self, attr_iter: str, attr_epoch: str, loader):
-        try:
-            return next(getattr(self, attr_iter))
-        except StopIteration:
-            it, ep = TrainerUtils._reset_dataloader(loader, getattr(self, attr_epoch, 0))
-            setattr(self, attr_iter, it)
-            setattr(self, attr_epoch, ep)
-            return next(it)
-
     def _get_next_batch(self):
-        batch_vla = self._next_from("vla_iter", "vla_epoch_count", self.vla_train_dataloader)
-        batch_vp = (
-            self._next_from("vp_iter", "vp_epoch_count", self.vp_train_dataloader)
-            if self.vp_train_dataloader is not None
-            else []
-        )
-        return batch_vla, batch_vp
+        try:
+            return next(self.vla_iter)
+        except StopIteration:
+            # The prepared loader advances the dataset's epoch each time it is iterated.
+            self.vla_iter = iter(self.vla_train_dataloader)
+            return next(self.vla_iter)
 
-    def _select_vp_samples(self, batch_vla, batch_vp, *, fixed=False):
-        if not self.inline_vp:
-            return batch_vp, len(batch_vp)
-        vp = [s for s in batch_vla if s.get("has_vp", False)]
+    def _select_vp_samples(self, batch, *, fixed=False):
+        vp = [s for s in batch if s.get("has_vp", False)]
         if len(vp) > self.vp_max_samples_per_batch:
             vp = vp[: self.vp_max_samples_per_batch] if fixed else random.sample(vp, self.vp_max_samples_per_batch)
         cnt = torch.tensor([len(vp)], dtype=torch.int64, device=self.accelerator.device)
@@ -189,38 +193,50 @@ class VisualPromptTrainer(TrainerUtils):
         return vp, int(cnt.item())
 
     def _vp_forward_loss(self, vp_samples):
-        if self.inline_vp:
-            imgs = [[s["vp_image_overlayed"]] for s in vp_samples]
-            insts = [f"{s['vp_instruction']}\nAnswer: {s['vp_answer']}" for s in vp_samples]
-        else:
-            imgs = [[s["image"]] for s in vp_samples]
-            insts = [f"{s['instruction']}\nAnswer: {s['answer']}" for s in vp_samples]
-        vp_inputs = self.model.qwen_vl_interface.build_qwenvl_inputs(images=imgs, instructions=insts)
-        vp_inputs.setdefault("labels", vp_inputs["input_ids"].clone())
-        return self.model.qwen_vl_interface(**vp_inputs).loss
+        vlm = self.model.qwen_vl_interface
+        answers = [s["vp_answer"] for s in vp_samples]
+        vp_inputs = vlm.build_qwenvl_inputs(
+            images=[[s["vp_image_overlayed"]] for s in vp_samples],
+            instructions=[f"{s['vp_instruction']}\nAnswer: {s['vp_answer']}" for s in vp_samples],
+        )
+        labels = answer_labels(vp_inputs["input_ids"], vp_inputs["attention_mask"], answers, vlm.processor.tokenizer)
+        return vlm(**vp_inputs, labels=labels, use_cache=False).loss
 
-    def _train_step(self, batch_vla, batch_vp):
+    def _backward(self, loss, *, last: bool):
+        """Accumulate gradients. DeepSpeed updates the weights inside backward, so tell it which one is the last.
+
+        Accelerate 1.5.2 leaves this boundary to the caller. Newer releases set it from `sync_gradients`.
+        """
+        sync = self.accelerator.sync_gradients
+        self.accelerator.sync_gradients = boundary = last and sync
+        if hasattr(self.model, "set_gradient_accumulation_boundary"):
+            self.model.set_gradient_accumulation_boundary(boundary)
+        self.accelerator.backward(loss)
+        self.accelerator.sync_gradients = sync
+
+    def _train_step(self, batch):
         with self.accelerator.accumulate(self.model):
             self.optimizer.zero_grad()
+            vp_samples, min_vp = self._select_vp_samples(batch)
+            has_vp = min_vp > 0 and self.vp_loss_scale > 0
             with torch.autocast("cuda", dtype=torch.bfloat16):
-                action_loss = self.model.forward(batch_vla)["action_loss"]
+                action_loss = self.model.forward(batch)["action_loss"]
                 total_loss = action_loss * self.config.trainer.loss_scale.vla
-            self.accelerator.backward(total_loss)
+            self._backward(total_loss, last=not has_vp)
 
-            vp_samples, min_vp = self._select_vp_samples(batch_vla, batch_vp)
             vp_loss = torch.tensor(0.0, device=self.accelerator.device)
-            if min_vp > 0 and self.vp_loss_scale > 0:
+            if has_vp:
                 with torch.autocast("cuda", dtype=torch.bfloat16):
-                    raw_vp = self._vp_forward_loss(vp_samples)
-                    if raw_vp is not None:
-                        vp_loss = raw_vp * self.vp_loss_scale
-                if vp_loss.requires_grad:
-                    self.accelerator.backward(vp_loss)
+                    vp_loss = self._vp_forward_loss(vp_samples) * self.vp_loss_scale
+                if not vp_loss.requires_grad:
+                    raise RuntimeError("The visual-prompt loss reaches no trainable parameter; set its loss_scale to 0")
+                self._backward(vp_loss, last=True)
 
             if self.config.trainer.gradient_clipping is not None:
                 self.accelerator.clip_grad_norm_(self.model.parameters(), self.config.trainer.gradient_clipping)
             self.optimizer.step()
-            self.lr_scheduler.step()
+            if self.accelerator.sync_gradients:
+                self.lr_scheduler.step()
             return {
                 "action_dit_loss": action_loss.item(),
                 "vp_loss": vp_loss.item(),
@@ -237,16 +253,15 @@ class VisualPromptTrainer(TrainerUtils):
         self.model.eval()
         try:
             model = self.accelerator.unwrap_model(self.model)
-            horizon = self.config.framework.action_model.future_action_window_size + 1
-            for split, (batch_vla, batch_vp) in self.probes.items():
-                pred = model.predict_action(examples=batch_vla)["normalized_actions"]
-                stats = action_errors(pred, batch_vla, horizon)
-                vp_samples, min_vp = self._select_vp_samples(batch_vla, batch_vp, fixed=True)
+            horizon = len(action_indices(self.config))
+            for split, batch in self.probes.items():
+                pred = model.predict_action(examples=batch)["normalized_actions"]
+                stats = action_errors(pred, batch, horizon)
+                vp_samples, min_vp = self._select_vp_samples(batch, fixed=True)
                 if min_vp > 0:
                     with torch.autocast("cuda", dtype=torch.bfloat16):
                         loss = self._vp_forward_loss(vp_samples)
-                    if loss is not None:
-                        stats.update(vp_loss=loss.item(), vp_samples=len(vp_samples))
+                    stats.update(vp_loss=loss.item(), vp_samples=len(vp_samples))
                 metrics.update({f"{split}_{k}": v for k, v in stats.items()})
             if self.accelerator.is_main_process:
                 record = {"step": self.completed_steps, "probe_sha256": self.probe_hashes, **metrics}
@@ -261,22 +276,21 @@ class VisualPromptTrainer(TrainerUtils):
         if self.accelerator.is_main_process:
             logger.info(
                 f"Training steps={self.config.trainer.max_train_steps}, total_bs={self.total_batch_size}, "
-                f"vp_scale={self.vp_loss_scale}, inline_vp={self.inline_vp}"
+                f"vp_scale={self.vp_loss_scale}"
             )
         self.vla_iter = iter(self.vla_train_dataloader)
-        self.vp_iter = iter(self.vp_train_dataloader) if self.vp_train_dataloader is not None else None
         pbar = tqdm(range(self.config.trainer.max_train_steps), disable=not self.accelerator.is_local_main_process)
 
         while self.completed_steps < self.config.trainer.max_train_steps:
             t0 = time.perf_counter()
-            batch_vla, batch_vp = self._get_next_batch()
+            batch = self._get_next_batch()
             data_time = time.perf_counter() - t0
             if "train_probe" not in self.probes:
-                self.probes["train_probe"] = (batch_vla, batch_vp)
-                self.probe_hashes["train_probe"] = probe_digest(batch_vla)
+                self.probes["train_probe"] = batch
+                self.probe_hashes["train_probe"] = probe_digest(batch)
                 self.eval_action_model()
             t1 = time.perf_counter()
-            metrics = self._train_step(batch_vla, batch_vp)
+            metrics = self._train_step(batch)
             t2 = time.perf_counter()
 
             if self.accelerator.sync_gradients:
@@ -300,34 +314,33 @@ class VisualPromptTrainer(TrainerUtils):
             if self.completed_steps > 0 and self.completed_steps % self.config.trainer.save_interval == 0:
                 self._save_checkpoint()
 
-        state_dict = self.accelerator.get_state_dict(self.model)
+        if self.completed_steps % self.config.trainer.save_interval != 0:
+            self._save_checkpoint()
         if self.accelerator.is_main_process:
-            final_dir = Path(self.config.output_dir) / "final_model"
-            final_dir.mkdir(parents=True, exist_ok=True)
-            torch.save(state_dict, final_dir / "pytorch_model.pt")
             self.tracker.finish()
         self.accelerator.wait_for_everyone()
 
 
-class InlineVPTrainer(VisualPromptTrainer):
-    """Compatibility subclass defaulting to `inline_vp=True`."""
-
-    def __init__(self, cfg, model, vla_train_dataloader, optimizer, lr_scheduler, accelerator):
-        super().__init__(cfg, model, vla_train_dataloader, optimizer, lr_scheduler, accelerator, inline_vp=True)
-
-
 def main(cfg) -> None:
+    logging.basicConfig(level=logging.INFO)
+    validate_config(cfg)
     accelerator = Accelerator(deepspeed_plugin=DeepSpeedPlugin())
+    if accelerator.gradient_accumulation_steps != 1:
+        raise ValueError(f"Gradient accumulation must be 1, got {accelerator.gradient_accumulation_steps}")
+    if cfg.is_debug and accelerator.is_main_process:
+        import debugpy
+
+        debugpy.listen(("127.0.0.1", 10092))
+        debugpy.wait_for_client()
     accelerator.print(accelerator.state)
     setup_directories(cfg=cfg)
     set_seed(cfg.get("seed", 3047))
     vla = build_framework(cfg)
-    vla_train_dataloader = build_dataloader(cfg=cfg, dataset_py=cfg.datasets.vla_data.dataset_py)
+    vla_train_dataloader = build_dataloader(cfg=cfg)
     accelerator.dataloader_config.dispatch_batches = False
     if dist.is_initialized():
         dist.barrier()
     optimizer, lr_scheduler = setup_optimizer_and_scheduler(model=vla, cfg=cfg)
-    use_inline_vp = bool(getattr(cfg, "use_inline_vp", True))
     trainer = VisualPromptTrainer(
         cfg=cfg,
         model=vla,
@@ -335,7 +348,6 @@ def main(cfg) -> None:
         optimizer=optimizer,
         lr_scheduler=lr_scheduler,
         accelerator=accelerator,
-        inline_vp=use_inline_vp,
     )
     trainer.prepare_training()
     trainer.train()
@@ -349,9 +361,4 @@ if __name__ == "__main__":
     parser.add_argument("--config_yaml", type=str, required=True, help="Path to YAML config")
     args, clipargs = parser.parse_known_args()
     cfg = OmegaConf.merge(OmegaConf.load(args.config_yaml), OmegaConf.from_dotlist(normalize_dotlist_args(clipargs)))
-    if cfg.is_debug and dist.is_initialized() and dist.get_rank() == 0:
-        import debugpy
-
-        debugpy.listen(("0.0.0.0", 10092))
-        debugpy.wait_for_client()
     main(cfg)

@@ -16,7 +16,7 @@ runs=$(realpath -m "$runs")
 source "$root/vpvla-env.sh" >/dev/null
 export RUNS_DIR="$runs" PYTHONPATH="$PWD" PYTHONUNBUFFERED=1
 export VPVLA_OUTPUT_ROOT="$runs"
-export CUDA_VISIBLE_DEVICES=0 OFF_LIMITS_GPUS=1
+export CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=0 OFF_LIMITS_GPUS=1
 export SIMPLER_PYTHON="${SIMPLER_PYTHON:-$root/envs/simpler_env/bin/python}"
 export STARVLA_PYTHON="${STARVLA_PYTHON:-$root/envs/starVLA/bin/python}"
 export MIMIC_PYTHON="${MIMIC_PYTHON:-$root/mimic-video/model/.venv/bin/python}"
@@ -64,9 +64,11 @@ case "${1:-}" in
     ark-frozen) command=("${guard[@]}" "$SIMPLER_PYTHON" -m experiments.ark_memory.frozen) ;;
     placement) command=("${guard[@]}" "$SIMPLER_PYTHON" -m experiments.ark_memory.placement) ;;
     retarget) command=("${guard[@]}" "$SIMPLER_PYTHON" -m experiments.ark_memory.retarget) ;;
+    counterfactual-collect) command=("${guard[@]}" "$SIMPLER_PYTHON" -m experiments.counterfactual_jepa.collect_data) ;;
+    counterfactual-eval) command=("${guard[@]}" "${VLM_PYTHON:-$root/envs/sam3/bin/python}" -m experiments.counterfactual_jepa.run_eval) ;;
     live-benchmark) command=("${guard[@]}" "$STARVLA_PYTHON" -m vpvla.services.live_learner --benchmark) ;;
     ark-benchmark) command=("${guard[@]}" "$STARVLA_PYTHON" -m experiments.ark_memory.eval_ark_diagnostics) ;;
-    *) echo 'Usage: scripts/gpu0.sh {environment|eval|finetune|sweep|live|ark|ark-frozen|placement|retarget|live-benchmark|ark-benchmark} [arguments]' >&2; exit 2 ;;
+    *) echo 'Usage: scripts/gpu0.sh {environment|eval|finetune|sweep|live|ark|ark-frozen|placement|retarget|counterfactual-collect|counterfactual-eval|live-benchmark|ark-benchmark} [arguments]' >&2; exit 2 ;;
 esac
 shift
 
@@ -90,8 +92,10 @@ while true; do
     echo "$(date -u) Waiting for GPU 0 ($mem MiB used)" >&2
     sleep 45
 done
-[[ -z "$(git status --porcelain)" ]] || { echo 'Use a clean revision for queue jobs.' >&2; exit 1; }
-echo "$(date -u) $(git rev-parse HEAD) $PWD"
+changes=$(git status --porcelain)
+[[ -z "$changes" ]] || { echo 'Use a clean revision for queue jobs.' >&2; exit 1; }
+head=$(git rev-parse HEAD)
+echo "$(date -u) $head $PWD"
 "${guard[@]}" --check
 check_stop
 "${command[@]}" "$@" 8>&- 9>&-

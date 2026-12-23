@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import argparse
 import asyncio
-import atexit
 import collections
 import logging
 import math
@@ -20,6 +19,7 @@ import threading
 import time
 import traceback
 import uuid
+import weakref
 from collections.abc import Callable
 from contextlib import suppress
 from multiprocessing import shared_memory
@@ -36,10 +36,16 @@ SHM_NAME_MAX = 30
 _SHM_RANDOM_CHARS = 12
 _LOCAL_HOSTS = frozenset({"127.0.0.1", "localhost", "::1", ""})
 _WS_OPTS: dict[str, Any] = {"compression": None, "max_size": None, "ping_interval": None}
+# A client sends "0" when it cannot read shared memory, so that the server replies inline.
+_SHM_HEADER = "X-VPVLA-SHM"
 
 
 def is_local_host(host: str) -> bool:
     return host in _LOCAL_HOSTS
+
+
+def _encode_inline(arr: np.ndarray) -> dict[bytes, Any]:
+    return {b"__ndarray__": True, b"data": arr.tobytes(), b"dtype": arr.dtype.str, b"shape": arr.shape}
 
 
 class ShmSendPool:
@@ -54,7 +60,8 @@ class ShmSendPool:
         self._slot_idx = 0
         self._closed = False
         self._lock = threading.Lock()
-        atexit.register(self.close)
+        # Frees the slots when the pool is dropped or the interpreter exits. It must not refer to `self`.
+        self._finalizer = weakref.finalize(self, self._destroy_slots, self._slots)
 
     def begin_message(self) -> None:
         self._slot_idx = 0
@@ -62,10 +69,10 @@ class ShmSendPool:
     def encode_array(self, arr: np.ndarray) -> dict[bytes, Any]:
         if arr.dtype.kind in ("V", "O", "c"):
             raise ValueError(f"Unsupported dtype: {arr.dtype}")
-        contig = np.ascontiguousarray(arr)
+        contig = np.asarray(arr, order="C")
         nbytes = int(contig.nbytes)
         if self._closed or nbytes < self.threshold_bytes:
-            return {b"__ndarray__": True, b"data": contig.tobytes(), b"dtype": contig.dtype.str, b"shape": contig.shape}
+            return _encode_inline(contig)
         with self._lock:
             idx = self._slot_idx
             self._slot_idx += 1
@@ -102,17 +109,16 @@ class ShmSendPool:
         with suppress(Exception):
             shm.unlink()
 
+    @staticmethod
+    def _destroy_slots(slots: list[shared_memory.SharedMemory]) -> None:
+        for shm in slots:
+            ShmSendPool._destroy_shm(shm)
+        slots.clear()
+
     def close(self) -> None:
         with self._lock:
-            if self._closed:
-                return
             self._closed = True
-            for shm in self._slots:
-                self._destroy_shm(shm)
-            self._slots.clear()
-
-    def __del__(self) -> None:
-        self.close()
+            self._finalizer()
 
 
 def _attach_reader(name: str) -> shared_memory.SharedMemory | mmap.mmap:
@@ -186,12 +192,7 @@ def pack_array(obj: Any, *, shm_pool: ShmSendPool | None = None) -> Any:
     if isinstance(obj, np.ndarray):
         if shm_pool is not None:
             return shm_pool.encode_array(obj)
-        return {
-            b"__ndarray__": True,
-            b"data": np.ascontiguousarray(obj).tobytes(),
-            b"dtype": obj.dtype.str,
-            b"shape": obj.shape,
-        }
+        return _encode_inline(obj)
     if isinstance(obj, np.generic):
         return {b"__npgeneric__": True, b"data": obj.item(), b"dtype": obj.dtype.str}
     return obj
@@ -242,7 +243,7 @@ class RpcServer:
         metadata: dict[str, Any] | None = None,
         idle_timeout: int = -1,
         *,
-        batch_handler: Callable[[list[dict[str, Any]]], list[dict[str, Any]]] | None = None,
+        batch_handler: Callable[[list[dict[str, Any]]], list[dict[str, Any] | Exception]] | None = None,
         max_batch_size: int = 1,
         batch_wait_ms: float = 5.0,
         unix_socket: str | Path | None = None,
@@ -287,7 +288,11 @@ class RpcServer:
         return out[0]
 
     def _dispatch_batch(self, reqs: list[dict[str, Any]]) -> list[tuple[bool, Any]]:
-        """Run `batch_handler`, falling back to per-item dispatch if the batch raises."""
+        """Run `batch_handler`, falling back to per-item dispatch if the batch raises.
+
+        The fallback runs every request again. A stateful handler must therefore not raise, but return the
+        exception as the result of the request that failed.
+        """
         assert self._batch_handler is not None
         if len(reqs) == 1 and self._handler_fn is not None:
             try:
@@ -346,6 +351,8 @@ class RpcServer:
 
             outcomes = await asyncio.to_thread(self._dispatch_batch, [req for req, _ in items])
             for (_, fut), (ok, payload) in zip(items, outcomes, strict=True):
+                if not ok:
+                    logging.error("RPC handler error: %s\n%s", *payload)
                 if not fut.cancelled():
                     fut.set_result(
                         payload
@@ -392,9 +399,10 @@ class RpcServer:
                     self._unix_socket.unlink(missing_ok=True)
 
     async def _idle_watchdog(self, server: Any) -> None:
+        """Stop a server that has had no client for `idle_timeout`. A client that crashes closes its connection."""
         while True:
-            await asyncio.sleep(5)
-            if time.monotonic() - self._last_active > self._idle_timeout:
+            await asyncio.sleep(min(5.0, max(0.05, self._idle_timeout / 2)))
+            if self._active_connections == 0 and time.monotonic() - self._last_active > self._idle_timeout:
                 logging.info("Idle timeout (%ds) reached; shutting down server.", self._idle_timeout)
                 server.close()
                 await server.wait_closed()
@@ -405,15 +413,15 @@ class RpcServer:
         import websockets.frames
 
         self._active_connections += 1
-        shm_recv = ShmRecvCache() if self._use_shm else None
-        shm_send = ShmSendPool(prefix="vpvla_srv") if self._use_shm else None
+        use_shm = self._use_shm and websocket.request.headers.get(_SHM_HEADER) != "0"
+        shm_recv = ShmRecvCache() if use_shm else None
+        shm_send = ShmSendPool(prefix="vpvla_srv") if use_shm else None
         loop = asyncio.get_running_loop()
         try:
             await websocket.send(packb(self._metadata))
             while True:
                 try:
                     raw = await websocket.recv()
-                    self._last_active = time.monotonic()
                     req = unpackb(raw, shm_cache=shm_recv)
                     try:
                         if self.batching_enabled and self._batch_queue is not None:
@@ -423,6 +431,8 @@ class RpcServer:
                         else:
                             result = self._dispatch_single(req)
                         await websocket.send(packb(result, shm_pool=shm_send))
+                    except websockets.exceptions.ConnectionClosed:
+                        raise
                     except Exception as exc:
                         logging.exception("RPC handler error: %s", exc)
                         await websocket.send(
@@ -437,7 +447,8 @@ class RpcServer:
                     )
                     return
         finally:
-            self._active_connections = max(0, self._active_connections - 1)
+            self._active_connections -= 1
+            self._last_active = time.monotonic()
             if shm_recv is not None:
                 shm_recv.close()
             if shm_send is not None:
@@ -465,24 +476,22 @@ class RpcClient:
         self.unix_socket = Path(unix_socket) if unix_socket is not None else None
         self.uri = f"unix://{self.unix_socket}" if self.unix_socket is not None else f"ws://{host}:{port}"
         self.meter_kind, self.meter = meter_kind, meter
+        local = self.unix_socket is not None or is_local_host(self.host)
+        want_shm = (os.name == "posix" and local) if use_shm is None else bool(use_shm)
         if _ws is not None:
             self._ws, self.server_metadata = _ws, dict(_metadata or {})
         else:
-            self._ws, self.server_metadata = self._connect(connect_timeout, retry_interval)
-
-        local = self.unix_socket is not None or is_local_host(self.host)
-        want_shm = (os.name == "posix" and local) if use_shm is None else bool(use_shm)
+            self._ws, self.server_metadata = self._connect(connect_timeout, retry_interval, want_shm)
         self.shm_enabled = bool(want_shm and self.server_metadata.get("shm", False))
         self._shm_send = ShmSendPool(prefix="vpvla_cli") if self.shm_enabled else None
         self._shm_recv = ShmRecvCache() if self.shm_enabled else None
 
-    def _connect(self, timeout: float, retry_interval: float) -> tuple[Any, dict[str, Any]]:
+    def _connect(self, timeout: float, retry_interval: float, want_shm: bool) -> tuple[Any, dict[str, Any]]:
         import websockets.sync.client as ws_client
 
-        for k in ("HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"):
-            os.environ.pop(k, None)
-
-        opts = {**_WS_OPTS, "open_timeout": 150, "ping_timeout": None}
+        opts = {**_WS_OPTS, "open_timeout": 150, "ping_timeout": None, "proxy": None}
+        if not want_shm:
+            opts["additional_headers"] = {_SHM_HEADER: "0"}
         deadline = time.monotonic() + timeout
         while True:
             try:
@@ -510,7 +519,8 @@ class RpcClient:
             raise RuntimeError(f"RPC server {self.uri} returned text error:\n{raw}")
         reply = unpackb(raw, shm_cache=self._shm_recv)
         if isinstance(reply, dict) and reply.get("error") and (not reply.get("ok", True) or "ok" not in reply):
-            raise RuntimeError(f"RPC server {self.uri} error: {reply['error']}")
+            trace = f"\nServer traceback:\n{reply['traceback']}" if reply.get("traceback") else ""
+            raise RuntimeError(f"RPC server {self.uri} error: {reply['error']}{trace}")
         return reply
 
     def close(self) -> None:
@@ -562,7 +572,6 @@ def add_rpc_args(
     batch: bool = True,
     batch_wait_ms: float = 6.0,
     idle_timeout: int = -1,
-    idle_alias: bool = False,
 ) -> argparse.ArgumentParser:
     """Register standard RPC transport CLI flags on a model server parser."""
     parser.add_argument("--host", type=str, default="127.0.0.1")
@@ -576,10 +585,7 @@ def add_rpc_args(
     if batch:
         parser.add_argument("--max-batch-size", type=int, default=1)
         parser.add_argument("--batch-wait-ms", type=float, default=batch_wait_ms)
-    if idle_alias:
-        parser.add_argument("--idle_timeout", "--idle-timeout", dest="idle_timeout", type=int, default=idle_timeout)
-    else:
-        parser.add_argument("--idle-timeout", type=int, default=idle_timeout)
+    parser.add_argument("--idle-timeout", type=int, default=idle_timeout)
     return parser
 
 
@@ -596,7 +602,7 @@ def serve_rpc(
     *,
     handler: Callable[[dict[str, Any]], dict[str, Any]],
     metadata: dict[str, Any],
-    batch_handler: Callable[[list[dict[str, Any]]], list[dict[str, Any]]] | None = None,
+    batch_handler: Callable[[list[dict[str, Any]]], list[dict[str, Any] | Exception]] | None = None,
 ) -> None:
     RpcServer(
         handler=handler,

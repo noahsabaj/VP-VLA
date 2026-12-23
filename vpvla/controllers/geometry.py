@@ -7,12 +7,13 @@ from collections.abc import Sequence
 
 import numpy as np
 
-from vpvla.scenes.noise import DepthNoise, _rotvec_to_matrix
+from vpvla.scenes.noise import DepthNoise
 from vpvla.scenes.specs import quat_mul
 
 from .base import CameraObservation
 
-rotvec_to_mat = _rotvec_to_matrix
+MIN_DEPTH_M = 1e-3
+MAX_DEPTH_M = 2.0
 
 
 def quat_to_mat(q: np.ndarray) -> np.ndarray:
@@ -63,6 +64,28 @@ def mat_to_rotvec(r: np.ndarray) -> np.ndarray:
         norm = float(np.linalg.norm(axis))
         return (axis / norm * theta) if norm > 1e-12 else np.zeros(3, dtype=np.float64)
     return (theta / (2.0 * math.sin(theta))) * skew_vec
+
+
+def euler_to_matrix(rpy: np.ndarray | list[float]) -> np.ndarray:
+    """Intrinsic/extrinsic sxyz roll, pitch, yaw -> 3x3 rotation matrix (Rz Ry Rx)."""
+    r, p, y = (float(a) for a in rpy)
+    cr, sr, cp, sp, cy, sy = np.cos(r), np.sin(r), np.cos(p), np.sin(p), np.cos(y), np.sin(y)
+    return np.array(
+        [
+            [cy * cp, cy * sp * sr - sy * cr, cy * sp * cr + sy * sr],
+            [sy * cp, sy * sp * sr + cy * cr, sy * sp * cr - cy * sr],
+            [-sp, cp * sr, cp * cr],
+        ],
+        dtype=np.float64,
+    )
+
+
+def matrix_to_euler(m: np.ndarray) -> np.ndarray:
+    """Inverse of `euler_to_matrix` with pitch in [-pi/2, pi/2]."""
+    return np.array(
+        [np.arctan2(m[2, 1], m[2, 2]), np.arctan2(-m[2, 0], np.hypot(m[0, 0], m[1, 0])), np.arctan2(m[1, 0], m[0, 0])],
+        dtype=np.float64,
+    )
 
 
 def pose_to_mat(pose: np.ndarray) -> np.ndarray:
@@ -169,18 +192,24 @@ def _in_box(pts: np.ndarray, lo: np.ndarray, hi: np.ndarray) -> np.ndarray:
     )
 
 
-def _points_in_spheres(pts: np.ndarray, spheres: np.ndarray, valid_mask: np.ndarray | None = None) -> np.ndarray:
+def valid_depth(z: np.ndarray, max_depth: float = MAX_DEPTH_M) -> np.ndarray:
+    return (z > MIN_DEPTH_M) & (z < max_depth)
+
+
+def _points_in_spheres(pts: np.ndarray, spheres: np.ndarray) -> np.ndarray:
     inside = np.zeros(pts.shape[:-1], dtype=bool)
     if pts.size == 0 or len(spheres) == 0:
         return inside
     sph = np.asarray(spheres, dtype=np.float32)
     centers, r_max = sph[:, :3], float(sph[:, 3].max())
     near = _in_box(pts, centers.min(axis=0) - r_max, centers.max(axis=0) + r_max)
-    if valid_mask is not None:
-        near &= valid_mask
     if near.any():
-        d2 = ((pts[near][:, None, :] - centers[None, :, :]) ** 2).sum(-1)
-        inside[near] = (d2 < (sph[None, :, 3] ** 2)).any(axis=1)
+        # One sphere at a time over contiguous columns. An N x spheres x 3 temporary is over 10x slower.
+        x, y, z = pts[near].T.copy()
+        hit = np.zeros(len(x), dtype=bool)
+        for (cx, cy, cz), r2 in zip(centers, sph[:, 3] ** 2, strict=True):
+            hit |= (x - cx) ** 2 + (y - cy) ** 2 + (z - cz) ** 2 < r2
+        inside[near] = hit
     return inside
 
 
@@ -195,7 +224,6 @@ class CameraView:
         ignore_sphere: tuple[np.ndarray, float] | None = None,
         no_depth_ids: Sequence[int] = (),
     ) -> None:
-        self.rgb = cam.rgb
         self.depth = np.asarray(cam.depth, dtype=np.float64).copy()
         self.intrinsic = np.asarray(cam.intrinsic, dtype=np.float64)
         self.base_from_cam = np.asarray(cam.base_from_cam, dtype=np.float64)
@@ -232,8 +260,13 @@ class CameraView:
             self._pixel_points_cache = out
         return self._pixel_points_cache
 
-    def points(self, mask: np.ndarray | None = None, max_depth: float = 2.0) -> np.ndarray:
-        valid = (self.depth > 1e-3) & (self.depth < max_depth)
+    def valid_fraction(self, mask: np.ndarray) -> float:
+        """Share of the mask's pixels that have usable depth."""
+        m = np.asarray(mask).astype(bool)
+        return float((m & valid_depth(self.depth)).sum() / max(int(m.sum()), 1))
+
+    def points(self, mask: np.ndarray | None = None, max_depth: float = MAX_DEPTH_M) -> np.ndarray:
+        valid = valid_depth(self.depth, max_depth)
         if mask is not None:
             valid &= mask.astype(bool)
         return self.pixel_points()[valid]
@@ -244,7 +277,7 @@ class CameraView:
 
         inv = np.linalg.inv(self.base_from_cam)
         pts = second.points() @ inv[:3, :3].T + inv[:3, 3]
-        pts = pts[(pts[:, 2] > 1e-3) & (pts[:, 2] < 2.0)]
+        pts = pts[valid_depth(pts[:, 2])]
         pixels = pts @ self.intrinsic.T
         x, y = np.rint(pixels[:, :2] / pixels[:, 2:]).astype(np.int64).T
         h, w = self.depth.shape
@@ -257,27 +290,11 @@ class CameraView:
         result.fill_missing_depth(np.where(holes, buffers, self.depth))
         return result
 
-    def inside_spheres(self, spheres: np.ndarray) -> np.ndarray:
-        return _points_in_spheres(self.pixel_points(), spheres, valid_mask=self.depth > 1e-3)
-
-    def obstacle_mask(self) -> np.ndarray:
-        """Pixels belonging to obstacles (excludes robot spheres and optional held-object ignore sphere)."""
-        mask = (
-            ~self.inside_spheres(self.robot_spheres)
-            if self.robot_spheres is not None
-            else np.ones(self.depth.shape, bool)
-        )
-        if self.ignore_sphere is not None:
-            center, radius = self.ignore_sphere
-            diff = self.pixel_points() - np.asarray(center, dtype=np.float32)
-            mask &= (diff * diff).sum(axis=-1) > np.float32(radius * radius)
-        return mask
-
     def obstacle_cloud(self, voxel: float = 0.01, workspace=None) -> np.ndarray:
         cache_key = (float(voxel), (tuple(workspace[0]), tuple(workspace[1])) if workspace is not None else None)
         if cache_key in self._obstacle_cloud_cache:
             return self._obstacle_cloud_cache[cache_key]
-        pts = self.points(max_depth=2.0)
+        pts = self.points()
         if workspace is not None and len(pts) > 0:
             pts = pts[_in_box(pts, np.asarray(workspace[0], np.float32), np.asarray(workspace[1], np.float32))]
         if self.robot_spheres is not None and len(pts) > 0:
@@ -315,8 +332,7 @@ class CameraView:
         if len(points) < 5:
             return None
         m = np.asarray(mask, dtype=bool)
-        valid = m & (self.depth > 1e-3) & (self.depth < 2.0)
-        if not 0.10 <= valid.sum() / max(int(m.sum()), 1) < 1.0:
+        if not 0.10 <= self.valid_fraction(m) < 1.0:
             return None
         v, u = np.nonzero(self.object_mask(m))
         if len(u) < 5:

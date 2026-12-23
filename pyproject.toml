@@ -1,81 +1,91 @@
 [build-system]
-requires = ["setuptools"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "starVLA"
-authors = [
-    {name = "Jinhui Ye", email="jinhuiyes@gmail.com"},
-    {name = "Fangjing Wang", email="fangjing_wang@outlook.com"},
-    {name = "Junqiu Yu", email="michaelyu1101@163.com"},
-
-]
-description = "StarVLA: A Lego-like Codebase for Vision-Language-Action Model Developing ."
-version = "1.0.1"
+name = "vpvla"
+dynamic = ["version"]
+description = "Evaluation, motion planning, analysis and training for the VP-VLA manipulation policy in SimplerEnv"
 readme = "README.md"
 requires-python = ">=3.10"
-keywords = ["vision-language-actions models", " robotic manipulation", "multimodal pretraining", "robot learning", "generative models"]
-license = {file = "LICENSE"}
+license = "MIT"
+license-files = ["LICENSE"]
 classifiers = [
     "Development Status :: 3 - Alpha",
-    "Intended Audience :: Developers",
-    "Intended Audience :: Education",
     "Intended Audience :: Science/Research",
-    "License :: OSI Approved :: MIT License",
-    "Operating System :: OS Independent",
-"Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3 :: Only",
     "Topic :: Scientific/Engineering :: Artificial Intelligence",
 ]
+# Only what the CLI and the RPC layer need. The simulator and each model server have their own environments.
 dependencies = [
+    "msgpack",
+    "numpy",
+    "pyyaml",
+    "tomli; python_version < '3.11'",
+    "websockets>=15",
 ]
 
 [project.scripts]
 vpvla = "vpvla.__main__:main"
 
 [project.optional-dependencies]
-dev = [
-    "black>=24.2.0",
-    "gpustat",
-    "ipython",
-    "pre-commit",
-    "ruff>=0.2.2",
+# Image prompts. An environment must hold only one OpenCV distribution, so do not install this extra, or the two
+# that include it, where opencv-python is already present.
+eval = [
+    "opencv-python-headless",
+    "pillow",
 ]
-sagemaker = [
-    "boto3",
-    "sagemaker"
+# VP-VLA fine-tuning on Python 3.10 and Linux. Qwen3-VL also needs flash-attn, built against this torch version.
+train = [
+    "vpvla[eval]",
+    "accelerate==1.5.2",
+    "av==12.3.0",
+    "decord==0.6.0",
+    "deepspeed==0.16.9",
+    "numpy==1.26.4",
+    "numpydantic==1.6.9",
+    "omegaconf",
+    "pandas==2.2.3",
+    "pyarrow==14.0.1",
+    "pydantic==2.10.6",
+    "torch==2.6.0",
+    "torchvision==0.21.0",
+    "tqdm",
+    "transformers==4.57.0",
+    "wandb",
+]
+# CPU tests and result checks, as in CI. Install the CPU builds of torch 2.6.0 and torchvision 0.21.0 first.
+test = [
+    "vpvla[eval]",
+    "accelerate==1.5.2",
+    "av==12.3.0",
+    "decord==0.6.0; sys_platform == 'linux' and platform_machine == 'x86_64'",
+    "matplotlib",
+    "numpy==1.26.4",
+    "numpydantic==1.6.9",
+    "omegaconf",
+    "pandas==2.2.3",
+    "pyarrow==14.0.1",
+    "pydantic==2.10.6",
+    "pytest",
+    "scipy",
+    "transformers==4.57.0",
+    "websockets==16.1.1",
+]
+dev = [
+    "ipython",
+    "ruff==0.15.8",
 ]
 
+[tool.setuptools.dynamic]
+version = {attr = "vpvla.__version__"}
 
 [tool.setuptools.packages.find]
-where = ["."]
-exclude = [
-    "tests",         # test directory
-    "cache",         # cache directory
-    "playground",
-    "results",       # result directory
-    "checkpoints",   # model checkpoint
-    "scripts",       # script directory
-    "eval",          # evaluation related directory
-    ".vscode",       # VS Code configuration directory
-    "*.egg-info",    # egg-info metadata directory
-    "**.log",         # log file
-    "*.tmp",         # temporary file
-    "*.bak",         # backup file
-    "**__pycache__**",   # Python cache directory
-    "*.pyc",         # compiled Python file
-    "*.pyo",          # optimized Python file
-    "**bar**",
-    "starVLA/config",
-
-]
+include = ["vpvla", "vpvla.*", "starVLA", "starVLA.*"]
 
 [tool.setuptools.package-data]
 "vpvla" = ["controllers/widowx_spheres.json"]
-
-[tool.black]
-line-length = 121
-target-version = ["py310"]
-preview = true
+"starVLA.config.deepseeds" = ["*.yaml"]
 
 [tool.ruff]
 line-length = 121

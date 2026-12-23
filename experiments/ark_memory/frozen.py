@@ -4,23 +4,21 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 from dataclasses import replace
 from pathlib import Path
 
 import torch
 
-from experiments.ark_memory.run_ark_live import ArkLiveRunConfig, _run_eval_probe
+from experiments.ark_memory.run_ark_live import ArkLiveRunConfig, run_eval_probe
 from experiments.learning_audit import probe
 from vpvla.config import MachineConfig
-from vpvla.provenance import check_identity, provenance, run_lock
-from vpvla.schema import RunManifest, matched_keys, read_manifest, write_manifest
+from vpvla.files import atomic_write
+from vpvla.provenance import open_run, provenance, require_clean, run_lock
+from vpvla.schema import matched_keys
 from vpvla.services.live_learner import LiveLearnerEngine
 from vpvla.sim.adapter import SimplerAdapter, ensure_headless_env
 
-BLACKOUT = ("p2_5way_markov", "p2_5way_ark_15pct", "p2_5way_all_linear", "p2_5way_all_kv", "p2_5way_periodic_15pct")
-TWO_STEP = ("p3_twostep_markov", "p3_twostep_ark_15pct", "p3_twostep_all_linear")
-FRESH_SEED = 31
+from .common import BLACKOUT, FRESH_SEED, TWO_STEP, final_checkpoint, require_gpu0
 
 
 def settings(source: Path):
@@ -39,10 +37,7 @@ def settings(source: Path):
             raise ValueError("Unexpected blackout schedule")
     elif config.probe != "none" or config.eval_episodes != 8:
         raise ValueError("Unexpected two-step evaluation")
-    row = json.loads((source / "live_curve.jsonl").read_text().splitlines()[-1])
-    if row["active_wall_seconds"] < config.minutes * 60:
-        raise ValueError("No final training probe")
-    checkpoint = source / "checkpoints" / (row["probe_tag"] + ".pt")
+    _, checkpoint = final_checkpoint(source)
     return config, checkpoint
 
 
@@ -73,8 +68,7 @@ def verify_freeze(root, settings, summary, tag, mode, version, steps):
 def run(source: Path, root: Path):
     cfg, checkpoint = settings(source)
     machine = MachineConfig.resolve()
-    if 0 in machine.off_limits_gpus or os.environ.get("CUDA_VISIBLE_DEVICES") != "0":
-        raise RuntimeError("Use the guarded single-GPU launcher")
+    require_gpu0(machine)
     ensure_headless_env()
     if not torch.cuda.is_available():
         raise RuntimeError("GPU unavailable")
@@ -83,8 +77,7 @@ def run(source: Path, root: Path):
         extra_packages=["experiments/ark_memory"],
         files={"policy": checkpoint, "config": source / "config.json"},
     )
-    if meta["dirty"] or meta["simulator"]["dirty"]:
-        raise RuntimeError("Use an unmodified checkout and simulator")
+    require_clean(meta)
     engine = LiveLearnerEngine.frozen_checkpoint(checkpoint, device="cuda")
     state = engine.status()
     version, steps = state["policy_version"], state["grad_steps"]
@@ -101,15 +94,7 @@ def run(source: Path, root: Path):
         "tasks": cfg.tasks,
         "episodes_per_task": cfg.eval_episodes,
     }
-    if (root / "run.json").exists():
-        old = read_manifest(root)
-        if old.run_name != source.name or old.config != public:
-            raise ValueError("Incompatible frozen recheck")
-        check_identity(old.provenance, meta)
-    else:
-        if any(root.iterdir()):
-            raise FileExistsError("Refusing to overwrite unversioned results")
-        write_manifest(root, RunManifest(source.name, public, provenance=meta))
+    open_run(root, source.name, public, meta)
     results = root / "results_summary.json"
     summaries = json.loads(results.read_text()) if results.exists() else {}
     adapters = {task: SimplerAdapter(task, machine.simplerenv_path) for task in cfg.tasks}
@@ -121,7 +106,7 @@ def run(source: Path, root: Path):
             for mode in variants(cfg, seed):
                 label = f"{tag}_{mode}"
                 if label not in summaries:
-                    summary = _run_eval_probe(
+                    summary = run_eval_probe(
                         current, adapters, engine, None, root, tag, causal_mode=mode, save_checkpoint=False
                     )
                 else:
@@ -134,9 +119,7 @@ def run(source: Path, root: Path):
                 if not last["paused"] or (last["policy_version"], last["grad_steps"]) != (version, steps):
                     raise ValueError("Learner changed during recheck")
                 summaries[label] = summary
-                temp = results.with_suffix(".tmp")
-                temp.write_text(json.dumps(summaries, sort_keys=True, indent=2, allow_nan=False) + "\n")
-                temp.replace(results)
+                atomic_write(results, json.dumps(summaries, sort_keys=True, indent=2, allow_nan=False) + "\n")
                 print(source.name, label, summary["eval_ok"], "/", summary["eval_total"], flush=True)
     finally:
         for adapter in adapters.values():

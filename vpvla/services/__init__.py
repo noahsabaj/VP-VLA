@@ -1,4 +1,7 @@
-"""Unified WebSocket + msgpack RPC transport and model services (SAM 3.1, VLM, mimic-video)."""
+"""Unified WebSocket + msgpack RPC transport and model services.
+
+Services: policy (QwenOFT), SAM 3.1, VLM, monocular depth, mimic-video, and the live imitation learner.
+"""
 
 from .rpc import RpcClient, RpcServer, packb, unpackb
 from .visual_prompts import (
@@ -6,7 +9,6 @@ from .visual_prompts import (
     extract_target_from_task,
     overlay_boxes,
     overlay_crosshair,
-    render_visual_prompt,
 )
 
 __all__ = [
@@ -17,6 +19,5 @@ __all__ = [
     "overlay_boxes",
     "overlay_crosshair",
     "packb",
-    "render_visual_prompt",
     "unpackb",
 ]

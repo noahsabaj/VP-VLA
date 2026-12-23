@@ -3,20 +3,19 @@
 from __future__ import annotations
 
 import argparse
-import csv
 import json
 from collections import defaultdict
-from dataclasses import asdict, dataclass, fields
+from dataclasses import asdict, dataclass
 from pathlib import Path
 
 import numpy as np
 
-from vpvla.analysis import Run, bootstrap_interval
+from experiments.common import load_verified, paired_effect, read_csv, write_csv, write_json
 from vpvla.controllers.selector import TwoModelASM
-from vpvla.provenance import check_config, check_identity, file_digest
+from vpvla.provenance import check_identity, file_digest
 from vpvla.scenes import MissingDepth, suite_tasks
 
-from .export import _csv, _json, paired
+from .export import paired
 from .partial_config import LOSSES, ORDER, partial_runs
 from .prepare import COUNT, SEED, configs
 from .score import Trial
@@ -63,46 +62,17 @@ def measured(t: Trial, ctrl: dict, mode: str):
     )
 
 
-def load_table(path):
-    with path.open() as f:
-        reader = csv.DictReader(f)
-        if reader.fieldnames != [f.name for f in fields(PartialTrial)]:
-            raise ValueError("Unexpected measurement columns")
-        for row in reader:
-            for k in ("index", "planner", "policy", "feasible", "pregrasp", "visible", "removed", "projected"):
-                row[k] = int(row[k])
-            for k in ("p_planner", "p_policy", "valid_depth", "error_mm", "shift_mm"):
-                row[k] = float(row[k]) if row[k] else None
-            yield PartialTrial(**row)
-
-
 def verified_arms(root: Path, transfer: Path, settings):
-    actor = Run.load(transfer / "t5_vla")
-    actor_cfg = next(
-        r for r in configs(Path(actor.manifest.config["policy"]["ckpt_path"]), Path(), Path()) if r.name == actor.name
-    )
-    jobs = [(actor_cfg, actor)]
-    jobs.extend((cfg, Run.load(root / cfg.name)) for cfg in settings)
+    actor = next(c for c in configs(Path(), Path(), Path()) if c.name == "t5_vla")
+    runs = {}
     meta = {"runs": {}}
     reference = None
-    for cfg, run in jobs:
+    for folder, cfg in ((transfer, actor), *((root, cfg) for cfg in settings)):
+        run = runs[cfg.name] = load_verified(folder / cfg.name, cfg, seed=SEED, keys=KEYS)
         stamp = run.manifest
-        if not stamp or run.name != cfg.name or run.by_key.keys() != KEYS:
-            raise ValueError(f"Missing or unexpected run {cfg.name}")
-        check_config(stamp.config, cfg.to_dict(), ignore=set())
         p = stamp.provenance
-        if (
-            p["dirty"] is not False
-            or p["commit"] != stamp.git_commit
-            or p["simulator"]["dirty"] is not False
-            or p["simulator"] != actor.manifest.provenance["simulator"]
-        ):
+        if p["simulator"] != runs[actor.name].manifest.provenance["simulator"]:
             raise ValueError(f"Wrong source for {run.name}")
-        if any(
-            r.layout_seed != SEED or not r.layout_per_episode or not r.layout_truth or not r.instruction
-            for r in run.records
-        ):
-            raise ValueError("Unmeasured layout")
         meta["runs"][run.name] = {
             "commit": stamp.git_commit,
             "source": p["source_sha256"],
@@ -115,11 +85,11 @@ def verified_arms(root: Path, transfer: Path, settings):
             if reference is not None:
                 check_identity(reference, p)
             reference = p
-    return {cfg.name: run for cfg, run in jobs}, meta
+    return runs, meta
 
 
-def extract(root: Path, transfer: Path, levels):
-    settings = [c for c in partial_runs() if MissingDepth.PARTIAL[c.noise.missing_depth][1] * 100 in levels]
+def extract(root: Path, transfer: Path):
+    settings = partial_runs()
     runs, meta = verified_arms(root, transfer, settings)
     guard_path = transfer / "models/guarded.json"
     guard = TwoModelASM.load(guard_path)
@@ -146,16 +116,14 @@ def validate_mask(trial: PartialTrial, pattern: str, method: str, loss: int):
         raise ValueError("Mask violates fixed pattern or count")
 
 
-def paired_effect(delta: dict):
+def effect(delta: dict):
     if delta.keys() != set(ELIGIBLE):
         raise ValueError("Incomplete outcome contrast")
-    values = np.array([delta[k] for k in ELIGIBLE], float)
-    lo, hi = bootstrap_interval(values, np.array([t for t, _ in ELIGIBLE]), draws=10000, seed=0)
+    values = [delta[k] for k in ELIGIBLE]
     return {
-        "diff_pp": round(100 * float(values.mean()), 4),
-        "ci_pp": [round(100 * x, 4) for x in (lo, hi)],
-        "positive": int((values > 0).sum()),
-        "negative": int((values < 0).sum()),
+        **paired_effect(values, [t for t, _ in ELIGIBLE]),
+        "positive": sum(v > 0 for v in values),
+        "negative": sum(v < 0 for v in values),
     }
 
 
@@ -195,10 +163,10 @@ def score_level(cells: dict):
         "max_visible_pixel_difference": max(span.values()),
         "policy_success": sum(raw[k].policy for k in ELIGIBLE),
         "cells": {name: cell_summary(c, matched) for name, c in cells.items()},
-        "scatter_minus_side": paired_effect(delta(raw, side)),
-        "correction_side": paired_effect(effect_side),
-        "correction_scatter": paired_effect(effect_scatter),
-        "interaction": paired_effect({k: effect_side[k] - effect_scatter[k] for k in ELIGIBLE}),
+        "scatter_minus_side": effect(delta(raw, side)),
+        "correction_side": effect(effect_side),
+        "correction_scatter": effect(effect_scatter),
+        "interaction": effect({k: effect_side[k] - effect_scatter[k] for k in ELIGIBLE}),
     }
     for pattern in ("scatter", "side"):
         original = cells[pattern + "_raw"]
@@ -211,7 +179,7 @@ def score_level(cells: dict):
             results[pattern + "_routing"][rule] = {
                 "success": sum(score.values()),
                 "switched": sum(not original[k].uses_planner(rule) for k in ELIGIBLE),
-                "plane_minus_router": paired_effect({k: fixed[k].planner - score[k] for k in ELIGIBLE}),
+                "plane_minus_router": effect({k: fixed[k].planner - score[k] for k in ELIGIBLE}),
             }
     return results
 
@@ -248,29 +216,24 @@ def summarize(rows, levels=LOSSES):
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--out", type=Path, default=OUT)
-    p.add_argument("--primary-only", action="store_true", help="Process 80 percent loss separately while controls run")
     group = p.add_mutually_exclusive_group(required=True)
     group.add_argument("--raw", type=Path, help="Snapshot folder containing both partial/ and transfer/")
     group.add_argument("--check", action="store_true")
     args = p.parse_args()
-    levels = LOSSES[:1] if args.primary_only else LOSSES
-    paths = args.out
-    if args.primary_only:
-        paths = paths / "primary"
     if args.raw:
-        rows, meta = extract(args.raw / "partial", args.raw / "transfer", levels)
-        report = summarize(rows, levels)
-        paths.mkdir(parents=True, exist_ok=True)
-        _csv(paths / "trials.csv", rows)
-        _json(paths / "summary.json", report)
-        meta["trials"] = file_digest(paths / "trials.csv")
-        _json(paths / "sources.json", meta)
-    if file_digest(paths / "trials.csv") != json.loads((paths / "sources.json").read_text())["trials"]:
+        rows, meta = extract(args.raw / "partial", args.raw / "transfer")
+        report = summarize(rows)
+        args.out.mkdir(parents=True, exist_ok=True)
+        write_csv(args.out / "trials.csv", rows)
+        write_json(args.out / "summary.json", report)
+        meta["trials"] = file_digest(args.out / "trials.csv")
+        write_json(args.out / "sources.json", meta)
+    if file_digest(args.out / "trials.csv") != json.loads((args.out / "sources.json").read_text())["trials"]:
         raise SystemExit("Partial depth table checksum mismatch")
-    actual = summarize(load_table(paths / "trials.csv"), levels)
-    if actual != json.loads((paths / "summary.json").read_text()):
+    actual = summarize(read_csv(args.out / "trials.csv", PartialTrial))
+    if actual != json.loads((args.out / "summary.json").read_text()):
         raise SystemExit("Stale partial depth contrasts")
-    print(f"Verified {len(KEYS) * len(ORDER) * len(levels)} partial-depth trials.")
+    print(f"Verified {len(KEYS) * len(ORDER) * len(LOSSES)} partial-depth trials.")
 
 
 if __name__ == "__main__":

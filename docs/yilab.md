@@ -10,7 +10,7 @@ git pull --ff-only
 scripts/yilab.sh status
 ```
 
-The status command compares the checked-out branch, HEAD and uncommitted state with GitHub and the canonical lab checkout. It also lists the worktrees used for running jobs. Use `YILAB_HOST` and `YILAB_REPO` to override the SSH alias and checkout path. Connect the university VPN when SSH requires it.
+The status command compares the checked-out branch, HEAD and uncommitted state with GitHub and the canonical lab checkout. It also lists the worktrees used for running jobs. A branch that is not on GitHub is an error, because the lab can only fetch published commits. Use `YILAB_HOST` and `YILAB_REPO` to override the SSH alias and checkout path. Connect the university VPN when SSH requires it.
 
 ## Run a checked evaluation in one command
 
@@ -56,6 +56,8 @@ Run `scripts/yilab.sh env` on the Mac after synchronizing main. This reads packa
 New evaluation and online learning manifests record the versions for the services they use. A resumed job checks those versions against its own original manifest. Older pinned runs do not acquire this information retroactively. The inventory covers selected dependencies, Python and the host architecture. It cannot establish identical driver versions, binary builds or rendering behavior.
 
 To review a deliberate environment change, run `scripts/gpu0.sh environment` on the lab and compare its JSON with the inventory in Git. Keep older environments available for reproducing their jobs. Record a new baseline only after running the relevant validation checks. Neither command installs or upgrades anything.
+
+Batched mimic-video inference (B > 1) needs a patch in the mimic-video checkout, which the package versions do not show. From a YiLab checkout of this repository, `python experiments/paper/patches/apply_mimic_video_fast_patch.py --mimic-root /data2/noah/mimic-video --check` reports whether it is there. `--apply` adds it and `--revert` removes it.
 
 ## Verify model inputs on disk
 
@@ -104,13 +106,13 @@ ssh -t yilab "cd '$revision' && RUNS_DIR=/data2/noah/runs scripts/gpu0.sh eval \
 
 The command above runs in the foreground. For long jobs, enter a persistent terminal session on the lab host and run the same command there. Start a job in its pinned directory. Use a distinct run name for every changed scientific condition. The guard uses both lab queue locks, observes stop flags before launch, waits for a free GPU 0 and starts model processes with the off-limits GPU blocked. The lock only coordinates cooperating jobs. Energy experiments also need a separate log of GPU utilization. The guard resolves NVIDIA indices to device nodes, which can have different numbers.
 
-The `eval`, `finetune`, `sweep`, `live` and `ark` modes accept their respective CLI arguments. The live and memory study scripts call this guard themselves. Default lab paths expect a preconfigured environment file at `/data2/noah/vpvla-env.sh`. Run `scripts/gpu0.sh` directly from the selected worktree. Keep GPUs and credentials out of Git configuration.
+The `eval`, `finetune`, `sweep`, `live` and `ark` modes accept their respective CLI arguments. The `counterfactual-collect` and `counterfactual-eval` modes run the two GPU steps of `experiments/counterfactual_jepa/run_yilab.sh`. That script and the live and memory study scripts call this guard themselves. Default lab paths expect a preconfigured environment file at `/data2/noah/vpvla-env.sh`. Run `scripts/gpu0.sh` directly from the selected worktree. Keep GPUs and credentials out of Git configuration.
 
 ## Resume and verify
 
-- Keep the original worktree while a job or its retries are active. Use the same configuration and `--resume`. Ordinary evaluation writes a manifest, takes a directory lock and skips completed keys. Live training restores the last complete frozen evaluation checkpoint and preserves interrupted suffixes separately.
-- Runtime source and local model fingerprints protect new resumes. They cover the simulator source, the configured action checkpoint and its metadata, the local Qwen directory, the pinned default SAM detector or explicit detector files, and the main mimic-video weights and statistics when applicable. Machine-specific packages, nonlocal overrides and hardware can still differ. A single run manifest cannot establish identical numerical behavior.
-- Keep raw logs, videos, demonstration archives and weights on the lab. Transfer the allowlisted metadata of a completed run into a new, content-addressed snapshot. Run these commands on the Mac.
+- Keep the original worktree while a job or its retries are active. Use the same configuration and `--resume`. Ordinary evaluation writes a manifest, takes a directory lock and skips completed keys. Each launch writes its service and worker logs to a new `logs/attempt_NNN`, so `--resume` keeps the earlier ones. Live training restores the last complete frozen evaluation checkpoint and preserves interrupted suffixes separately.
+- Runtime source and local model fingerprints protect new resumes. They cover the simulator source, the configured action checkpoint and its metadata, the local Qwen directory, the pinned default SAM detector or explicit detector files, and the main mimic-video weights and statistics when applicable. A VLM, depth or vision model that comes from the Hugging Face hub instead of a local folder has `sha256` null in the manifest, which means that its bytes are not identified. Machine-specific packages, nonlocal overrides and hardware can still differ. A single run manifest cannot establish identical numerical behavior.
+- Keep raw logs, videos, demonstration archives and weights on the lab. Transfer the allowlisted metadata of a completed evaluation, study or fine-tuning run into a new, content-addressed snapshot. Run these commands on the Mac.
 
 ```bash
 snapshot=$(python scripts/snapshot.py fetch runs/planner_iid30) || exit 1

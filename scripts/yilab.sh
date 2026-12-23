@@ -20,10 +20,14 @@ if [[ "$mode" == sync && "$branch" != main ]]; then
     exit 1
 fi
 head=$(git rev-parse HEAD)
-upstream=$(git ls-remote --exit-code origin "refs/heads/$branch" | cut -f1)
 dirty=$(git status --porcelain)
-printf 'Mac    %s %s\norigin %s %s\n' "$head" "$branch" "$upstream" "$branch" >&2
+printf 'Mac    %s %s\n' "$head" "$branch" >&2
 if [[ -n "$dirty" ]]; then printf '%s\n' "$dirty" >&2; fi
+if ! upstream=$(git ls-remote --exit-code origin "refs/heads/$branch" | cut -f1); then
+    echo "Branch $branch is not on origin, or origin is unreachable." >&2
+    exit 1
+fi
+printf 'origin %s %s\n' "$upstream" "$branch" >&2
 if [[ "$mode" != status && ( -n "$dirty" || "$head" != "$upstream" ) ]]; then
     echo 'Mac must be clean and match the pushed branch.' >&2
     exit 1

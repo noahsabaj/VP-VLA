@@ -87,8 +87,6 @@ class TaskSpec:
     logged: tuple[tuple[int, int, bool], ...] = ()
     z_offset: float = 0.02
     fixed_episodes: int | None = 24
-    kind: str = ""
-    pairing: str = ""
 
     @property
     def _cfg(self) -> tuple[str, str, str, tuple[float, float]]:
@@ -208,7 +206,7 @@ def _build_tasks() -> dict[str, TaskSpec]:
             ((0, 2, True),),
             fixed_episodes=32,
         ),
-        # novel
+        # novel: new object
         TaskSpec(
             "NovelSpongeOnPlate-v0",
             "Sponge",
@@ -222,7 +220,6 @@ def _build_tasks() -> dict[str, TaskSpec]:
             ("sponge", "plate", "carrot", "towel"),
             ((0, 1, True),),
             fixed_episodes=None,
-            kind="new object",
         ),
         TaskSpec(
             "NovelCanOnTowel-v0",
@@ -237,8 +234,8 @@ def _build_tasks() -> dict[str, TaskSpec]:
             ("can", "towel", "spoon", "plate"),
             ((0, 1, False),),
             fixed_episodes=None,
-            kind="new object",
         ),
+        # novel: new pair
         TaskSpec(
             "NovelEggplantOnPlate-v0",
             "Eggplant on plate",
@@ -252,7 +249,6 @@ def _build_tasks() -> dict[str, TaskSpec]:
             ("eggplant", "plate", "carrot", "towel"),
             ((0, 1, True),),
             fixed_episodes=None,
-            kind="new pair",
         ),
         TaskSpec(
             "NovelCarrotInBasket-v0",
@@ -268,8 +264,8 @@ def _build_tasks() -> dict[str, TaskSpec]:
             ((0, 1, False),),
             z_offset=0.06,
             fixed_episodes=None,
-            kind="new pair",
         ),
+        # novel: reasoning
         TaskSpec(
             "NovelNotOrangeOnTowel-v0",
             "Not orange",
@@ -284,7 +280,6 @@ def _build_tasks() -> dict[str, TaskSpec]:
             ((0, 1, False),),
             ((2, 1, False),),
             fixed_episodes=None,
-            kind="reasoning",
         ),
         TaskSpec(
             "NovelCarrotByTowelOnPlate-v0",
@@ -300,8 +295,8 @@ def _build_tasks() -> dict[str, TaskSpec]:
             ((0, 1, True),),
             ((2, 1, True),),
             fixed_episodes=None,
-            kind="reasoning",
         ),
+        # novel: long
         TaskSpec(
             "NovelStackOnPlate-v0",
             "Stack on plate",
@@ -315,7 +310,6 @@ def _build_tasks() -> dict[str, TaskSpec]:
             ("yellow_cube", "plate", "green_cube", "carrot"),
             ((0, 1, False), (2, 0, False)),
             fixed_episodes=None,
-            kind="long",
         ),
         TaskSpec(
             "NovelThreeStep-v0",
@@ -330,9 +324,8 @@ def _build_tasks() -> dict[str, TaskSpec]:
             (*k_names, "green_cube", "yellow_cube"),
             ((0, 1, False), (2, 3, True), (4, 5, False)),
             fixed_episodes=None,
-            kind="long",
         ),
-        # choice
+        # choice: trained pair
         TaskSpec(
             "ChoiceSpoonOnTowel-v0",
             "Spoon on towel",
@@ -347,7 +340,6 @@ def _build_tasks() -> dict[str, TaskSpec]:
             ((0, 1, False),),
             ((0, 3, False),),
             fixed_episodes=None,
-            pairing="trained",
         ),
         TaskSpec(
             "ChoiceCarrotOnPlate-v0",
@@ -363,8 +355,8 @@ def _build_tasks() -> dict[str, TaskSpec]:
             ((0, 1, True),),
             ((0, 3, True),),
             fixed_episodes=None,
-            pairing="trained",
         ),
+        # choice: new pair
         TaskSpec(
             "ChoiceSpoonOnPlate-v0",
             "Spoon on plate",
@@ -379,7 +371,6 @@ def _build_tasks() -> dict[str, TaskSpec]:
             ((0, 1, False),),
             ((0, 2, False),),
             fixed_episodes=None,
-            pairing="new",
         ),
         TaskSpec(
             "ChoiceCarrotOnTowel-v0",
@@ -395,7 +386,6 @@ def _build_tasks() -> dict[str, TaskSpec]:
             ((0, 1, True),),
             ((0, 3, True),),
             fixed_episodes=None,
-            pairing="new",
         ),
     ]
     return {t.name: t for t in specs}

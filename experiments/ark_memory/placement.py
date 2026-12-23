@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -13,14 +12,16 @@ import torch
 
 from vpvla.analysis import compare_arms
 from vpvla.config import MachineConfig
+from vpvla.controllers.labels import action_from_label
 from vpvla.controllers.live_imitation import LiveImitationController
-from vpvla.provenance import check_identity, provenance, run_lock
-from vpvla.schema import RunManifest, load_episodes, matched_keys, read_manifest, write_manifest
+from vpvla.provenance import open_run, provenance, require_clean, run_lock
+from vpvla.schema import load_episodes, matched_keys, read_manifest
 from vpvla.services.live_learner import LiveLearnerEngine
 from vpvla.sim.adapter import SimplerAdapter, ensure_headless_env
 from vpvla.sim.evaluator import evaluate_episode
-from vpvla.training.demos import action_from_label, scene_object_xyz
+from vpvla.training.demos import scene_object_xyz
 
+from .common import final_checkpoint, require_gpu0
 from .memory_probes import _draw_cue_marker_chw
 
 TASK = "CarrotOnFarPlate-v0"
@@ -110,7 +111,6 @@ class AfterPickup(LiveImitationController):
         self.prefix = prefix
         self.goal = goal
         self.timing = timing
-        self.read_xyz = read_xyz
         self.lift = None
         self.initial_error = None
         self.start_z = None
@@ -175,35 +175,24 @@ def checkpoints(data: Path, items):
         indices = {r.episode_id for r in training if r.layout_seed == 100}
         if selected & indices or not indices:
             raise ValueError("Overlapping or unknown training indices")
-        last = json.loads((folder / "live_curve.jsonl").read_text().splitlines()[-1])
+        last, files[name] = final_checkpoint(folder)
         if last["train_episodes"] != len(training):
             raise ValueError("Incomplete training journal")
-        files[name] = folder / "checkpoints" / (last["probe_tag"] + ".pt")
     return files
 
 
 def run(data: Path, out: Path):
-    if os.environ.get("CUDA_VISIBLE_DEVICES") != "0" or not torch.cuda.is_available():
-        raise RuntimeError("Use scripts/gpu0.sh placement")
+    machine = MachineConfig.resolve()
+    require_gpu0(machine)
     ensure_headless_env()
+    if not torch.cuda.is_available():
+        raise RuntimeError("GPU unavailable")
     items = examples(data)
     files = checkpoints(data, items)
-    machine = MachineConfig.resolve()
-    if 0 in machine.off_limits_gpus:
-        raise RuntimeError("GPU 0 is off limits")
     meta = provenance(machine, extra_packages=["experiments/ark_memory"], files=files)
-    if meta["dirty"] or meta["simulator"]["dirty"]:
-        raise ValueError("Expected immutable source")
+    require_clean(meta)
     config = {"experiment": "assisted_placement", "indices": [p.index for p in items], "noise_seed": 0}
-    if (out / "run.json").exists():
-        old = read_manifest(out)
-        if old.config != config:
-            raise ValueError("Configuration changed")
-        check_identity(old.provenance, meta)
-    else:
-        if any(out.iterdir()):
-            raise FileExistsError("Refusing unversioned results")
-        write_manifest(out, RunManifest("placement", config, provenance=meta))
+    open_run(out, "placement", config, meta)
     adapter = SimplerAdapter(TASK, machine.simplerenv_path)
     try:
         for name in ("reference", *ARMS):

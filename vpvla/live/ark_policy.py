@@ -1,9 +1,9 @@
 """Ark-Routed Temporal Diffusion Policy for long-horizon Human-Free Live Imitation.
 
 Couples our GroupNorm+SpatialSoftmax visual encoder (`GroupNormResNet`) and IDQL action-chunk
-diffusion head (`FourierNoiseMLP`, `VPSchedule`) with an `ArkStack` episodic memory backbone
-so the policy retains keyframe landmarks in a compact packed KV cache while compressing routine
-transit steps into a fixed-size log-space recurrent state.
+diffusion head (`VPSchedule` and the Fourier-conditioned residual MLP denoiser) with an `ArkStack`
+episodic memory backbone so the policy retains keyframe landmarks in a compact packed KV cache
+while compressing routine transit steps into a fixed-size log-space recurrent state.
 """
 
 from __future__ import annotations
@@ -18,15 +18,10 @@ import torch.nn.functional as F
 from torch.utils.checkpoint import checkpoint as grad_checkpoint
 
 from .ark import ArkConfig, ArkStack, ArkStackCache, RoutingOverride
-from .network import (
-    ActionNormalizer,
-    GroupNormResNet,
-    LiveDiffusionConfig,
-    VPSchedule,
-    _FourierEmbedding,
-    _ResidualMLPBlock,
-)
-from .vision import SpatialPatchAdapter, get_frozen_backbone_spec, is_frozen_backbone
+from .diffusion import color_jitter, masked_noise_mse, sample_ddim, select_chunk
+from .layers import FourierEmbedding, ResidualMLPBlock
+from .network import ActionNormalizer, LiveDiffusionConfig, VPSchedule, build_encoder
+from .vision import is_frozen_backbone
 
 
 @dataclass(frozen=True)
@@ -96,27 +91,8 @@ class ArkTemporalDiffusionPolicy(nn.Module):
         self.normalizer = normalizer or ActionNormalizer()
         self.schedule = VPSchedule(vcfg.noise_levels, vcfg.beta_min, vcfg.beta_max)
         self.uses_frozen_features = is_frozen_backbone(vcfg.backbone)
-        self.encoder: nn.Module
-        if self.uses_frozen_features:
-            spec = get_frozen_backbone_spec(vcfg.backbone)
-            self.encoder = SpatialPatchAdapter(
-                feature_dim=spec.feature_dim,
-                grid_h=spec.grid_h,
-                grid_w=spec.grid_w,
-                embed_dim=vcfg.embed_dim,
-                keypoint_channels=vcfg.spatial_keypoint_channels,
-                feat_noise_std=vcfg.feat_noise_std,
-                patch_dropout=vcfg.patch_dropout,
-            )
-        else:
-            # Disable per-frame jitter inside ResNet so we can apply temporally consistent per-episode jitter
-            self.encoder = GroupNormResNet(
-                in_channels=vcfg.in_channels,
-                backbone=vcfg.backbone,
-                base_channels=vcfg.base_channels,
-                embed_dim=vcfg.embed_dim,
-                color_jitter=False,
-            )
+        # `_encode_frames` applies one temporally consistent jitter per episode instead of per-frame jitter
+        self.encoder = build_encoder(vcfg, color_jitter=False)
         self.task_embed = nn.Embedding(vcfg.num_tasks, vcfg.task_embed_dim) if vcfg.num_tasks > 1 else None
 
         step_in_dim = (
@@ -133,7 +109,7 @@ class ArkTemporalDiffusionPolicy(nn.Module):
         )
         self.ark = ArkStack(acfg)
 
-        self.fourier = _FourierEmbedding(vcfg.fourier_dim)
+        self.fourier = FourierEmbedding(vcfg.fourier_dim)
         flat_action_dim = vcfg.chunk_horizon * vcfg.action_dim
         denoiser_in_dim = (
             acfg.d_model
@@ -144,25 +120,9 @@ class ArkTemporalDiffusionPolicy(nn.Module):
             + flat_action_dim
         )
         self.in_proj = nn.Linear(denoiser_in_dim, vcfg.denoiser_width)
-        self.blocks = nn.ModuleList([_ResidualMLPBlock(vcfg.denoiser_width) for _ in range(vcfg.denoiser_blocks)])
+        self.blocks = nn.ModuleList([ResidualMLPBlock(vcfg.denoiser_width) for _ in range(vcfg.denoiser_blocks)])
         self.out_norm = nn.LayerNorm(vcfg.denoiser_width)
         self.out_proj = nn.Linear(vcfg.denoiser_width, flat_action_dim)
-
-    @staticmethod
-    def _apply_sequence_color_jitter(x: torch.Tensor) -> torch.Tensor:
-        """Apply temporally consistent brightness/contrast jitter per episode across (B, T, C, H, W)."""
-        b, _, c, _, _ = x.shape
-        views = max(1, c // 3)
-        chunks = []
-        for v in range(views):
-            xv = x[:, :, 3 * v : 3 * (v + 1)]
-            gain = 1.0 + (torch.rand((b, 1, 1, 1, 1), device=x.device, dtype=x.dtype) * 0.24 - 0.12)
-            bias = torch.rand((b, 1, 1, 1, 1), device=x.device, dtype=x.dtype) * 0.12 - 0.06
-            scale = 0.5 if v > 0 else 1.0
-            chunks.append((xv * (1.0 + scale * (gain - 1.0)) + scale * bias).clamp(0.0, 1.0))
-        if c % 3:
-            chunks.append(x[:, :, 3 * views :])
-        return torch.cat(chunks, dim=2)
 
     def _encode_frames(self, obs_input: torch.Tensor) -> torch.Tensor:
         """Encode `(B, T, C, H, W)` frames or `(B, T, N_tok, D)` cached frozen ViT tokens."""
@@ -171,7 +131,7 @@ class ArkTemporalDiffusionPolicy(nn.Module):
         b, t_len, c, h, w = obs_input.shape
         x = obs_input.to(torch.float32) / 255.0 if obs_input.dtype == torch.uint8 else obs_input.to(torch.float32)
         if self.training and self.cfg.vision.color_jitter:
-            x = self._apply_sequence_color_jitter(x)
+            x = color_jitter(x)
         flat = x.reshape(b * t_len, c, h, w)
         if self.training and self.cfg.grad_checkpoint_vision:
             feat = grad_checkpoint(self.encoder, flat, use_reentrant=False)
@@ -235,8 +195,6 @@ class ArkTemporalDiffusionPolicy(nn.Module):
         valid_mask: torch.Tensor,  # (B, T) bool
         task_emb_seq: torch.Tensor | None,
     ) -> torch.Tensor:
-        device = mem_feat.device
-        vcfg = self.cfg.vision
         sup_mask = valid_mask & (chunk_mask.sum(dim=-1) > 0.0)
         if not bool(sup_mask.any().item()):
             return (mem_feat.sum() * 0.0).to(torch.float32)
@@ -248,25 +206,12 @@ class ArkTemporalDiffusionPolicy(nn.Module):
         cmask_sup = chunk_mask[sup_mask]
         task_sup = task_emb_seq[sup_mask] if task_emb_seq is not None else None
 
-        n_sup = act_sup.shape[0]
-        level_idx = torch.randint(0, vcfg.noise_levels, (n_sup,), device=device)
-        sqrt_ab = self.schedule.sqrt_alpha_bar[level_idx].view(n_sup, 1, 1)
-        sqrt_1m = self.schedule.sqrt_one_minus_alpha_bar[level_idx].view(n_sup, 1, 1)
-        noise = torch.randn_like(act_sup)
-        noised = sqrt_ab * act_sup + sqrt_1m * noise
-
-        pred_noise = self._predict_noise(
-            mem_sup,
-            vis_sup,
-            state_sup,
-            noised,
-            self.schedule.t_grid[level_idx],
-            task_sup,
+        return masked_noise_mse(
+            lambda noised, t: self._predict_noise(mem_sup, vis_sup, state_sup, noised, t, task_sup),
+            self.schedule,
+            act_sup,
+            cmask_sup,
         )
-        sq_err = (noise - pred_noise) ** 2
-        m = cmask_sup.to(sq_err.dtype).unsqueeze(-1)
-        denom = (m.sum() * vcfg.action_dim).clamp_min(1.0)
-        return (sq_err * m).sum() / denom
 
     def compute_loss(
         self,
@@ -345,7 +290,10 @@ class ArkTemporalDiffusionPolicy(nn.Module):
                 if itid is None:
                     itid = torch.zeros(b_iid, dtype=torch.long, device=device)
                 iid_task_emb = self.task_embed(itid.clamp(0, vcfg.num_tasks - 1)).unsqueeze(1)
-            iid_tok = self._build_step_tokens(iid_vis, iid_ns, None, iid_task_emb)
+            iid_prev = iid_batch.get("prev_actions")
+            iid_tok = self._build_step_tokens(
+                iid_vis, iid_ns, None if iid_prev is None else iid_prev.unsqueeze(1), iid_task_emb
+            )
             iid_mem, _ = self.ark.forward_sequence(
                 iid_tok, iid_valid, compute_router_loss=False, update_budget_dual=False
             )
@@ -374,8 +322,13 @@ class ArkTemporalDiffusionPolicy(nn.Module):
         }
         return total_loss, metrics
 
-    def init_cache(self, batch_size: int = 1, device: torch.device | str | None = None) -> ArkStackCache:
-        return self.ark.init_cache(batch_size=batch_size, device=device)
+    def init_cache(
+        self,
+        batch_size: int = 1,
+        device: torch.device | str | None = None,
+        routing_seed: int = 0,
+    ) -> ArkStackCache:
+        return self.ark.init_cache(batch_size=batch_size, device=device, routing_seed=routing_seed)
 
     @torch.inference_mode()
     def observe_step(
@@ -457,33 +410,14 @@ class ArkTemporalDiffusionPolicy(nn.Module):
             tid = torch.full((num_candidates,), int(task_id), dtype=torch.long, device=device)
             task_emb_k = self.task_embed(tid.clamp(0, vcfg.num_tasks - 1))
 
-        x = torch.randn(
+        x = sample_ddim(
+            lambda noised, t: self._predict_noise(mem_k, vis_k, state_k, noised, t, task_emb_k),
+            self.schedule,
             (num_candidates, vcfg.chunk_horizon, vcfg.action_dim),
             device=device,
-            dtype=torch.float32,
+            eta=eta,
             generator=generator,
         )
-        for i in range(vcfg.noise_levels - 1, -1, -1):
-            t_val = self.schedule.t_grid[i].expand(num_candidates)
-            eps = self._predict_noise(mem_k, vis_k, state_k, x, t_val, task_emb_k)
-            ab = self.schedule.alpha_bar[i]
-            ab_prev = self.schedule.alpha_bar_prev[i]
-            x0_pred = ((x - torch.sqrt(1.0 - ab) * eps) / torch.sqrt(ab)).clamp(-1.5, 1.5)
-            if i == 0:
-                x = x0_pred
-            else:
-                sigma = eta * torch.sqrt(((1.0 - ab_prev) / (1.0 - ab)) * (1.0 - ab / ab_prev)).clamp_min(0.0)
-                dir_xt = torch.sqrt((1.0 - ab_prev - sigma**2).clamp_min(0.0)) * eps
-                x = torch.sqrt(ab_prev) * x0_pred + dir_xt
-                if eta != 0:
-                    x = x + sigma * torch.randn(x.shape, device=x.device, dtype=x.dtype, generator=generator)
-
         candidates = self.normalizer.unnormalize_action(x).detach().cpu().numpy().astype(np.float64)
-        chunk_std = float(np.std(candidates[:, :, :3], axis=0).mean()) if num_candidates > 1 else 0.0
-        step_norms = np.linalg.norm(candidates[:, :, :3], axis=-1).max(axis=-1)
-        safe_idx = np.where(step_norms <= max_step_pos)[0]
-        pool = safe_idx if len(safe_idx) > 0 else np.arange(num_candidates)
-        med = np.median(candidates[pool, :, :3], axis=0)
-        dists = np.linalg.norm(candidates[pool, :, :3] - med[None, :, :], axis=-1).mean(axis=-1)
-        best = int(pool[int(np.argmin(dists))])
-        return candidates[best], chunk_std, candidates, step_info
+        chunk, chunk_std = select_chunk(candidates, max_step_pos)
+        return chunk, chunk_std, candidates, step_info

@@ -12,14 +12,11 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
-import shutil
-import subprocess
-import tempfile
 import time
 from dataclasses import asdict, dataclass, field
+from functools import partial
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
@@ -31,16 +28,22 @@ from vpvla.controllers import (
     LivePolicyClient,
     MotionExecutor,
     MPlibPlanner,
+    MultiStepRuleTaskPlanner,
     ObjectLocalizer,
     PickAndPlaceController,
     TwoModelASM,
     VlmTaskPlanner,
 )
 from vpvla.live.vision import ALL_BACKBONES, get_frozen_backbone_spec, is_frozen_backbone
-from vpvla.runner.gpu_guard import SETTING as OFF_LIMITS_ENV
-from vpvla.runner.gpu_guard import wrap_command
-from vpvla.runner.live_runs import fresh_probe, live_run, publish_probe, restore_progress, validate_live
-from vpvla.runner.servers import allocate_ports, wait_port
+from vpvla.runner.live_runs import (
+    append_jsonl,
+    fresh_probe,
+    launch_live,
+    live_run,
+    publish_probe,
+    restore_progress,
+    validate_live,
+)
 from vpvla.scenes import DepthNoise, MissingDepth, get_task
 from vpvla.services.sam31 import SAMClient
 from vpvla.services.vlm import VLMClient
@@ -53,6 +56,9 @@ from .memory_probes import (
     TwoPlatesRuleTaskPlanner,
     make_routing_override_fn,
 )
+
+if TYPE_CHECKING:
+    from vpvla.services.live_learner import LiveLearnerEngine
 
 
 @dataclass
@@ -115,15 +121,17 @@ class ArkLiveRunConfig:
     train_layout_seed: int = 100
     eval_layout_seed: int = 16
     seed_episodes: int = 4
-    rescue_step: int = 55
+    rescue_step: int | None = None  # None: 55, or 60% of the longest task when that exceeds 120 steps
     uncertainty_threshold: float = 0.012
     batch_size: int = 16  # sequences for ark; transitions for markov
     lr: float = 3e-4
     weight_decay: float = 1e-2
     steps_per_block: int = 5
+    batch_collect_episodes: int = 10
+    batch_train_steps: int = 250
     offline_episodes: int = 40
     offline_train_steps: int = 2000
-    new_data_ratio: float | None = None
+    new_data_ratio: float | None = None  # only for reading older configs, which contain the key
     run_causal_eval: bool = True
     gpu: int = 0
     use_bf16: bool = True
@@ -131,6 +139,11 @@ class ArkLiveRunConfig:
     save_videos: bool = False
     resume: bool = False
     seed: int = 0
+
+    def __post_init__(self) -> None:
+        if self.rescue_step is None:
+            longest = max((get_task(task).default_steps for task in self.tasks), default=0)
+            self.rescue_step = int(longest * 0.6) if longest > 120 else 55
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -140,10 +153,11 @@ class ArkLiveRunConfig:
         return cls(**data)
 
 
-def _append_jsonl(path: Path, row: dict[str, Any]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("a", encoding="utf-8") as fh:
-        fh.write(json.dumps(row) + "\n")
+def _uses_episode_memory(cfg: ArkLiveRunConfig) -> bool:
+    """Whether the learner must see every step: the Ark cache, or a frozen encoder that spans several frames."""
+    return cfg.policy_type == "ark" or (
+        is_frozen_backbone(cfg.backbone) and get_frozen_backbone_spec(cfg.backbone).temporal_stride > 0
+    )
 
 
 def _make_probe_transform(
@@ -179,6 +193,9 @@ def _build_planner(
         task_planner: Any = VlmTaskPlanner(
             VLMClient(endpoints["host"], endpoints["vlm_port"], unix_socket=endpoints.get("vlm_socket"))
         )
+    elif cfg.target_source == "sim" and sam is None:
+        # The simulator already knows which plate is meant, so no detector has to find it.
+        task_planner = MultiStepRuleTaskPlanner()
     else:
         two_plates_planner = TwoPlatesRuleTaskPlanner(sam_client=sam)
         task_planner = two_plates_planner
@@ -192,10 +209,10 @@ def _build_planner(
     return ctrl, sam, two_plates_planner
 
 
-def _run_eval_probe(
+def run_eval_probe(
     cfg: ArkLiveRunConfig,
     adapters: dict[str, SimplerAdapter],
-    policy_client: LivePolicyClient,
+    policy_client: LivePolicyClient | LiveLearnerEngine,
     sam_client: SAMClient | None,
     run_dir: Path,
     probe_tag: str,
@@ -207,10 +224,6 @@ def _run_eval_probe(
     policy_client.pause()
     t0 = time.perf_counter()
     use_mem = cfg.policy_type == "ark"
-    need_temporal_vision = (
-        is_frozen_backbone(cfg.backbone) and get_frozen_backbone_spec(cfg.backbone).temporal_stride > 0
-    )
-    use_ep_sync = use_mem or need_temporal_vision
     keyframe_window = (0, cfg.cue_steps) if cfg.probe == "cue_flash" else (0, max(1, cfg.blackout_start))
     override_fn = make_routing_override_fn(causal_mode, keyframe_steps=keyframe_window) if use_mem else None
     st = policy_client.status()
@@ -235,7 +248,7 @@ def _run_eval_probe(
             run_first_look=False,
             eval_ddim_eta=0.0,
             eval_seed=cfg.seed,
-            use_episode_memory=use_ep_sync,
+            use_episode_memory=_uses_episode_memory(cfg),
             session_id=f"eval_{probe_tag}_{causal_mode}_{task_idx}",
             obs_frame_transform=probe_xform,
             routing_override_fn=override_fn,
@@ -325,10 +338,6 @@ def run_worker(job: dict[str, Any]) -> None:
     adapters = {t: SimplerAdapter(t, machine.simplerenv_path) for t in cfg.tasks}
     prior_active_s = float(existing_curve[-1]["active_wall_seconds"]) if existing_curve else 0.0
     ep_counter = len(existing_train)
-    need_temporal_vision = (
-        is_frozen_backbone(cfg.backbone) and get_frozen_backbone_spec(cfg.backbone).temporal_stride > 0
-    )
-    use_mem = (cfg.policy_type == "ark") or need_temporal_vision
 
     try:
         active_s = prior_active_s
@@ -336,6 +345,7 @@ def run_worker(job: dict[str, Any]) -> None:
         budget_s = cfg.minutes * 60.0
         if offline:
             # Collect demonstrations without learning between episodes, then train exactly once.
+            # Every demonstration comes from the planner, so the selector has no say here.
             monitor = InterventionMonitor(InterventionConfig(seed_episodes=cfg.offline_episodes))
         if not existing_curve or (not offline and active_s < budget_s and ep_counter < cfg.max_episodes):
             policy_client.resume()
@@ -359,7 +369,7 @@ def run_worker(job: dict[str, Any]) -> None:
                 task_id=eff_task_id,
                 commit_to_learner=True,
                 run_first_look=True,
-                use_episode_memory=use_mem,
+                use_episode_memory=_uses_episode_memory(cfg),
                 session_id="train",
                 obs_frame_transform=probe_xform,
             )
@@ -380,7 +390,7 @@ def run_worker(job: dict[str, Any]) -> None:
 
             cstats = rec.controller
             row = {
-                "episode_idx": ep_counter,
+                "episode_idx": ep_counter,  # counts from 1, unlike run_live, and learning_audit.py relies on it
                 "task": task_name,
                 "active_wall_seconds": active_s,
                 "episode_seconds": ep_dt,
@@ -395,7 +405,7 @@ def run_worker(job: dict[str, Any]) -> None:
                 "mean_kv_retained_frac": cstats.get("mean_kv_retained_frac"),
                 "commit": cstats.get("commit", {}),
             }
-            _append_jsonl(train_log_path, row)
+            append_jsonl(train_log_path, row)
             kv_str = (
                 f" kv={cstats['mean_kv_retained_frac'] * 100:.0f}%"
                 if cstats.get("mean_kv_retained_frac") is not None
@@ -419,7 +429,7 @@ def run_worker(job: dict[str, Any]) -> None:
 
             if active_s >= next_eval_s or not needs_episode():
                 tag = f"min_{round(active_s / 60.0):03d}_ep{ep_counter:03d}"
-                probe_res = _run_eval_probe(cfg, adapters, policy_client, sam_client, run_dir, tag)
+                probe_res = run_eval_probe(cfg, adapters, policy_client, sam_client, run_dir, tag)
                 probe_res["active_wall_seconds"] = active_s
                 probe_res["train_episodes"] = ep_counter
                 publish_probe(run_dir, policy_client, probe_res)
@@ -455,7 +465,7 @@ def run_worker(job: dict[str, Any]) -> None:
             causal_results: dict[str, Any] = {}
             print("=== CAUSAL REROUTING DIAGNOSTICS (frozen final weights) ===", flush=True)
             for cmode in causal_modes:
-                cres = _run_eval_probe(
+                cres = run_eval_probe(
                     cfg,
                     adapters,
                     policy_client,
@@ -501,9 +511,6 @@ def run_orchestrator(cfg: ArkLiveRunConfig, *, dry_run: bool = False) -> None:
     """Launch learner + SAM 3.1 (+ optional VLM) services and dispatch the SimplerEnv worker."""
     machine = MachineConfig.resolve()
     validate_live(cfg, machine)
-    max_task_steps = max(get_task(t).default_steps for t in cfg.tasks)
-    if max_task_steps > 120 and cfg.rescue_step == 55:
-        cfg.rescue_step = int(max_task_steps * 0.6)
     if cfg.probe == "blackout" and not (0 <= cfg.blackout_start < cfg.blackout_end):
         raise ValueError("Invalid blackout window")
     if cfg.probe == "cue_flash" and (not cfg.shared_task_id or cfg.cue_steps <= 0):
@@ -512,48 +519,26 @@ def run_orchestrator(cfg: ArkLiveRunConfig, *, dry_run: bool = False) -> None:
         print(f"DRY RUN ark_memory {cfg.name}: {cfg.policy_type} {cfg.update_mode} {cfg.probe} {cfg.tasks}")
         return
     with live_run(cfg, machine, "ark_memory") as run_dir:
-        _launch(cfg, machine, run_dir)
+        launch_live(
+            cfg,
+            machine,
+            run_dir,
+            partial(_learner_command, cfg, machine, run_dir),
+            "experiments.ark_memory.run_ark_live",
+            need_sam=cfg.target_source == "camera" or cfg.probe == "cue_flash",
+            need_vlm=cfg.task_source == "vlm",
+        )
 
 
-def _launch(cfg: ArkLiveRunConfig, machine: MachineConfig, run_dir: Path) -> None:
-    log_dir = run_dir / "logs"
-    log_dir.mkdir(parents=True, exist_ok=True)
-    env = dict(os.environ)
-    existing_pp = env.get("PYTHONPATH", "")
-    env["PYTHONPATH"] = f"{REPO_ROOT}{os.pathsep}{existing_pp}" if existing_pp else str(REPO_ROOT)
-    env["CUDA_VISIBLE_DEVICES"] = str(cfg.gpu)
-    if machine.off_limits_gpus:
-        env[OFF_LIMITS_ENV] = ",".join(str(i) for i in machine.off_limits_gpus)
-
-    def _guard(cmd: list[str]) -> list[str]:
-        return wrap_command(cmd, machine.simpler_python, machine.off_limits_gpus)
-
-    need_sam = cfg.target_source == "camera" or cfg.probe == "cue_flash"
-    need_vlm = cfg.task_source == "vlm"
-    ports = allocate_ports(1 + int(need_sam) + int(need_vlm))
-    p_iter = iter(ports)
-    learner_port = next(p_iter)
-
-    env_tmp = os.environ.get("TMPDIR")
-    if env_tmp and os.path.isdir(env_tmp):
-        sock_root = env_tmp
-    elif os.path.isdir("/tmp"):
-        sock_root = "/tmp"
-    else:
-        sock_root = tempfile.gettempdir()
-    sock_dir = Path(tempfile.mkdtemp(prefix="vpvla_ark_", dir=sock_root))
-    learner_sock = str(sock_dir / "learner.sock")
-    endpoints: dict[str, Any] = {"host": "127.0.0.1", "learner_port": learner_port, "learner_socket": learner_sock}
-
-    num_tasks = 1 if cfg.shared_task_id else len(cfg.tasks)
+def _learner_command(cfg: ArkLiveRunConfig, machine: MachineConfig, run_dir: Path, port: int, sock: str) -> list[str]:
     learner_cmd = [
         machine.starvla_python,
         "-m",
         "vpvla.services.live_learner",
         "--port",
-        str(learner_port),
+        str(port),
         "--unix-socket",
-        learner_sock,
+        sock,
         "--device",
         "cuda",
         "--policy-type",
@@ -579,7 +564,7 @@ def _launch(cfg: ArkLiveRunConfig, machine: MachineConfig, run_dir: Path) -> Non
         "--execute-steps",
         str(cfg.execute_steps),
         "--num-tasks",
-        str(num_tasks),
+        str(1 if cfg.shared_task_id else len(cfg.tasks)),
         "--seq-len",
         str(cfg.seq_len),
         "--iid-batch-size",
@@ -626,6 +611,10 @@ def _launch(cfg: ArkLiveRunConfig, machine: MachineConfig, run_dir: Path) -> Non
         str(cfg.steps_per_block),
         "--update-mode",
         cfg.update_mode,
+        "--batch-collect-episodes",
+        str(cfg.batch_collect_episodes),
+        "--batch-train-steps",
+        str(cfg.batch_train_steps),
         "--start-paused",
         "--checkpoint-every-steps",
         "0",
@@ -652,262 +641,113 @@ def _launch(cfg: ArkLiveRunConfig, machine: MachineConfig, run_dir: Path) -> Non
         learner_cmd.append("--no-current-vis-skip")
     if cfg.grad_checkpoint_vision:
         learner_cmd.append("--grad-checkpoint-vision")
-    if cfg.new_data_ratio is not None:
-        learner_cmd.extend(["--new-data-ratio", str(cfg.new_data_ratio)])
     latest_ckpt = run_dir / "checkpoints" / "latest.pt"
     if cfg.resume and latest_ckpt.is_file():
         learner_cmd.extend(["--resume-from", str(latest_ckpt)])
 
-    specs: list[tuple[str, int, str, list[str]]] = [("live_learner", learner_port, learner_sock, learner_cmd)]
-    if need_sam:
-        sam_port = next(p_iter)
-        sam_sock = str(sock_dir / "sam31.sock")
-        endpoints.update(sam_port=sam_port, sam_socket=sam_sock)
-        specs.append(
-            (
-                "sam31",
-                sam_port,
-                sam_sock,
-                [
-                    machine.sam31_python,
-                    "-m",
-                    "vpvla.services.sam31",
-                    "--port",
-                    str(sam_port),
-                    "--unix-socket",
-                    sam_sock,
-                    "--tf32",
-                ],
-            )
-        )
-    if need_vlm:
-        vlm_port = next(p_iter)
-        vlm_sock = str(sock_dir / "vlm.sock")
-        endpoints.update(vlm_port=vlm_port, vlm_socket=vlm_sock)
-        specs.append(
-            (
-                "vlm",
-                vlm_port,
-                vlm_sock,
-                [
-                    machine.vlm_python,
-                    "-m",
-                    "vpvla.services.vlm",
-                    "--port",
-                    str(vlm_port),
-                    "--unix-socket",
-                    vlm_sock,
-                    "--attn",
-                    "sdpa",
-                    "--tf32",
-                ],
-            )
-        )
-
-    procs: list[tuple[str, subprocess.Popen[Any], Any]] = []
-    try:
-        for name, _port, _sock, cmd in specs:
-            fh = (log_dir / f"{name}.log").open("w", encoding="utf-8")
-            proc = subprocess.Popen(_guard(cmd), cwd=str(REPO_ROOT), env=env, stdout=fh, stderr=subprocess.STDOUT)
-            procs.append((name, proc, fh))
-        for (_name, port, sock, _cmd), (_, proc, _) in zip(specs, procs, strict=True):
-            wait_port(port, proc=proc, unix_socket=sock)
-
-        job = {
-            "config": cfg.to_dict(),
-            "machine": asdict(machine),
-            "run_dir": str(run_dir),
-            "endpoints": endpoints,
-        }
-        job_path = log_dir / "worker_job.json"
-        job_path.write_text(json.dumps(job, indent=2) + "\n", encoding="utf-8")
-
-        worker_cmd = _guard(
-            [
-                machine.simpler_python,
-                "-m",
-                "experiments.ark_memory.run_ark_live",
-                "--worker-job",
-                str(job_path),
-            ]
-        )
-        res = subprocess.run(worker_cmd, cwd=str(REPO_ROOT), env=env)
-        if res.returncode != 0:
-            raise RuntimeError(f"Ark live worker exited with code {res.returncode}; see {log_dir}")
-    finally:
-        for _, proc, fh in reversed(procs):
-            if proc.poll() is None:
-                proc.terminate()
-                try:
-                    proc.wait(timeout=10.0)
-                except subprocess.TimeoutExpired:
-                    proc.kill()
-                    proc.wait(timeout=5.0)
-            fh.close()
-        shutil.rmtree(sock_dir, ignore_errors=True)
+    return learner_cmd
 
 
 def build_argparser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(description="Ark-Routed Long-Horizon Memory Live Imitation runner")
+    p = argparse.ArgumentParser(
+        description="Ark-Routed Long-Horizon Memory Live Imitation runner",
+        argument_default=argparse.SUPPRESS,  # an omitted option keeps the default of ArkLiveRunConfig
+    )
     p.add_argument("--worker-job", default=None, help="Internal JSON job path executed inside SIMPLER_PYTHON")
     p.add_argument("--name", default="ark_cue_flash")
-    p.add_argument("--tasks", nargs="+", default=["CarrotOnNearPlate-v0", "CarrotOnFarPlate-v0"])
-    p.add_argument("--out-root", default=str(REPO_ROOT / "output" / "ark_memory"))
-    p.add_argument("--policy-type", default="ark", choices=["markov", "ark"])
+    p.add_argument("--tasks", nargs="+")
+    p.add_argument("--out-root")
+    p.add_argument("--policy-type", choices=["markov", "ark"])
     p.add_argument(
         "--ark-routing-mode",
-        default="learned",
         choices=["learned", "all_kv", "all_linear", "random_budget", "periodic_budget"],
     )
-    p.add_argument("--ark-target-linear-frac", type=float, default=0.85)
-    p.add_argument("--ark-d-model", type=int, default=256)
-    p.add_argument("--ark-layers", type=int, default=3)
-    p.add_argument("--ark-heads", type=int, default=8)
-    p.add_argument("--ark-kv-groups", type=int, default=2)
-    p.add_argument("--ark-lora-rank", type=int, default=16)
-    p.add_argument("--ark-approx-weight", type=float, default=2.0)
-    p.add_argument("--ark-budget-lr", type=float, default=0.05)
-    p.add_argument("--ark-async-shift", type=int, default=0)
-    p.add_argument("--ark-async-mode", default="exp_only", choices=["exp_only", "full_mixer"])
-    p.add_argument("--ark-async-layers", type=int, nargs="*", default=None)
-    p.add_argument("--seq-len", type=int, default=64)
-    p.add_argument("--iid-batch-size", type=int, default=128)
-    p.add_argument("--iid-loss-weight", type=float, default=0.5)
+    p.add_argument("--ark-target-linear-frac", type=float)
+    p.add_argument("--ark-d-model", type=int)
+    p.add_argument("--ark-layers", type=int)
+    p.add_argument("--ark-heads", type=int)
+    p.add_argument("--ark-kv-groups", type=int)
+    p.add_argument("--ark-lora-rank", type=int)
+    p.add_argument("--ark-approx-weight", type=float)
+    p.add_argument("--ark-budget-lr", type=float)
+    p.add_argument("--ark-async-shift", type=int)
+    p.add_argument("--ark-async-mode", choices=["exp_only", "full_mixer"])
+    p.add_argument("--ark-async-layers", type=int, nargs="*")
+    p.add_argument("--seq-len", type=int)
+    p.add_argument("--iid-batch-size", type=int)
+    p.add_argument("--iid-loss-weight", type=float)
     p.add_argument("--include-prev-action", action="store_true")
     p.add_argument("--ark-include-state", action="store_true")
-    p.add_argument("--state-noise-std", type=float, default=0.02)
-    p.add_argument("--mem-lag-max", type=int, default=32)
-    p.add_argument("--mem-lag-prob", type=float, default=0.75)
-    p.add_argument("--mem-dropout", type=float, default=0.1)
+    p.add_argument("--state-noise-std", type=float)
+    p.add_argument("--mem-lag-max", type=int)
+    p.add_argument("--mem-lag-prob", type=float)
+    p.add_argument("--mem-dropout", type=float)
     p.add_argument("--no-current-vis-skip", action="store_true")
     p.add_argument("--grad-checkpoint-vision", action="store_true")
-    p.add_argument("--probe", default="none", choices=["none", "cue_flash", "blackout"])
-    p.add_argument("--cue-steps", type=int, default=5)
-    p.add_argument("--blackout-start", type=int, default=12)
-    p.add_argument("--blackout-end", type=int, default=24)
+    p.add_argument("--probe", choices=["none", "cue_flash", "blackout"])
+    p.add_argument("--cue-steps", type=int)
+    p.add_argument("--blackout-start", type=int)
+    p.add_argument("--blackout-end", type=int)
     p.add_argument("--shared-task-id", action="store_true")
-    p.add_argument("--update-mode", default="live", choices=["live", "batch", "offline"])
-    p.add_argument("--trigger-mode", default="progress_watchdog", choices=["progress_watchdog", "curriculum_random"])
-    p.add_argument("--handback-mode", default="finish", choices=["finish", "after_lift"])
-    p.add_argument("--backbone", default="resnet18", choices=list(ALL_BACKBONES))
-    p.add_argument("--vision-model-id", default=None)
-    p.add_argument("--spatial-keypoint-channels", type=int, default=96)
-    p.add_argument("--feat-noise-std", type=float, default=0.02)
-    p.add_argument("--patch-dropout", type=float, default=0.05)
-    p.add_argument("--feature-cache-device", default="auto")
-    p.add_argument("--vision-encode-batch-size", type=int, default=32)
-    p.add_argument("--buffer-capacity", type=int, default=50_000)
-    p.add_argument("--image-size", type=int, default=160)
-    p.add_argument("--chunk-horizon", type=int, default=5)
-    p.add_argument("--execute-steps", type=int, default=2)
-    p.add_argument("--task-source", default="rule", choices=["rule", "vlm"])
-    p.add_argument("--target-source", default="camera", choices=["camera", "sim"])
-    p.add_argument("--minutes", type=float, default=8.0)
-    p.add_argument("--max-episodes", type=int, default=400)
-    p.add_argument("--eval-every-minutes", type=float, default=4.0)
-    p.add_argument("--eval-episodes", type=int, default=8)
-    p.add_argument("--train-layout-seed", type=int, default=100)
-    p.add_argument("--eval-layout-seed", type=int, default=16)
-    p.add_argument("--seed-episodes", type=int, default=4)
-    p.add_argument("--rescue-step", type=int, default=55)
-    p.add_argument("--batch-size", type=int, default=16)
-    p.add_argument("--lr", type=float, default=3e-4)
-    p.add_argument("--weight-decay", type=float, default=1e-2)
-    p.add_argument("--steps-per-block", type=int, default=5)
-    p.add_argument("--offline-episodes", type=int, default=40)
-    p.add_argument("--offline-train-steps", type=int, default=2000)
-    p.add_argument("--selector", default=None)
-    p.add_argument("--dry-run", action="store_true")
-    p.add_argument("--no-causal-eval", action="store_true")
-    p.add_argument("--gpu", type=int, default=0)
-    p.add_argument("--no-bf16", action="store_true")
-    p.add_argument("--no-compile", action="store_true")
+    p.add_argument("--update-mode", choices=["live", "batch", "offline"])
+    p.add_argument("--trigger-mode", choices=["progress_watchdog", "curriculum_random"])
+    p.add_argument("--handback-mode", choices=["finish", "after_lift"])
+    p.add_argument("--backbone", choices=list(ALL_BACKBONES))
+    p.add_argument("--vision-model-id")
+    p.add_argument("--spatial-keypoint-channels", type=int)
+    p.add_argument("--feat-noise-std", type=float)
+    p.add_argument("--patch-dropout", type=float)
+    p.add_argument("--feature-cache-device")
+    p.add_argument("--vision-encode-batch-size", type=int)
+    p.add_argument("--buffer-capacity", type=int)
+    p.add_argument("--image-size", type=int)
+    p.add_argument("--chunk-horizon", type=int)
+    p.add_argument("--execute-steps", type=int)
+    p.add_argument("--task-source", choices=["rule", "vlm"])
+    p.add_argument("--target-source", choices=["camera", "sim"])
+    p.add_argument("--minutes", type=float)
+    p.add_argument("--max-episodes", type=int)
+    p.add_argument("--eval-every-minutes", type=float)
+    p.add_argument("--eval-episodes", type=int)
+    p.add_argument("--train-layout-seed", type=int)
+    p.add_argument("--eval-layout-seed", type=int)
+    p.add_argument("--seed-episodes", type=int)
+    p.add_argument(
+        "--rescue-step",
+        type=int,
+        help="Planner takeover deadline. Default: 55, or 60%% of the longest task when that exceeds 120 steps",
+    )
+    p.add_argument("--uncertainty-threshold", type=float)
+    p.add_argument("--batch-size", type=int)
+    p.add_argument("--lr", type=float)
+    p.add_argument("--weight-decay", type=float)
+    p.add_argument("--steps-per-block", type=int)
+    p.add_argument("--batch-collect-episodes", type=int)
+    p.add_argument("--batch-train-steps", type=int)
+    p.add_argument("--offline-episodes", type=int)
+    p.add_argument("--offline-train-steps", type=int)
+    p.add_argument("--selector", dest="selector_path")
+    p.add_argument("--dry-run", action="store_true", default=False)
+    p.add_argument("--no-causal-eval", dest="run_causal_eval", action="store_false")
+    p.add_argument("--gpu", type=int)
+    p.add_argument("--no-bf16", dest="use_bf16", action="store_false")
+    p.add_argument("--no-compile", dest="compile_model", action="store_false")
     p.add_argument("--save-videos", action="store_true")
     p.add_argument("--resume", action="store_true")
-    p.add_argument("--seed", type=int, default=0)
+    p.add_argument("--seed", type=int)
     return p
 
 
 def main(argv: list[str] | None = None) -> None:
-    args = build_argparser().parse_args(argv)
-    if args.worker_job:
-        job = json.loads(Path(args.worker_job).read_text(encoding="utf-8"))
-        run_worker(job)
+    options = vars(build_argparser().parse_args(argv))
+    if worker_job := options.pop("worker_job"):
+        run_worker(json.loads(Path(worker_job).read_text(encoding="utf-8")))
         return
-
-    cfg = ArkLiveRunConfig(
-        name=args.name,
-        tasks=list(args.tasks),
-        out_root=args.out_root,
-        policy_type=args.policy_type,
-        ark_routing_mode=args.ark_routing_mode,
-        ark_target_linear_frac=args.ark_target_linear_frac,
-        ark_d_model=args.ark_d_model,
-        ark_layers=args.ark_layers,
-        ark_heads=args.ark_heads,
-        ark_kv_groups=args.ark_kv_groups,
-        ark_lora_rank=args.ark_lora_rank,
-        ark_approx_weight=args.ark_approx_weight,
-        ark_budget_lr=args.ark_budget_lr,
-        ark_async_shift=args.ark_async_shift,
-        ark_async_mode=args.ark_async_mode,
-        ark_async_layers=list(args.ark_async_layers) if args.ark_async_layers is not None else None,
-        seq_len=args.seq_len,
-        iid_batch_size=args.iid_batch_size,
-        iid_loss_weight=args.iid_loss_weight,
-        include_prev_action=args.include_prev_action,
-        ark_include_state=args.ark_include_state,
-        state_noise_std=args.state_noise_std,
-        mem_lag_max=args.mem_lag_max,
-        mem_lag_prob=args.mem_lag_prob,
-        mem_dropout=args.mem_dropout,
-        no_current_vis_skip=args.no_current_vis_skip,
-        grad_checkpoint_vision=args.grad_checkpoint_vision,
-        probe=args.probe,
-        cue_steps=args.cue_steps,
-        blackout_start=args.blackout_start,
-        blackout_end=args.blackout_end,
-        shared_task_id=args.shared_task_id or (args.probe == "cue_flash"),
-        update_mode=args.update_mode,
-        trigger_mode=args.trigger_mode,
-        handback_mode=args.handback_mode,
-        backbone=args.backbone,
-        vision_model_id=args.vision_model_id,
-        spatial_keypoint_channels=args.spatial_keypoint_channels,
-        feat_noise_std=args.feat_noise_std,
-        patch_dropout=args.patch_dropout,
-        feature_cache_device=args.feature_cache_device,
-        vision_encode_batch_size=args.vision_encode_batch_size,
-        buffer_capacity=args.buffer_capacity,
-        image_size=args.image_size,
-        chunk_horizon=args.chunk_horizon,
-        execute_steps=args.execute_steps,
-        task_source=args.task_source,
-        target_source=args.target_source,
-        minutes=args.minutes,
-        max_episodes=args.max_episodes,
-        eval_every_minutes=args.eval_every_minutes,
-        eval_episodes=args.eval_episodes,
-        train_layout_seed=args.train_layout_seed,
-        eval_layout_seed=args.eval_layout_seed,
-        seed_episodes=args.seed_episodes,
-        rescue_step=args.rescue_step,
-        batch_size=args.batch_size,
-        lr=args.lr,
-        weight_decay=args.weight_decay,
-        steps_per_block=args.steps_per_block,
-        offline_episodes=args.offline_episodes,
-        offline_train_steps=args.offline_train_steps,
-        selector_path=args.selector,
-        run_causal_eval=not args.no_causal_eval,
-        gpu=args.gpu,
-        use_bf16=not args.no_bf16,
-        compile_model=not args.no_compile,
-        save_videos=args.save_videos,
-        resume=args.resume,
-        seed=args.seed,
-    )
-    run_orchestrator(cfg, dry_run=args.dry_run)
+    dry_run = options.pop("dry_run")
+    cfg = ArkLiveRunConfig(**options)
+    if cfg.probe == "cue_flash":
+        cfg.shared_task_id = True
+    run_orchestrator(cfg, dry_run=dry_run)
 
 
 if __name__ == "__main__":

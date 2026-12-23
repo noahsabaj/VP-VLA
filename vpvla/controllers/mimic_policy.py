@@ -20,6 +20,7 @@ from vpvla.services.visual_prompts import (
     extract_place_target,
     extract_target_from_task,
 )
+from vpvla.services.vlm import clean_mark
 
 from .base import Observation, StepAction
 
@@ -95,9 +96,8 @@ class MimicPolicyController:
                 next_subtask=None,
                 gripper_state="OPEN",
             )
-            self._grasp_object = str(res.get("target_object") or "").strip()
-            tgt = res.get("target_location")
-            self._place_target = str(tgt).strip() if tgt else None
+            self._grasp_object = clean_mark(res.get("target_object")) or ""
+            self._place_target = clean_mark(res.get("target_location"))
         if not self._grasp_object:
             self._grasp_object = extract_target_from_task(self.task_description)
         if self._place_target is None:
@@ -118,7 +118,6 @@ class MimicPolicyController:
                 threshold=self.sam_threshold,
                 mask_threshold=self.sam_mask_threshold,
                 batch_prompts=self.sam_batch_prompts,
-                top_score_only=True,
             )
             self._sam_queries += 1
         return apply_visual_prompt_overlay(image, self._cached_overlay)
@@ -143,22 +142,17 @@ class MimicPolicyController:
         rot_ax = np.asarray(answer["rot_axangle"], dtype=np.float64).reshape(3)
         grip = float(np.asarray(answer["gripper"]).reshape(-1)[0])
         terminate = bool(np.asarray(answer["terminate_episode"]).reshape(-1)[0] > 0)
-        return StepAction(
-            world_vector=world_vec,
-            rot_axangle=rot_ax,
-            gripper=grip,
-            terminate=terminate,
-            raw={"world_vector": world_vec, "rotation_delta": rot_ax, "open_gripper": np.array([(grip + 1.0) / 2.0])},
-        )
+        return StepAction(world_vector=world_vec, rot_axangle=rot_ax, gripper=grip, terminate=terminate)
+
+    def stats(self) -> dict[str, int]:
+        """Query counts since the last reset."""
+        return {"chunks": self.chunks, "sam_queries": self._sam_queries}
 
     def finish_episode(self, success: bool, info: dict[str, Any]) -> dict[str, Any]:
-        chunks = self.chunks
-        sam_q = self._sam_queries
         self._end_session()
         return {
             "mode": "vla",
             "policy": "mimic_vp" if self.sam is not None else "mimic_video",
-            "chunks": chunks,
             "visual_prompts": self.sam is not None,
-            "sam_queries": sam_q,
+            **self.stats(),
         }

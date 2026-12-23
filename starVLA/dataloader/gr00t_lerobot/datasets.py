@@ -6,17 +6,14 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
 import pickle
-import random
 from collections import defaultdict
+from collections.abc import Callable, Sequence
 from pathlib import Path
-from typing import Sequence
 
 import numpy as np
 import pandas as pd
 import torch.distributed as dist
-from PIL import Image
 from pydantic import BaseModel
 from torch.utils.data import Dataset
 from tqdm import tqdm
@@ -29,7 +26,9 @@ from starVLA.dataloader.gr00t_lerobot.schema import (
     LeRobotStateActionMetadata,
 )
 from starVLA.dataloader.gr00t_lerobot.transform import ComposedModalityTransform
-from starVLA.dataloader.gr00t_lerobot.video import get_frames_by_timestamps
+from starVLA.dataloader.gr00t_lerobot.video import check_video_backend, get_frames_by_timestamps
+from starVLA.training.trainer_utils.trainer_tools import is_main_process
+from vpvla.files import atomic_write
 
 LE_ROBOT_MODALITY_FILENAME = "meta/modality.json"
 LE_ROBOT_EPISODE_FILENAME = "meta/episodes.jsonl"
@@ -37,11 +36,27 @@ LE_ROBOT_TASKS_FILENAME = "meta/tasks.jsonl"
 LE_ROBOT_INFO_FILENAME = "meta/info.json"
 LE_ROBOT_STATS_FILENAME = "meta/stats_gr00t.json"
 LE_ROBOT_DATA_FILENAME = "data/*/*.parquet"
+LE_ROBOT_STEPS_FILENAME = "meta/steps_data_index.pkl"
+# Episodes of the public Bridge release left out of the statistics. They may also be unreadable.
+KNOWN_BAD_EPISODES = (33675,)
 _STAT_KEYS = ("mean", "std", "max", "min", "q01", "q99")
 
 
-def _is_main() -> bool:
-    return (not dist.is_initialized()) or dist.get_rank() == 0
+def _on_main_rank(build: Callable[[], None]) -> None:
+    """Run `build` on rank 0 while the other ranks wait. If it fails, every rank raises."""
+    failure: Exception | None = None
+    if is_main_process():
+        try:
+            build()
+        except Exception as exc:
+            failure = exc
+    if dist.is_initialized():
+        message = [None if failure is None else f"{type(failure).__name__}: {failure}"]
+        dist.broadcast_object_list(message, src=0)
+        if failure is None and message[0] is not None:
+            raise RuntimeError(f"Rank 0 failed with {message[0]}")
+    if failure is not None:
+        raise failure
 
 
 def calculate_dataset_statistics(parquet_paths: list[Path]) -> dict:
@@ -120,15 +135,11 @@ class LeRobotSingleDataset(Dataset):
         video_backend: str = "decord",
         video_backend_kwargs: dict | None = None,
         transforms: ComposedModalityTransform | None = None,
-        delete_pause_frame: bool = False,
-        data_cfg=None,
-        **kwargs,
     ):
+        check_video_backend(video_backend)
         self.dataset_path = Path(dataset_path)
         if not self.dataset_path.exists():
             raise FileNotFoundError(f"Dataset path {dataset_path} does not exist")
-        self.data_cfg = data_cfg
-        self.delete_pause_frame = delete_pause_frame
         self.modality_configs = modality_configs
         self.video_backend = video_backend
         self.video_backend_kwargs = video_backend_kwargs or {}
@@ -161,7 +172,6 @@ class LeRobotSingleDataset(Dataset):
         self.curr_traj_id: int | None = None
         self.all_steps = self._get_all_steps()
         self.set_transforms_metadata(self.metadata)
-        self.set_epoch(0)
         self._check_integrity()
         print(f"Initialized dataset {self.dataset_name} with {embodiment_tag}")
 
@@ -191,28 +201,8 @@ class LeRobotSingleDataset(Dataset):
                 ch, fps = le_v["info"]["video.channels"], le_v["info"]["video.fps"]
             mod_meta["video"][new_key] = {"resolution": [w, h], "channels": ch, "fps": fps}
 
-        stats_path = self.dataset_path / LE_ROBOT_STATS_FILENAME
-        le_stats = None
-        if stats_path.exists():
-            try:
-                le_stats = json.loads(stats_path.read_text())
-                for stat in le_stats.values():
-                    DatasetStatisticalValues.model_validate(stat)
-            except Exception as exc:
-                print(f"Failed to load dataset statistics ({exc}), rebuilding...")
-                le_stats = None
-
-        if le_stats is None and _is_main():
-            pfiles = [p for p in self.dataset_path.glob(LE_ROBOT_DATA_FILENAME) if "episode_033675.parquet" not in p.name]
-            le_stats = calculate_dataset_statistics(pfiles)
-            stats_path.parent.mkdir(parents=True, exist_ok=True)
-            tmp = stats_path.with_suffix(".tmp")
-            tmp.write_text(json.dumps(le_stats, indent=4))
-            os.replace(tmp, stats_path)
-        if dist.is_initialized():
-            dist.barrier()
-        if le_stats is None:
-            le_stats = json.loads(stats_path.read_text())
+        _on_main_rank(self._build_stats)
+        le_stats = json.loads((self.dataset_path / LE_ROBOT_STATS_FILENAME).read_text())
 
         ds_stats: dict[str, dict] = {}
         for modality in ("state", "action"):
@@ -226,67 +216,83 @@ class LeRobotSingleDataset(Dataset):
                 }
         return DatasetMetadata(statistics=ds_stats, modalities=mod_meta, embodiment_tag=embodiment_tag)  # type: ignore
 
-    def _get_all_steps(self) -> list[tuple[int, int]]:
-        steps_path = self.dataset_path / "meta" / "steps_data_index.pkl"
-        if steps_path.exists():
+    def _build_stats(self) -> None:
+        stats_path = self.dataset_path / LE_ROBOT_STATS_FILENAME
+        if stats_path.exists():
             try:
-                with open(steps_path, "rb") as f:
-                    return pickle.load(f)["steps"]
+                for stat in json.loads(stats_path.read_text()).values():
+                    DatasetStatisticalValues.model_validate(stat)
+                return
             except Exception as exc:
-                print(f"Failed to load cached steps ({exc}), rebuilding.")
+                print(f"Failed to load dataset statistics ({exc}), rebuilding...")
+        bad = {f"episode_{tid:06d}.parquet" for tid in KNOWN_BAD_EPISODES}
+        pfiles = [p for p in self.dataset_path.glob(LE_ROBOT_DATA_FILENAME) if p.name not in bad]
+        atomic_write(stats_path, json.dumps(calculate_dataset_statistics(pfiles), indent=4))
 
-        if _is_main():
-            all_steps: list[tuple[int, int]] = []
-            has_lang = bool(self.modality_keys.get("language"))
-            for tid, tlen in tqdm(
-                zip(self.trajectory_ids, self.trajectory_lengths), total=len(self.trajectory_ids), desc="Indexing steps"
-            ):
+    def _get_all_steps(self) -> list[tuple[int, int]]:
+        """List every (episode, step), cached beside the metadata it was built from."""
+        steps_path = self.dataset_path / LE_ROBOT_STEPS_FILENAME
+        source = hashlib.sha256(repr((self.modality_keys.get("language"), KNOWN_BAD_EPISODES)).encode())
+        for name in (LE_ROBOT_EPISODE_FILENAME, LE_ROBOT_TASKS_FILENAME):
+            source.update((self.dataset_path / name).read_bytes())
+        digest = source.hexdigest()
+
+        def build() -> None:
+            if steps_path.exists():
                 try:
-                    data = self.get_trajectory_data(int(tid))
-                    if has_lang:
-                        self.curr_traj_data, self.curr_traj_id = data, int(tid)
-                        lang = self.get_language(int(tid), self.modality_keys["language"][0], 0)
-                        if not lang or lang[0] == "":
-                            continue
+                    if pickle.loads(steps_path.read_bytes()).get("digest") == digest:
+                        return
+                    print(f"{steps_path} was built from other metadata, rebuilding.")
                 except Exception as exc:
-                    print(f"Skipping trajectory {tid}: {exc}")
-                    continue
-                all_steps.extend((tid, i) for i in range(int(tlen)))
-            steps_path.parent.mkdir(parents=True, exist_ok=True)
-            tmp = steps_path.with_suffix(".tmp")
-            with open(tmp, "wb") as f:
-                pickle.dump({"steps": all_steps, "total_steps": len(all_steps)}, f, protocol=pickle.HIGHEST_PROTOCOL)
-            os.replace(tmp, steps_path)
-        if dist.is_initialized():
-            dist.barrier()
-        with open(steps_path, "rb") as f:
-            return pickle.load(f)["steps"]
+                    print(f"Failed to load cached steps ({exc}), rebuilding.")
+            atomic_write(steps_path, pickle.dumps({"digest": digest, "steps": self._index_steps()}))
+
+        _on_main_rank(build)
+        return pickle.loads(steps_path.read_bytes())["steps"]
+
+    def _index_steps(self) -> list[tuple[int, int]]:
+        all_steps: list[tuple[int, int]] = []
+        failures: dict[int, Exception] = {}
+        language = self.modality_keys.get("language")
+        for tid, tlen in tqdm(
+            zip(self.trajectory_ids, self.trajectory_lengths, strict=True),
+            total=len(self.trajectory_ids),
+            desc="Indexing steps",
+        ):
+            try:
+                self.curr_traj_data, self.curr_traj_id = self.get_trajectory_data(int(tid)), int(tid)
+                if language:
+                    text = self.get_language(int(tid), language[0], 0)
+                    if not text or text[0] == "":
+                        continue
+            except Exception as exc:
+                if int(tid) in KNOWN_BAD_EPISODES:
+                    print(f"Skipping known bad episode {tid}: {exc}")
+                else:
+                    failures[int(tid)] = exc
+                continue
+            all_steps.extend((tid, i) for i in range(int(tlen)))
+        if failures:
+            first = next(iter(failures))
+            raise RuntimeError(
+                f"Cannot read {len(failures)} of {len(self.trajectory_ids)} episodes in {self.dataset_path}: "
+                f"{list(failures)[:10]}. Episode {first}: {failures[first]!r}"
+            ) from failures[first]
+        return all_steps
 
     def _check_integrity(self) -> None:
         for cfg in self.modality_configs.values():
             for key in cfg.modality_keys:
-                if key not in ("lapa_action", "dream_actions"):
-                    self.lerobot_modality_meta.get_key_meta(key)
+                self.lerobot_modality_meta.get_key_meta(key)
 
     def set_transforms_metadata(self, metadata: DatasetMetadata) -> None:
         self.transforms.set_metadata(metadata)
-
-    def set_epoch(self, epoch: int) -> None:
-        self.epoch = epoch
 
     def __len__(self) -> int:
         return len(self.all_steps)
 
     def __str__(self) -> str:
         return f"{self.dataset_name} ({len(self)} steps)"
-
-    def __getitem__(self, index: int) -> dict:
-        tid, base_idx = self.all_steps[index]
-        data = self.get_step_data(tid, base_idx)
-        images = [Image.fromarray(data[k][0]).resize((224, 224)) for k in self.modality_keys["video"]]
-        lang = data[self.modality_keys["language"][0]][0]
-        action = np.concatenate([data[k] for k in self.modality_keys["action"]], axis=1)
-        return dict(action=action, image=images, language=lang)
 
     def get_step_data(self, trajectory_id: int, base_index: int) -> dict:
         self.curr_traj_data = self.get_trajectory_data(trajectory_id)
@@ -364,9 +370,7 @@ class LeRobotSingleDataset(Dataset):
         idx = np.clip(self.delta_indices[key] + base_index, 0, max_len - 1)
         subkey = key.replace("annotation.", "")
         orig_key = self.lerobot_modality_meta.annotation[subkey].original_key or key
-        task_indices = [
-            v if isinstance(v, (int, float)) else v.item() for v in self.curr_traj_data[orig_key].iloc[idx]
-        ]
+        task_indices = [v if isinstance(v, (int, float)) else v.item() for v in self.curr_traj_data[orig_key].iloc[idx]]
         return self.tasks.loc[task_indices]["task"].tolist()
 
     def get_data_by_modality(self, trajectory_id: int, modality: str, key: str, base_index: int):
@@ -387,20 +391,16 @@ class LeRobotMixtureDataset(Dataset):
         data_mixture: Sequence[tuple[LeRobotSingleDataset, float]],
         mode: str,
         balance_dataset_weights: bool = True,
-        balance_trajectory_weights: bool = True,
         seed: int = 42,
-        metadata_config: dict | None = None,
-        **kwargs,
+        data_cfg: dict | None = None,
     ):
         pairs = [(d, w) for d, w in data_mixture if len(d) > 0]
         if not pairs:
             raise ValueError("No valid datasets found in the mixture. All datasets are empty.")
         self.datasets = [d for d, _ in pairs]
         raw_weights = np.array([w for _, w in pairs], dtype=np.float64)
-        self.balance_dataset_weights = balance_dataset_weights
-        self.balance_trajectory_weights = balance_trajectory_weights
         self.seed, self.mode = seed, mode
-        self.data_cfg = kwargs.get("data_cfg")
+        self.data_cfg = data_cfg
         self.dataset_lengths = np.array([len(d) for d in self.datasets])
 
         w = raw_weights * self.dataset_lengths if balance_dataset_weights else raw_weights.copy()
@@ -408,23 +408,17 @@ class LeRobotMixtureDataset(Dataset):
         self.dataset_sampling_weights = (
             np.ones(len(self.datasets)) / len(self.datasets) if (w.sum() == 0 or np.isnan(w.sum())) else w / w.sum()
         )
-        self.trajectory_sampling_weights: list[np.ndarray] = []
-        for ds in self.datasets:
-            tw = ds.trajectory_lengths.astype(np.float64) if balance_trajectory_weights else np.ones(len(ds.trajectory_lengths))
-            tw = np.maximum(tw, 1e-8)
-            self.trajectory_sampling_weights.append(tw / tw.sum())
-
         prim = raw_weights == 1.0
         self.primary_dataset_indices = prim if prim.any() else (raw_weights == raw_weights.max())
         self.set_epoch(0)
-        self.update_metadata(metadata_config or {"percentile_mixing_method": "min_max"})
+        self.update_metadata()
 
     def __str__(self) -> str:
         return json.dumps(
             {
                 "Mixture dataset": [
                     {"Dataset": str(d), "Sampling weight": float(w)}
-                    for d, w in zip(self.datasets, self.dataset_sampling_weights)
+                    for d, w in zip(self.datasets, self.dataset_sampling_weights, strict=True)
                 ]
             },
             indent=2,
@@ -438,34 +432,6 @@ class LeRobotMixtureDataset(Dataset):
         ds = self.datasets[int(rng.choice(len(self.datasets), p=self.dataset_sampling_weights))]
         tid, step = ds.all_steps[int(rng.choice(len(ds.all_steps)))]
         return ds, tid, step
-
-    def __getitem__(self, index: int) -> dict:
-        for attempt in range(10):
-            try:
-                while True:
-                    ds, tid, step = self.sample_step(index)
-                    vkey = ds.modality_keys["video"][0].replace("video.", "")
-                    if os.path.exists(ds.get_video_path(tid, vkey)):
-                        break
-                    index = random.randint(0, len(self) - 1)
-                data = ds.transforms(ds.get_step_data(tid, step))
-                prim, wrist = [], []
-                for vk in ds.modality_keys["video"]:
-                    img = Image.fromarray(data[vk][0]).resize((224, 224))
-                    (wrist if "wrist" in vk else prim).append(img)
-                out = {
-                    "action": np.concatenate([data[k] for k in ds.modality_keys["action"]], axis=1).astype(np.float16),
-                    "image": prim + wrist,
-                    "lang": data[ds.modality_keys["language"][0]][0],
-                }
-                if self.data_cfg is not None and self.data_cfg.get("include_state", False) not in ("False", False):
-                    out["state"] = np.concatenate([data[k] for k in ds.modality_keys["state"]], axis=1).astype(np.float16)
-                return out
-            except Exception:
-                if attempt == 9:
-                    raise
-                index = random.randint(0, len(self) - 1)
-        raise RuntimeError("Unreachable")
 
     def __len__(self) -> int:
         valid = (self.dataset_lengths > 0) & (~np.isnan(self.dataset_lengths)) & (self.dataset_sampling_weights > 0)
@@ -482,7 +448,6 @@ class LeRobotMixtureDataset(Dataset):
     def compute_overall_statistics(
         per_task_stats: list[dict],
         dataset_sampling_weights: list[float] | np.ndarray,
-        percentile_mixing_method: str = "weighted_average",
     ) -> dict[str, dict[str, list[float]]]:
         w = np.asarray(dataset_sampling_weights, dtype=np.float64)
         w = w / w.sum()
@@ -492,33 +457,23 @@ class LeRobotMixtureDataset(Dataset):
             stds = np.array([s[mod]["std"] for s in per_task_stats])
             w_mean = np.average(means, axis=0, weights=w)
             w_sq = np.average(stds**2 + means**2, axis=0, weights=w)
-            q01 = np.array([s[mod]["q01"] for s in per_task_stats])
-            q99 = np.array([s[mod]["q99"] for s in per_task_stats])
-            if percentile_mixing_method == "weighted_average":
-                out_q01, out_q99 = np.average(q01, axis=0, weights=w), np.average(q99, axis=0, weights=w)
-            elif percentile_mixing_method == "min_max":
-                out_q01, out_q99 = q01.min(axis=0), q99.max(axis=0)
-            else:
-                raise ValueError(f"Invalid percentile mixing method: {percentile_mixing_method}")
             overall[mod] = {
                 "min": np.min([s[mod]["min"] for s in per_task_stats], axis=0).tolist(),
                 "max": np.max([s[mod]["max"] for s in per_task_stats], axis=0).tolist(),
                 "mean": w_mean.tolist(),
                 "std": np.sqrt(np.maximum(w_sq - w_mean**2, 0.0)).tolist(),
-                "q01": out_q01.tolist(),
-                "q99": out_q99.tolist(),
+                "q01": np.min([s[mod]["q01"] for s in per_task_stats], axis=0).tolist(),
+                "q99": np.max([s[mod]["q99"] for s in per_task_stats], axis=0).tolist(),
             }
         return overall
 
     @staticmethod
-    def merge_metadata(
-        metadatas: list[DatasetMetadata], dataset_sampling_weights: list[float], percentile_mixing_method: str
-    ) -> DatasetMetadata:
+    def merge_metadata(metadatas: list[DatasetMetadata], dataset_sampling_weights: list[float]) -> DatasetMetadata:
         dicts = [m.model_dump(mode="json") for m in metadatas]
         assert all(m.embodiment_tag == metadatas[0].embodiment_tag for m in metadatas)
         ds_stats = {
             mod: LeRobotMixtureDataset.compute_overall_statistics(
-                [m["statistics"][mod] for m in dicts], dataset_sampling_weights, percentile_mixing_method
+                [m["statistics"][mod] for m in dicts], dataset_sampling_weights
             )
             for mod in ("state", "action")
         }
@@ -528,28 +483,29 @@ class LeRobotMixtureDataset(Dataset):
                 mod_cfgs[mod].add(json.dumps(cfg))
         merged_mods = {}
         for mod, cfgs in mod_cfgs.items():
-            assert len(cfgs) == 1, f"Multiple modality configs for {mod}"
+            if len(cfgs) != 1:
+                raise ValueError(
+                    f"The datasets of this mixture describe {mod!r} differently in meta/modality.json or "
+                    "meta/info.json. A different 'absolute' flag changes how action chunks are padded, so export "
+                    f"them with the same version: {sorted(cfgs)}"
+                )
             merged_mods[mod] = json.loads(cfgs.pop())
         return DatasetMetadata.model_validate(
             {"embodiment_tag": metadatas[0].embodiment_tag, "statistics": ds_stats, "modalities": merged_mods}
         )
 
-    def update_metadata(self, metadata_config: dict) -> None:
+    def update_metadata(self) -> None:
         self.tag = EmbodimentTag.NEW_EMBODIMENT.value
         self.merged_metadata: dict[str, DatasetMetadata] = {}
         by_tag: dict[str, list[DatasetMetadata]] = defaultdict(list)
         for ds in self.datasets:
             by_tag[ds.tag].append(ds.metadata)
         for tag, metas in by_tag.items():
-            self.merged_metadata[tag] = self.merge_metadata(
-                metas, self.dataset_sampling_weights.tolist(), metadata_config["percentile_mixing_method"]
-            )
+            self.merged_metadata[tag] = self.merge_metadata(metas, self.dataset_sampling_weights.tolist())
         for ds in self.datasets:
             ds.set_transforms_metadata(self.merged_metadata[ds.tag])
 
-    def save_dataset_statistics(self, save_path: Path | str, format: str = "json") -> None:
-        if format.lower() != "json":
-            raise ValueError(f"Unsupported format: {format}")
+    def save_dataset_statistics(self, save_path: Path | str) -> None:
         save_path = Path(save_path)
         if save_path.suffix != ".json":
             save_path = save_path.with_suffix(".json")

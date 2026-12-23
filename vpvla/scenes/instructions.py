@@ -4,19 +4,11 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
-SIMPLER_TASKS = (
-    "PutSpoonOnTableClothInScene-v0",
-    "PutCarrotOnPlateInScene-v0",
-    "StackGreenCubeOnYellowCubeBakedTexInScene-v0",
-    "PutEggplantInBasketScene-v0",
-)
+from .specs import SUITES, TASKS
 
-OWN_INSTRUCTIONS = (
-    "put the spoon on the towel",
-    "put carrot on plate",
-    "stack the green block on the yellow block",
-    "put eggplant into yellow basket",
-)
+# Every tuple in INSTRUCTION_SETS and CONTROL_SETS follows this task order.
+SIMPLER_TASKS = SUITES["simpler"]
+OWN_INSTRUCTIONS = tuple(TASKS[t].default_instruction for t in SIMPLER_TASKS)
 
 INSTRUCTION_SETS: dict[str, tuple[str, ...]] = {
     "synonyms": (

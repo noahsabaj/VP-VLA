@@ -32,9 +32,10 @@ HORIZONS: tuple[int, ...] = (1, 3, 5, 10)
 
 # Physical state vector layout:
 # [ee_xyz (3), ee_quat (4), finger_mean (1), obj_xyz (3), obj_quat (4), ee_to_obj_dist (1), is_grasped (1)]
+# The gripper pose and object position are in the robot base frame. obj_quat is in the world frame, which
+# differs by a constant rotation because every reset uses the same base orientation.
 STATE_DIM = 17
 READOUT_INDICES: tuple[int, ...] = (0, 1, 2, 8, 9, 10)  # [ee_xyz (3), obj_xyz (3)]
-READOUT_DIM = len(READOUT_INDICES)
 
 MAX_TRANS_STEP = 0.08  # meters per 5 Hz control step
 MAX_ROT_STEP = 0.45  # radians per 5 Hz control step
@@ -304,30 +305,24 @@ def restore_snapshot(env: Any, snap: EnvSnapshot, dist: DisturbanceSpec | None =
 
 
 def extract_physical_state(env: Any, obs: Any) -> tuple[np.ndarray, bool]:
-    """Extract 17-D base-frame physical state vector and robot-object contact flag."""
+    """Extract the 17-D physical state (see the layout above `STATE_DIM`) and the robot-object contact flag."""
     unwrapped = getattr(env, "unwrapped", env)
     ee_pose = np.asarray(obs.robot.ee_pose, dtype=np.float64).reshape(7)
     finger = float(obs.robot.finger_mean)
 
-    # Object pose in robot base frame (consistent with ee_pose).
-    obj_xyz = np.zeros(3, dtype=np.float64)
+    if obs.sim_truth is None or obs.sim_truth.grasp_object is None:
+        raise ValueError("The observation has no simulator pose for the manipulated object.")
+    obj_xyz = np.asarray(obs.sim_truth.grasp_object["center3"], dtype=np.float64).reshape(3)
     obj_quat = np.array([1.0, 0.0, 0.0, 0.0], dtype=np.float64)
     obj = getattr(unwrapped, "episode_source_obj", None)
-    if obs.sim_truth is not None and obs.sim_truth.grasp_object is not None:
-        obj_xyz = np.asarray(obs.sim_truth.grasp_object["center3"], dtype=np.float64).reshape(3)
     if obj is not None:
         obj_quat = np.asarray(obj.pose.q, dtype=np.float64).reshape(4)
-        if np.allclose(obj_xyz, 0.0):
-            obj_xyz = np.asarray(obj.pose.p, dtype=np.float64).reshape(3)
 
     ee_to_obj = float(np.linalg.norm(ee_pose[:3] - obj_xyz))
     is_grasped = 0.0
     agent = getattr(unwrapped, "agent", None)
     if agent is not None and obj is not None and hasattr(agent, "check_grasp"):
-        try:
-            is_grasped = 1.0 if bool(agent.check_grasp(obj)) else 0.0
-        except Exception:
-            is_grasped = 0.0
+        is_grasped = float(bool(agent.check_grasp(obj)))
 
     # Check live impulse contact between any robot link and the manipulated source object.
     in_contact = False

@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 from experiments.paper import speed_check, sweep_optimizations
+from vpvla.analysis import Run
 from vpvla.config import EvalConfig
 from vpvla.schema import EpisodeRecord, RunManifest, append_episode, read_manifest, write_manifest
 
@@ -73,6 +74,10 @@ def test_timing_and_paired_check(tmp_path, monkeypatch):
     assert "gain_pp" not in result["mimic"]
     assert result["handoff"]["candidate"] == "sweep_handoff_on"
     assert len(json.loads((out / "selection_sources.json").read_text())) == 22
+    run = Run.load(validation / cfg.name)
+    run.manifest.provenance["simulator"] = {"commit": "unknown", "dirty": None}
+    with pytest.raises(ValueError, match="source revision"):
+        speed_check.check_run(run, cfg)
     path = tuning / "sweep_vlapl_s1_sam2" / "run.json"
     original = path.read_text()
     changed = json.loads(original)
@@ -98,31 +103,3 @@ def test_timing_and_paired_check(tmp_path, monkeypatch):
     write_manifest(bad, manifest)
     with pytest.raises(ValueError, match="Incompatible source"):
         sweep_optimizations.main([*args, "--score-only"])
-
-
-def test_ineligible_templates_are_excluded(tmp_path):
-    profile = {
-        s: {"winner": {"params": params}}
-        for s, params in zip(
-            speed_check.SERIES,
-            [
-                dict(action_stride=1, sam_refresh_every=2),
-                dict(planning_time=0.5, use_screw_precheck=True),
-                dict(handoff_first_look=True),
-                dict(mimic_execute=8, mimic_action_steps=5),
-            ],
-            strict=True,
-        )
-    }
-    files = sweep_optimizations.generate_optimized_configs(
-        Path("experiments/paper/configs"),
-        tmp_path / "configs",
-        profile,
-        models_dir=tmp_path,
-        vlapl_ckpt="/model/selected.pt",
-    )
-    assert all("mimic_p/" not in f.read_text() for f in files)
-    assert any("mimic0" in f.name for f in files)
-    assert (
-        EvalConfig.load(tmp_path / "configs" / "g1_energy_vlapl_t1_clean.json").policy.ckpt_path == "/model/selected.pt"
-    )

@@ -6,9 +6,11 @@ by `PickAndPlaceController`.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import shutil
+import tempfile
 import time
 import zlib
 from collections.abc import Sequence
@@ -28,18 +30,22 @@ from .geometry import (
     path_length,
     pose_to_mat,
     resample_poses,
-    rotate_z_quat,
 )
 
 EE_LINK = "ee_gripper_link"
 ARM_DOF = 6
 FINGER_OPEN = 0.037
+FINGER_CLOSED = 0.015
 WORKSPACE = ((-0.15, -0.45, -0.05), (0.75, 0.45, 0.55))
 SPHERES_JSON = Path(__file__).with_name("widowx_spheres.json")
 
 
 def widowx_asset_dir() -> Path:
-    """Writable cached copy of SimplerEnv's WidowX URDF directory (MPlib writes an SRDF beside it)."""
+    """Writable cached copy of SimplerEnv's WidowX URDF directory (MPlib writes an SRDF beside it).
+
+    Each simulator checkout has its own copy. The copy is renamed into place when it is complete,
+    so parallel workers and interrupted runs never leave a partial one.
+    """
     src = (
         Path(os.environ["SIMPLERENV_PATH"])
         / "ManiSkill2_real2sim"
@@ -49,10 +55,16 @@ def widowx_asset_dir() -> Path:
         / "widowx_description"
     )
     cache = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "vpvla_planner"
-    dst = cache / "widowx_description"
+    dst = cache / f"widowx_description_{hashlib.sha256(str(src.resolve()).encode()).hexdigest()[:12]}"
     if not dst.exists():
         cache.mkdir(parents=True, exist_ok=True)
-        shutil.copytree(src, dst)
+        with tempfile.TemporaryDirectory(dir=cache, prefix=".widowx_") as tmp:
+            copy = shutil.copytree(src, Path(tmp) / "copy")
+            try:
+                os.rename(copy, dst)
+            except OSError:
+                if not dst.is_dir():  # otherwise another process published its copy first
+                    raise
     return dst
 
 
@@ -146,13 +158,12 @@ class MPlibPlanner:
 
 @dataclass
 class PlannedMotion:
-    """Result of planning a single move (either MPlib collision-free or straight-line)."""
+    """Result of planning a single collision-free move."""
 
     success: bool
     waypoints: list[np.ndarray]
     goal: np.ndarray
     record: dict[str, Any]
-    error: str | None = None
 
 
 class MotionExecutor:
@@ -186,6 +197,10 @@ class MotionExecutor:
 
     def reset_state(self) -> None:
         self.home_orientation: np.ndarray | None = None
+        self.discard_motion()
+
+    def discard_motion(self) -> None:
+        """Drop unexecuted motion and open the gripper command. The episode's home orientation stays."""
         self.queue: list[np.ndarray] = []
         self.active_goal: np.ndarray | None = None
         self.settled = 0
@@ -208,11 +223,6 @@ class MotionExecutor:
             self.home_orientation = obs.robot.target_pose[3:].copy()
         return self.home_orientation
 
-    def orientation_from_turn_deg(self, turn_deg: float) -> np.ndarray:
-        if self.home_orientation is None:
-            raise RuntimeError("home_orientation not initialized; call start_episode first")
-        return rotate_z_quat(self.home_orientation, float(np.deg2rad(turn_deg)))
-
     def obstacle_view(
         self,
         obs: Observation,
@@ -232,39 +242,19 @@ class MotionExecutor:
             no_depth_ids=no_depth_ids,
         )
 
-    def in_workspace(self, xyz: np.ndarray) -> bool:
-        lo, hi = WORKSPACE
-        return all(low <= float(v) <= high for v, low, high in zip(xyz, lo, hi, strict=True))
-
     def plan_to(
         self,
         obs: Observation,
         goal_pose: np.ndarray,
         view: CameraView,
         label: str = "move",
-        *,
-        straight_limit: float | None = None,
-        check_workspace: bool = False,
     ) -> PlannedMotion:
-        """Plan collision-free waypoints via MPlib (or straight line if within `straight_limit`)."""
-        target = obs.robot.target_pose
+        """Plan collision-free waypoints via MPlib."""
         goal = np.asarray(goal_pose, dtype=np.float64)
-        if check_workspace and not self.in_workspace(goal[:3]):
-            return PlannedMotion(
-                False,
-                [],
-                goal,
-                {"label": label, "success": False, "status": "outside workspace"},
-                error="the position is outside the robot's workspace",
-            )
-        if straight_limit is not None and float(np.linalg.norm(goal[:3] - target[:3])) <= straight_limit:
-            wps = interpolate_poses(target, goal, self.max_step_pos, self.max_step_rot)
-            return PlannedMotion(True, wps, goal, {"label": label, "success": True, "status": "Straight"})
-
         res = self.planner.plan(obs.robot.qpos, goal, view)
         record: dict[str, Any] = {"label": label, "success": res.success, "time": res.plan_time, "status": res.status}
         if not res.success or res.path is None:
-            return PlannedMotion(False, [], goal, record, error=f"no path to the position was found ({res.status})")
+            return PlannedMotion(False, [], goal, record)
 
         poses = [self.planner.fk(q) for q in res.path]
         record["joint_path_length"] = float(np.abs(np.diff(res.path, axis=0)).sum())
@@ -284,9 +274,9 @@ class MotionExecutor:
         self.active_goal = np.asarray(goal_pose, dtype=np.float64)
         self.settled = 0
 
-    def start_gripper(self, gripper: float, steps: int | None = None) -> None:
+    def start_gripper(self, gripper: float) -> None:
         self.gripper = float(gripper)
-        self.hold_remaining = self.default_hold_steps if steps is None else int(steps)
+        self.hold_remaining = self.default_hold_steps
 
     def distance_to(self, obs: Observation, goal: np.ndarray) -> float:
         return float(np.linalg.norm(obs.robot.ee_pose[:3] - goal[:3]))
@@ -295,17 +285,7 @@ class MotionExecutor:
         target = obs.robot.target_pose
         goal = target if desired is None else desired
         world_vec, rot_ax = ee_delta_action(target, goal, obs.robot.ee_pose[:3])
-        return StepAction(
-            world_vector=world_vec,
-            rot_axangle=rot_ax,
-            gripper=self.gripper,
-            terminate=terminate,
-            raw={
-                "world_vector": world_vec,
-                "rotation_delta": rot_ax,
-                "open_gripper": np.array([1.0 if self.gripper > 0 else 0.0]),
-            },
-        )
+        return StepAction(world_vector=world_vec, rot_axangle=rot_ax, gripper=self.gripper, terminate=terminate)
 
     def pop_waypoint_or_settle(self, obs: Observation, *, allow_settle: bool = True) -> StepAction | None:
         """Advance waypoint queue or settling hold; returns StepAction while in progress, else None."""

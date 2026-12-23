@@ -65,7 +65,7 @@ def test_assignment_is_immutable_and_requires_an_explicit_bank(tmp_path, monkeyp
         fault.new_episode("other/e34/0")
     cfg = EvalConfig(name="test", noise=NoiseConfig(missing_depth="paired_gaps"))
     # This check only needs to see which data files the orchestrator will fingerprint.
-    monkeypatch.setattr("vpvla.provenance.provenance", lambda machine, files, roles: {"inputs": files})
+    monkeypatch.setattr("vpvla.provenance.provenance", lambda machine, *, files, **_: {"inputs": files})
     monkeypatch.setattr(EvalConfig, "needs_planner_sam", lambda self: False)
     monkeypatch.setattr(EvalConfig, "needs_planner_vlm", lambda self: False)
     assert file_digest(eval_provenance(cfg, None)["inputs"]["depth_bank"]) == file_digest(path)
@@ -74,9 +74,9 @@ def test_assignment_is_immutable_and_requires_an_explicit_bank(tmp_path, monkeyp
 def test_camera_analysis_pairs_each_frame_and_counts_condition_by_repair(tmp_path):
     from dataclasses import replace
 
+    from experiments.common import read_csv, write_csv
     from experiments.depth_audit.patterns import KEYS, SEED
-    from experiments.depth_audit.transfer import ARMS, SensorTrial, load, summarize
-    from experiments.transfer.export import _csv
+    from experiments.depth_audit.transfer import ARMS, SensorTrial, summarize
     from vpvla.schema import make_episode_key
 
     frames = assignment()
@@ -119,8 +119,8 @@ def test_camera_analysis_pairs_each_frame_and_counts_condition_by_repair(tmp_pat
     sensitivity = report["gaps"]["sensitivity"]
     assert sensitivity["changed_choices"] == 112 and sensitivity["lower_choice_mismatches"] == 0
     assert sensitivity["net_from_choices"] == 0 and sensitivity["net_from_center"] == 112
-    _csv(tmp_path / "table.csv", rows)
-    assert list(load(tmp_path / "table.csv")) == rows
+    write_csv(tmp_path / "table.csv", rows)
+    assert read_csv(tmp_path / "table.csv", SensorTrial) == rows
     with pytest.raises(ValueError, match="Incomplete"):
         summarize(rows[1:])
     with pytest.raises(ValueError, match="unmatched"):

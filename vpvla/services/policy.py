@@ -14,8 +14,15 @@ from .rpc import add_rpc_args, enable_tf32, serve_rpc
 _META_KEYS = frozenset({"type", "request_id"})
 
 
-def _infer_kwargs(req: dict[str, Any]) -> dict[str, Any]:
-    return {k: v for k, v in req.items() if k not in _META_KEYS and k != "examples"}
+def _parse(req: dict[str, Any]) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """Split an inference request into its examples and the other `predict_action` arguments."""
+    mtype = req.get("type", "infer")
+    if mtype not in ("infer", "predict_action"):
+        raise ValueError(f"Unsupported policy RPC type: {mtype!r}")
+    examples = req.get("examples")
+    if not isinstance(examples, list) or not examples:
+        raise ValueError("A policy request needs a non-empty 'examples' list")
+    return examples, {k: v for k, v in req.items() if k not in _META_KEYS and k != "examples"}
 
 
 def _compat_key(kwargs: dict[str, Any]) -> tuple[tuple[str, Any], ...]:
@@ -24,8 +31,8 @@ def _compat_key(kwargs: dict[str, Any]) -> tuple[tuple[str, Any], ...]:
     )
 
 
-def _ok_reply(req_id: Any, data: dict[str, Any]) -> dict[str, Any]:
-    return {"status": "ok", "ok": True, "type": "inference_result", "request_id": req_id, "data": data}
+def _ok_reply(data: dict[str, Any]) -> dict[str, Any]:
+    return {"status": "ok", "ok": True, "type": "inference_result", "data": data}
 
 
 def make_policy_handlers(
@@ -33,50 +40,30 @@ def make_policy_handlers(
 ) -> tuple[Callable[[dict[str, Any]], dict[str, Any]], Callable[[list[dict[str, Any]]], list[dict[str, Any]]]]:
     """Build `(handle_one, handle_batch)` RPC handlers wrapping a starVLA policy."""
 
-    def handle_one(req: dict[str, Any]) -> dict[str, Any]:
-        req_id, mtype = req.get("request_id", "default"), req.get("type", "infer")
-        if mtype == "ping":
-            return {"status": "ok", "ok": True, "type": "ping", "request_id": req_id}
-        if mtype not in ("infer", "predict_action"):
-            raise ValueError(f"Unsupported policy RPC type: {mtype!r}")
-        payload = {k: v for k, v in req.items() if k not in _META_KEYS}
-        return _ok_reply(req_id, policy.predict_action(**payload))
-
     def handle_batch(reqs: list[dict[str, Any]]) -> list[dict[str, Any]]:
         results: list[dict[str, Any] | None] = [None] * len(reqs)
-        groups: dict[tuple[tuple[str, Any], ...], list[tuple[int, Any, list[dict[str, Any]], dict[str, Any]]]] = {}
-
+        groups: dict[tuple[tuple[str, Any], ...], list[tuple[int, list[dict[str, Any]], dict[str, Any]]]] = {}
         for idx, req in enumerate(reqs):
-            req_id, mtype = req.get("request_id", "default"), req.get("type", "infer")
-            if mtype == "ping":
-                results[idx] = {"status": "ok", "ok": True, "type": "ping", "request_id": req_id}
-                continue
-            if mtype not in ("infer", "predict_action"):
-                raise ValueError(f"Unsupported policy RPC type: {mtype!r}")
-            examples = req.get("examples")
-            if not isinstance(examples, list) or not examples:
-                results[idx] = handle_one(req)
-                continue
-            kw = _infer_kwargs(req)
-            groups.setdefault(_compat_key(kw), []).append((idx, req_id, examples, kw))
+            examples, kw = _parse(req)
+            groups.setdefault(_compat_key(kw), []).append((idx, examples, kw))
 
         for entries in groups.values():
             if len(entries) == 1:
-                idx, req_id, examples, kw = entries[0]
-                results[idx] = _ok_reply(req_id, policy.predict_action(examples=examples, **kw))
+                idx, examples, kw = entries[0]
+                results[idx] = _ok_reply(policy.predict_action(examples=examples, **kw))
                 continue
 
             flat_examples: list[dict[str, Any]] = []
-            spans: list[tuple[int, Any, int, int]] = []
-            for idx, req_id, examples, _ in entries:
+            spans: list[tuple[int, int, int]] = []
+            for idx, examples, _ in entries:
                 start = len(flat_examples)
                 flat_examples.extend(examples)
-                spans.append((idx, req_id, start, len(flat_examples)))
+                spans.append((idx, start, len(flat_examples)))
 
-            batch_out = policy.predict_action(examples=flat_examples, **entries[0][3])
+            batch_out = policy.predict_action(examples=flat_examples, **entries[0][2])
             norm_actions = batch_out["normalized_actions"]
             extra = {k: v for k, v in batch_out.items() if k != "normalized_actions"}
-            for idx, req_id, start, end in spans:
+            for idx, start, end in spans:
                 sliced: dict[str, Any] = {"normalized_actions": np.ascontiguousarray(norm_actions[start:end])}
                 for k, v in extra.items():
                     sliced[k] = (
@@ -84,9 +71,13 @@ def make_policy_handlers(
                         if isinstance(v, np.ndarray) and v.shape[:1] == (len(flat_examples),)
                         else v
                     )
-                results[idx] = _ok_reply(req_id, sliced)
+                results[idx] = _ok_reply(sliced)
 
-        return [r if r is not None else {} for r in results]
+        assert all(r is not None for r in results)
+        return results
+
+    def handle_one(req: dict[str, Any]) -> dict[str, Any]:
+        return handle_batch([req])[0]
 
     return handle_one, handle_batch
 
@@ -102,16 +93,14 @@ def _compile_vla(vla: Any, max_batch_size: int) -> None:
                 layer.forward = torch.compile(layer.forward, dynamic=dynamic)
 
     image = np.zeros((224, 224, 3), dtype=np.uint8)
-    kw = {"do_sample": False, "use_ddim": True, "num_ddim_steps": 10}
     for lang in ("warm up", "warm up the compiled layers with a longer prompt"):
-        vla.predict_action(examples=[{"image": [image, image], "lang": lang}], **kw)
+        vla.predict_action(examples=[{"image": [image, image], "lang": lang}])
     if max_batch_size > 1:
         vla.predict_action(
             examples=[
                 {"image": [image, image], "lang": "warm up batch"},
                 {"image": [image, image], "lang": "warm up batch with a longer prompt"},
-            ],
-            **kw,
+            ]
         )
     logging.info("Compiled QwenOFT VLM layers (max_batch_size=%d)", max_batch_size)
 
@@ -122,7 +111,6 @@ def build_argparser() -> argparse.ArgumentParser:
         default_port=10093,
         batch_wait_ms=6.0,
         idle_timeout=1800,
-        idle_alias=True,
     )
     parser.add_argument("--ckpt_path", type=str, required=True)
     parser.add_argument("--use_bf16", action="store_true")

@@ -14,6 +14,9 @@ import logging
 import os
 import threading
 import time
+import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
@@ -27,7 +30,7 @@ from vpvla.live.buffer import EpisodePayload, LiveReplayBuffer
 from vpvla.live.network import LiveDiffusionConfig, LiveDiffusionPolicy
 from vpvla.live.vision import ALL_BACKBONES, FrozenVisionExtractor, is_frozen_backbone
 from vpvla.live.weights import load_policy_state, portable_state
-from vpvla.services.rpc import RpcServer, add_rpc_args, enable_tf32
+from vpvla.services.rpc import add_rpc_args, enable_tf32, serve_rpc
 
 
 @dataclass
@@ -74,6 +77,8 @@ class LiveLearnerConfig:
 
 def _decode_routing_override(raw: Any) -> RoutingOverride:
     if raw is None or isinstance(raw, str):
+        if raw not in (None, "all_kv", "all_linear"):
+            raise ValueError(f"Unknown routing_override: {raw!r}")
         return raw  # type: ignore[return-value]
     return torch.as_tensor(np.asarray(raw, dtype=np.bool_), dtype=torch.bool)
 
@@ -86,6 +91,10 @@ class LiveLearnerEngine:
             raise ValueError(f"Unsupported update_mode {cfg.update_mode!r}; expected live | batch | offline")
         if cfg.policy_type not in ("markov", "ark"):
             raise ValueError(f"Unsupported policy_type {cfg.policy_type!r}; expected markov | ark")
+        if is_frozen_backbone(cfg.model.backbone) and cfg.model.in_channels != 3:
+            raise ValueError(
+                f"Frozen backbone {cfg.model.backbone!r} takes 3-channel RGB, got in_channels={cfg.model.in_channels}"
+            )
         self.cfg = cfg
         torch.manual_seed(cfg.seed)
         np.random.seed(cfg.seed)
@@ -181,6 +190,7 @@ class LiveLearnerEngine:
         self._infer_stream = torch.cuda.Stream(device=self.device, priority=-1) if self.device.type == "cuda" else None
         self._caches: collections.OrderedDict[str, ArkStackCache] = collections.OrderedDict()
         self._frame_histories: collections.OrderedDict[str, collections.deque[np.ndarray]] = collections.OrderedDict()
+        self._routing_rng = np.random.default_rng(cfg.seed)
 
         self._start_monotonic = time.monotonic()
         self._last_publish_monotonic = self._start_monotonic
@@ -194,29 +204,43 @@ class LiveLearnerEngine:
         self._step_times: collections.deque[float] = collections.deque(maxlen=128)
         self._ckpt_dir = Path(cfg.checkpoint_dir) if cfg.checkpoint_dir else None
 
-    def _get_or_init_cache_locked(self, session_id: str) -> ArkStackCache:
+    def _put_session(self, store: collections.OrderedDict[str, Any], session_id: str, value: Any) -> None:
+        store[session_id] = value
+        store.move_to_end(session_id)
+        while len(store) > max(1, self.cfg.max_sessions):
+            store.popitem(last=False)
+
+    def _get_or_init_cache_locked(self, session_id: str, routing_seed: int | None = None) -> ArkStackCache:
         assert isinstance(self.infer_model, ArkTemporalDiffusionPolicy)
         cache = self._caches.get(session_id)
         if cache is None:
-            cache = self.infer_model.init_cache(batch_size=1, device=self.device)
-            self._caches[session_id] = cache
+            if routing_seed is None:
+                routing_seed = int(self._routing_rng.integers(2**32))
+            cache = self.infer_model.init_cache(batch_size=1, device=self.device, routing_seed=routing_seed)
+            self._put_session(self._caches, session_id, cache)
         else:
             self._caches.move_to_end(session_id)
-        while len(self._caches) > max(1, self.cfg.max_sessions):
-            self._caches.popitem(last=False)
         return cache
 
     def _get_or_init_frame_history_locked(self, session_id: str) -> collections.deque[np.ndarray]:
-        stride = self.vision_extractor.temporal_stride if self.vision_extractor is not None else 0
         hist = self._frame_histories.get(session_id)
         if hist is None:
+            stride = self.vision_extractor.temporal_stride if self.vision_extractor is not None else 0
             hist = collections.deque(maxlen=max(1, stride + 1))
-            self._frame_histories[session_id] = hist
+            self._put_session(self._frame_histories, session_id, hist)
         else:
             self._frame_histories.move_to_end(session_id)
-        while len(self._frame_histories) > max(1, self.cfg.max_sessions):
-            self._frame_histories.popitem(last=False)
         return hist
+
+    @contextmanager
+    def _inference_stream(self) -> Iterator[None]:
+        """Run the body on the high-priority CUDA stream and wait for it. Does nothing on CPU."""
+        if self._infer_stream is None:
+            yield
+            return
+        with torch.cuda.stream(self._infer_stream):
+            yield
+        self._infer_stream.synchronize()
 
     def _prepare_live_obs_locked(self, obs_rgb: np.ndarray, session_id: str) -> torch.Tensor:
         frame = np.ascontiguousarray(obs_rgb, dtype=np.uint8)
@@ -229,21 +253,18 @@ class LiveLearnerEngine:
             return self.vision_extractor.encode_step(frame, prev_frame)
         return self.vision_extractor.encode_step(frame)
 
-    def reset_episode(self, session_id: str = "default") -> dict[str, Any]:
-        """Reset/create a fresh Ark episodic memory cache and temporal vision frame window."""
+    def reset_episode(self, session_id: str = "default", *, routing_seed: int | None = None) -> dict[str, Any]:
+        """Reset/create a fresh Ark episodic memory cache and temporal vision frame window.
+
+        `routing_seed` fixes the `random_budget` routing of this episode. Without it the engine draws one.
+        """
         with self._gpu_lock:
             if self.vision_extractor is not None:
-                stride = self.vision_extractor.temporal_stride
-                self._frame_histories[session_id] = collections.deque(maxlen=max(1, stride + 1))
-                self._frame_histories.move_to_end(session_id)
-                while len(self._frame_histories) > max(1, self.cfg.max_sessions):
-                    self._frame_histories.popitem(last=False)
+                self._frame_histories.pop(session_id, None)
+                self._get_or_init_frame_history_locked(session_id)
             if self.cfg.policy_type == "ark":
-                assert isinstance(self.infer_model, ArkTemporalDiffusionPolicy)
-                self._caches[session_id] = self.infer_model.init_cache(batch_size=1, device=self.device)
-                self._caches.move_to_end(session_id)
-                while len(self._caches) > max(1, self.cfg.max_sessions):
-                    self._caches.popitem(last=False)
+                self._caches.pop(session_id, None)
+                self._get_or_init_cache_locked(session_id, routing_seed)
         return {"session_id": session_id, "policy_type": self.cfg.policy_type, "cache_step": 0}
 
     def start(self) -> None:
@@ -331,14 +352,15 @@ class LiveLearnerEngine:
         self._step_times.append(time.perf_counter() - t0)
         return loss_val
 
-    def train_steps(self, num_steps: int, *, publish_every: int | None = None) -> dict[str, Any]:
+    def train_steps(self, num_steps: int) -> dict[str, Any]:
         """Run `num_steps` synchronous gradient steps (used by batch/offline modes and unit tests)."""
         with self._update_lock:
             if self._pause_training.is_set():
                 raise RuntimeError("Cannot train during frozen evaluation")
-            return self._train_steps(num_steps, publish_every or self.cfg.steps_per_block)
+            return self._train_steps(num_steps)
 
-    def _train_steps(self, num_steps: int, every: int) -> dict[str, Any]:
+    def _train_steps(self, num_steps: int) -> dict[str, Any]:
+        every = self.cfg.steps_per_block
         done = 0
         for _ in range(int(num_steps)):
             if self._stop_event.is_set():
@@ -349,12 +371,16 @@ class LiveLearnerEngine:
             done += 1
             if done % every == 0:
                 self._publish_weights()
-            if self._ckpt_dir is not None and self.cfg.checkpoint_every_steps > 0:
-                if self._grad_steps % self.cfg.checkpoint_every_steps == 0:
-                    self.save_checkpoint(self._ckpt_dir / "latest.pt")
+            self._maybe_checkpoint()
         if done > 0 and done % every != 0:
             self._publish_weights()
         return {"steps_run": done, "grad_steps": self._grad_steps, "policy_version": self._policy_version}
+
+    def _maybe_checkpoint(self) -> None:
+        """Write the periodic checkpoint. Call after every gradient step, whether or not it was published."""
+        every = self.cfg.checkpoint_every_steps
+        if self._ckpt_dir is not None and every > 0 and self._grad_steps % every == 0:
+            self.save_checkpoint(self._ckpt_dir / "latest.pt")
 
     def pause(self) -> None:
         """Drain any in-flight update and publish its weights before acknowledging a probe."""
@@ -385,11 +411,10 @@ class LiveLearnerEngine:
                     if self._pause_training.is_set():
                         continue
                     loss = self._train_one_step()
-                    if loss is not None and self._grad_steps - self._published_step >= self.cfg.steps_per_block:
-                        self._publish_weights()
-                        if self._ckpt_dir and self.cfg.checkpoint_every_steps > 0:
-                            if self._grad_steps % self.cfg.checkpoint_every_steps == 0:
-                                self.save_checkpoint(self._ckpt_dir / "latest.pt")
+                    if loss is not None:
+                        if self._grad_steps - self._published_step >= self.cfg.steps_per_block:
+                            self._publish_weights()
+                        self._maybe_checkpoint()
                 if loss is None:
                     self._stop_event.wait(0.01)
         except Exception as exc:
@@ -407,6 +432,7 @@ class LiveLearnerEngine:
         routing_override: Any = None,
     ) -> dict[str, Any]:
         """Advance Ark episode memory (and multi-frame vision history) by 1 step without DDIM sampling."""
+        self._check_training()
         if self.cfg.policy_type != "ark":
             if self.vision_extractor is not None and self.vision_extractor.temporal_stride > 0:
                 with self._gpu_lock:
@@ -427,19 +453,7 @@ class LiveLearnerEngine:
                 assert isinstance(self.infer_model, ArkTemporalDiffusionPolicy)
                 ver = self._policy_version
                 cache = self._get_or_init_cache_locked(session_id)
-                if self._infer_stream is not None:
-                    with torch.cuda.stream(self._infer_stream):
-                        obs_in = self._prepare_live_obs_locked(obs_rgb, session_id)
-                        _, _, _, step_info = self.infer_model.observe_step(
-                            obs_in,
-                            state_t,
-                            cache,
-                            prev_action=prev_t,
-                            task_id=task_id,
-                            routing_override=override,
-                        )
-                    self._infer_stream.synchronize()
-                else:
+                with self._inference_stream():
                     obs_in = self._prepare_live_obs_locked(obs_rgb, session_id)
                     _, _, _, step_info = self.infer_model.observe_step(
                         obs_in,
@@ -477,6 +491,7 @@ class LiveLearnerEngine:
         routing_override: Any = None,
     ) -> dict[str, Any]:
         """Serve one policy query using the latest published weights with high-priority preemption."""
+        self._check_training()
         t0 = time.perf_counter()
         self._infer_requested.set()
         step_info: dict[str, Any] = {}
@@ -499,22 +514,7 @@ class LiveLearnerEngine:
                 age_ms = (time.monotonic() - self._last_publish_monotonic) * 1000.0
                 if isinstance(self.infer_model, ArkTemporalDiffusionPolicy):
                     cache = self._get_or_init_cache_locked(session_id)
-                    if self._infer_stream is not None:
-                        with torch.cuda.stream(self._infer_stream):
-                            obs_in = self._prepare_live_obs_locked(obs_rgb, session_id)
-                            chunk, chunk_std, _, step_info = self.infer_model.sample_chunks_step(
-                                obs_in,
-                                state_t,
-                                cache,
-                                prev_action=prev_t,
-                                task_id=task_id,
-                                num_candidates=k_cand,
-                                eta=ddim_eta,
-                                generator=generator,
-                                routing_override=override,
-                            )
-                        self._infer_stream.synchronize()
-                    else:
+                    with self._inference_stream():
                         obs_in = self._prepare_live_obs_locked(obs_rgb, session_id)
                         chunk, chunk_std, _, step_info = self.infer_model.sample_chunks_step(
                             obs_in,
@@ -529,19 +529,7 @@ class LiveLearnerEngine:
                         )
                     carried = cache.carried_scalars()
                 else:
-                    if self._infer_stream is not None:
-                        with torch.cuda.stream(self._infer_stream):
-                            obs_in = self._prepare_live_obs_locked(obs_rgb, session_id)
-                            chunk, chunk_std, _ = self.infer_model.sample_chunks(
-                                obs_in,
-                                state_t,
-                                task_id=task_id,
-                                num_candidates=k_cand,
-                                eta=ddim_eta,
-                                generator=generator,
-                            )
-                        self._infer_stream.synchronize()
-                    else:
+                    with self._inference_stream():
                         obs_in = self._prepare_live_obs_locked(obs_rgb, session_id)
                         chunk, chunk_std, _ = self.infer_model.sample_chunks(
                             obs_in,
@@ -572,8 +560,17 @@ class LiveLearnerEngine:
             out["carried_scalars"] = carried
         return out
 
+    def _encode_episode(self, frames: np.ndarray) -> torch.Tensor:
+        assert self.vision_extractor is not None
+        return self.vision_extractor.encode_episode(
+            frames,
+            batch_size=self.cfg.vision_encode_batch_size,
+            out_device=self.buffer.feature_device,
+        )
+
     def commit_episode(self, req: dict[str, Any]) -> dict[str, Any]:
         """Ingest one completed episode; in `batch` mode trigger a retraining round on schedule."""
+        self._check_training()
         ep = EpisodePayload(
             frames=np.asarray(req["frames"], dtype=np.uint8),
             states=np.asarray(req["states"], dtype=np.float32),
@@ -586,11 +583,7 @@ class LiveLearnerEngine:
         ep_feats: torch.Tensor | None = None
         if self.vision_extractor is not None:
             with self._gpu_lock:
-                ep_feats = self.vision_extractor.encode_episode(
-                    ep.frames,
-                    batch_size=self.cfg.vision_encode_batch_size,
-                    out_device=self.buffer.feature_device,
-                )
+                ep_feats = self._encode_episode(ep.frames)
         added = self.buffer.add_episode(ep, features=ep_feats)
         batch_trained = 0
         if self.cfg.update_mode == "batch" and not ep.is_offline:
@@ -613,6 +606,7 @@ class LiveLearnerEngine:
             "policy_type": self.cfg.policy_type,
             "backbone": self.cfg.model.backbone,
             "uses_frozen_vision": self.vision_extractor is not None,
+            "vision_revision": self.vision_extractor.revision if self.vision_extractor is not None else None,
             "feature_cache_device": str(self.buffer.feature_device) if self.buffer.has_features else None,
             "update_mode": self.cfg.update_mode,
             "device": str(self.device),
@@ -638,31 +632,42 @@ class LiveLearnerEngine:
         """Atomically persist full resumable training state (weights + optimizer + optional buffer)."""
         out = Path(path)
         out.parent.mkdir(parents=True, exist_ok=True)
-        tmp = out.with_suffix(out.suffix + f".tmp.{os.getpid()}")
-        with self._gpu_lock:
-            payload: dict[str, Any] = {
-                "policy_type": self.cfg.policy_type,
-                "model_cfg": self.cfg.model.to_dict(),
-                "model_state": portable_state(
-                    {k: v.detach().to("cpu", copy=True) for k, v in self.train_model.state_dict().items()}
-                ),
-                "torch_rng": torch.get_rng_state(),
-                "cuda_rng": torch.cuda.get_rng_state(self.device) if self.device.type == "cuda" else None,
-                "episodes_since_batch_train": self._episodes_since_batch_train,
-                "optimizer_state": copy.deepcopy(self.optimizer.state_dict()),
-                "grad_steps": self._grad_steps,
-                "policy_version": self._policy_version,
-                "last_loss": self._last_loss,
-                "wall_seconds": time.monotonic() - self._start_monotonic,
-            }
-            if isinstance(self.train_model, ArkTemporalDiffusionPolicy):
-                payload["ark_policy_cfg"] = self.train_model.cfg.to_dict()
-                payload["last_ark_metrics"] = dict(self._last_ark_metrics)
-        # Serialize replay buffer outside `_gpu_lock` (buffer holds its own lock) so inference never stalls
-        if include_buffer:
-            payload["buffer"] = self.buffer.state_dict()
-        torch.save(payload, tmp)
-        os.replace(tmp, out)
+        # The update lock keeps weights, optimizer, RNG and replay buffer at one training step
+        with self._update_lock:
+            with self._gpu_lock:
+                payload: dict[str, Any] = {
+                    "policy_type": self.cfg.policy_type,
+                    "model_cfg": self.cfg.model.to_dict(),
+                    "model_state": portable_state(
+                        {k: v.detach().to("cpu", copy=True) for k, v in self.train_model.state_dict().items()}
+                    ),
+                    "torch_rng": torch.get_rng_state(),
+                    "cuda_rng": torch.cuda.get_rng_state(self.device) if self.device.type == "cuda" else None,
+                    "episodes_since_batch_train": self._episodes_since_batch_train,
+                    "optimizer_state": copy.deepcopy(self.optimizer.state_dict()),
+                    "grad_steps": self._grad_steps,
+                    "policy_version": self._policy_version,
+                    "last_loss": self._last_loss,
+                    "wall_seconds": time.monotonic() - self._start_monotonic,
+                }
+                if self.vision_extractor is not None:
+                    payload["vision_revision"] = self.vision_extractor.revision
+                if isinstance(self.train_model, ArkTemporalDiffusionPolicy):
+                    payload["ark_policy_cfg"] = self.train_model.cfg.to_dict()
+                    payload["last_ark_metrics"] = dict(self._last_ark_metrics)
+            # Copy the replay buffer outside `_gpu_lock` (it holds its own lock) so inference never stalls.
+            # torch.save writes tensors as raw storage but would pickle NumPy arrays into memory first.
+            if include_buffer:
+                payload["buffer"] = {
+                    k: torch.from_numpy(v) if isinstance(v, np.ndarray) else v
+                    for k, v in self.buffer.state_dict().items()
+                }
+        tmp = out.with_name(f"{out.name}.tmp.{uuid.uuid4().hex}")
+        try:
+            torch.save(payload, tmp)
+            os.replace(tmp, out)
+        finally:
+            tmp.unlink(missing_ok=True)
         return out
 
     @classmethod
@@ -698,8 +703,11 @@ class LiveLearnerEngine:
         return engine
 
     def load_checkpoint(self, path: str | Path, *, load_buffer: bool = True) -> dict[str, Any]:
+        """Restore a checkpoint. A running learner thread must be paused first."""
+        if self._thread is not None and not self._pause_training.is_set():
+            raise RuntimeError("Pause live training before loading a checkpoint")
         ckpt = torch.load(Path(path), map_location="cpu", weights_only=False)
-        with self._gpu_lock:
+        with self._update_lock, self._gpu_lock:
             load_policy_state(self.train_model, ckpt["model_state"])
             load_policy_state(self.infer_model, ckpt["model_state"])
             if "optimizer_state" in ckpt:
@@ -713,23 +721,18 @@ class LiveLearnerEngine:
                 torch.cuda.set_rng_state(ckpt["cuda_rng"], self.device)
             self._policy_version = int(ckpt.get("policy_version", 0))
             self._last_loss = float(ckpt.get("last_loss", float("nan")))
+            self._start_monotonic = time.monotonic() - float(ckpt.get("wall_seconds", 0.0))
             if "last_ark_metrics" in ckpt:
                 self._last_ark_metrics = dict(ckpt["last_ark_metrics"])
             self._caches.clear()
             self._frame_histories.clear()
             self._last_publish_monotonic = time.monotonic()
-        if load_buffer and "buffer" in ckpt:
-            self.buffer.load_state_dict(ckpt["buffer"])
-            if self.vision_extractor is not None:
-                with self._gpu_lock:
-                    extractor = self.vision_extractor
-                    self.buffer.reencode_features(
-                        lambda f: extractor.encode_episode(
-                            f,
-                            batch_size=self.cfg.vision_encode_batch_size,
-                            out_device=self.buffer.feature_device,
-                        )
-                    )
+            if load_buffer and "buffer" in ckpt:
+                # Older checkpoints hold NumPy arrays instead of tensors
+                self.buffer.load_state_dict(
+                    {k: v.numpy() if isinstance(v, torch.Tensor) else v for k, v in ckpt["buffer"].items()},
+                    encode_episode_fn=self._encode_episode if self.vision_extractor is not None else None,
+                )
         return {"grad_steps": self._grad_steps, "policy_version": self._policy_version}
 
 
@@ -741,7 +744,8 @@ def make_live_learner_handler(engine: LiveLearnerEngine):
         if mtype == "ping":
             return {"ok": True, "type": "ping"}
         if mtype == "reset_episode":
-            return {"ok": True, "type": "reset_episode", **engine.reset_episode(str(req.get("session_id", "default")))}
+            out = engine.reset_episode(str(req.get("session_id", "default")), routing_seed=req.get("routing_seed"))
+            return {"ok": True, "type": "reset_episode", **out}
         if mtype == "observe_step":
             out = engine.observe_step(
                 req["obs_rgb"],
@@ -789,7 +793,7 @@ def make_live_learner_handler(engine: LiveLearnerEngine):
 
 
 def run_benchmark(cfg: LiveLearnerConfig, *, steps: int = 50, infer_queries: int = 20) -> dict[str, float]:
-    """Measure training step throughput and concurrent inference latency on synthetic data."""
+    """Measure training throughput, then inference latency with no training running, on synthetic data."""
     engine = LiveLearnerEngine(cfg)
     rng = np.random.default_rng(cfg.seed)
     c, h = cfg.model.in_channels, cfg.model.image_size
@@ -964,7 +968,7 @@ def main(argv: list[str] | None = None) -> None:
             f"LiveLearner benchmark ({cfg.policy_type}/{cfg.model.backbone}, bs={cfg.batch_size}, "
             f"seq={cfg.seq_len if cfg.policy_type == 'ark' else 1}, device={cfg.device}): "
             f"{res['train_steps_per_sec']:.1f} steps/s ({res['ms_per_train_step']:.1f} ms/step), "
-            f"infer median={res['median_infer_ms']:.2f} ms, p95={res['p95_infer_ms']:.2f} ms{extra}"
+            f"idle infer median={res['median_infer_ms']:.2f} ms, p95={res['p95_infer_ms']:.2f} ms{extra}"
         )
         return
 
@@ -976,15 +980,11 @@ def main(argv: list[str] | None = None) -> None:
         engine.pause()
     engine.start()
     try:
-        RpcServer(
+        serve_rpc(
+            args,
             handler=make_live_learner_handler(engine),
-            host=args.host,
-            port=args.port,
-            unix_socket=args.unix_socket,
-            use_shm=False if args.no_shm else None,
             metadata={"service": "live_learner", "update_mode": cfg.update_mode, "model": cfg.model.to_dict()},
-            idle_timeout=args.idle_timeout,
-        ).serve_forever()
+        )
     finally:
         engine.stop()
 

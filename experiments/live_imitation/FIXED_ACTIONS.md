@@ -19,4 +19,15 @@ CUDA_VISIBLE_DEVICES="" OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 \
   --data "$DATA_ROOT" --run live_carrot --out "$RUNS_DIR/actions"
 ```
 
+The recorded runs need no conversion. Runs made after commit `97007ad` store the replay buffer as tensors, which this script cannot read. Copy such a run to `$DATA_ROOT/iros27/live/` and convert the checkpoint of the copy first:
+
+```python
+import torch
+
+path = "checkpoints/latest.pt"  # in the copied run folder
+saved = torch.load(path, map_location="cpu", weights_only=True)
+saved["buffer"] = {k: v.numpy() if isinstance(v, torch.Tensor) else v for k, v in saved["buffer"].items()}
+torch.save(saved, path)
+```
+
 After verifying the exported files against the originals, put the CSV and JSON pairs in `experiments/learning_results/actions/` and run `python -m experiments.live_imitation.fixed_actions --check`. This checks the learner journal, checkpoint update numbers and trial identities against the live-history export. A descriptive follow-up compares the final archive errors with the first trained probe and the preceding probe, taking a difference of medians and resampling 24 trajectories jointly 10,000 times with seed zero. We added these intervals after viewing the first carrot curve.

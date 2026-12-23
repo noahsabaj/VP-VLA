@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from statistics import mean
 
+from experiments.common import leave_one_task_out
 from vpvla.analysis import compare_arms
 
 
@@ -74,11 +75,10 @@ def contrast(harsh: list[Switch], missing: list[Switch]) -> dict:
     paired = compare_arms({k: r.gain for k, r in b.items()}, {k: r.gain for k, r in a.items()})
     gaps = {k: b[k].gain - a[k].gain for k in a}
     per_task = {t: round(100 * mean(gaps[k] for k in a if k[0] == t), 3) for t in tasks}
-    leave_out = [100 * mean(gaps[k] for k in a if k[0] != t) for t in tasks]
     return {
         "n": len(a),
         "diff_pp": round(100 * paired.diff, 3),
         "ci_pp": [round(100 * paired.ci_low, 3), round(100 * paired.ci_high, 3)],
         "per_task_pp": per_task,
-        "leave_one_task_out_pp": [round(min(leave_out), 3), round(max(leave_out), 3)],
+        "leave_one_task_out_pp": leave_one_task_out(gaps),
     }

@@ -3,23 +3,29 @@
 from __future__ import annotations
 
 import argparse
-import csv
 import json
 import math
 from dataclasses import dataclass
 from pathlib import Path
 from statistics import mean, median
 
-from vpvla.analysis import Run, holm
+from experiments.common import (
+    holm_adjusted,
+    leave_one_task_out,
+    load_verified,
+    paired_contrast,
+    read_csv,
+    write_csv,
+    write_json,
+)
+from vpvla.analysis import holm
 from vpvla.controllers.selector import TwoModelASM
 from vpvla.controllers.support import geometric_choice, normalize_instruction
-from vpvla.provenance import check_config, check_identity, file_digest
+from vpvla.provenance import check_identity, file_digest
 from vpvla.scenes import suite_tasks
 from vpvla.schema import matched_keys
 
-from .export import _csv, _json
 from .online_setup import ARMS, BLOCKS, BUDGET, COUNT, SEED, models, schedule
-from .score import _contrast
 
 DATA = Path(__file__).resolve().parents[2] / "paper/data"
 REFERENCE = DATA / "transfer"
@@ -92,20 +98,9 @@ def extract(root: Path, reference: Path = REFERENCE):
     controls = {}
     rows = []
     for block, arm, cfg in schedule(Path(), Path()):
-        run = Run.load(root / cfg.name)
-        manifest = run.manifest
-        if not manifest or run.name != cfg.name or not manifest.provenance:
-            raise ValueError("Missing run manifest")
-        meta = manifest.provenance
-        cfg.policy.ckpt_path = manifest.config["policy"]["ckpt_path"]
-        cfg.selector_path = manifest.config["selector_path"]
-        check_config(manifest.config, cfg.to_dict(), ignore=set())
-        if (
-            meta["dirty"] is not False
-            or meta["simulator"]["dirty"] is not False
-            or meta["commit"] != manifest.git_commit
-        ):
-            raise ValueError("Expected a clean revision")
+        keys = {(t, i) for i in range(*BLOCKS[block]) for t in TASKS}
+        run = load_verified(root / cfg.name, cfg, seed=SEED, keys=keys)
+        meta = run.manifest.provenance
         selector_hash = file_digest(root / "models" / f"{arm}.json")
         if meta["inputs"]["selector"]["sha256"] != selector_hash:
             raise ValueError("Wrong controller file")
@@ -130,12 +125,8 @@ def extract(root: Path, reference: Path = REFERENCE):
         check_identity(baseline, stamp)
         if baseline["commit"] != stamp["commit"]:
             raise ValueError("Mixed revisions")
-        if set(run.by_key) != {(t, i) for i in range(*BLOCKS[block]) for t in TASKS}:
-            raise ValueError(f"Unexpected block at {cfg.name}")
         matched_keys(controls.setdefault(block, run.by_key), run.by_key, same_instruction=True)
-        for key, r in sorted(run.by_key.items()):
-            if r.layout_seed != SEED or not r.layout_per_episode or not r.layout_truth or not r.instruction:
-                raise ValueError(f"Missing layout for {key}")
+        for _, r in sorted(run.by_key.items()):
             estimate = selectors["scene"].calibration.estimate(r.instruction)
             if estimate is None:
                 raise ValueError("Unrecognized calibration request")
@@ -199,9 +190,8 @@ def summarize(rows: list[Execution], history: dict):
     }
     tests = {}
     for arm in ("guard", "request"):
-        diff = _contrast(trials["scene"], trials[arm])
-        leave_out = [100 * mean(trials["scene"][k] - trials[arm][k] for k in keys if k[0] != task) for task in TASKS]
-        diff["leave_one_task_out_pp"] = [round(min(leave_out), 3), round(max(leave_out), 3)]
+        diff = paired_contrast(trials["scene"], trials[arm])
+        diff["leave_one_task_out_pp"] = leave_one_task_out({k: trials["scene"][k] - trials[arm][k] for k in keys})
         for label, same in (("same_choice", True), ("different_choice", False)):
             pairs = [k for k in keys if (groups["scene"][k].policy == groups[arm][k].policy) == same]
             diff[label] = {
@@ -211,22 +201,10 @@ def summarize(rows: list[Execution], history: dict):
             }
         tests[f"scene_vs_{arm}"] = diff
     ps = [t["p"] for t in tests.values()]
-    for result, passed in zip(tests.values(), holm(ps), strict=True):
-        result["holm_p"] = min(1.0, max(2 * min(ps), result["p"]))
+    for result, adjusted, passed in zip(tests.values(), holm_adjusted(ps), holm(ps), strict=True):
+        result["holm_p"] = adjusted
         result["improved"] = bool(passed and result["diff_pp"] > 0)
     return {"arms": arms, "comparisons": tests}
-
-
-def load(path: Path):
-    rows = []
-    with path.open() as stream:
-        for row in csv.DictReader(stream):
-            for name in ("index", "success", "policy", "eligible"):
-                row[name] = int(row[name])
-            for name in ("policy_estimate", "planner_threshold", "wall_seconds"):
-                row[name] = float(row[name]) if row[name] else None
-            rows.append(Execution(**row))
-    return rows
 
 
 def main():
@@ -240,17 +218,19 @@ def main():
     data = args.out / "trials.csv"
     source = args.out / "sources.json"
     summary = args.out / "summary.json"
+    if args.check and not source.is_file():
+        raise SystemExit(f"No iid{SEED} results have been released in {args.out}")
     history = json.loads((args.reference / "calibration.json").read_text())["iid18_policy"]
     if args.raw:
         rows, audit = extract(args.raw, args.reference)
         result = summarize(rows, history)
         args.out.mkdir(parents=True, exist_ok=True)
-        _csv(data, rows)
+        write_csv(data, rows)
         audit["trials"] = file_digest(data)
-        _json(source, audit)
-        _json(summary, result)
-    audit = json.loads(source.read_text())
-    if file_digest(data) != audit["trials"] or summarize(load(data), history) != json.loads(summary.read_text()):
+        write_json(source, audit)
+        write_json(summary, result)
+    result = summarize(read_csv(data, Execution), history)
+    if file_digest(data) != json.loads(source.read_text())["trials"] or result != json.loads(summary.read_text()):
         raise SystemExit("Online calibration report does not reproduce")
     print("Verified all three matched execution arms and paired comparisons.")
 

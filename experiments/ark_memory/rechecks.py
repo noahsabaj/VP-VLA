@@ -10,11 +10,12 @@ from collections import defaultdict
 from dataclasses import replace
 from pathlib import Path
 
+from experiments.common import write_csv, write_json
 from vpvla.analysis import compare_arms
-from vpvla.provenance import file_digest
+from vpvla.provenance import file_digest, require_clean
 from vpvla.schema import load_episodes, matched_keys, read_manifest
 
-from .frozen import BLACKOUT, FRESH_SEED, TWO_STEP, settings, variants, verify_freeze
+from .common import BLACKOUT, FRESH_SEED, TWO_STEP
 
 SEEDS = (16, FRESH_SEED)
 FAMILIES = (BLACKOUT, TWO_STEP)
@@ -88,13 +89,9 @@ def summarize(rows: list[dict]) -> list[dict]:
 def provenance(root: Path, name: str):
     manifest = read_manifest(root)
     meta = manifest.provenance
-    if (
-        manifest.run_name != name
-        or meta["dirty"] is not False
-        or meta["simulator"]["dirty"] is not False
-        or meta["commit"] != manifest.git_commit
-    ):
-        raise ValueError(f"Unverified source for {name}")
+    if manifest.run_name != name:
+        raise ValueError(f"Expected run {name} in {root}")
+    require_clean(meta, manifest.git_commit, name)
     return manifest.config, dict(
         commit=meta["commit"],
         source=meta["source_sha256"],
@@ -105,6 +102,8 @@ def provenance(root: Path, name: str):
 
 
 def extract(root: Path, archive: Path):
+    from .frozen import settings, variants, verify_freeze
+
     rows = []
     audit = {}
     reference = {}
@@ -165,24 +164,26 @@ def extract(root: Path, archive: Path):
 
 def save(out: Path, name: str, rows: list[dict], report, audit):
     out.mkdir(parents=True, exist_ok=True)
-    with (out / f"{name}.csv").open("w", newline="") as handle:
-        writer = csv.DictWriter(handle, fieldnames=rows[0].keys(), lineterminator="\n")
-        writer.writeheader()
-        writer.writerows(rows)
+    write_csv(out / f"{name}.csv", rows)
     for filename, data in ((name, report), (f"{name}_sources", audit)):
-        (out / f"{filename}.json").write_text(json.dumps(data, indent=2, sort_keys=True, allow_nan=False) + "\n")
+        write_json(out / f"{filename}.json", data)
+
+
+def pickup_inputs(out: Path) -> tuple[dict, dict]:
+    """Simulator and recorded pickups of the exported placement study, which the control must share."""
+    sources = json.loads((out / "placement_sources.json").read_text())
+    return sources["simulator"], {k: v for k, v in sources["inputs"].items() if k.startswith("prefix_")}
 
 
 def retarget_rows(root: Path, out: Path):
     from .placement import TASK
 
     cfg, audit = provenance(root, "retarget")
-    teacher = json.loads((out / "placement_sources.json").read_text())
-    hashes = {k: v for k, v in teacher["inputs"].items() if k.startswith("prefix_")}
+    simulator, hashes = pickup_inputs(out)
     if (
         cfg["experiment"] != "retarget_control"
         or audit["inputs"] != hashes
-        or audit["simulator"] != teacher["simulator"]
+        or audit["simulator"] != simulator
         or len(hashes) != 16
     ):
         raise ValueError("Recorded interventions are based on different inputs")
@@ -255,10 +256,9 @@ def check(out: Path, name: str, scorer):
     with (out / f"{name}.csv").open() as f:
         rows = list(csv.DictReader(f))
     if name == "retarget":
-        sources = json.loads((out / "placement_sources.json").read_text())
+        simulator, hashes = pickup_inputs(out)
         control = json.loads((out / "retarget_sources.json").read_text())
-        hashes = {k: v for k, v in sources["inputs"].items() if k.startswith("prefix_")}
-        if hashes != control["inputs"] or control["simulator"] != sources["simulator"]:
+        if (control["simulator"], control["inputs"]) != (simulator, hashes):
             raise ValueError("Unmatched pickup inputs")
         with (out / "placement.csv").open() as handle:
             pickups = {(r["index"], r["handoff"]) for r in csv.DictReader(handle) if r["arm"] != "reference"}

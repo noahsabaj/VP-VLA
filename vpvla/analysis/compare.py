@@ -2,20 +2,20 @@
 
 Replaces the 18 one-off legacy `score_*.py` scripts: everyday comparisons run from the CLI
 (`vpvla summarize`, `vpvla compare`), while formal pre-registered studies take ~40 lines on
-top of `Run`, `compare_runs`, `run_holm_family`, and `offline_asm_eval`.
+top of `Run`, `compare_runs`, `holm_report`, and `offline_asm_eval`.
 """
 
 from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Literal
 
 import numpy as np
 
-from vpvla.controllers.selector import TwoModelASM
+from vpvla.controllers.selector import ENERGY_PLANNER_KJ, ENERGY_VLA_KJ, TwoModelASM
 from vpvla.scenes import TASKS
 from vpvla.schema import EpisodeRecord, RunManifest, load_episodes, matched_keys, read_manifest
 
@@ -109,14 +109,16 @@ class PairComparison:
     units_up: int
     units_down: int
     unit_mode: UnitMode = "episode"
+    n_dropped: int = 0
 
     def format_line(self, *, significant: bool | None = None) -> str:
         sig = "" if significant is None else (" [SIGNIFICANT]" if significant else " [ns]")
+        dropped = f"; {self.n_dropped} matched eps dropped (index not in every task)" if self.n_dropped else ""
         return (
             f"{self.label}: {100 * self.new_rate:.1f}% vs {100 * self.base_rate:.1f}% "
             f"({100 * self.diff:+.1f} pp, 95% CI {100 * self.ci_low:+.1f} to {100 * self.ci_high:+.1f}; "
             f"{self.n_episodes} eps, {self.n_units} units: {self.units_up} up, {self.units_down} down; "
-            f"exact p = {self.p_value:.3g}){sig}"
+            f"exact p = {self.p_value:.3g}{dropped}){sig}"
         )
 
 
@@ -191,11 +193,21 @@ def compare_runs(
     seed: int = 0,
     allow_partial: bool = False,
 ) -> PairComparison:
-    """Compare two `Run` objects on their matched episodes."""
-    matched_keys(new_run.by_key, base_run.by_key, allow_partial=allow_partial)
+    """Compare two `Run` objects on their matched episodes.
+
+    `unit_mode='index'` can only use episode indices present in every task. Losing matched episodes
+    that way is an error unless `allow_partial` is set, and the result then reports how many were lost.
+    """
+    matched = matched_keys(new_run.by_key, base_run.by_key, allow_partial=allow_partial)
     new_map = {k: float(r.success) for k, r in new_run.by_key.items()}
     base_map = {k: float(r.success) for k, r in base_run.by_key.items()}
-    return compare_arms(
+    dropped = len(matched) - len(_complete_keys(new_map, base_map, unit_mode))
+    if dropped and not allow_partial:
+        raise ValueError(
+            f"{dropped} of {len(matched)} matched episodes have an index that is not in every task; "
+            "use --unit episode, or --allow-partial to drop them"
+        )
+    comparison = compare_arms(
         new_map,
         base_map,
         label=label or f"{new_run.name} vs {base_run.name}",
@@ -205,6 +217,7 @@ def compare_runs(
         draws=draws,
         seed=seed,
     )
+    return replace(comparison, n_dropped=dropped)
 
 
 def holm_report(comparisons: list[PairComparison], alpha: float = 0.05) -> tuple[list[bool], list[str]]:
@@ -220,8 +233,8 @@ def offline_asm_eval(
     asm: TwoModelASM,
     *,
     energy_lambda: float = 0.0,
-    energy_planner_kj: float = 0.58,
-    energy_vla_kj: float = 9.5,
+    energy_planner_kj: float = ENERGY_PLANNER_KJ,
+    energy_vla_kj: float = ENERGY_VLA_KJ,
 ) -> dict[str, Any]:
     """Score a trained TwoModelASM offline on paired planner & policy Runs (optional Lagrangian energy weight)."""
     keys = matched_keys(planner_run.by_key, policy_run.by_key, same_instruction=True)
@@ -269,8 +282,8 @@ def offline_energy_pareto(
     asm: TwoModelASM,
     *,
     lambdas: Sequence[float] = (0.0, 0.005, 0.01, 0.02, 0.035, 0.05, 0.075, 0.1, 0.15),
-    energy_planner_kj: float = 0.58,
-    energy_vla_kj: float = 9.5,
+    energy_planner_kj: float = ENERGY_PLANNER_KJ,
+    energy_vla_kj: float = ENERGY_VLA_KJ,
 ) -> list[dict[str, float]]:
     """Sweep Lagrangian energy weight `lambda` to trace the accuracy-vs-energy Pareto frontier."""
     curve: list[dict[str, float]] = []

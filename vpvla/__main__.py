@@ -10,11 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from vpvla.analysis import Run, compare_runs, import_legacy_run, offline_asm_eval
-from vpvla.config import (
-    EvalConfig,
-    LayoutConfig,
-    MachineConfig,
-)
+from vpvla.config import REPO_ROOT, EvalConfig, LayoutConfig, MachineConfig
 from vpvla.controllers.selector import TrainingPair, TwoModelASM, train_two_model_from_runs
 from vpvla.runner import run_eval
 from vpvla.scenes import MissingDepth
@@ -34,6 +30,14 @@ def _add_args(parser: argparse.ArgumentParser, specs: list[tuple[Any, ...]]) -> 
     for item in specs:
         flags, kw = item[0], item[1]
         parser.add_argument(*(flags if isinstance(flags, tuple) else (flags,)), **kw)
+
+
+def _repo_path(path: str | None) -> str | None:
+    """Read a command-line path from the current folder. A file in this checkout stays relative to its root."""
+    if not path:
+        return path
+    full = Path(path).absolute()
+    return str(full.relative_to(REPO_ROOT) if full.is_relative_to(REPO_ROOT) else full)
 
 
 def _eval_config(args: argparse.Namespace) -> EvalConfig:
@@ -60,7 +64,8 @@ def _eval_config(args: argparse.Namespace) -> EvalConfig:
     if args.suite is not None and args.tasks is None:
         cfg.tasks = None
     if args.layouts is not None:
-        cfg.layouts = LayoutConfig.parse(args.layouts, episodes=args.episodes)
+        episodes = args.episodes if args.episodes is not None else cfg.layouts.episodes
+        cfg.layouts = LayoutConfig.parse(args.layouts, episodes=episodes)
     elif args.episodes is not None:
         cfg.layouts.episodes = args.episodes
     for key in ("episode_range", "takeover_steps"):
@@ -71,15 +76,15 @@ def _eval_config(args: argparse.Namespace) -> EvalConfig:
         (cfg.noise, "rgb", args.rgb_noise),
         (cfg.noise, "seed", args.noise_seed),
         (cfg.policy, "kind", args.policy),
-        (cfg.policy, "ckpt_path", args.ckpt),
-        (cfg, "selector_path", args.selector),
+        (cfg.policy, "ckpt_path", _repo_path(args.ckpt)),
+        (cfg, "selector_path", _repo_path(args.selector)),
     ):
         if value is not None:
             setattr(obj, field, value)
     if args.no_videos:
         cfg.save_videos = False
     if args.no_fast:
-        cfg.policy.fast = False
+        cfg.policy.fast = cfg.planner.fast = False
     return cfg
 
 
@@ -99,8 +104,6 @@ def _cmd_energy_idle(args: argparse.Namespace) -> None:
 
 
 def _cmd_serve(args: argparse.Namespace) -> None:
-    if args.service not in _SERVICE_MODULES:
-        raise SystemExit(f"Unknown service {args.service!r}")
     importlib.import_module(f"vpvla.services.{_SERVICE_MODULES[args.service]}").main(args.service_args)
 
 
@@ -325,7 +328,7 @@ def build_parser() -> argparse.ArgumentParser:
             ("--ckpt", {"default": None}),
             ("--config-yaml", {"default": None}),
             ("--run-root", {"default": None}),
-            ("--base-vlm", {"default": None}),
+            ("--base-vlm", {"default": None, "help": "Hub id or absolute path of the Qwen3-VL base model"}),
             ("--gpu", {"type": int, "default": 0}),
             ("--batch-size", {"type": int, "default": 16}),
             ("--frozen-layers", {"type": int, "default": 24}),
@@ -346,8 +349,9 @@ def build_parser() -> argparse.ArgumentParser:
     pft.set_defaults(func=_cmd_finetune)
 
     pgg = sub.add_parser("gpu-guard", help="Check or run a command under Landlock off-limits GPU guard")
+    pgg.add_argument("--check", action="store_true", help="Show which GPUs the guard blocks")
     pgg.add_argument("guard_args", nargs=argparse.REMAINDER)
-    pgg.set_defaults(func=lambda a: _run_gpu_guard(a.guard_args))
+    pgg.set_defaults(func=lambda a: _run_gpu_guard(["--check"] if a.check else a.guard_args))
 
     pei = sub.add_parser("energy-idle", help="Measure idle GPU power via NVML (for energy baseline subtraction)")
     _add_args(

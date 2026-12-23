@@ -7,145 +7,287 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
+
+from scripts.snapshot import verify
+
+REPO = Path(__file__).resolve().parents[1]
+RUN_REMOTE_COMMAND = 'exec bash -c "${!#}"'
 
 
 def _command(args, cwd, **kwargs):
     return subprocess.run(args, cwd=cwd, text=True, capture_output=True, **kwargs)
 
 
-@pytest.mark.skipif(os.name != "posix", reason="YiLab uses bash and symbolic links")
-def test_pin_and_fast_forward_never_replace_edits(tmp_path):
-    origin, mac, lab = (tmp_path / name for name in ("origin", "mac", "lab"))
-    _command(["git", "init", "--bare", "--initial-branch=main", str(origin)], tmp_path, check=True)
-    _command(["git", "clone", str(origin), str(mac)], tmp_path, check=True)
-    for config in ("user.name=Tester", "user.email=test@example.invalid", "commit.gpgSign=false"):
-        _command(["git", "config", *config.split("=")], mac, check=True)
-    (mac / "scripts").mkdir()
-    script = "scripts/yilab.sh"
-    shutil.copy(Path(__file__).resolve().parents[1] / script, mac / script)
-    guard = mac / "scripts/gpu0.sh"
-    guard.write_text(
-        "#!/usr/bin/env bash\n"
-        "set -eu\n"
-        'if [[ "$1" == environment ]]; then\n'
-        '    if [[ "$2" == --core ]]; then echo core; shift; fi\n'
-        '    [[ "$2" == --check && "$3" == docs/yilab-stack.json && -z "${BAD_ENV:-}" ]]\n'
-        "    exit\n"
-        "fi\n"
-        '[[ "$1" == eval && -z "$(git branch --show-current)" ]] || exit 1\n'
-        'git rev-parse HEAD\nprintf "%s\\n" "$@"\n'
-    )
-    guard.chmod(0o700)
-    (mac / ".gitignore").write_text("/playground\n")
-    (mac / "source").write_text("v1")
-    _command(["git", "add", "."], mac, check=True)
-    _command(["git", "commit", "-m", "v1"], mac, check=True)
-    _command(["git", "push", "origin", "main"], mac, check=True)
-    _command(["git", "clone", str(origin), str(lab)], tmp_path, check=True)
-    first = _command(["git", "rev-parse", "HEAD"], mac, check=True).stdout.strip()
-    (lab / "playground").mkdir()
-    shim = tmp_path / "ssh"
-    shim.write_text('#!/usr/bin/env bash\nexec bash -c "${!#}"\n')
-    shim.chmod(0o700)
-    env = {**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}", "YILAB_REPO": str(lab)}
+def _tool(path, body):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(f"#!/usr/bin/env bash\n{body}\n")
+    path.chmod(0o700)
 
-    def launch(mode, *args, ok=True):
-        result = _command(["bash", script, mode, *args], mac, env=env)
-        assert (result.returncode == 0) == ok, result.stderr
+
+@pytest.fixture
+def checkouts(tmp_path):
+    """Mac and lab clones of one origin. The ssh stand-in runs the remote command in the lab clone."""
+    if os.name != "posix":
+        pytest.skip("YiLab uses bash and symbolic links")
+    origin, mac, lab, tools = (tmp_path / name for name in ("origin.git", "mac", "compute node/repo", "bin"))
+    env = {
+        **os.environ,
+        "PATH": f"{tools}:{os.environ['PATH']}",
+        "YILAB_REPO": str(lab),
+        "YILAB_HOST": "fixture",
+        "GIT_CONFIG_GLOBAL": os.devnull,
+        "GIT_CONFIG_NOSYSTEM": "1",
+        **{f"GIT_{role}_NAME": "Tester" for role in ("AUTHOR", "COMMITTER")},
+        **{f"GIT_{role}_EMAIL": "test@example.invalid" for role in ("AUTHOR", "COMMITTER")},
+    }
+
+    def git(folder, *args):
+        return _command(["git", *args], folder, env=env, check=True).stdout.strip()
+
+    def publish(text, branch="main"):
+        (mac / "source").write_text(text)
+        git(mac, "add", ".")
+        git(mac, "commit", "-m", text)
+        git(mac, "push", "origin", branch)
+        return git(mac, "rev-parse", "HEAD")
+
+    def launch(mode, *args, error=None):
+        result = _command(["bash", "scripts/yilab.sh", mode, *args], mac, env=env, timeout=60)
+        if error is None:
+            assert result.returncode == 0, result.stderr
+        else:
+            assert result.returncode != 0 and error in result.stderr and not result.stdout, result
         return result.stdout.strip()
 
-    launch("status")
-    assert launch("env") == ""
-    assert launch("env", "--core") == "core"
-    launch("env", "--unexpected", ok=False)
-    launch("eval", "--core", ok=False)
-    launch("eval", ok=False)
-    launch("sync", "unexpected", ok=False)
-    (mac / "source").write_text("v2")
-    launch("pin", ok=False)
-    launch("eval", "--dry-run", ok=False)
-    _command(["git", "commit", "-am", "v2"], mac, check=True)
-    launch("sync", ok=False)
-    _command(["git", "push", "origin", "main"], mac, check=True)
-    launch("status", ok=False)
-    target = Path(launch("pin"))
-    assert (target / "source").read_text() == "v2" and (lab / "source").read_text() == "v1"
-    assert (target / "playground").samefile(lab / "playground")
-    assert Path(launch("pin")) == target
-    (target / "source").write_text("dirty")
-    launch("pin", ok=False)
-    assert (target / "source").read_text() == "dirty"
-    (lab / "source").write_text("unsaved")
-    launch("sync", ok=False)
-    assert (lab / "source").read_text() == "unsaved"
-    (lab / "source").write_text("v1")
-    launch("sync")
-    launch("status")
-    assert (lab / "source").read_text() == "v2"
-    old = Path(launch("pin", first[:10]))
-    assert old.name == first and (old / "source").read_text() == "v1"
-    assert old == Path(launch("pin", first))
-    assert (lab / "source").read_text() == "v2"
-    launch("pin", "HEAD~1", ok=False)
-    launch("pin", "--help", ok=False)
+    _tool(tools / "ssh", RUN_REMOTE_COMMAND)
+    git(tmp_path, "init", "--bare", "--initial-branch=main", str(origin))
+    git(tmp_path, "clone", str(origin), str(mac))
+    _tool(
+        mac / "scripts/gpu0.sh",
+        """set -eu
+        if [[ "$1" == environment ]]; then
+            shift
+            if [[ "$1" == --verify-inputs ]]; then printf '%s\\n' "$@"; exit; fi
+            if [[ "$1" == --core ]]; then echo core; shift; fi
+            [[ "$*" == '--check docs/yilab-stack.json' && -z "${BAD_ENV:-}" ]] || { echo 'other versions' >&2; exit 1; }
+            echo matched
+            exit
+        fi
+        [[ "$1" == eval && -z "$(git branch --show-current)" ]] || exit 1
+        git rev-parse HEAD
+        printf '%s\\n' "$@\"""",
+    )
+    shutil.copy(REPO / "scripts/yilab.sh", mac / "scripts")
+    (mac / ".gitignore").write_text("/playground\n")
+    first = publish("v1")
+    git(tmp_path, "clone", str(origin), str(lab))
+    (lab / "playground").mkdir()
+    return SimpleNamespace(mac=mac, lab=lab, env=env, first=first, git=git, publish=publish, launch=launch)
 
-    (mac / "source").write_text("v3")
-    _command(["git", "commit", "-am", "v3"], mac, check=True)
-    _command(["git", "push", "origin", "main"], mac, check=True)
+
+def test_sync_and_pin_never_replace_edits(checkouts):
+    mac, lab, git, launch = checkouts.mac, checkouts.lab, checkouts.git, checkouts.launch
+    launch("status")
+    pinned = Path(launch("pin"))
+    assert pinned.name == checkouts.first == git(pinned, "rev-parse", "HEAD")
+    assert git(pinned, "branch", "--show-current") == ""
+    assert (pinned / "playground").samefile(lab / "playground")
+    assert Path(launch("pin")) == pinned
+
+    (mac / "source").write_text("v2")
+    launch("status", error="M source")
+    for mode in (["pin"], ["sync"], ["env"], ["eval", "--dry-run"]):
+        launch(*mode, error="Mac must be clean and match the pushed branch")
+    git(mac, "commit", "-am", "not pushed")
+    launch("sync", error="Mac must be clean and match the pushed branch")
+    second = checkouts.publish("v2 published")
+    launch("status", error="checkouts differ")
+    target = Path(launch("pin"))
+    assert target.name == second
+    assert (target / "source").read_text() == "v2 published" and (lab / "source").read_text() == "v1"
+
+    (target / "source").write_text("dirty")
+    launch("pin", error="uncommitted edits on YiLab")
+    assert (target / "source").read_text() == "dirty"
+    for name in ("source", "untracked"):
+        (lab / name).write_text("unsaved")
+        launch("sync", error="YiLab main is dirty")
+        launch("env", error="checkouts differ")
+        assert (lab / name).read_text() == "unsaved"
+        git(lab, "stash", "--include-untracked")
+    assert Path(launch("sync")).samefile(lab)
+    launch("status")
+    assert (lab / "source").read_text() == "v2 published"
+    assert git(pinned, "rev-parse", "HEAD") == checkouts.first and (pinned / "source").read_text() == "v1"
+    assert Path(launch("pin", checkouts.first[:10])) == Path(launch("pin", checkouts.first)) == pinned
+    assert (lab / "source").read_text() == "v2 published"
+
+    git(lab, "switch", "-c", "other")
+    launch("status", error="checkouts differ")
+    launch("sync", error="another branch is checked out")
+    git(lab, "switch", "main")
+    git(lab, "commit", "--allow-empty", "-m", "Only in lab")
+    lab_tip = git(lab, "rev-parse", "HEAD")
+    launch("sync", error="YiLab has divergent commits")
+    assert git(lab, "rev-parse", "HEAD") == lab_tip
+
+
+def test_eval_runs_the_published_revision_with_checked_versions(checkouts):
+    mac, lab, launch = checkouts.mac, checkouts.lab, checkouts.launch
+    assert launch("env") == "matched"
+    assert launch("env", "--core") == "core\nmatched"
+    assert launch("inputs").splitlines() == ["--verify-inputs", str(lab.parent.resolve()), "docs/yilab-inputs.json"]
+
+    sha = checkouts.publish("v2")
     argv = ["--dry-run", "--name", "space ' $HOME ; $(exit 1)"]
     (lab / "source").write_text("new work")
-    launch("eval", *argv, ok=False)
+    launch("eval", *argv, error="YiLab main is dirty")
     assert (lab / "source").read_text() == "new work"
-    (lab / "source").write_text("v2")
-    env["BAD_ENV"] = "1"
-    assert not launch("eval", *argv, ok=False)
-    del env["BAD_ENV"]
-    sha = _command(["git", "rev-parse", "HEAD"], mac, check=True).stdout.strip()
+    (lab / "source").write_text("v1")
+    checkouts.env["BAD_ENV"] = "1"
+    launch("eval", *argv, error="other versions")
+    del checkouts.env["BAD_ENV"]
     assert launch("eval", *argv).splitlines() == [sha, "eval", *argv]
     assert launch("eval", "--core", *argv).splitlines() == [sha, "eval", "--core", *argv]
-    assert (lab / "source").read_text() == "v3"
-    assert (target / "source").read_text() == "dirty"
+    assert (lab / "source").read_text() == "v2"
     launch("status")
-    _command(["git", "switch", "-c", "study/one"], mac, check=True)
-    (mac / "source").write_text("v4")
-    _command(["git", "commit", "-am", "v4"], mac, check=True)
-    _command(["git", "push", "origin", "HEAD"], mac, check=True)
-    feature = _command(["git", "rev-parse", "HEAD"], mac, check=True).stdout.strip()
+
+    checkouts.git(mac, "switch", "-c", "study/one")
+    for mode in (["status"], ["pin"], ["eval", *argv]):
+        launch(*mode, error="Branch study/one is not on origin")
+    feature = checkouts.publish("v3", "study/one")
+    launch("sync", error="Sync only advances main")
     assert launch("eval", *argv).splitlines() == [feature, "eval", *argv]
-    assert (lab / "source").read_text() == "v3"
-    _command(["git", "switch", "main"], mac, check=True)
-    launch("pin", feature, ok=False)
+    assert (lab / "source").read_text() == "v2"
+    checkouts.git(mac, "switch", "main")
+    launch("pin", feature, error="must be in the published history of main")
 
 
-def test_result_snapshot_round_trip_and_tamper_detection(tmp_path):
-    import io
+@pytest.mark.parametrize(
+    ("args", "error"),
+    [
+        (["sync", "unexpected"], "Unexpected arguments for sync"),
+        (["env", "--unexpected"], "Expected env [--core]"),
+        (["eval"], "Pass evaluation arguments"),
+        (["eval", "--core"], "Pass evaluation arguments"),
+        (["pin", "HEAD~1"], "Expected pin [COMMIT]"),
+        (["pin", "--help"], "Expected pin [COMMIT]"),
+        (["unknown"], "Usage:"),
+    ],
+)
+def test_invalid_deployment_arguments_stop_before_any_connection(args, error):
+    result = _command(["bash", "scripts/yilab.sh", *args], REPO, env={**os.environ, "YILAB_HOST": "lab.invalid"})
+    assert result.returncode == 2 and error in result.stderr
 
-    from scripts.snapshot import collect, verify
 
-    base = tmp_path / "root"
-    root = base / "study"
-    root.mkdir(parents=True)
-    (root / "video.mp4").write_bytes(b"not for transfer")
-    (root / "weights.pt").write_bytes(b"not for transfer")
-    (root / "episodes.jsonl").write_bytes(b"{}\n")
-    (root / "run.json").write_bytes(b"{}")
-    (root / "logs").mkdir()
-    (root / "logs" / "config.json").write_text("ignored")
-    script = Path(__file__).resolve().parents[1] / "scripts/snapshot.py"
-    result = subprocess.run(
-        [sys.executable, str(script), "pack", "--root", str(base), "study"], check=True, capture_output=True
+@pytest.fixture
+def fetch(tmp_path):
+    """Run `snapshot.py fetch` with an ssh stand-in. Results lie in tmp_path/lab and snapshots in tmp_path/out."""
+    if os.name != "posix":
+        pytest.skip("The ssh stand-in is a bash script")
+    tools = tmp_path / "bin"
+    _tool(tools / "python3", f'exec "{sys.executable}" "$@"')
+    env = {**os.environ, "PATH": f"{tools}:{os.environ['PATH']}"}
+    folders = ["--root", str(tmp_path / "lab"), "--out", str(tmp_path / "out")]
+
+    def run(*names, ssh=RUN_REMOTE_COMMAND):
+        _tool(tools / "ssh", ssh)
+        return _command([sys.executable, REPO / "scripts/snapshot.py", "fetch", *names, *folders], tmp_path, env=env)
+
+    return run
+
+
+def _write_files(folder, *names):
+    for name in names:
+        (folder / name).parent.mkdir(parents=True, exist_ok=True)
+        (folder / name).write_text(f"{name}\n")
+
+
+def test_snapshot_holds_only_metadata_and_detects_changes(tmp_path, fetch):
+    lab = tmp_path / "lab"
+    evaluation = ["run.json", "episodes.jsonl"]
+    training = ["action_probes.jsonl", "summary.jsonl", "dataset_statistics.json", "config.yaml", "launch.txt"]
+    _write_files(lab / "study", *evaluation, "video.mp4", "weights.pt", "logs/config.json")
+    (lab / "study/config.json").symlink_to(lab / "study/run.json")
+    _write_files(lab / "tuned", *training, "train.log", "checkpoints/steps_9_pytorch_model.pt", "final_model/model.pt")
+    result = fetch("study", "tuned")
+    snapshot = Path(result.stdout.strip())
+    assert snapshot.parent == tmp_path / "out", result.stderr
+    assert verify(snapshot) == snapshot.name
+    copied = {p.relative_to(snapshot).as_posix() for p in snapshot.rglob("*") if p.is_file()}
+    assert copied == {"checksums.json", *(f"study/{n}" for n in evaluation), *(f"tuned/{n}" for n in training)}
+
+    # Finder adds these files when a folder is opened.
+    _write_files(snapshot, ".DS_Store", "study/.DS_Store")
+    assert verify(snapshot) == snapshot.name
+    assert fetch("study", "tuned").stdout.strip() == str(snapshot)
+    assert list((tmp_path / "out").iterdir()) == [snapshot]
+
+    extra = snapshot / "study/extra"
+    extra.write_text("added")
+    with pytest.raises(ValueError, match=r"Changed or missing files.*study/extra"):
+        verify(snapshot)
+    extra.unlink()
+    extra.symlink_to(lab / "study/run.json")
+    with pytest.raises(ValueError, match="symlink"):
+        verify(snapshot)
+    extra.unlink()
+    manifest = snapshot / "checksums.json"
+    manifest.write_bytes(manifest.read_bytes() + b"\n")
+    with pytest.raises(ValueError, match="name does not match"):
+        verify(snapshot)
+    (snapshot / "study/episodes.jsonl").write_text("changed")
+    with pytest.raises(ValueError, match=r"Changed or missing files.*episodes\.jsonl"):
+        verify(snapshot)
+
+
+@pytest.mark.parametrize(
+    ("folder", "ssh", "error"),
+    [
+        ("study", "exit 255", "RuntimeError: Remote collection failed (exit 255)"),
+        ("study", 'bash -c "${!#}" | head -c 60; exit 255', "RuntimeError: Remote collection failed (exit 255)"),
+        ("missing", RUN_REMOTE_COMMAND, "RuntimeError: Remote collection failed (exit 1)"),
+        ("../", RUN_REMOTE_COMMAND, "ValueError: Invalid result folder '../'"),
+        # The remote command succeeded, so the message must describe the local problem.
+        ("study", "echo welcome", "tarfile.ReadError"),
+    ],
+)
+def test_failed_snapshot_fetch_names_the_failed_side(tmp_path, fetch, folder, ssh, error):
+    _write_files(tmp_path / "lab/study", "run.json")
+    result = fetch(folder, ssh=ssh)
+    assert result.returncode != 0 and not result.stdout and error in result.stderr
+    assert ("Remote collection failed" in result.stderr) == (ssh != "echo welcome")
+    assert not list((tmp_path / "out").iterdir())
+
+
+@pytest.mark.skipif(os.name != "posix", reason="The setup script needs bash")
+def test_sam_setup_uses_the_pinned_checkpoint_and_requires_a_detection(tmp_path):
+    prefix, tools = tmp_path / "sam31", tmp_path / "bin"
+    # Runs the script's Python snippets with stand-ins for the model and without any download library.
+    snippets = tmp_path / "snippets.py"
+    snippets.write_text(
+        "import os, sys, types\n"
+        "sys.modules['huggingface_hub'] = None\n"
+        "for name in ('torch', 'vpvla', 'vpvla.services', 'vpvla.services.sam31'):\n"
+        "    sys.modules[name] = types.ModuleType(name)\n"
+        "sys.modules['torch'].cuda = types.SimpleNamespace(is_available=lambda: False)\n"
+        "result = {'num_masks': int(os.environ['DETECTIONS'])}\n"
+        "model = types.SimpleNamespace(segment=lambda image, prompt: result)\n"
+        "sam31 = sys.modules['vpvla.services.sam31']\n"
+        "sam31.SAM31Model, sam31.default_checkpoint = lambda device: model, lambda: 'pinned checkpoint'\n"
+        "exec(sys.argv[2] if sys.argv[1] == '-c' else sys.stdin.read())\n"
     )
-    dest = tmp_path / "collected"
-    digest = collect(io.BytesIO(result.stdout), dest)
-    assert digest == verify(dest)
-    assert {x.name for x in (dest / "study").iterdir()} == {"run.json", "episodes.jsonl"}
-    (dest / "study" / "episodes.jsonl").write_bytes(b"corrupt")
-    with pytest.raises(ValueError, match=r"episodes\.jsonl"):
-        verify(dest)
-    with pytest.raises(subprocess.CalledProcessError):
-        _command([sys.executable, str(script), "pack", "--root", str(base), "../"], tmp_path, check=True)
+    _tool(prefix / "bin/python", f'[[ "$1" == -m ]] || exec "{sys.executable}" "{snippets}" "$@"')
+    _tool(tools / "git", "exit 0")
+    env = {**os.environ, "PATH": f"{tools}:{os.environ['PATH']}", "SAM31_ENV_PREFIX": str(prefix)}
+    script = ["bash", REPO / "scripts/build_env_sam31.sh"]
+    result = _command(script, tmp_path, env={**env, "DETECTIONS": "1"}, check=True)
+    assert "pinned checkpoint" in result.stdout and "SMOKE TEST: PASS" in result.stdout
+    result = _command(script, tmp_path, env={**env, "DETECTIONS": "0"})
+    assert result.returncode != 0 and "FAILED: smoke test" in result.stdout and "PASS" not in result.stdout
 
 
 @pytest.mark.skipif(os.name != "posix", reason="YiLab uses bash and symbolic links")
@@ -186,6 +328,102 @@ def test_guarded_preview_stays_local_without_occupying_gpu(tmp_path):
     (root / "runs").symlink_to(tmp_path, target_is_directory=True)
     assert _command(args, root, env=env).returncode != 0
     assert not (tmp_path / "preview").exists()
+
+
+@pytest.mark.skipif(os.name != "posix", reason="YiLab uses bash and symbolic links")
+def test_queue_job_requires_an_identified_clean_checkout(tmp_path):
+    root, copy, tools = (tmp_path / name for name in ("personal", "copy", "tools"))
+    for folder in (root, copy / "scripts", tools):
+        folder.mkdir(parents=True)
+    script = shutil.copy(Path(__file__).resolve().parents[1] / "scripts/gpu0.sh", copy / "scripts")
+    launched = root / "launched"
+    # The Python stand-in records each command, and the GPU looks idle.
+    for name, body in (
+        ("python", f'echo "$@" >> "{launched}"\necho "$CUDA_DEVICE_ORDER $CUDA_VISIBLE_DEVICES" >> "{root}/devices"\n'),
+        ("nvidia-smi", 'if [[ "$*" == *memory.used* ]]; then echo 0; fi\n'),
+        ("flock", f'echo "$1" >> "{root}/locks"\n'),
+        ("realpath", f'exec "{sys.executable}" -c "import os, sys; print(os.path.realpath(sys.argv[-1]))" "$@"\n'),
+    ):
+        (tools / name).write_text("#!/usr/bin/env bash\n" + body)
+        (tools / name).chmod(0o700)
+    (root / "vpvla-env.sh").write_text(f'export SIMPLER_PYTHON="{tools}/python"\n')
+    env = {
+        "PATH": f"{tools}:{os.environ['PATH']}",
+        "HOME": str(root),
+        "VPVLA_ROOT": str(root),
+        "GIT_CEILING_DIRECTORIES": str(tmp_path),
+    }
+    args = ["bash", script, "eval", "--name", "demo"]
+    result = _command(args, root, env=env)
+    assert result.returncode != 0 and "not a git repository" in result.stderr
+    assert not launched.exists()
+
+    _command(["git", "init"], copy, env=env, check=True)
+    assert "clean revision" in _command(args, root, env=env).stderr
+    assert not launched.exists()
+    identity = ["-c", "user.name=Tester", "-c", "user.email=test@example.invalid", "-c", "commit.gpgSign=false"]
+    _command(["git", "add", "."], copy, env=env, check=True)
+    _command(["git", *identity, "commit", "-m", "v1"], copy, env=env, check=True)
+    result = _command(args, root, env=env, check=True)
+    assert _command(["git", "rev-parse", "HEAD"], copy, env=env).stdout.strip() in result.stdout
+    assert launched.read_text().splitlines()[-1] == "-m vpvla eval --name demo"
+
+    # Both steps of the counterfactual study start under the Landlock guard, each with its own interpreter.
+    study = "-m experiments.counterfactual_jepa"
+    vlm = os.path.realpath(root / "envs/sam3/bin/python")
+    for mode, command in (
+        ("counterfactual-collect", f"{tools}/python {study}.collect_data"),
+        ("counterfactual-eval", f"{vlm} {study}.run_eval"),
+    ):
+        _command(["bash", script, mode, "--seed", "1"], root, env=env, check=True)
+        assert launched.read_text().splitlines()[-1] == f"-m vpvla.runner.gpu_guard {command} --seed 1"
+
+    # CUDA must number the GPUs like nvidia-smi, which chose the idle one.
+    assert set((root / "devices").read_text().splitlines()) == {"PCI_BUS_ID 0"}
+
+    # File descriptor 8 is the main lock and 9 the paper lock. Any other order can deadlock two queued jobs.
+    locks = (root / "locks").read_text().split()
+    assert locks == ["8", "9"] * (len(locks) // 2)
+    before = launched.read_text()
+    (root / "gpu0_queue/STOP").touch()
+    assert _command(args, root, env=env).returncode == 125
+    assert launched.read_text() == before
+
+
+def test_only_the_queue_script_takes_locks():
+    repo = Path(__file__).resolve().parents[1]
+    scripts = _command(["git", "ls-files", "*.sh"], repo, check=True).stdout.splitlines()
+    assert [name for name in scripts if "flock" in (repo / name).read_text()] == ["scripts/gpu0.sh"]
+    source = (repo / "scripts/gpu0.sh").read_text()
+    assert 'exec 8>>"$queue/lock"\nexec 9>>"$queue/paper/lock"\nflock 8\nflock 9\n' in source
+
+
+@pytest.mark.skipif(os.name != "posix", reason="YiLab uses bash and symbolic links")
+def test_counterfactual_runner_repeats_every_step_for_a_new_output_folder(tmp_path):
+    copy = tmp_path / "copy"
+    runner = "experiments/counterfactual_jepa/run_yilab.sh"
+    (copy / runner).parent.mkdir(parents=True)
+    (copy / "scripts").mkdir()
+    shutil.copy(Path(__file__).resolve().parents[1] / runner, copy / runner)
+    launched = tmp_path / "launched"
+    for tool in (copy / "scripts/gpu0.sh", tmp_path / "python"):
+        tool.write_text(f'#!/usr/bin/env bash\necho "${{0##*/}} $*" >> "{launched}"\nexit "${{FAIL:-0}}"\n')
+        tool.chmod(0o700)
+    env = {"PATH": os.environ["PATH"], "SIMPLER_PYTHON": str(tmp_path / "python")}
+    for name in ("first", "second"):
+        out = tmp_path / name
+        launched.unlink(missing_ok=True)
+        _command(["bash", copy / runner], tmp_path, env={**env, "CF_JEPA_OUT_DIR": str(out)}, check=True)
+        collect, evaluate, plot = launched.read_text().splitlines()
+        assert collect.startswith(f"gpu0.sh counterfactual-collect --out-dir {out}/data ")
+        assert evaluate.startswith(f"gpu0.sh counterfactual-eval --data-dir {out}/data --out {out}/results_summary")
+        assert plot.startswith(f"python -m experiments.counterfactual_jepa.plot_results --summary {out}/results_summary")
+        assert {log.name for log in (out / "logs").iterdir()} == {"collect_data.log", "run_eval.log", "plot_results.log"}
+
+    launched.unlink()
+    stopped = {**env, "CF_JEPA_OUT_DIR": str(tmp_path / "stopped"), "FAIL": "125"}
+    assert _command(["bash", copy / runner], tmp_path, env=stopped).returncode == 125
+    assert len(launched.read_text().splitlines()) == 1
 
 
 def test_combined_evaluation_pilot_matches_published_counts():

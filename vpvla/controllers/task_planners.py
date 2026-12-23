@@ -1,7 +1,8 @@
 """Pluggable high-level TaskPlanner strategies (rule, VLM plan, VP-VLA VLM marks).
 
-Every strategy maps `(episode_key, instruction, image)` -> `TaskPlan(feasible, steps, ...)`,
-so `PickAndPlaceController` never branches on how object/target names were produced.
+Every strategy maps `(episode_key, instruction, image)` -> `TaskPlan(feasible, steps, ...)`, and supplies its
+own failure text. `PickAndPlaceController` moves the same way for all of them: `source` only decides whether
+it also records the per-step SAM log and the number of finished steps, which plain `rule` runs do not have.
 """
 
 from __future__ import annotations
@@ -13,11 +14,11 @@ from typing import Any, Protocol
 
 import numpy as np
 
-from vpvla.services.visual_prompts import extract_place_target, extract_target_from_task
+from vpvla.services.visual_prompts import extract_place_target, extract_target_from_task, split_subtasks
+from vpvla.services.vlm import clean_mark
 
 MAX_VLM_STEPS = 4
 POINT_SCALE = 1000.0
-SUBTASK_SPLIT = r",\s*and\s*|,\s*|\s+and\s+"
 
 
 @dataclass
@@ -46,6 +47,7 @@ class TaskPlan:
     feasible: bool
     steps: list[MoveStep] = field(default_factory=list)
     error: str | None = None
+    failure: str | None = None  # recorded failure text when infeasible
     metadata: dict[str, Any] = field(default_factory=dict)
 
 
@@ -95,7 +97,8 @@ def _parse_point(value: Any, width: int, height: int) -> tuple[float, float] | N
 
 def parse_vlm_plan(text: str, width: int, height: int) -> TaskPlan:
     def fail(error: str | None) -> TaskPlan:
-        return TaskPlan(source="vlm", feasible=False, steps=[], error=error)
+        failure = "VLM plan: not pick-and-place" + (f" ({error})" if error else "")
+        return TaskPlan(source="vlm", feasible=False, steps=[], error=error, failure=failure)
 
     start, end = text.find("{"), text.rfind("}")
     if start < 0 or end < start:
@@ -146,7 +149,7 @@ class RuleTaskPlanner:
 
 
 class MultiStepRuleTaskPlanner:
-    """Multi-clause regex rule splitting compound instructions via `SUBTASK_SPLIT`.
+    """Multi-clause regex rule splitting compound instructions via `split_subtasks`.
 
     Handles multi-step instructions such as 'put the spoon on the towel and the carrot on the plate'
     without requiring a resident VLM server.
@@ -155,9 +158,8 @@ class MultiStepRuleTaskPlanner:
     source = "rule_multistep"
 
     def plan(self, episode_key: str, instruction: str, image: np.ndarray) -> TaskPlan:
-        clauses = [c.strip() for c in re.split(SUBTASK_SPLIT, instruction) if c.strip()]
         steps: list[MoveStep] = []
-        for clause in clauses:
+        for clause in split_subtasks(instruction):
             # Strip leading sequence adverbs ("then ", "finally ")
             clean = re.sub(r"^(then|next|finally)\s+", "", clause, flags=re.IGNORECASE).strip()
             obj = extract_target_from_task(clean)
@@ -191,11 +193,6 @@ class VlmTaskPlanner:
         return parsed
 
 
-def _clean_mark(name: Any) -> str | None:
-    text = str(name or "").strip()
-    return None if text.lower() in ("", "null", "none") else text
-
-
 def marks_to_steps(marks: list[dict[str, Any]]) -> list[MoveStep]:
     """Convert VP-VLA per-subtask marks into ordered MoveSteps."""
     moves: list[MoveStep] = []
@@ -225,8 +222,7 @@ class VpMarksTaskPlanner:
         if parts:
             subtasks, subtasks_from = list(parts), "vlm"
         else:
-            subtasks = [p.strip() for p in re.split(SUBTASK_SPLIT, instruction.lower()) if p.strip()] or [instruction]
-            subtasks_from = "rule"
+            subtasks, subtasks_from = split_subtasks(instruction.lower()), "rule"
 
         marks: list[dict[str, Any]] = []
         for i, part in enumerate(subtasks):
@@ -243,8 +239,8 @@ class VpMarksTaskPlanner:
             marks.append(
                 {
                     "subtask": part,
-                    "object": _clean_mark(answer.get("target_object")),
-                    "target": _clean_mark(answer.get("target_location")),
+                    "object": clean_mark(answer.get("target_object")),
+                    "target": clean_mark(answer.get("target_location")),
                     "text": answer.get("raw_response"),
                 }
             )
@@ -254,5 +250,6 @@ class VpMarksTaskPlanner:
             feasible=bool(steps),
             steps=steps,
             error=None if steps else "no target",
+            failure=None if steps else "VLM marks: no target",
             metadata={"vp_subtasks": subtasks, "vp_subtasks_from": subtasks_from, "vp_marks": marks},
         )

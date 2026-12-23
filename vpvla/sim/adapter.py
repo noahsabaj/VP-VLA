@@ -31,22 +31,18 @@ def extract_observation(
     raw_obs: dict[str, Any],
     instruction: str,
     *,
-    camera_name: str = CAMERA_NAME,
     rgb_noise: RGBNoise | None = None,
     step_info: dict[str, Any] | None = None,
-    include_sim_truth: bool = True,
 ) -> Observation:
     """Convert raw ManiSkill2 `(env, obs)` into a typed `Observation` (pure function, easily unit-tested)."""
     from simpler_env.utils.env.observation_utils import get_image_from_maniskill2_obs_dict
 
-    image = get_image_from_maniskill2_obs_dict(
-        env, raw_obs, camera_name=None if camera_name == CAMERA_NAME else camera_name
-    )
+    image = get_image_from_maniskill2_obs_dict(env, raw_obs, camera_name=None)
     if rgb_noise is not None and rgb_noise.active:
         image = rgb_noise.apply_to_obs(raw_obs, image)
 
-    cam_img = raw_obs["image"][camera_name]
-    cam_param = raw_obs["camera_param"][camera_name]
+    cam_img = raw_obs["image"][CAMERA_NAME]
+    cam_param = raw_obs["camera_param"][CAMERA_NAME]
     base_from_world = np.linalg.inv(pose_to_mat(raw_obs["agent"]["base_pose"]))
     world_from_cam = np.linalg.inv(np.asarray(cam_param["extrinsic_cv"], dtype=np.float64))
     base_from_cam = base_from_world @ world_from_cam
@@ -85,14 +81,13 @@ def extract_observation(
         robot_link_ids=robot_link_ids,
     )
 
-    sim_truth = _build_sim_truth(unwrapped, base_from_world, robot_link_ids) if include_sim_truth else None
     return Observation(
         rgb=image,
         camera=camera,
         robot=robot,
         instruction=instruction,
         step_info=step_info,
-        sim_truth=sim_truth,
+        sim_truth=_build_sim_truth(unwrapped, base_from_world, robot_link_ids),
         acquire_side_view=lambda: side_view(unwrapped._scene, camera, world_from_cam, base_from_world),
     )
 

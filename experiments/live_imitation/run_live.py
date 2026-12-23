@@ -10,12 +10,9 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
-import shutil
-import subprocess
-import tempfile
 import time
 from dataclasses import asdict, dataclass, field
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -35,10 +32,15 @@ from vpvla.controllers import (
     TwoModelASM,
     VlmTaskPlanner,
 )
-from vpvla.runner.gpu_guard import SETTING as OFF_LIMITS_ENV
-from vpvla.runner.gpu_guard import wrap_command
-from vpvla.runner.live_runs import fresh_probe, live_run, publish_probe, restore_progress, validate_live
-from vpvla.runner.servers import allocate_ports, wait_port
+from vpvla.runner.live_runs import (
+    append_jsonl,
+    fresh_probe,
+    launch_live,
+    live_run,
+    publish_probe,
+    restore_progress,
+    validate_live,
+)
 from vpvla.scenes import DepthNoise, MissingDepth, suite_tasks
 from vpvla.services.sam31 import SAMClient
 from vpvla.services.vlm import VLMClient
@@ -59,7 +61,7 @@ class LiveRunConfig:
     backbone: str = "resnet34"
     image_size: int = 128
     chunk_horizon: int = 5
-    execute_steps: int = 3
+    execute_steps: int = 2
     use_visual_prompts: bool = False
     task_source: str = "rule"  # "rule" | "vlm"
     target_source: str = "camera"  # "camera" | "sim"
@@ -80,7 +82,7 @@ class LiveRunConfig:
     batch_train_steps: int = 250
     offline_episodes: int = 40
     offline_train_steps: int = 3000
-    new_data_ratio: float | None = None
+    new_data_ratio: float | None = None  # only for reading older configs, which contain the key
     gpu: int = 0
     use_bf16: bool = True
     compile_model: bool = False
@@ -96,19 +98,7 @@ class LiveRunConfig:
         return cls(**data)
 
 
-def _append_jsonl(path: Path, row: dict[str, Any]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("a", encoding="utf-8") as fh:
-        fh.write(json.dumps(row) + "\n")
-
-
-def _build_planner(
-    cfg: LiveRunConfig,
-    endpoints: dict[str, Any],
-    *,
-    depth_noise: str = "none",
-    missing_depth: str = "none",
-) -> PickAndPlaceController:
+def _build_planner(cfg: LiveRunConfig, endpoints: dict[str, Any]) -> PickAndPlaceController:
     planner = MPlibPlanner(planning_time=2.0, cloud_voxel=0.01, use_screw_precheck=True)
     motion = MotionExecutor(planner=planner, planner_seed=cfg.seed)
     sam = (
@@ -126,8 +116,8 @@ def _build_planner(
         motion=motion,
         localizer=localizer,
         task_planner=task_planner,
-        depth_noise=DepthNoise(depth_noise, cfg.seed),
-        missing_depth=MissingDepth(missing_depth, cfg.seed),
+        depth_noise=DepthNoise("none", cfg.seed),
+        missing_depth=MissingDepth("none", cfg.seed),
     )
 
 
@@ -241,7 +231,9 @@ def run_worker(job: dict[str, Any]) -> None:
             if existing_curve:
                 return
             policy_client.resume()
-            # Offline baseline: collect offline_episodes planner demos, then train offline_train_steps
+            # Offline baseline: collect offline_episodes planner demos, then train offline_train_steps.
+            # Every demonstration comes from the planner, so the selector has no say here.
+            monitor = InterventionMonitor(InterventionConfig(seed_episodes=cfg.offline_episodes))
             t_demo0 = time.perf_counter()
             for idx in range(ep_counter, cfg.offline_episodes):
                 task_idx = idx % len(cfg.tasks)
@@ -249,10 +241,7 @@ def run_worker(job: dict[str, Any]) -> None:
                 ctrl = LiveImitationController(
                     policy_client=policy_client,
                     planner=planner,
-                    monitor=InterventionMonitor(
-                        InterventionConfig(mode="progress_watchdog", seed_episodes=cfg.offline_episodes + 1),
-                        asm=asm,
-                    ),
+                    monitor=monitor,
                     image_size=cfg.image_size,
                     execute_steps=cfg.execute_steps,
                     task_id=task_idx,
@@ -271,7 +260,7 @@ def run_worker(job: dict[str, Any]) -> None:
                     layout_per_episode=True,
                     save_video=False,
                 )
-                _append_jsonl(
+                append_jsonl(
                     train_log_path,
                     {"episode_idx": idx, "task": task_name, "success": rec.success, "controller": rec.controller},
                 )
@@ -352,10 +341,10 @@ def run_worker(job: dict[str, Any]) -> None:
             ep_counter += 1
             autonomy = float(rec.controller.get("autonomy_frac", 0.0))
             recent_autonomy.append(autonomy)
-            _append_jsonl(
+            append_jsonl(
                 train_log_path,
                 {
-                    "episode_idx": ep_counter - 1,
+                    "episode_idx": ep_counter - 1,  # counts from 0, unlike run_ark_live (see learning_audit.py)
                     "active_wall_seconds": active_s,
                     "task": task_name,
                     "success": rec.success,
@@ -418,41 +407,27 @@ def launch_live_run(cfg: LiveRunConfig, machine: MachineConfig, *, dry_run: bool
         return run_dir
 
     with live_run(cfg, machine, "live_imitation") as run_dir:
-        return _launch(cfg, machine, run_dir)
+        launch_live(
+            cfg,
+            machine,
+            run_dir,
+            partial(_learner_command, cfg, machine, run_dir),
+            "experiments.live_imitation.run_live",
+            need_sam=need_sam,
+            need_vlm=need_vlm,
+        )
+    return run_dir
 
 
-def _launch(cfg: LiveRunConfig, machine: MachineConfig, run_dir: Path) -> Path:
-    need_sam = cfg.target_source == "camera" or cfg.use_visual_prompts
-    need_vlm = cfg.task_source == "vlm"
-    log_dir = run_dir / "logs"
-    log_dir.mkdir(parents=True, exist_ok=True)
-    sock_root = "/tmp" if os.path.isdir("/tmp") else tempfile.gettempdir()
-    sock_dir = Path(tempfile.mkdtemp(prefix="vpvla_li_", dir=sock_root))
-    ports = allocate_ports(1 + int(need_sam) + int(need_vlm))
-    port_it = iter(ports)
-
-    learner_port = next(port_it)
-    learner_sock = str(sock_dir / "live_learner.sock")
-    endpoints: dict[str, Any] = {"host": "127.0.0.1", "learner_port": learner_port, "learner_socket": learner_sock}
-
-    env = dict(os.environ)
-    existing_pp = env.get("PYTHONPATH", "")
-    env["PYTHONPATH"] = f"{REPO_ROOT}{os.pathsep}{existing_pp}" if existing_pp else str(REPO_ROOT)
-    env["CUDA_VISIBLE_DEVICES"] = str(cfg.gpu)
-    if machine.off_limits_gpus:
-        env[OFF_LIMITS_ENV] = ",".join(str(i) for i in machine.off_limits_gpus)
-
-    def _guard(cmd: list[str]) -> list[str]:
-        return wrap_command(cmd, machine.simpler_python, machine.off_limits_gpus)
-
+def _learner_command(cfg: LiveRunConfig, machine: MachineConfig, run_dir: Path, port: int, sock: str) -> list[str]:
     learner_cmd = [
         machine.starvla_python,
         "-m",
         "vpvla.services.live_learner",
         "--port",
-        str(learner_port),
+        str(port),
         "--unix-socket",
-        learner_sock,
+        sock,
         "--device",
         "cuda",
         "--backbone",
@@ -492,185 +467,66 @@ def _launch(cfg: LiveRunConfig, machine: MachineConfig, run_dir: Path) -> Path:
         learner_cmd.append("--use-bf16")
     if cfg.compile_model:
         learner_cmd.append("--compile")
-    if cfg.new_data_ratio is not None:
-        learner_cmd += ["--new-data-ratio", str(cfg.new_data_ratio)]
     latest_ckpt = run_dir / "checkpoints" / "latest.pt"
     if cfg.resume and latest_ckpt.is_file():
         learner_cmd += ["--resume-from", str(latest_ckpt)]
 
-    specs: list[tuple[str, int, str, list[str]]] = [("live_learner", learner_port, learner_sock, learner_cmd)]
-    if need_sam:
-        sam_port = next(port_it)
-        sam_sock = str(sock_dir / "sam31.sock")
-        endpoints.update(sam_port=sam_port, sam_socket=sam_sock)
-        specs.append(
-            (
-                "sam31",
-                sam_port,
-                sam_sock,
-                [
-                    machine.sam31_python,
-                    "-m",
-                    "vpvla.services.sam31",
-                    "--port",
-                    str(sam_port),
-                    "--unix-socket",
-                    sam_sock,
-                    "--tf32",
-                ],
-            )
-        )
-    if need_vlm:
-        vlm_port = next(port_it)
-        vlm_sock = str(sock_dir / "vlm.sock")
-        endpoints.update(vlm_port=vlm_port, vlm_socket=vlm_sock)
-        specs.append(
-            (
-                "vlm",
-                vlm_port,
-                vlm_sock,
-                [
-                    machine.vlm_python,
-                    "-m",
-                    "vpvla.services.vlm",
-                    "--port",
-                    str(vlm_port),
-                    "--unix-socket",
-                    vlm_sock,
-                    "--attn",
-                    "sdpa",
-                    "--tf32",
-                ],
-            )
-        )
-
-    procs: list[tuple[str, subprocess.Popen[Any], Any]] = []
-    try:
-        for name, _port, _sock, cmd in specs:
-            fh = (log_dir / f"{name}.log").open("w", encoding="utf-8")
-            proc = subprocess.Popen(_guard(cmd), cwd=str(REPO_ROOT), env=env, stdout=fh, stderr=subprocess.STDOUT)
-            procs.append((name, proc, fh))
-        for (_name, port, sock, _cmd), (_, proc, _) in zip(specs, procs, strict=True):
-            wait_port(port, proc=proc, unix_socket=sock)
-
-        job_file = log_dir / "worker_job.json"
-        job_payload = {
-            "config": cfg.to_dict(),
-            "machine": asdict(machine),
-            "endpoints": endpoints,
-            "run_dir": str(run_dir),
-        }
-        job_file.write_text(json.dumps(job_payload, indent=2) + "\n", encoding="utf-8")
-        worker_cmd = _guard(
-            [machine.simpler_python, "-m", "experiments.live_imitation.run_live", "--worker-job", str(job_file)]
-        )
-        res = subprocess.run(worker_cmd, cwd=str(REPO_ROOT), env=env)
-        if res.returncode != 0:
-            raise RuntimeError(f"Live imitation worker exited with code {res.returncode}; see {log_dir}")
-    finally:
-        for _, proc, fh in reversed(procs):
-            if proc.poll() is None:
-                proc.terminate()
-                try:
-                    proc.wait(timeout=10)
-                except subprocess.TimeoutExpired:
-                    proc.kill()
-                    proc.wait(timeout=5)
-            fh.close()
-        shutil.rmtree(sock_dir, ignore_errors=True)
-
-    return run_dir
+    return learner_cmd
 
 
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(description="Human-Free Live Imitation runner")
+    p = argparse.ArgumentParser(
+        description="Human-Free Live Imitation runner",
+        argument_default=argparse.SUPPRESS,  # an omitted option keeps the default of LiveRunConfig
+    )
     p.add_argument("--worker-job", type=Path, default=None, help="Internal worker entry point (SIMPLER_PYTHON)")
     p.add_argument("--machine-config", type=Path, default=None)
-    p.add_argument("--name", type=str, default="live_carrot")
+    p.add_argument("--name", default="live_carrot")
     p.add_argument("--suite", default=None, choices=["simpler"])
-    p.add_argument("--tasks", nargs="+", default=None)
-    p.add_argument("--out-root", default=str(REPO_ROOT / "output" / "live_imitation"))
-    p.add_argument("--update-mode", default="live", choices=["live", "batch", "offline"])
-    p.add_argument("--trigger-mode", default="progress_watchdog", choices=["progress_watchdog", "curriculum_random"])
-    p.add_argument("--handback-mode", default="finish", choices=["finish", "after_lift"])
-    p.add_argument("--backbone", default="resnet34", choices=["tiny", "resnet18", "resnet34"])
-    p.add_argument("--image-size", type=int, default=128)
-    p.add_argument("--execute-steps", type=int, default=2)
+    p.add_argument("--tasks", nargs="+")
+    p.add_argument("--out-root")
+    p.add_argument("--update-mode", choices=["live", "batch", "offline"])
+    p.add_argument("--trigger-mode", choices=["progress_watchdog", "curriculum_random"])
+    p.add_argument("--handback-mode", choices=["finish", "after_lift"])
+    p.add_argument("--backbone", choices=["tiny", "resnet18", "resnet34"])
+    p.add_argument("--image-size", type=int)
+    p.add_argument("--execute-steps", type=int)
     p.add_argument("--use-visual-prompts", action="store_true")
-    p.add_argument("--task-source", default="rule", choices=["rule", "vlm"])
-    p.add_argument("--target-source", default="camera", choices=["camera", "sim"])
-    p.add_argument("--selector", default=None)
-    p.add_argument("--minutes", type=float, default=30.0)
-    p.add_argument("--max-episodes", type=int, default=500)
-    p.add_argument("--eval-every-minutes", type=float, default=5.0)
-    p.add_argument("--eval-episodes", type=int, default=24)
-    p.add_argument("--train-layout-seed", type=int, default=100)
-    p.add_argument("--eval-layout-seed", type=int, default=16)
-    p.add_argument("--seed-episodes", type=int, default=2)
-    p.add_argument("--rescue-step", type=int, default=55)
-    p.add_argument("--batch-size", type=int, default=256)
-    p.add_argument("--offline-episodes", type=int, default=40)
-    p.add_argument("--offline-train-steps", type=int, default=3000)
-    p.add_argument("--batch-collect-episodes", type=int, default=10)
-    p.add_argument("--batch-train-steps", type=int, default=250)
-    p.add_argument("--new-data-ratio", type=float, default=None)
-    p.add_argument("--gpu", type=int, default=0)
-    p.add_argument("--compile", action="store_true")
-    p.add_argument("--no-bf16", action="store_true")
+    p.add_argument("--task-source", choices=["rule", "vlm"])
+    p.add_argument("--target-source", choices=["camera", "sim"])
+    p.add_argument("--selector", dest="selector_path")
+    p.add_argument("--minutes", type=float)
+    p.add_argument("--max-episodes", type=int)
+    p.add_argument("--eval-every-minutes", type=float)
+    p.add_argument("--eval-episodes", type=int)
+    p.add_argument("--train-layout-seed", type=int)
+    p.add_argument("--eval-layout-seed", type=int)
+    p.add_argument("--seed-episodes", type=int)
+    p.add_argument("--rescue-step", type=int)
+    p.add_argument("--batch-size", type=int)
+    p.add_argument("--offline-episodes", type=int)
+    p.add_argument("--offline-train-steps", type=int)
+    p.add_argument("--batch-collect-episodes", type=int)
+    p.add_argument("--batch-train-steps", type=int)
+    p.add_argument("--gpu", type=int)
+    p.add_argument("--compile", dest="compile_model", action="store_true")
+    p.add_argument("--no-bf16", dest="use_bf16", action="store_false")
     p.add_argument("--save-videos", action="store_true")
     p.add_argument("--resume", action="store_true")
-    p.add_argument("--seed", type=int, default=0)
-    p.add_argument("--dry-run", action="store_true")
+    p.add_argument("--seed", type=int)
+    p.add_argument("--dry-run", action="store_true", default=False)
     return p
 
 
 def main(argv: list[str] | None = None) -> None:
-    args = build_parser().parse_args(argv)
-    if args.worker_job is not None:
-        run_worker(json.loads(args.worker_job.read_text(encoding="utf-8")))
+    options = vars(build_parser().parse_args(argv))
+    if worker_job := options.pop("worker_job"):
+        run_worker(json.loads(worker_job.read_text(encoding="utf-8")))
         return
-
-    tasks = (
-        list(args.tasks)
-        if args.tasks
-        else (list(suite_tasks(args.suite)) if args.suite else ["PutCarrotOnPlateInScene-v0"])
-    )
-    cfg = LiveRunConfig(
-        name=args.name,
-        tasks=tasks,
-        out_root=args.out_root,
-        update_mode=args.update_mode,
-        trigger_mode=args.trigger_mode,
-        handback_mode=args.handback_mode,
-        backbone=args.backbone,
-        image_size=args.image_size,
-        execute_steps=args.execute_steps,
-        use_visual_prompts=args.use_visual_prompts,
-        task_source=args.task_source,
-        target_source=args.target_source,
-        selector_path=args.selector,
-        minutes=args.minutes,
-        max_episodes=args.max_episodes,
-        eval_every_minutes=args.eval_every_minutes,
-        eval_episodes=args.eval_episodes,
-        train_layout_seed=args.train_layout_seed,
-        eval_layout_seed=args.eval_layout_seed,
-        seed_episodes=args.seed_episodes,
-        rescue_step=args.rescue_step,
-        batch_size=args.batch_size,
-        offline_episodes=args.offline_episodes,
-        offline_train_steps=args.offline_train_steps,
-        batch_collect_episodes=args.batch_collect_episodes,
-        batch_train_steps=args.batch_train_steps,
-        new_data_ratio=args.new_data_ratio,
-        gpu=args.gpu,
-        use_bf16=not args.no_bf16,
-        compile_model=args.compile,
-        save_videos=args.save_videos,
-        resume=args.resume,
-        seed=args.seed,
-    )
-    launch_live_run(cfg, MachineConfig.resolve(args.machine_config), dry_run=args.dry_run)
+    machine_config, dry_run, suite = (options.pop(key) for key in ("machine_config", "dry_run", "suite"))
+    if suite and "tasks" not in options:
+        options["tasks"] = list(suite_tasks(suite))
+    launch_live_run(LiveRunConfig(**options), MachineConfig.resolve(machine_config), dry_run=dry_run)
 
 
 if __name__ == "__main__":

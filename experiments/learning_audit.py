@@ -8,8 +8,9 @@ import json
 from collections import Counter, defaultdict
 from pathlib import Path
 
+from experiments.common import read_jsonl, write_csv, write_json
 from vpvla.analysis import compare_arms
-from vpvla.provenance import check_config, file_digest
+from vpvla.provenance import check_config, file_digest, require_clean
 from vpvla.schema import load_episodes, matched_keys, read_manifest
 
 LIVE = ("live_carrot", "live_spoon", "batch_online_carrot", "offline_matched_carrot")
@@ -62,10 +63,6 @@ def plate_outcomes(cell):
     )
 
 
-def lines(path: Path):
-    return [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
-
-
 def probe(folder: Path, config: dict, summary: dict, expected_version: int):
     rows = load_episodes(folder)
     by_key = {(r.task, r.episode_id): r for r in rows}
@@ -99,7 +96,7 @@ def probe(folder: Path, config: dict, summary: dict, expected_version: int):
 def check_training(folder: Path, config: dict, *, memory: bool):
     directory = "offline_demos" if config["update_mode"] == "offline" else "train_rollouts"
     train = load_episodes(folder / directory)
-    journal = lines(folder / "train_episodes.jsonl")
+    journal = read_jsonl(folder / "train_episodes.jsonl")
     if len(train) != len(journal):
         raise ValueError("Training rollout and episode journal lengths disagree")
     tasks = config["tasks"]
@@ -125,13 +122,9 @@ def summarize(root: Path, *, memory: bool, legacy: bool = False):
     source = {}
     if not legacy:
         run = read_manifest(root)
-        if (
-            run.run_name != root.name
-            or run.git_commit != run.provenance["commit"]
-            or run.provenance["dirty"] is not False
-            or run.provenance["simulator"]["dirty"] is not False
-        ):
-            raise ValueError(f"Unidentified or modified code in {root}")
+        if run.run_name != root.name:
+            raise ValueError(f"Unidentified run in {root}")
+        require_clean(run.provenance, run.git_commit, str(root))
         experiment = "ark_memory" if memory else "live_imitation"
         check_config(run.config, {"experiment": experiment, **config}, ignore={"resume", "out_root", "gpu"})
         source = {
@@ -140,7 +133,7 @@ def summarize(root: Path, *, memory: bool, legacy: bool = False):
             "simulator": run.provenance["simulator"]["source_sha256"],
         }
     train = check_training(root, config, memory=memory)
-    curve = lines(root / "live_curve.jsonl")
+    curve = read_jsonl(root / "live_curve.jsonl")
     if not curve:
         raise ValueError("No completed probe")
     last = curve[-1]
@@ -304,16 +297,10 @@ def export(root: Path, out: Path, *, legacy=False):
     out.mkdir(parents=True, exist_ok=True)
     if not legacy:
         for file, rows in (("evaluation.csv", evaluations), ("training.csv", training)):
-            with (out / file).open("w", newline="") as f:
-                writer = csv.DictWriter(f, fieldnames=rows[0].keys(), lineterminator="\n")
-                writer.writeheader()
-                writer.writerows(rows)
-    target = out / ("historical.json" if legacy else "runs.json")
-    target.write_text(json.dumps(reports, indent=2, sort_keys=True, allow_nan=False) + "\n")
+            write_csv(out / file, rows)
+    write_json(out / ("historical.json" if legacy else "runs.json"), reports)
     if not legacy:
-        (out / "comparisons.json").write_text(
-            json.dumps(compact_analysis(out), indent=2, sort_keys=True, allow_nan=False) + "\n"
-        )
+        write_json(out / "comparisons.json", compact_analysis(out))
 
 
 def compact_analysis(folder: Path):

@@ -8,15 +8,12 @@ Per-episode GPU energy is only clean when `workers=1` and the target GPU runs no
 from __future__ import annotations
 
 import ctypes
-import os
 import time
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from vpvla.controllers.base import Observation, StepAction
-
-GPU_ENV = "ENERGY_GPU"
 
 
 def _check_nvml(code: int, func_name: str) -> None:
@@ -45,12 +42,6 @@ class GPUEnergy:
             "nvmlDeviceGetTotalEnergyConsumption",
         )
         return float(value.value) / 1000.0
-
-
-def energy_from_env() -> GPUEnergy | None:
-    """Construct `GPUEnergy` from `ENERGY_GPU` if set, otherwise return None."""
-    raw = os.environ.get(GPU_ENV, "").strip()
-    return GPUEnergy(int(raw)) if raw else None
 
 
 def measure_idle_power(

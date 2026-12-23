@@ -14,6 +14,7 @@ from experiments.paper.score_paper import (
     _score_energy_run,
     _sim_joules_per_step,
     score_final_tests,
+    score_gap2,
     validate_verified_json,
 )
 from vpvla.analysis import Run
@@ -234,6 +235,9 @@ def test_reject_missing_energy_and_missing_null(tmp_path):
     run.records[0].gpu_energy_joules = None
     with pytest.raises(ValueError, match="Incomplete"):
         _controller_joules(run, {TASK_A: 10.0})
+    null_run = _write_run(tmp_path, "null", [{"task": TASK_A, "episode_id": 0, "joules": 50}])
+    with pytest.raises(ValueError, match="Incomplete GPU energy"):
+        _score_energy_run(run, null_run, 30.0)
 
 
 def test_unpaired_followup_is_never_silently_scored(tmp_path):
@@ -241,3 +245,54 @@ def test_unpaired_followup_is_never_silently_scored(tmp_path):
     _write_run(tmp_path, "ablation_vlmplan_t5_harsh", [{"task": TASK_A, "episode_id": i} for i in range(2)])
     with pytest.raises(ValueError, match="Unpaired"):
         score_final_tests(tmp_path, tmp_path, tmp_path / "models")
+
+
+def test_short_runs_are_scored_but_reported_as_missing(tmp_path):
+    short = [{"task": TASK_A, "episode_id": i} for i in range(8)]
+    names = {
+        "g2_mimic0_t1": 400,
+        "g2_mimic0_choice": 192,
+        "g2_mimicp_t1": 400,
+        "g2_mimicp_choice": 192,
+        "g2_closed_loop_mimic_asm_t1_harsh": 400,
+    }
+    for name in names:
+        _write_run(tmp_path, name, short)
+    out = score_gap2(tmp_path)
+    assert out["status"] == "partial" and out["runs"].keys() == names.keys()
+    assert out["missing"] == [f"{name}: expected {n} trials" for name, n in names.items()]
+
+    _write_run(tmp_path, "g2_mimic0_iid11", short)
+    _write_run(tmp_path, "ablation_escalate_t3_harsh", short)
+    _write_run(tmp_path, "ablation_vlmplan_t5_miss", short)
+    final = score_final_tests(tmp_path, tmp_path, tmp_path / "models")
+    assert final["runs"]["g2_mimic0_iid11"]["episodes"] == 8
+    assert {
+        "g2_mimic0_iid11: expected 400 trials",
+        "ablation_escalate_t3_harsh: expected 240 trials",
+        "ablation_vlmplan_t5_miss: expected 384 trials",
+    } <= set(final["missing"])
+    assert final["not_run"] == ["ablation_vlmplan_t5_harsh"]
+
+
+def test_halted_mimic_p_arm_has_no_test(tmp_path):
+    for name, solved in (("g2_mimic0_t1", 0), ("g2_mimicp_t1", 80)):
+        episodes = [
+            {"task": t, "episode_id": i, "success": i < solved}
+            for t in EvalConfig(name="t1").resolved_tasks()
+            for i in range(100)
+        ]
+        _write_run(tmp_path, name, episodes)
+    out = score_gap2(tmp_path)
+    assert out["runs"]["g2_mimicp_t1"]["success_pct"] == 80.0
+    assert out["tests"] == {}
+    assert out["missing"] == ["g2_mimic0_choice", "g2_mimicp_choice", "g2_closed_loop_mimic_asm_t1_harsh"]
+
+
+def test_demonstration_check_runs_from_any_folder(tmp_path, monkeypatch, capsys):
+    from experiments.paper import demonstrations
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr("sys.argv", ["demonstrations"])
+    demonstrations.main()
+    assert "shared_ids" in capsys.readouterr().out

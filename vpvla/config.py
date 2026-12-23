@@ -22,6 +22,8 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_VPVLA_CKPT = str(
     REPO_ROOT / "playground" / "Checkpoints" / "VP-VLA-OXE" / "checkpoints" / "steps_70000_pytorch_model.pt"
 )
+DEFAULT_DEPTH_MODEL = "depth-anything/Depth-Anything-V2-Small-hf"
+SEED_LAYOUTS = 48  # seedN draws 12 positions x 4 orientations once for the whole run
 
 
 def _check_in(val: Any, valid: Any, label: str) -> None:
@@ -32,6 +34,11 @@ def _check_in(val: Any, valid: Any, label: str) -> None:
 def _check_pos(val: float | int | None, label: str) -> None:
     if val is not None and val <= 0:
         raise ValueError(f"{label} must be positive, got {val}")
+
+
+def checkpoint_sidecar(ckpt: Path, name: str) -> Path | None:
+    """Find a file saved with a checkpoint, in the training run's folder or next to the weights."""
+    return next((p for folder in (ckpt.parent.parent, ckpt.parent) if (p := folder / name).is_file()), None)
 
 
 def _load_structured_file(path: Path) -> dict[str, Any]:
@@ -80,23 +87,28 @@ class MachineConfig:
         environ = dict(os.environ) if env is None else dict(env)
         cfg_path = config_file or environ.get("VPVLA_MACHINE_CONFIG")
         file_vals = _load_structured_file(Path(cfg_path)) if cfg_path else {}
+        valid_keys = {f.name for f in fields(cls)} | {"sam3_python"}
+        if unknown := set(file_vals) - valid_keys:
+            raise ValueError(
+                f"Unknown machine option(s) in {cfg_path}: {', '.join(sorted(map(str, unknown)))}; "
+                f"valid (lower case): {', '.join(sorted(valid_keys))}"
+            )
 
         def pick(env_key: str, file_key: str, default: str = "") -> str:
-            if environ.get(env_key, "") != "":
-                return environ[env_key]
-            val = file_vals.get(file_key)
-            return str(val) if val not in (None, "") else default
+            return os.path.expanduser(str(environ.get(env_key) or file_vals.get(file_key) or default))
 
         conda_root = pick("CONDA_ENVS_ROOT", "conda_envs_root", str(Path.home() / "miniconda3" / "envs"))
 
         def py_path(env_key: str, file_key: str, env_name: str) -> str:
             return pick(env_key, file_key, os.path.join(conda_root, env_name, "bin", "python"))
 
-        raw_off = pick("OFF_LIMITS_GPUS", "off_limits_gpus", "")
-        if isinstance(file_vals.get("off_limits_gpus"), list) and "OFF_LIMITS_GPUS" not in environ:
-            off_limits = [int(i) for i in file_vals["off_limits_gpus"]]
-        else:
-            off_limits = [int(p.strip()) for p in raw_off.split(",") if p.strip()] if raw_off else []
+        # A plain 0 in the file is a GPU index, so only None means unset there.
+        raw_off = environ.get("OFF_LIMITS_GPUS") or file_vals.get("off_limits_gpus")
+        gpus = raw_off if isinstance(raw_off, list) else [] if raw_off is None else str(raw_off).split(",")
+        try:
+            off_limits = [int(str(i)) for i in gpus if str(i).strip()]
+        except ValueError as exc:
+            raise ValueError(f"off_limits_gpus must be nvidia-smi GPU indices, got {raw_off!r}") from exc
 
         vlm_py = pick(
             "VLM_PYTHON",
@@ -134,10 +146,6 @@ class LayoutConfig:
     def per_episode(self) -> bool:
         return self.mode == "iid"
 
-    @property
-    def name(self) -> str:
-        return "paper" if self.mode == "paper" else f"{self.mode}{self.seed}"
-
     @classmethod
     def parse(cls, spec: str, episodes: int | None = None) -> LayoutConfig:
         if spec == "paper":
@@ -156,7 +164,7 @@ class LayoutConfig:
             if spec.fixed_episodes is None:
                 raise ValueError(f"Task {task_name!r} has no fixed ('paper') layouts; use iidN")
             return spec.fixed_episodes
-        return 48 if self.mode == "seed" else 100
+        return SEED_LAYOUTS if self.mode == "seed" else 100
 
     def validate(self, tasks: list[str]) -> None:
         _check_in(self.mode, ("paper", "seed", "iid"), "layout mode")
@@ -171,6 +179,12 @@ class LayoutConfig:
                 raise ValueError(f"Task {name!r} ({spec.suite} suite) requires iidN layouts, not 'paper'")
             if self.mode == "seed" and spec.custom:
                 raise ValueError(f"Custom task {name!r} requires iidN (per-episode) random layouts, not seedN")
+            limit = {"paper": spec.fixed_episodes, "seed": SEED_LAYOUTS}.get(self.mode)
+            if self.episodes is not None and limit is not None and self.episodes > limit:
+                raise ValueError(
+                    f"Task {name!r} has only {limit} distinct {self.mode!r} layouts, so {self.episodes} episodes "
+                    "would repeat scenes; use iidN for more"
+                )
 
 
 @dataclass
@@ -213,10 +227,10 @@ class PlannerConfig:
     retry_lower_z_m: float = 0.005
     depth_completion: Literal["none", "monocular", "target_plane", "second_view", "second_shared"] = "none"
     depth_completion_threshold: float = 0.3
-    depth_model: str = "depth-anything/Depth-Anything-V2-Small-hf"
+    depth_model: str = DEFAULT_DEPTH_MODEL
     sam_extra_args: list[str] = field(default_factory=list)
 
-    def validate(self, controller: ControllerKind) -> None:
+    def validate(self) -> None:
         _check_in(self.task_source, ("rule", "vlm", "vp"), "task_source")
         _check_in(self.target_source, ("camera", "sim"), "target_source")
         if self.task_source in ("vlm", "vp") and self.target_source != "camera":
@@ -230,6 +244,8 @@ class PlannerConfig:
             ("none", "monocular", "target_plane", "second_view", "second_shared"),
             "depth_completion",
         )
+        if self.depth_completion != "none" and self.target_source != "camera":
+            raise ValueError(f"depth_completion={self.depth_completion!r} requires target_source='camera'")
         if not 0.0 < self.depth_completion_threshold <= 1.0:
             raise ValueError(f"depth_completion_threshold must be in (0, 1], got {self.depth_completion_threshold}")
 
@@ -265,6 +281,25 @@ class PolicyConfig:
             raise ValueError("The aligned forecast horizon is seven control steps")
         if self.kind == "mimic" and self.action_instruction != "task":
             raise ValueError("policy.kind='mimic' does not support action_instruction='subtask'")
+        if self.kind == "mimic":
+            if self.ckpt_path is not None:
+                raise ValueError(
+                    "policy.kind='mimic' does not read ckpt_path; set MIMIC_CHECKPOINTS, or --experiment, "
+                    "--action-model and --stats in policy_extra_args"
+                )
+            if self.action_stride != 1:
+                raise ValueError("policy.kind='mimic' does not read action_stride; use mimic_execute")
+        else:
+            if (
+                self.mimic_execute is not None
+                or self.mimic_action_steps is not None
+                or self.mimic_compile
+                or self.mimic_visual_prompts
+            ):
+                raise ValueError("mimic_* options require policy.kind='mimic'")
+            # argparse in the server also accepts abbreviations such as --ckpt.
+            if any(arg.partition("=")[0].startswith("--ck") for arg in self.policy_extra_args):
+                raise ValueError("Set the checkpoint with policy.ckpt_path (--ckpt), not in policy_extra_args")
         for attr in ("action_stride", "sam_refresh_every", "mimic_execute", "mimic_action_steps"):
             _check_pos(getattr(self, attr), attr)
 
@@ -306,7 +341,11 @@ class EvalConfig:
     spread_tasks: bool = False
 
     def resolved_tasks(self) -> list[str]:
-        return list(self.tasks) if self.tasks else list(suite_tasks(self.suite))
+        return list(self.tasks if self.tasks is not None else suite_tasks(self.suite))
+
+    def checkpoint(self, machine: MachineConfig) -> Path:
+        """VP-VLA weights for this run. Relative paths start at the repository, where every server runs."""
+        return REPO_ROOT / (self.policy.ckpt_path or machine.default_ckpt)
 
     def needs_policy_server(self) -> bool:
         return self.controller in ("vla", "selector", "takeover")
@@ -330,7 +369,9 @@ class EvalConfig:
         if not self.name or not self.name.strip():
             raise ValueError("EvalConfig.name must be non-empty")
         _check_in(self.controller, ("vla", "planner", "selector", "takeover", "null"), "controller")
-        if self.tasks:
+        if self.tasks is not None:
+            if not self.tasks:
+                raise ValueError("tasks is empty; name at least one task or omit it to use the suite")
             if len(set(self.tasks)) != len(self.tasks):
                 raise ValueError("tasks contains duplicates")
             for t in self.tasks:
@@ -344,7 +385,7 @@ class EvalConfig:
             raise ValueError(f"instruction_set={self.instruction_set!r} only applies to suite='simpler'")
         self.noise.validate()
         if self.controller in ("planner", "selector", "takeover"):
-            self.planner.validate(self.controller)
+            self.planner.validate()
             if self.planner.depth_completion.startswith("second_") and (
                 self.noise.missing_depth != "target_mixed_80"
                 or self.noise.depth != "none"
@@ -365,7 +406,21 @@ class EvalConfig:
             if not self.selector_path:
                 raise ValueError("controller='selector' requires selector_path")
             if self.policy.kind == "mimic" and self.planner.task_source == "vp":
-                raise ValueError("policy.kind='mimic' starts no VP VLM server; use planner.task_source='rule' or 'vlm'")
+                raise ValueError(
+                    "policy.kind='mimic' with planner.task_source='vp' has not been validated; "
+                    "use planner.task_source='rule' or 'vlm'"
+                )
+        else:
+            selector_only = {
+                "selector_path",
+                "energy_lambda",
+                "escalate_on_failure",
+                "escalate_margin",
+                "vla_confidence_probe",
+            }
+            ignored = [f.name for f in fields(self) if f.name in selector_only and getattr(self, f.name) != f.default]
+            if ignored:
+                raise ValueError(f"{', '.join(ignored)} requires controller='selector'")
         if self.controller == "takeover":
             if self.takeover_steps is None or len(self.takeover_steps) != 2:
                 raise ValueError("controller='takeover' requires takeover_steps=(lo, hi)")

@@ -10,12 +10,21 @@ from typing import Any
 
 import numpy as np
 
+from experiments.common import write_json
 from vpvla.analysis import Run, compare_arms, offline_asm_eval
 from vpvla.controllers.selector import TwoModelASM
 from vpvla.scenes import suite_tasks
 from vpvla.schema import matched_keys
 
-from .score_paper import DEFAULT_VERIFIED_JSON, energy_contrast, score_final_tests, score_gap1, score_gap2
+from .score_paper import (
+    CONDITIONS,
+    DEFAULT_VERIFIED_JSON,
+    energy_contrast,
+    run_folder,
+    score_final_tests,
+    score_gap1,
+    score_gap2,
+)
 
 ENERGY = ("null_t1", "vlmplan_t1_clean", "vlapl_t1_clean", "married_t1_clean", "married_t1_harsh")
 ALIASES = {
@@ -158,22 +167,13 @@ def energy_sensitivity(table: Path) -> dict:
 def relative_to_bases(base: Path, final: Path) -> dict:
     """Exploratory checks of the gain versus both standalone agents, using the original selector."""
     result = {}
-    for condition, pr, vr in (
-        ("T1_clean", "vlmplan_iid16_none", "vlapl_iid16"),
-        ("T1_harsh", "g1_vlmplan_t1_harsh", "vlapl_iid16"),
-        ("T1_miss", "g1_vlmplan_t1_miss", "vlapl_iid16"),
-        ("T3_clean", "vlmplan_harder_iid17_none", "vlapl_harder_iid17"),
-        ("T3_harsh", "g1_vlmplan_t3_harsh", "vlapl_harder_iid17"),
-        ("T5_clean", "vlmplan_novel_iid18_none", "vlapl_novel_iid18"),
-        ("T5_harsh", final / "ablation_vlmplan_t5_harsh", "vlapl_novel_iid18"),
-        ("T5_miss", final / "ablation_vlmplan_t5_miss", "vlapl_novel_iid18"),
-    ):
+    for condition, pr, vr in CONDITIONS:
+        if condition.startswith("T2_"):
+            continue
         novel = condition.startswith("T5")
         variant = "t5" if novel else "seen"
         model = TwoModelASM.load(base / f"models/asm_unified_{variant}.json")
-        arms = offline_asm_eval(Run.load(pr if isinstance(pr, Path) else base / pr), Run.load(base / vr), model)[
-            "outcomes"
-        ]
+        arms = offline_asm_eval(Run.load(run_folder(pr, base, final)), Run.load(base / vr), model)["outcomes"]
         result[condition] = {}
         for name in ("planner", "policy"):
             comparison = compare_arms(arms["asm"], arms[name], unit_mode="episode" if novel else "index")
@@ -228,8 +228,8 @@ def main():
         handoffs = args.energy.with_name("historical_handoffs.json")
         evidence = handoff_audit(args.data / "paper_runs_final")
         if args.export:
-            handoffs.write_text(json.dumps(evidence, indent=2, sort_keys=True) + "\n")
-            comparisons.write_text(json.dumps(recalculated, indent=2, sort_keys=True) + "\n")
+            write_json(handoffs, evidence)
+            write_json(comparisons, recalculated)
         compare_tree(json.loads(comparisons.read_text()), recalculated)
         compare_tree(json.loads(handoffs.read_text()), evidence)
     report = args.energy.with_suffix(".json")
@@ -237,7 +237,7 @@ def main():
         if not args.data:
             parser.error("--export requires --data")
         export_energy(args.data / "paper_runs", args.energy)
-        report.write_text(json.dumps(energy_sensitivity(args.energy), indent=2, sort_keys=True) + "\n")
+        write_json(report, energy_sensitivity(args.energy))
     compare_tree(json.loads(report.read_text()), energy_sensitivity(args.energy))
     print("Verified energy calculations with and without additional idle subtraction.")
 

@@ -161,17 +161,17 @@ def auroc_score(y_true_bin: np.ndarray, scores: np.ndarray) -> float:
 
 
 def auprc_score(y_true_bin: np.ndarray, scores: np.ndarray) -> float:
-    """Average precision (area under precision-recall step curve); returns prevalence if degenerate."""
+    """Average precision with one threshold per distinct score; returns 0.0 if there are no positives."""
     y = np.asarray(y_true_bin, dtype=np.int64).ravel()
     s = np.asarray(scores, dtype=np.float64).ravel()
     n_pos = int(np.sum(y == 1))
     if n_pos == 0:
         return 0.0
     order = np.argsort(-s, kind="mergesort")
-    y_ord = y[order]
-    tp = np.cumsum(y_ord == 1)
-    prec = tp / np.arange(1, len(y_ord) + 1, dtype=np.float64)
-    return float(np.sum(prec[y_ord == 1]) / n_pos)
+    last_of_tie = np.append(np.flatnonzero(np.diff(s[order])), len(s) - 1)
+    tp = np.cumsum(y[order] == 1)[last_of_tie]
+    prec = tp / (last_of_tie + 1.0)
+    return float(np.sum(prec * np.diff(tp, prepend=0)) / n_pos)
 
 
 @dataclass
@@ -412,18 +412,12 @@ class FactualJEPAPredictor:
         a_fac: np.ndarray,
         z_obs: np.ndarray,
         a_cf: np.ndarray,
-        *,
-        residual_weight: np.ndarray | float = 1.0,
     ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-        """Return `(z_cf_pred, z_fac_pred, z_base_cf_pred)` using residual reuse (optionally soft-gated)."""
+        """Return `(z_cf_pred, z_fac_pred, z_base_cf_pred)` using residual reuse."""
         z_fac_pred = self.predict(z_t, a_fac)
         z_base_cf_pred = self.predict(z_t, a_cf)
         residual = np.asarray(z_obs, dtype=np.float32) - z_fac_pred
-        if isinstance(residual_weight, np.ndarray):
-            w = residual_weight.reshape(-1, 1).astype(np.float32)
-        else:
-            w = float(residual_weight)
-        z_cf_pred = (z_base_cf_pred + w * residual).astype(np.float32)
+        z_cf_pred = (z_base_cf_pred + residual).astype(np.float32)
         return z_cf_pred, z_fac_pred, z_base_cf_pred
 
 
@@ -646,18 +640,27 @@ def crossval_logistic_probe(
     folds: int = 5,
     l2: float = 1.0,
     seed: int = 42,
+    groups: np.ndarray | None = None,
 ) -> tuple[np.ndarray, float, float]:
-    """Run stratified k-fold CV for LogisticGate; returns `(oof_probs, auroc, auprc)`."""
+    """Run k-fold CV for LogisticGate; returns `(oof_probs, auroc, auprc)`.
+
+    Folds are stratified by label. With `groups`, all rows of a group share a fold instead, and label
+    rates vary between folds because rows of one group can have different labels.
+    """
     y = np.asarray(y_bin, dtype=np.int64).ravel()
     n = len(y)
     rng = np.random.default_rng(seed)
-    pos_idx = rng.permutation(np.where(y == 1)[0])
-    neg_idx = rng.permutation(np.where(y == 0)[0])
     fold_ids = np.zeros(n, dtype=np.int64)
-    for k, sl in enumerate(np.array_split(pos_idx, folds)):
-        fold_ids[sl] = k
-    for k, sl in enumerate(np.array_split(neg_idx, folds)):
-        fold_ids[sl] = k
+    if groups is None:
+        pos_idx = rng.permutation(np.where(y == 1)[0])
+        neg_idx = rng.permutation(np.where(y == 0)[0])
+        for k, sl in enumerate(np.array_split(pos_idx, folds)):
+            fold_ids[sl] = k
+        for k, sl in enumerate(np.array_split(neg_idx, folds)):
+            fold_ids[sl] = k
+    else:
+        for k, members in enumerate(np.array_split(rng.permutation(np.unique(groups)), folds)):
+            fold_ids[np.isin(groups, members)] = k
 
     oof = np.full(n, 0.5, dtype=np.float64)
     for f in range(folds):
@@ -678,16 +681,20 @@ def evaluate_failure_probe(
     y_base: np.ndarray,
     y_cf: np.ndarray,
     regimes: np.ndarray,
+    groups: np.ndarray | None = None,
     catastrophic_err_m: float = 0.03,
 ) -> dict[str, Any]:
-    """Evaluate single-feature AUROCs, 5-fold CV latent vs full probes, and selective/hybrid R^2."""
+    """Evaluate single-feature AUROCs, 5-fold CV latent vs full probes, and selective/hybrid R^2.
+
+    Pass `groups` when several rows share an anchor, so no anchor is in both training and test folds.
+    """
     err_base = np.linalg.norm(y_true - y_base, axis=-1)
     err_cf = np.linalg.norm(y_true - y_cf, axis=-1)
 
     reuse_hurts = (err_cf > err_base).astype(np.int64)
     catastrophic = (err_cf > catastrophic_err_m).astype(np.int64)
 
-    # Single-feature AUROCs (both raw and absolute orientation noted as max(auc, 1-auc) + signed auc).
+    # Raw signed AUROCs. A value below 0.5 means that the feature points the other way.
     single_feat: dict[str, dict[str, float]] = {}
     for j, name in enumerate(ALL_PROBE_FEATURES):
         col = features[:, j]
@@ -700,10 +707,10 @@ def evaluate_failure_probe(
     x_lat = features[:, :n_lat]
     x_full = features
 
-    oof_hurt_lat, auc_hurt_lat, ap_hurt_lat = crossval_logistic_probe(x_lat, reuse_hurts)
-    oof_hurt_full, auc_hurt_full, ap_hurt_full = crossval_logistic_probe(x_full, reuse_hurts)
-    _oof_cat_lat, auc_cat_lat, ap_cat_lat = crossval_logistic_probe(x_lat, catastrophic)
-    _oof_cat_full, auc_cat_full, ap_cat_full = crossval_logistic_probe(x_full, catastrophic)
+    oof_hurt_lat, auc_hurt_lat, ap_hurt_lat = crossval_logistic_probe(x_lat, reuse_hurts, groups=groups)
+    oof_hurt_full, auc_hurt_full, ap_hurt_full = crossval_logistic_probe(x_full, reuse_hurts, groups=groups)
+    _oof_cat_lat, auc_cat_lat, ap_cat_lat = crossval_logistic_probe(x_lat, catastrophic, groups=groups)
+    _oof_cat_full, auc_cat_full, ap_cat_full = crossval_logistic_probe(x_full, catastrophic, groups=groups)
 
     # Selective abstention & 100%-coverage hybrid fallback curves using OOF `p_hurt` (full probe).
     coverages = (1.0, 0.9, 0.8, 0.7, 0.6, 0.5)

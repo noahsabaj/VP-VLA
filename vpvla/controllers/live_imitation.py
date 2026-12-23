@@ -14,7 +14,8 @@ from typing import Any, Literal
 
 import numpy as np
 
-from vpvla.services.rpc import RpcClient, ServiceClient
+from vpvla.schema import task_from_episode_key
+from vpvla.services.rpc import ServiceClient
 from vpvla.services.sam31 import SAMClient
 from vpvla.services.visual_prompts import (
     VisualPromptOverlay,
@@ -24,7 +25,8 @@ from vpvla.services.visual_prompts import (
     extract_target_from_task,
 )
 
-from .base import GRIPPER_OPEN, Observation, StepAction
+from .base import GRIPPER_CLOSED, GRIPPER_OPEN, MIN_GRIP_M, Observation, StepAction, gripper_holds
+from .labels import action_from_label, label_from_action, state_from_ee_pose
 from .motion import WORKSPACE
 from .planner import PickAndPlaceController
 from .selector import TwoModelASM
@@ -66,7 +68,7 @@ class InterventionConfig:
     rescue_step: int = 55
     curriculum_steps: tuple[int, int] = (10, 40)
     asm_min_p_plan: float = 0.5
-    min_grip: float = 0.0165
+    min_grip: float = MIN_GRIP_M
     seed: int = 0
 
 
@@ -113,9 +115,11 @@ class InterventionMonitor:
             return False
         if self.asm is not None and first_look_stats is not None:
             dec = self.asm.decide(first_look_stats, task_name, instruction=instruction)
-            p_plan = float(dec.get("p_planner", 0.0))
-            if "reason" in dec or p_plan < self.cfg.asm_min_p_plan:
-                self._can_intervene = False
+            # A calibrated choice compares the planner with a frozen policy, so only its eligibility applies here.
+            if "p_planner" in dec:
+                self._can_intervene = float(dec["p_planner"]) >= self.cfg.asm_min_p_plan
+            else:
+                self._can_intervene = bool(dec.get("eligible", dec["choice"] == "planner"))
         return self._can_intervene
 
     def reset_for_handback(self) -> None:
@@ -129,9 +133,10 @@ class InterventionMonitor:
     def record_takeover(self) -> None:
         self._takeover_count += 1
 
-    @property
-    def takeover_count(self) -> int:
-        return self._takeover_count
+    def allows_handback(self, step_idx: int) -> bool:
+        """Whether the policy may act again from `step_idx`: once per episode, and only before the deadline."""
+        before_deadline = self.cfg.mode != "progress_watchdog" or step_idx + 1 < self.cfg.rescue_step
+        return self.cfg.handback_mode == "after_lift" and self._takeover_count == 1 and before_deadline
 
     @staticmethod
     def _outside_workspace(ee_xyz: np.ndarray, margin: float = 0.06) -> bool:
@@ -144,7 +149,8 @@ class InterventionMonitor:
         if not self._can_intervene or self.cfg.mode == "always_policy":
             return None
         if self.cfg.mode == "curriculum_random":
-            return "curriculum_takeover" if step_idx >= self._curriculum_step else None
+            due = self._takeover_count == 0 and step_idx >= self._curriculum_step
+            return "curriculum_takeover" if due else None
         if step_idx == 0 and self._cur_episode_index < self.cfg.seed_episodes:
             return "seed_episode"
         if step_idx == 0 and policy_version < self.cfg.min_policy_version:
@@ -165,10 +171,8 @@ class InterventionMonitor:
         place_xyz: np.ndarray | None = None,
     ) -> str | None:
         """Inspect a live policy step and return a trigger reason if the planner should take over."""
-        if not self._can_intervene or self.cfg.mode == "always_policy":
+        if not self._can_intervene or self.cfg.mode != "progress_watchdog":
             return None
-        if self.cfg.mode == "curriculum_random":
-            return "curriculum_takeover" if step_idx >= self._curriculum_step else None
 
         if (
             self.cfg.uncertainty_threshold > 0.0
@@ -181,8 +185,8 @@ class InterventionMonitor:
         if self._outside_workspace(ee):
             return "out_of_workspace"
 
-        holding = action.gripper < 0.0 and float(obs.robot.finger_mean) >= self.cfg.min_grip
-        if action.gripper < 0.0 and float(obs.robot.finger_mean) < self.cfg.min_grip:
+        holding = gripper_holds(float(obs.robot.finger_mean), action.gripper, self.cfg.min_grip)
+        if action.gripper < 0.0 and not holding:
             self._empty_close_streak += 1
             if self._empty_close_streak >= 2 and not self._in_missed_close:
                 self._missed_grasps += 1
@@ -222,19 +226,11 @@ class LivePolicyClient(ServiceClient):
     _DEFAULT_PORT = 10099
     _METER_KIND = "vla"
 
-    def __init__(
-        self,
-        host: str = "127.0.0.1",
-        port: int | None = None,
-        *,
-        unix_socket: str | None = None,
-        use_shm: bool | None = None,
-        rpc: RpcClient | None = None,
-    ) -> None:
-        super().__init__(host, port, unix_socket=unix_socket, use_shm=use_shm, rpc=rpc)
-
-    def reset_episode(self, session_id: str = "default") -> dict[str, Any]:
-        return self._rpc.call({"type": "reset_episode", "session_id": str(session_id)})
+    def reset_episode(self, session_id: str = "default", *, routing_seed: int | None = None) -> dict[str, Any]:
+        payload: dict[str, Any] = {"type": "reset_episode", "session_id": str(session_id)}
+        if routing_seed is not None:
+            payload["routing_seed"] = int(routing_seed)
+        return self._rpc.call(payload)
 
     def observe_step(
         self,
@@ -351,7 +347,6 @@ class LiveImitationController:
         use_visual_prompts: bool = False,
         sam_client: SAMClient | None = None,
         sam_refresh_every: int = 4,
-        chunk_blend_alpha: float = 0.0,
         eval_ddim_eta: float | None = None,
         eval_seed: int | None = None,
         use_episode_memory: bool = False,
@@ -372,16 +367,12 @@ class LiveImitationController:
         self.use_visual_prompts = bool(use_visual_prompts)
         self.sam = sam_client
         self.sam_refresh_every = max(1, int(sam_refresh_every))
-        self.chunk_blend_alpha = float(chunk_blend_alpha)
         self.eval_ddim_eta = eval_ddim_eta
         self.eval_seed = eval_seed
         self.use_episode_memory = bool(use_episode_memory)
         self.session_id = str(session_id)
         self.obs_frame_transform = obs_frame_transform
         self.routing_override_fn = routing_override_fn
-
-        if self.planner is not None:
-            self.planner.pause_after_lift = self.monitor.cfg.handback_mode == "after_lift"
         self._reset_state("", "")
 
     def _reset_state(self, episode_key: str, instruction: str) -> None:
@@ -390,14 +381,13 @@ class LiveImitationController:
         self.phase: Literal["policy", "planner"] = "policy"
         self._step_count = 0
         self._last_open = 1.0
-        self._last_policy_gripper = GRIPPER_OPEN
         self._last_action_vec: np.ndarray | None = None
         self._chunk_queue: collections.deque[np.ndarray] = collections.deque()
         self._first_look_done = False
         self._cached_overlay: VisualPromptOverlay | None = None
         self._policy_queries = 0
         self._policy_version = 0
-        self._policy_version_start: int | None = None
+        self._policy_version_start = 0
         self._trigger_reasons: list[str] = []
         self._weight_ages_ms: list[float] = []
         self._chunk_stds: list[float] = []
@@ -416,19 +406,11 @@ class LiveImitationController:
         if self.obs_frame_transform is not None and hasattr(self.obs_frame_transform, "reset"):
             self.obs_frame_transform.reset(episode_key, instruction)
         if self.planner is not None:
-            self.planner.pause_after_lift = self.monitor.cfg.handback_mode == "after_lift"
             self.planner.reset(episode_key, instruction)
         if self.use_episode_memory:
-            self.policy.reset_episode(self.session_id)
-        try:
-            st = self.policy.status()
-            self._policy_version = int(st.get("policy_version", 0))
-            self._policy_version_start = self._policy_version
-        except Exception:
-            self._policy_version = 0
-
-    def _task_name(self) -> str:
-        return self.episode_key.split("/")[0] if "/" in self.episode_key else self.episode_key
+            self.policy.reset_episode(self.session_id, routing_seed=self._eval_draw("route"))
+        # status() raises when the training thread has died, which must stop the run here.
+        self._policy_version = self._policy_version_start = int(self.policy.status()["policy_version"])
 
     def _encode_obs_frame(self, obs: Observation) -> np.ndarray:
         base = resize_rgb_chw(obs.rgb, self.image_size)
@@ -437,7 +419,7 @@ class LiveImitationController:
         if self.sam is not None and (self._cached_overlay is None or (self._step_count % self.sam_refresh_every == 0)):
             obj = extract_target_from_task(obs.instruction)
             tgt = extract_place_target(obs.instruction)
-            self._cached_overlay = detect_visual_prompt(self.sam, obs.rgb, obj, tgt, top_score_only=True)
+            self._cached_overlay = detect_visual_prompt(self.sam, obs.rgb, obj, tgt)
         overlaid = (
             apply_visual_prompt_overlay(obs.rgb, self._cached_overlay) if self._cached_overlay is not None else obs.rgb
         )
@@ -450,13 +432,27 @@ class LiveImitationController:
         self._chunk_queue.clear()
         self._trigger_reasons.append(reason)
         self.monitor.record_takeover()
-        # Only allow one handback per episode; a second takeover finishes the episode cleanly
-        if self.monitor.takeover_count > 1:
-            self.planner.pause_after_lift = False
         if self._step_count == 0 and self._first_look_done:
             # Frame-0 first look already planned pregrasp; start executing directly
             return
-        self.planner.begin_takeover(obs, self._last_policy_gripper)
+        # The proposed action that raised the trigger was never sent, so only the last executed command counts.
+        self.planner.begin_takeover(obs, GRIPPER_OPEN if self._last_open > 0.5 else GRIPPER_CLOSED)
+
+    def _step_planner(self, obs: Observation) -> StepAction:
+        assert self.planner is not None
+        # After a pause in this step, the policy takes control back in the next one.
+        self.planner.pause_after_lift = self.monitor.allows_handback(self._step_count + 1)
+        return self.planner.step(obs)
+
+    def _eval_draw(self, stream: str, suffix: str = "") -> int | None:
+        """Seed that pairs evaluation episodes on one layout across arms.
+
+        It omits the task name, so the near and far trials of one cue-flash layout share their draws.
+        """
+        if self.eval_seed is None:
+            return None
+        layout = self.episode_key.split("/", 1)[-1]
+        return zlib.crc32(f"{stream}/{self.eval_seed}/{layout}{suffix}".encode())
 
     def _record_router_step(self, step_idx: int, reply: dict[str, Any], phase: str) -> None:
         if "kv_retained_frac" in reply:
@@ -477,18 +473,12 @@ class LiveImitationController:
         step_idx: int,
     ) -> tuple[np.ndarray, float]:
         override = self.routing_override_fn(step_idx) if self.routing_override_fn is not None else None
-        # Pair the DDIM initial noise across rerouting arms. Do not leak the near/far task
-        # label into the noise stream for two cue-flash trials with the same layout.
-        sample_seed = None
-        if self.eval_seed is not None:
-            layout = self.episode_key.split("/", 1)[-1]
-            sample_seed = zlib.crc32(f"eval/{self.eval_seed}/{layout}/{step_idx}".encode())
         reply = self.policy.infer(
             frame_chw,
             state_8d,
             task_id=self.task_id,
             eta=self.eval_ddim_eta,
-            sample_seed=sample_seed,
+            sample_seed=self._eval_draw("eval", f"/{step_idx}"),
             session_id=self.session_id,
             prev_action=prev_action if self.use_episode_memory else None,
             routing_override=override,
@@ -497,15 +487,9 @@ class LiveImitationController:
         chunk = np.asarray(reply["action_chunk"], dtype=np.float64)
         chunk_std = float(reply.get("chunk_std", 0.0))
         self._policy_version = int(reply.get("policy_version", self._policy_version))
-        if self._policy_version_start is None:
-            self._policy_version_start = self._policy_version
         self._weight_ages_ms.append(float(reply.get("weight_age_ms", 0.0)))
         self._chunk_stds.append(chunk_std)
         self._policy_queries += 1
-
-        if self.chunk_blend_alpha > 0.0 and self._last_action_vec is not None and len(chunk) > 0:
-            a = self.chunk_blend_alpha
-            chunk[0, :6] = (1.0 - a) * chunk[0, :6] + a * self._last_action_vec[:6]
 
         take = min(self.execute_steps, len(chunk))
         for i in range(1, take):
@@ -513,9 +497,6 @@ class LiveImitationController:
         return chunk[0], chunk_std
 
     def step(self, obs: Observation) -> StepAction:
-        # The demo module also imports the controller types. Keep either package importable first.
-        from vpvla.training.demos import action_from_label, label_from_action, state_from_ee_pose
-
         step_idx = self._step_count
         if step_idx == 0:
             first_look_stats: dict[str, Any] | None = None
@@ -528,7 +509,7 @@ class LiveImitationController:
                     self._first_look_done = True
             self.monitor.start_episode(
                 self.episode_key,
-                task_name=self._task_name(),
+                task_name=task_from_episode_key(self.episode_key),
                 first_look_stats=first_look_stats,
                 instruction=self.instruction,
             )
@@ -566,7 +547,6 @@ class LiveImitationController:
                 act_vec, chunk_std = self._query_live_policy(frame_chw, state_8d, prev_action, step_idx)
                 memory_observed = True
             action = action_from_label(act_vec)
-            self._last_policy_gripper = action.gripper
 
             if self.planner is not None:
                 grasp_xyz, place_xyz = self.planner.current_targets()
@@ -583,10 +563,9 @@ class LiveImitationController:
                     self._takeover_steps.append(step_idx)
                     self._start_takeover(obs, reason)
                     intervened = True
-                    action = self.planner.step(obs)
+                    action = self._step_planner(obs)
         else:
-            assert self.planner is not None
-            action = self.planner.step(obs)
+            action = self._step_planner(obs)
 
         # Synchronize Ark episodic memory on queued chunk steps and (when handback is enabled) planner steps
         need_memory_sync = (not intervened) or (self.monitor.cfg.handback_mode != "finish")
@@ -602,7 +581,7 @@ class LiveImitationController:
             )
             self._record_router_step(step_idx, obs_reply, "planner" if intervened else "policy_chunk")
 
-        holding_now = action.gripper < 0.0 and float(obs.robot.finger_mean) >= self.monitor.cfg.min_grip
+        holding_now = gripper_holds(float(obs.robot.finger_mean), action.gripper, self.monitor.cfg.min_grip)
         if holding_now and not self._was_holding:
             self._grasp_contact_steps.append(step_idx)
         self._was_holding = holding_now

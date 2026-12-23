@@ -5,7 +5,6 @@ from __future__ import annotations
 import argparse
 import json
 from pathlib import Path
-from typing import Any
 
 import matplotlib
 
@@ -13,11 +12,7 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 
-
-def _read_jsonl(path: Path) -> list[dict[str, Any]]:
-    if not path.is_file():
-        return []
-    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+from experiments.common import read_jsonl
 
 
 def plot_ark_summary(
@@ -37,7 +32,7 @@ def plot_ark_summary(
     # Panel A: Held-out success curves
     ax_a = axes[0]
     for idx, rdir in enumerate(run_dirs):
-        curve = _read_jsonl(rdir / "live_curve.jsonl")
+        curve = read_jsonl(rdir / "live_curve.jsonl", allow_missing=True)
         if not curve:
             continue
         xs = [row["active_wall_seconds"] / 60.0 for row in curve]
@@ -109,8 +104,11 @@ def plot_ark_summary(
         ax_c.set_yticklabels([f"L{i}" for i in range(layer_mat.shape[0])])
         ax_c.set_xlabel("Episode Timestep t")
         ax_c.set_title(f"Ark KV Retention ({ep['task']}, ok={ep['success']})")
-        for g_step in ep.get("grasp_contact_steps", []):
-            ax_c.axvline(g_step, color="#DC2626", linestyle="--", linewidth=1.2, label="grasp")
+        grasp_steps = ep.get("grasp_contact_steps", [])
+        for i, g_step in enumerate(grasp_steps):
+            ax_c.axvline(g_step, color="#DC2626", linestyle="--", linewidth=1.2, label=None if i else "grasp")
+        if grasp_steps:
+            ax_c.legend(loc="upper right", fontsize=7)
         if steps:
             ax_c.set_xlim(-0.5, len(steps) - 0.5)
         fig.colorbar(im, ax=ax_c, fraction=0.046, pad=0.04, label="KV frac")

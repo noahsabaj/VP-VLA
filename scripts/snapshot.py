@@ -29,6 +29,11 @@ FILES = {
     "winning_profile.json",
     "tasks.jsonl",
     "info.json",
+    "action_probes.jsonl",
+    "summary.jsonl",
+    "dataset_statistics.json",
+    "config.yaml",
+    "launch.txt",
 }
 MANIFEST = "checksums.json"
 
@@ -107,7 +112,10 @@ def verify(folder: Path) -> str:
         raise ValueError("Unexpected symlink in experiment snapshot")
     hashes = json.loads((folder / MANIFEST).read_bytes())
     actual = {
-        p.relative_to(folder).as_posix(): _hash(p) for p in folder.rglob("*") if p.is_file() and p != folder / MANIFEST
+        p.relative_to(folder).as_posix(): _hash(p)
+        for p in folder.rglob("*")
+        # Finder adds .DS_Store files. `pack` never includes that name.
+        if p.is_file() and p != folder / MANIFEST and p.name != ".DS_Store"
     }
     if not hashes or hashes != actual:
         diff = [n for n in sorted(set(actual) | set(hashes)) if actual.get(n) != hashes.get(n)]
@@ -159,9 +167,18 @@ def main() -> None:
                     stdout=subprocess.PIPE,
                 ) as proc,
             ):
-                digest = collect(proc.stdout, stage)
-                if proc.wait() != 0:
-                    raise RuntimeError("Remote collection failed")
+                broken = None
+                try:
+                    digest = collect(proc.stdout, stage)
+                except (tarfile.TarError, EOFError, OSError) as exc:
+                    # Usually the remote command failed. Read the rest of its output to learn the exit status.
+                    broken = exc
+                    while proc.stdout.read(1024**2):
+                        pass
+                if status := proc.wait():
+                    raise RuntimeError(f"Remote collection failed (exit {status})") from broken
+                if broken:
+                    raise broken
             target = args.out / digest
             if target.exists():
                 if verify(target) != digest:

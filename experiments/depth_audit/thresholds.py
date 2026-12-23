@@ -9,6 +9,8 @@ from collections import defaultdict
 from fractions import Fraction
 from pathlib import Path
 
+from experiments.common import write_json
+
 from .cleargrasp import COUNTS, OUT, SPLITS, check, rates
 
 PATH = Path(__file__).with_suffix(".json")
@@ -75,7 +77,7 @@ def main():
     args = p.parse_args()
     results = report()
     if args.write:
-        PATH.write_text(json.dumps(results, sort_keys=True, indent=2) + "\n")
+        write_json(PATH, results)
     if results != json.loads(PATH.read_text()):
         raise SystemExit("Stale camera threshold analysis")
     print("Verified all distinct camera cutoffs.")

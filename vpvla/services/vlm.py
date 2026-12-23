@@ -141,13 +141,19 @@ def parse_subtask_detection_response(response: str) -> dict[str, Any]:
         }
 
 
+def clean_mark(name: Any) -> str | None:
+    """Object phrase from a parsed reply. The model writes an absent object as "null" or "none" as well as JSON null."""
+    text = str(name or "").strip()
+    return None if text.lower() in ("", "null", "none") else text
+
+
 class VLMModel:
     """Qwen3-VL wrapper with deterministic decompose_task caching and batched greedy generation."""
 
     def __init__(
         self,
         model_path: str = DEFAULT_VLM_PATH,
-        device: str = "cuda",
+        device: str = "auto",
         attn_implementation: str = "sdpa",
         seed_per_query: bool = True,
         compile_layers: bool = False,
@@ -158,7 +164,6 @@ class VLMModel:
         from PIL import Image
         from transformers import AutoProcessor, Qwen3VLForConditionalGeneration
 
-        self.device = device
         self.Image = Image
         self.seed_per_query = seed_per_query
         self.seed_offset = seed_offset
@@ -170,7 +175,7 @@ class VLMModel:
             model_path,
             torch_dtype=torch.bfloat16,
             attn_implementation=attn_implementation,
-            device_map="auto",
+            device_map=device,
         )
         self.processor = AutoProcessor.from_pretrained(model_path)
         if hasattr(self.processor, "tokenizer"):
@@ -326,6 +331,10 @@ class VLMModel:
         return {"text": self._run_chat(images, prompt, max_new_tokens=max_new_tokens, greedy=True)}
 
 
+def _generate_args(req: dict[str, Any]) -> tuple[list[np.ndarray], str, int]:
+    return list(req.get("images") or []), str(req.get("prompt", "")), int(req.get("max_new_tokens", 384))
+
+
 def make_vlm_handler(model: Any):
     """Build an RPC request handler wrapping a VLMModel (or fake in tests)."""
 
@@ -337,11 +346,8 @@ def make_vlm_handler(model: Any):
                 max_new_tokens=int(req.get("max_new_tokens", 256)),
             )
         if action == "generate":
-            return model.generate(
-                images=list(req.get("images") or []),
-                prompt=str(req.get("prompt", "")),
-                max_new_tokens=int(req.get("max_new_tokens", 384)),
-            )
+            images, prompt, max_new_tokens = _generate_args(req)
+            return model.generate(images=images, prompt=prompt, max_new_tokens=max_new_tokens)
         if action == "detect_subtask":
             return model.detect_subtask(
                 reference_image=req.get("reference_image"),
@@ -360,36 +366,47 @@ def make_vlm_handler(model: Any):
 
 
 def make_vlm_batch_handler(model: Any):
-    """Batch concurrent greedy `generate` calls while preserving exact RNG seeding on `detect_subtask`."""
+    """Batch concurrent greedy `generate` calls while preserving exact RNG seeding on `detect_subtask`.
+
+    A failure is returned as the result of its own request. If it were raised, `RpcServer` would run the whole
+    batch again, and an unseeded `detect_subtask` would be sampled twice.
+    """
     single = make_vlm_handler(model)
 
-    def handle_batch(reqs: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        if len(reqs) == 1:
-            return [single(reqs[0])]
-        results: list[dict[str, Any] | None] = [None] * len(reqs)
-        gen_entries: list[tuple[int, list[np.ndarray], str, int]] = []
-        for idx, req in enumerate(reqs):
-            if req.get("action", "detect_subtask") == "generate" and hasattr(model, "generate_batch"):
-                gen_entries.append(
-                    (idx, list(req.get("images") or []), str(req.get("prompt", "")), int(req.get("max_new_tokens", 384)))
-                )
-            else:
-                results[idx] = single(req)
+    def single_or_error(req: dict[str, Any]) -> dict[str, Any] | Exception:
+        try:
+            return single(req)
+        except Exception as exc:
+            return exc
 
-        if gen_entries:
-            # Group by image count so image-free and single-image prompts batch cleanly without padding mismatch
-            by_n_imgs: dict[int, list[tuple[int, list[np.ndarray], str, int]]] = {}
-            for entry in gen_entries:
-                by_n_imgs.setdefault(len(entry[1]), []).append(entry)
-            for group in by_n_imgs.values():
-                if len(group) == 1:
-                    idx, imgs, prompt, mnt = group[0]
-                    results[idx] = model.generate(images=imgs, prompt=prompt, max_new_tokens=mnt)
-                else:
-                    outs = model.generate_batch([(imgs, prompt, mnt) for _, imgs, prompt, mnt in group])
-                    for (idx, _, _, _), out in zip(group, outs, strict=True):
+    def handle_batch(reqs: list[dict[str, Any]]) -> list[dict[str, Any] | Exception]:
+        results: list[dict[str, Any] | Exception | None] = [None] * len(reqs)
+        # Group by image count so image-free and single-image prompts batch cleanly without padding mismatch
+        by_n_imgs: dict[int, list[tuple[int, tuple[list[np.ndarray], str, int]]]] = {}
+        for idx, req in enumerate(reqs):
+            if req.get("action") != "generate":
+                results[idx] = single_or_error(req)
+                continue
+            try:
+                args = _generate_args(req)
+                by_n_imgs.setdefault(len(args[0]), []).append((idx, args))
+            except Exception as exc:
+                results[idx] = exc
+
+        for group in by_n_imgs.values():
+            if len(group) > 1:
+                try:
+                    outs = model.generate_batch([args for _, args in group])
+                    for (idx, _), out in zip(group, outs, strict=True):
                         results[idx] = out
-        return [r if r is not None else {} for r in results]
+                    continue
+                except Exception as exc:
+                    logging.warning("Batched VLM generation failed (%s); generating one at a time", exc)
+            for idx, _ in group:
+                results[idx] = single_or_error(reqs[idx])
+
+        assert all(r is not None for r in results)
+        return results
 
     return handle_batch
 
@@ -445,14 +462,18 @@ class VLMClient(ServiceClient):
 
 
 def main(argv: list[str] | None = None) -> None:
-    parser = add_rpc_args(argparse.ArgumentParser(description="Qwen3-VL RPC server"), default_port=10095)
+    parser = add_rpc_args(
+        argparse.ArgumentParser(description="Qwen3-VL RPC server"), default_port=VLMClient._DEFAULT_PORT
+    )
     parser.add_argument("--model-path", type=str, default=DEFAULT_VLM_PATH)
-    parser.add_argument("--device", type=str, default="cuda")
+    parser.add_argument("--device", type=str, default="auto", help="Device map passed to from_pretrained")
     parser.add_argument("--attn", type=str, default="sdpa", choices=["flash_attention_2", "sdpa"])
     parser.add_argument("--seed-per-query", action="store_true", default=False)
     parser.add_argument("--seed-offset", type=int, default=0)
     parser.add_argument("--compile", action="store_true", default=False)
     args = parser.parse_args(argv)
+    if args.seed_offset and not args.seed_per_query:
+        parser.error("--seed-offset requires --seed-per-query")
 
     logging.basicConfig(level=logging.INFO, force=True)
     enable_tf32(args.tf32)

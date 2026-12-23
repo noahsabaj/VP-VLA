@@ -3,21 +3,20 @@
 from __future__ import annotations
 
 import argparse
-import csv
 import json
 import math
-from dataclasses import asdict, dataclass, fields
+from dataclasses import asdict, dataclass
 from pathlib import Path
 from statistics import mean, median
 
 import numpy as np
 
-from experiments.transfer.export import _csv, _json, paired
+from experiments.common import load_verified, paired_effect, read_csv, write_csv, write_json
+from experiments.transfer.export import paired
 from experiments.transfer.score import Trial
-from vpvla.analysis import Run, bootstrap_interval
 from vpvla.analysis.stats import mcnemar
 from vpvla.controllers.selector import TwoModelASM
-from vpvla.provenance import check_config, check_identity, file_digest
+from vpvla.provenance import check_identity, file_digest
 from vpvla.schema import make_episode_key, matched_keys
 
 from .cleargrasp import ARCHIVE_SHA256
@@ -90,25 +89,10 @@ def extract(root: Path):
     runs = {}
     original = None
     for template in jobs(Path("checkpoint")):
-        run = Run.load(root / template.name)
-        stamp = run.manifest
-        if not stamp or run.name != template.name or set(run.by_key) != set(KEYS) or len(run.records) != len(KEYS):
-            raise ValueError(f"Incomplete {template.name}")
-        if template.controller == "vla":
-            template.policy.ckpt_path = stamp.config["policy"]["ckpt_path"]
-        check_config(stamp.config, template.to_dict(), ignore=set())
-        p = stamp.provenance
-        if (
-            p["dirty"] is not False
-            or p["commit"] != stamp.git_commit
-            or p["simulator"]["dirty"] is not False
-            or p["simulator"]["source_sha256"] != reference["simulator"]
-            or any(
-                not r.layout_truth or not r.layout_per_episode or r.layout_seed != SEED or not r.instruction
-                for r in run.records
-            )
-        ):
-            raise ValueError("Wrong simulator, revision or layout")
+        run = load_verified(root / template.name, template, seed=SEED, keys=KEYS)
+        p = run.manifest.provenance
+        if p["simulator"]["source_sha256"] != reference["simulator"]:
+            raise ValueError("Wrong simulator")
         for key in ("commit", "source_sha256"):
             if audit.setdefault(key, p[key]) != p[key]:
                 raise ValueError("Mixed experiment revisions")
@@ -138,27 +122,13 @@ def extract(root: Path):
     return rows, audit
 
 
-def load(path: Path):
-    with path.open() as stream:
-        reader = csv.DictReader(stream)
-        if reader.fieldnames != [field.name for field in fields(SensorTrial)]:
-            raise ValueError("Unexpected stress table columns")
-        for row in reader:
-            for k in row.keys() - {"task", "condition", "support", "instruction", "frame"}:
-                if k in ("valid_depth", "p_planner", "p_policy", "error_mm"):
-                    row[k] = float(row[k]) if row[k] else None
-                else:
-                    row[k] = int(row[k])
-            yield SensorTrial(**row)
-
-
 def effect(changes):
     if len(changes) != len(ELIGIBLE):
         raise ValueError("Missing matched layout")
-    ci = bootstrap_interval(np.array(changes, float), np.array([k[0] for k in ELIGIBLE]), draws=10000, seed=0)
     return {
+        **paired_effect(changes, [task for task, _ in ELIGIBLE]),
+        # The pinned summary stores an exact zero as an integer.
         "diff_pp": round(100 * mean(changes), 4),
-        "ci_pp": [round(100 * float(x), 4) for x in ci],
         "up": sum(v > 0 for v in changes),
         "down": sum(v < 0 for v in changes),
     }
@@ -283,13 +253,12 @@ def main():
         rows, audit = extract(args.raw)
         result = summarize(rows)
         args.out.mkdir(parents=True, exist_ok=True)
-        _csv(table, rows)
+        write_csv(table, rows)
         audit["trials"] = file_digest(table)
-        _json(sources, audit)
-        _json(summary, result)
-    if file_digest(table) != json.loads(sources.read_text())["trials"] or summarize(load(table)) != json.loads(
-        summary.read_text()
-    ):
+        write_json(sources, audit)
+        write_json(summary, result)
+    result = summarize(read_csv(table, SensorTrial))
+    if file_digest(table) != json.loads(sources.read_text())["trials"] or result != json.loads(summary.read_text()):
         raise SystemExit("Stale empirical sensor results")
     print("Verified paired image assignments, eligibility and measured outcomes.")
 

@@ -33,18 +33,13 @@ from vpvla.services.depth import DepthClient
 from vpvla.services.sam31 import SAMClient
 from vpvla.services.vlm import VLMClient
 from vpvla.sim.adapter import SimplerAdapter, ensure_headless_env
-from vpvla.sim.energy import NullController, energy_from_env
+from vpvla.sim.energy import GPUEnergy, NullController
 from vpvla.sim.evaluator import evaluate_episode
 
 from .servers import ServerEndpoints
 
 
-def build_controller(
-    cfg: EvalConfig,
-    endpoints: ServerEndpoints,
-    run_dir: Path,
-    machine: MachineConfig | None = None,
-) -> Controller:
+def build_controller(cfg: EvalConfig, endpoints: ServerEndpoints, machine: MachineConfig) -> Controller:
     """Instantiate the configured Controller wired to `endpoints`."""
     host = endpoints.host
 
@@ -82,9 +77,8 @@ def build_controller(
                 sam_batch_prompts=cfg.policy.fast,
             )
         assert endpoints.policy_port is not None
-        ckpt = cfg.policy.ckpt_path or (machine.default_ckpt if machine else "")
         return VpvlaPolicyController(
-            policy_ckpt_path=ckpt,
+            policy_ckpt_path=str(cfg.checkpoint(machine)),
             host=host,
             port=endpoints.policy_port,
             sam_port=endpoints.vp_sam_port,
@@ -208,7 +202,7 @@ def run_worker_job(job: dict[str, Any]) -> list[bool]:
     run_dir = Path(job["run_dir"])
     items: list[list[Any]] = job["items"]
 
-    controller = build_controller(cfg, endpoints, run_dir, machine)
+    controller = build_controller(cfg, endpoints, machine)
     rgb_noise = RGBNoise(cfg.noise.resolved_rgb, cfg.noise.seed)
     demo_recorder = None
     if cfg.record_demos:
@@ -221,7 +215,7 @@ def run_worker_job(job: dict[str, Any]) -> list[bool]:
     for task_name, ep_id in items:
         by_task[str(task_name)].append(int(ep_id))
 
-    gpu_energy = energy_from_env() if cfg.measure_energy else None
+    gpu_energy = GPUEnergy(cfg.gpu) if cfg.measure_energy else None
     outcomes: list[bool] = []
     for task_name, ep_ids in by_task.items():
         adapter = SimplerAdapter(task_name, machine.simplerenv_path, max_episode_steps=cfg.episode_steps)

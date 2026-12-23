@@ -6,6 +6,7 @@ import pathlib
 
 import pytest
 
+from experiments.paper import mimic_p_v2
 from experiments.paper.mimic_p_v2 import (
     BRIDGE_TASKS,
     fuse_lora_checkpoint,
@@ -125,3 +126,47 @@ def test_select_best_checkpoint_pass_fail_and_tiebreak():
     d_pass = select_best_checkpoint(mimic0, [c1, c2])
     assert d_pass["passed"] is True
     assert d_pass["best"]["name"] == "iter_300"
+
+
+def test_smoke_gate_reports_client_faults_and_the_last_connection_error(tmp_path, monkeypatch):
+    class Server:
+        returncode = None
+
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def poll(self):
+            return None
+
+        def terminate(self):
+            pass
+
+        def wait(self, timeout):
+            return 0
+
+    attempts = []
+
+    def connect_with(error):
+        def client(*args, **kwargs):
+            attempts.append(1)
+            raise error
+
+        attempts.clear()
+        monkeypatch.setattr("vpvla.services.rpc.RpcClient", client)
+        mimic_p_v2.main(argv)
+
+    argv = ["smoke-gate", "--candidates", "a.pt", "--repo-dir", str(pathlib.Path(__file__).parents[1])]
+    for flag in ("mimic-root", "checkpoints", "episodes-dir", "video-model", "mimic-python", "simplerenv-path"):
+        argv += [f"--{flag}", "unused"]
+    argv += ["--mimic0-ckpt", "unused", "--stats", "unused", "--out-dir", str(tmp_path)]
+    monkeypatch.setattr("vpvla.sim.adapter.ensure_headless_env", lambda: None)
+    monkeypatch.setattr(mimic_p_v2.subprocess, "Popen", Server)
+    monkeypatch.setattr(mimic_p_v2.time, "sleep", lambda seconds: None)
+
+    with pytest.raises(ImportError, match="websockets"):
+        connect_with(ImportError("No module named websockets"))
+    assert len(attempts) == 1
+    refused = TimeoutError("connection refused")
+    with pytest.raises(RuntimeError, match="Timed out") as caught:
+        connect_with(refused)
+    assert caught.value.__cause__ is refused and len(attempts) == 180

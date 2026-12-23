@@ -6,8 +6,8 @@ import argparse
 import json
 from itertools import chain
 from pathlib import Path
-from typing import Any
 
+from experiments.common import write_immutable
 from vpvla.config import EvalConfig, LayoutConfig, NoiseConfig, PlannerConfig, PolicyConfig
 from vpvla.controllers.selector import TwoModelASM
 from vpvla.controllers.support import TrainingSupport
@@ -46,7 +46,7 @@ def build_selector(base: Path, tasks: Path) -> TwoModelASM:
     )
 
 
-def configs(ckpt: Path, guarded: Path, rich: Path, *, workers: int = 4) -> list[EvalConfig]:
+def configs(ckpt: Path, guarded: Path, rich: Path) -> list[EvalConfig]:
     runs: list[EvalConfig] = []
 
     def add(name: str, suite: str, kind: str, depth: str = "clean", *, prompt: str | None = None) -> None:
@@ -70,7 +70,7 @@ def configs(ckpt: Path, guarded: Path, rich: Path, *, workers: int = 4) -> list[
             escalate_on_failure=per_move,
             escalate_margin=0.25,
             subtask_vla_max_steps=55,
-            workers=workers,
+            workers=4,
             save_videos=False,
             resume=True,
         )
@@ -88,21 +88,10 @@ def configs(ckpt: Path, guarded: Path, rich: Path, *, workers: int = 4) -> list[
     return runs
 
 
-def _write_immutable(path: Path, data: dict[str, Any]) -> None:
-    content = json.dumps(data, indent=2, sort_keys=True) + "\n"
-    if path.exists():
-        if path.read_text() != content:
-            raise FileExistsError(f"Study inputs changed, refusing to overwrite {path}")
-        return
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(content)
-
-
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--data", type=Path, required=True, help="Root of the historical runs and marriage folder")
     parser.add_argument("--out", type=Path, required=True)
-    parser.add_argument("--workers", type=int, default=4)
     args = parser.parse_args()
     data, out = args.data.resolve(), args.out.resolve()
     tasks = data / "marriage/data/planner_demos_reworded/meta/tasks.jsonl"
@@ -110,9 +99,9 @@ def main() -> None:
     rich = data / "paper_runs_final/models/asm_rich_t5.json"
     guarded = out / "models/guarded.json"
     model = build_selector(data / "paper_runs", tasks)
-    _write_immutable(guarded, model.to_json())
-    for cfg in configs(ckpt, guarded, rich, workers=args.workers):
-        _write_immutable(out / "configs" / f"{cfg.name}.json", cfg.to_dict())
+    write_immutable(guarded, model.to_json())
+    for cfg in configs(ckpt, guarded, rich):
+        write_immutable(out / "configs" / f"{cfg.name}.json", cfg.to_dict())
         print(f"{cfg.name}: {len(cfg.resolved_tasks()) * cfg.layouts.episodes} episodes")
 
 

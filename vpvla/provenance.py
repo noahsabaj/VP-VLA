@@ -6,13 +6,15 @@ import hashlib
 import json
 import os
 import subprocess
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
-from vpvla.config import REPO_ROOT, EvalConfig, MachineConfig
-from vpvla.schema import current_git_commit
+from vpvla.config import REPO_ROOT, EvalConfig, MachineConfig, checkpoint_sidecar
+from vpvla.schema import MANIFEST_FILE, RunManifest, current_git_commit, read_manifest, write_manifest
+
+_held_locks: list[int] = []
 
 
 def file_digest(path: Path) -> str:
@@ -58,12 +60,23 @@ def provenance(
     *,
     extra_packages: Sequence[str] = (),
     files: Mapping[str, Path] | None = None,
+    models: Mapping[str, str] | None = None,
     roles: Sequence[str] = ("simpler",),
 ) -> dict[str, Any]:
-    """Record code, simulator and explicit artifact identities once, outside timed episodes."""
+    """Record code, simulator and explicit artifact identities once, outside timed episodes.
+
+    `models` are Hugging Face style folders or hub ids. The bytes behind a hub id are not identified,
+    which its null digest states.
+    """
     from vpvla.environment import inventory
 
-    simulator = Path(machine.simplerenv_path)
+    files, unidentified = dict(files or {}), {}
+    for name, model in (models or {}).items():
+        local = model_directory(REPO_ROOT / model, name)
+        files.update(local)
+        if not local:
+            unidentified[name] = {"model_id": model, "sha256": None}
+    simulator = REPO_ROOT / machine.simplerenv_path
     info = checkout(REPO_ROOT)
     info["environment"] = inventory(machine, roles)
     info["source_sha256"] = source_digest(REPO_ROOT, ["vpvla", "starVLA", *extra_packages])
@@ -72,10 +85,24 @@ def provenance(
         info["simulator"]["source_sha256"] = source_digest(
             simulator, ["simpler_env", "ManiSkill2_real2sim/mani_skill2_real2sim"]
         )
-    info["inputs"] = {
-        key: {"path": str(path.resolve()), "sha256": file_digest(path)} for key, path in (files or {}).items()
-    }
+    info["inputs"] = {key: {"path": str(path.resolve()), "sha256": file_digest(path)} for key, path in files.items()}
+    info["inputs"].update(unidentified)
     return info
+
+
+def require_clean(meta: Mapping[str, Any], commit: str | None = None, name: str = "") -> None:
+    """Reject a modified or unidentified checkout of this code or the simulator, or another commit than expected.
+
+    `checkout` records dirty=None when git cannot read the folder, so only an explicit False is clean.
+    """
+    simulator = meta.get("simulator") or {}
+    if (
+        meta.get("dirty") is not False
+        or simulator.get("dirty") is not False
+        or "unknown" in (meta.get("commit", "unknown"), simulator.get("commit"))
+        or (commit is not None and meta["commit"] != commit)
+    ):
+        raise ValueError(f"Modified or unknown source revision{f' in {name}' if name else ''}")
 
 
 def _option(args: Sequence[str], flag: str, default: str = "") -> str:
@@ -90,13 +117,26 @@ def _option(args: Sequence[str], flag: str, default: str = "") -> str:
     return value
 
 
-def model_directory(folder: Path) -> dict[str, Path]:
+def model_directory(folder: Path, name: str) -> dict[str, Path]:
     """Include local model shards, tokenizers and processor settings, excluding documentation and caches."""
     return {
-        f"vlm/{p.name}": p
+        f"{name}/{p.name}": p
         for p in sorted(folder.glob("*"))
         if p.suffix in {".safetensors", ".bin", ".json", ".txt", ".model", ".jinja"} and p.is_file()
     }
+
+
+def eval_models(cfg: EvalConfig) -> dict[str, str]:
+    """Model folders or hub ids that the VLM and depth servers of this run load."""
+    models = {}
+    if cfg.needs_vp_servers() or cfg.needs_planner_vlm():
+        from vpvla.services.vlm import DEFAULT_VLM_PATH
+
+        vlm_args = cfg.policy.vlm_extra_args if cfg.needs_vp_servers() else []
+        models["vlm"] = _option(vlm_args, "--model-path", DEFAULT_VLM_PATH)
+    if cfg.needs_depth_server():
+        models["depth"] = cfg.planner.depth_model
+    return models
 
 
 def eval_provenance(cfg: EvalConfig, machine: MachineConfig) -> dict[str, Any]:
@@ -106,12 +146,6 @@ def eval_provenance(cfg: EvalConfig, machine: MachineConfig) -> dict[str, Any]:
     if cfg.noise.missing_depth in measured_depth.MODES:
         files["depth_bank"] = measured_depth.bank_path()
     args = cfg.policy.policy_extra_args
-    if cfg.needs_vp_servers() or cfg.needs_planner_vlm():
-        from vpvla.services.vlm import DEFAULT_VLM_PATH
-
-        vlm_args = cfg.policy.vlm_extra_args if cfg.needs_vp_servers() else []
-        folder = Path(_option(vlm_args, "--model-path", DEFAULT_VLM_PATH))
-        files.update(model_directory(REPO_ROOT / folder))
     sam_args = {}
     if cfg.needs_vp_servers():
         sam_args["vp_sam"] = cfg.policy.sam_extra_args
@@ -122,15 +156,12 @@ def eval_provenance(cfg: EvalConfig, machine: MachineConfig) -> dict[str, Any]:
         if checkpoint := _option(flags, "--checkpoint"):
             files[name] = REPO_ROOT / checkpoint
     if cfg.controller == "selector" and cfg.selector_path:
-        files["selector"] = Path(cfg.selector_path)
+        files["selector"] = REPO_ROOT / cfg.selector_path
     if cfg.needs_policy_server() and cfg.policy.kind == "vpvla":
-        ckpt = REPO_ROOT / _option(args, "--ckpt_path", cfg.policy.ckpt_path or machine.default_ckpt)
-        files["checkpoint"] = ckpt
+        files["checkpoint"] = ckpt = cfg.checkpoint(machine)
         for name in ("config.json", "config.yaml", "dataset_statistics.json"):
-            for folder in (ckpt.parent.parent, ckpt.parent):
-                if (folder / name).is_file():
-                    files[name] = folder / name
-                    break
+            if sidecar := checkpoint_sidecar(ckpt, name):
+                files[name] = sidecar
     if cfg.needs_policy_server() and cfg.policy.kind == "mimic":
         from vpvla.services.mimic_video import EXPERIMENT, checkpoint_files
 
@@ -152,9 +183,10 @@ def eval_provenance(cfg: EvalConfig, machine: MachineConfig) -> dict[str, Any]:
         roles.append("mimic" if cfg.policy.kind == "mimic" else "starvla")
     if sam_args:
         roles.append("sam31")
-    if cfg.needs_vp_servers() or cfg.needs_planner_vlm() or cfg.needs_depth_server():
+    models = eval_models(cfg)
+    if models:
         roles.append("vlm")
-    info = provenance(machine, files=files, roles=roles)
+    info = provenance(machine, files=files, models=models, roles=roles)
     if sam_args:
         from vpvla.services.sam31 import SAM31_REVISION, SAM31_SHA256
 
@@ -191,9 +223,32 @@ def check_config(previous: dict[str, Any], current: dict[str, Any], *, ignore: s
         raise ValueError(f"Cannot resume: changed configuration fields {', '.join(diff)}. Use a new run name.")
 
 
+def open_run(root: Path, name: str, config: dict[str, Any], meta: dict[str, Any], *, ignore: Iterable[str] = ()) -> None:
+    """Start a versioned run in `root`, or check that the run already there has the same name, settings and code."""
+    if (root / MANIFEST_FILE).exists():
+        old = read_manifest(root)
+        if old.run_name != name:
+            raise ValueError(f"{root} holds run {old.run_name!r}, not {name!r}. Do not rename run directories.")
+        check_config(old.config, config, ignore=set(ignore))
+        check_identity(old.provenance, meta)
+    elif any(root.iterdir()):
+        raise FileExistsError(f"Unversioned run in {root}. Preserve it and use a new name.")
+    else:
+        write_manifest(root, RunManifest(name, config, provenance=meta))
+
+
+def held_lock_fds() -> tuple[int, ...]:
+    """Lock descriptors to pass to processes that write episodes, so that they hold the lock as well."""
+    return tuple(_held_locks)
+
+
 @contextmanager
 def run_lock(run_dir: Path) -> Iterator[None]:
-    """One writer per run, including simultaneous resumptions. Released even on a crash."""
+    """One writer per run, including simultaneous resumptions.
+
+    The lock is free once this process and every worker started with `held_lock_fds` have exited. A worker that
+    outlives a killed orchestrator therefore still blocks a resume.
+    """
     import fcntl
 
     run_dir.mkdir(parents=True, exist_ok=True)
@@ -203,6 +258,10 @@ def run_lock(run_dir: Path) -> Iterator[None]:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError as exc:
             raise RuntimeError(f"Another process is writing {run_dir}") from exc
-        yield
+        _held_locks.append(fd)
+        try:
+            yield
+        finally:
+            _held_locks.remove(fd)
     finally:
         os.close(fd)

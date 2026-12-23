@@ -5,11 +5,14 @@ from __future__ import annotations
 import json
 import re
 import shutil
-from collections import defaultdict
+from collections import defaultdict, deque
+from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
 import numpy as np
+
+from vpvla.services.visual_prompts import SUBTASK_SPLIT, split_subtasks
 
 from .demos import FPS, DemoEntry, discover_demos, filter_demos
 from .rewordings import FAMILIES, rewording
@@ -31,7 +34,11 @@ WORDS = {
     "eggplant": "eggplant",
     "dummy_sink_target_plane": "yellow basket",
 }
-SUBTASK_SPLIT = r",\s*and\s*|,\s*|\s+and\s+"
+# In a single-goal instruction, "and" may also join two words ("sliced and fried"), so a new part needs a verb.
+CLAUSE_SPLIT = (
+    rf"(?:{SUBTASK_SPLIT})(?=(?:then\s+)?"
+    r"(?:pick|put|lay|take|rest|stack|lower|grab|find|place|move|set|drop|leave|transfer)\b)"
+)
 PLACE_WORDS = (" on ", " onto ", " upon ", " in ", " into ", " to ")
 LABEL_NOTE = "from the recorded episode, not a VLM"
 SETTLED = 0.03
@@ -48,9 +55,13 @@ def episode_instructions(meta: dict[str, Any], family: str | None = None) -> lis
 
 
 def modality_json() -> dict[str, Any]:
+    """Describe the columns. Chunks past the end of an episode repeat an absolute value and hold zero for a delta.
+
+    Exports before 2026-12-23 had no `absolute` flags, so their padding repeated the last motion.
+    """
     return {
         "state": {n: {"start": i, "end": i + 1} for i, n in enumerate(STATE_NAMES)},
-        "action": {n: {"start": i, "end": i + 1} for i, n in enumerate(ACTION_NAMES)},
+        "action": {n: {"start": i, "end": i + 1, "absolute": n == "gripper"} for i, n in enumerate(ACTION_NAMES)},
         "video": {"image_0": {"original_key": VIDEO_KEY}},
         "annotation": {"human.action.task_description": {"original_key": "task_index"}},
     }
@@ -131,10 +142,6 @@ def _is_placing(subtask: str) -> bool:
     return any(w in f" {subtask} " for w in PLACE_WORDS)
 
 
-def _instruction_parts(instruction: str) -> list[str]:
-    return [p.strip() for p in re.split(SUBTASK_SPLIT, instruction.lower()) if p.strip()] or [instruction]
-
-
 def _goal_steps(object_xyz: np.ndarray, goals: list[list[int]]) -> list[int]:
     away = np.linalg.norm(object_xyz - object_xyz[-1], axis=-1) > SETTLED
     return [int(np.flatnonzero(away[:, g[0]])[-1]) + 1 if away[:, g[0]].any() else 0 for g in goals]
@@ -186,29 +193,27 @@ def _vlm_entries(
 
 
 def _mask_boxes(masks: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    rows, cols = masks.any(2), masks.any(1)
+    present = rows.any(1)
     boxes = np.zeros((len(masks), 4), dtype=np.float32)
-    for t, mask in enumerate(masks):
-        rows, cols = np.flatnonzero(mask.any(1)), np.flatnonzero(mask.any(0))
-        if len(rows):
-            boxes[t] = [cols[0], rows[0], cols[-1] + 1, rows[-1] + 1]
-    return boxes, masks.any((1, 2)).astype(np.float32)
+    for t in np.flatnonzero(present):
+        ys, xs = np.flatnonzero(rows[t]), np.flatnonzero(cols[t])
+        boxes[t] = [xs[0], ys[0], xs[-1] + 1, ys[-1] + 1]
+    return boxes, present.astype(np.float32)
 
 
 def _prompt_masks(
     object_map: np.ndarray, entries: list[dict[str, Any]], goals: list[list[int]]
 ) -> dict[str, np.ndarray]:
-    steps = len(object_map)
-    marked = {key: np.zeros(steps, dtype=np.int64) for key in ("target_object", "target_location")}
-    ends = [e["frame"] for e in entries[1:]] + [steps]
-    for entry, end in zip(entries, ends, strict=True):
-        goal = goals[entry["subtask_idx"]]
-        for index, (key, arr) in zip(goal, marked.items(), strict=True):
-            arr[entry["frame"] : end] = index + 1 if entry[key] is not None else 0
+    ends = [e["frame"] for e in entries[1:]] + [len(object_map)]
     out: dict[str, np.ndarray] = {}
-    for prefix, key in (("target", "target_object"), ("location", "target_location")):
-        num = marked[key][:, None, None]
-        masks = ((object_map == num) & (num > 0)).astype(np.uint8)
-        out[f"{prefix}_masks"] = masks
+    for slot, (prefix, key) in enumerate((("target", "target_object"), ("location", "target_location"))):
+        masks = np.zeros(object_map.shape, dtype=bool)
+        for entry, end in zip(entries, ends, strict=True):
+            if entry[key] is not None:
+                part = slice(entry["frame"], end)
+                np.equal(object_map[part], goals[entry["subtask_idx"]][slot] + 1, out=masks[part])
+        out[f"{prefix}_masks"] = masks.view(np.uint8)
         out[f"{prefix}_boxes"], out[f"{prefix}_scores"] = _mask_boxes(masks)
     return out
 
@@ -224,8 +229,10 @@ def episode_visual_prompts(
 ) -> dict[str, np.ndarray]:
     if object_map is None:
         raise ValueError(f"{folder}: recorded without object_map")
-    goals, parts, starts = meta["goals"], _instruction_parts(instruction), None
+    goals, starts = meta["goals"], None
+    parts = split_subtasks(instruction.lower())
     if len(goals) == 1:
+        parts = [p.strip() for p in re.split(CLAUSE_SPLIT, instruction.lower())]
         part_goals = goals * len(parts)
     elif len(parts) != len(goals) or not all(_is_placing(p) for p in parts):
         raise ValueError(f'{folder}: {len(goals)} goals; "{instruction}" needs one placing part per goal')
@@ -287,8 +294,12 @@ def export_lerobot(
     visual_prompts_dir: str | Path | None = None,
     reword: bool = False,
     parquet_writer: Any | None = None,
+    workers: int = 8,
 ) -> dict[str, Any]:
-    """Write `entries` as a LeRobot v2.0 dataset (and optional VP-VLA visual prompts)."""
+    """Write `entries` as a LeRobot v2.0 dataset (and optional VP-VLA visual prompts).
+
+    `workers` threads compress the prompt files, which is most of the work. The output does not depend on it.
+    """
     out = Path(out_dir)
     vp_out = Path(visual_prompts_dir) / out.name if visual_prompts_dir is not None else None
     for d in (out, vp_out):
@@ -298,7 +309,7 @@ def export_lerobot(
         raise ValueError("No demonstrations to export")
 
     write_pq = parquet_writer or _write_parquet
-    items = [(e, fam) for e in entries for fam in ((None, *FAMILIES) if reword else (None,))]
+    families = (None, *FAMILIES) if reword else (None,)
     tasks_map: dict[str, int] = {}
     all_actions: list[np.ndarray] = []
     all_states: list[np.ndarray] = []
@@ -308,57 +319,68 @@ def export_lerobot(
     size: tuple[int, int] | None = None
     frames_total = 0
 
-    for ep_idx, (entry, family) in enumerate(items):
-        meta = entry.meta
-        with np.load(entry.folder / "episode.npz") as z:
-            actions, states = z["actions"], z["states"]
-            obj_map = z["object_map"] if vp_out is not None and "object_map" in z.files else None
-            obj_xyz = z["object_xyz"] if vp_out is not None and "object_xyz" in z.files else None
-        steps = len(actions)
-        instructions = episode_instructions(meta, family)
-        if len(instructions) != steps or len(states) != steps or int(meta["steps"]) != steps:
-            raise ValueError(f"{entry.folder}: mismatched step counts")
-        ep_size = (int(meta["height"]), int(meta["width"]))
-        if size is None:
-            size = ep_size
-        elif ep_size != size:
-            raise ValueError(f"{entry.folder}: frame size {ep_size} != {size}")
+    pending: deque[Future[None]] = deque()
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        for entry in entries:
+            meta = entry.meta
+            with np.load(entry.folder / "episode.npz") as z:
+                actions, states = z["actions"], z["states"]
+                obj_map = z["object_map"] if vp_out is not None and "object_map" in z.files else None
+                obj_xyz = z["object_xyz"] if vp_out is not None and "object_xyz" in z.files else None
+            steps = len(actions)
+            ep_size = (int(meta["height"]), int(meta["width"]))
+            if size is None:
+                size = ep_size
+            elif ep_size != size:
+                raise ValueError(f"{entry.folder}: frame size {ep_size} != {size}")
 
-        task_indices = [tasks_map.setdefault(t, len(tasks_map)) for t in instructions]
-        chunk = ep_idx // CHUNK
-        write_pq(
-            out / f"data/chunk-{chunk:03d}/episode_{ep_idx:06d}.parquet",
-            states,
-            actions,
-            ep_idx,
-            frames_total,
-            task_indices,
-        )
-        vid_dst = out / f"videos/chunk-{chunk:03d}/{VIDEO_KEY}/episode_{ep_idx:06d}.mp4"
-        vid_dst.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(entry.folder / "frames.mp4", vid_dst)
+            for family in families:
+                ep_idx = len(episodes_meta)
+                instructions = episode_instructions(meta, family)
+                if len(instructions) != steps or len(states) != steps or int(meta["steps"]) != steps:
+                    raise ValueError(f"{entry.folder}: mismatched step counts")
 
-        if vp_out is not None:
-            vp = episode_visual_prompts(entry.folder, meta, actions, obj_map, obj_xyz, instructions[0], ep_idx)
-            vp_path = vp_out / f"chunk-{chunk:03d}" / f"episode_{ep_idx:06d}.npz"
-            vp_path.parent.mkdir(parents=True, exist_ok=True)
-            np.savez_compressed(vp_path, **vp)
-            shown[entry.task] += [steps, float(vp["target_scores"].sum()), float(vp["location_scores"].sum())]
+                task_indices = [tasks_map.setdefault(t, len(tasks_map)) for t in instructions]
+                chunk = ep_idx // CHUNK
+                write_pq(
+                    out / f"data/chunk-{chunk:03d}/episode_{ep_idx:06d}.parquet",
+                    states,
+                    actions,
+                    ep_idx,
+                    frames_total,
+                    task_indices,
+                )
+                vid_dst = out / f"videos/chunk-{chunk:03d}/{VIDEO_KEY}/episode_{ep_idx:06d}.mp4"
+                vid_dst.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(entry.folder / "frames.mp4", vid_dst)
 
-        episodes_meta.append({"episode_index": ep_idx, "tasks": list(dict.fromkeys(instructions)), "length": steps})
-        sources_meta.append(
-            {
-                "episode_index": ep_idx,
-                "source": str(entry.folder),
-                "episode_key": entry.episode_key,
-                "first_step": meta.get("first_step", 0),
-                "success": entry.success,
-                "rewording": family,
-            }
-        )
-        all_actions.append(actions)
-        all_states.append(states)
-        frames_total += steps
+                if vp_out is not None:
+                    vp = episode_visual_prompts(entry.folder, meta, actions, obj_map, obj_xyz, instructions[0], ep_idx)
+                    vp_path = vp_out / f"chunk-{chunk:03d}" / f"episode_{ep_idx:06d}.npz"
+                    vp_path.parent.mkdir(parents=True, exist_ok=True)
+                    pending.append(pool.submit(np.savez_compressed, vp_path, **vp))
+                    if len(pending) > workers:  # each queued file holds two full-size mask stacks
+                        pending.popleft().result()
+                    shown[entry.task] += [steps, float(vp["target_scores"].sum()), float(vp["location_scores"].sum())]
+
+                episodes_meta.append(
+                    {"episode_index": ep_idx, "tasks": list(dict.fromkeys(instructions)), "length": steps}
+                )
+                sources_meta.append(
+                    {
+                        "episode_index": ep_idx,
+                        "source": str(entry.folder),
+                        "episode_key": entry.episode_key,
+                        "first_step": meta.get("first_step", 0),
+                        "success": entry.success,
+                        "rewording": family,
+                    }
+                )
+                all_actions.append(actions)
+                all_states.append(states)
+                frames_total += steps
+        for write in pending:
+            write.result()
 
     assert size is not None
     cat_actions, cat_states = np.concatenate(all_actions), np.concatenate(all_states)
@@ -367,7 +389,7 @@ def export_lerobot(
     meta_dir = out / "meta"
     meta_dir.mkdir(parents=True, exist_ok=True)
     for fname, obj in (
-        ("info.json", info_json(len(items), frames_total, len(tasks_map), *size)),
+        ("info.json", info_json(len(episodes_meta), frames_total, len(tasks_map), *size)),
         ("modality.json", modality_json()),
         ("stats_gr00t.json", stat),
     ):
@@ -381,7 +403,7 @@ def export_lerobot(
 
     return {
         "recorded": len(entries),
-        "episodes": len(items),
+        "episodes": len(episodes_meta),
         "frames": frames_total,
         "tasks": len(tasks_map),
         "clip": clip_report(cat_actions, stat),

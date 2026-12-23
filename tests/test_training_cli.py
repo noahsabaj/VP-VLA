@@ -3,15 +3,27 @@
 from __future__ import annotations
 
 import json
+import re
+import shlex
+import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
+import yaml
+from accelerate.utils.deepspeed import HfDeepSpeedConfig
+from helpers import make_obs
+from omegaconf import OmegaConf
 
+from starVLA.training.trainer_utils.trainer_tools import normalize_dotlist_args
 from vpvla.__main__ import main as cli_main
-from vpvla.config import MachineConfig
+from vpvla.config import REPO_ROOT, MachineConfig
 from vpvla.controllers.base import GRIPPER_CLOSED, GRIPPER_OPEN, StepAction
-from vpvla.schema import EpisodeRecord, RunManifest, append_episode, write_manifest
+from vpvla.controllers.takeover import TakeoverController
+from vpvla.schema import EpisodeRecord, RunManifest, append_episode, load_episodes, write_manifest
+from vpvla.services.visual_prompts import split_subtasks
+from vpvla.sim.evaluator import evaluate_episode
 from vpvla.training import (
     DemoRecorder,
     FinetuneConfig,
@@ -25,7 +37,16 @@ from vpvla.training import (
     launch_finetune,
     summarize_demos,
 )
-from vpvla.training.export_mimic import HEIGHT, WIDTH, episode_tensors, gripper_state_series, load_embeddings
+from vpvla.training.export_lerobot import CLAUSE_SPLIT, _prompt_masks, episode_visual_prompts, modality_json
+from vpvla.training.export_mimic import (
+    HEIGHT,
+    WIDTH,
+    episode_tensors,
+    gripper_state_series,
+    load_embeddings,
+    save_embeddings,
+)
+from vpvla.training.finetune import check_accelerate_config
 from vpvla.training.rewordings import FAMILIES, REWORDINGS, TEST_INSTRUCTIONS, exclusions
 
 
@@ -72,6 +93,61 @@ def test_action_label_roundtrip_and_demo_discovery(tmp_path) -> None:
     assert "PutSpoonOnTableClothInScene-v0" in "\n".join(summarize_demos(entries))
 
 
+class _TabletopAdapter:
+    """Two objects under a camera with segmentation, as SimplerAdapter always records."""
+
+    def __init__(self) -> None:
+        spoon, towel = (
+            SimpleNamespace(id=i, name=name, pose=SimpleNamespace(p=np.zeros(3)))
+            for i, name in ((5, "bridge_spoon_generated_modified"), (6, "table_cloth_generated_shorter"))
+        )
+        self.env = SimpleNamespace(
+            unwrapped=SimpleNamespace(episode_objs=[spoon, towel], episode_source_obj=spoon, episode_target_obj=towel)
+        )
+
+    def reset(self, episode_id: int, **kwargs):
+        return make_obs(actor_seg=np.full((32, 32), 5))
+
+    def step(self, action: StepAction, **kwargs):
+        return self.reset(0), action.terminate, False, {}
+
+    def layout_truth(self, episode_id: int) -> None:
+        return None
+
+
+def test_takeover_episode_that_the_policy_solves_is_recorded_with_no_steps(tmp_path) -> None:
+    class Policy:
+        def reset(self, episode_key: str, instruction: str) -> None:
+            self.steps = 0
+
+        def step(self, obs) -> StepAction:
+            self.steps += 1
+            return StepAction(np.zeros(3), np.zeros(3), GRIPPER_OPEN, terminate=self.steps == 2)
+
+        def finish_episode(self, success: bool, info: dict) -> dict:
+            return {}
+
+    planner = SimpleNamespace(
+        reset=lambda key, instruction: None,
+        motion=SimpleNamespace(ensure_home=lambda obs: None),
+        finish_episode=lambda success, info: {},
+    )
+    recorder = DemoRecorder(tmp_path / "demos", write_video=lambda *args: pytest.fail("There is nothing to film"))
+    record = evaluate_episode(
+        _TabletopAdapter(),
+        TakeoverController(Policy(), planner, (5, 5)),
+        "PutSpoonOnTableClothInScene-v0",
+        0,
+        tmp_path / "run",
+        save_video=False,
+        demo_recorder=recorder,
+    )
+    assert record.success and [e.episode_key for e in load_episodes(tmp_path / "run")] == [record.episode_key]
+    (demo,) = discover_demos([tmp_path / "demos"])
+    assert demo.steps == 0 and demo.meta["episode_steps"] == 2
+    assert filter_demos([demo]) == ([], {"fewer than 1 steps": 1})
+
+
 def test_rewordings_pass_exclusion_check() -> None:
     for task, by_family in REWORDINGS.items():
         assert set(by_family) == set(FAMILIES)
@@ -103,6 +179,140 @@ def test_export_lerobot_with_visual_prompts_and_rewording(tmp_path) -> None:
     assert (out_dir / "meta" / "info.json").is_file()
     assert (out_dir / "meta" / "stats_gr00t.json").is_file()
     assert (vp_dir / "lerobot_ds" / "chunk-000" / "episode_000000.npz").is_file()
+
+
+def _prompt_parts(env_name: str, instruction: str, goals: list[list[int]]) -> list[str]:
+    """Visual-prompt subtasks of a two-transfer episode, one row for each part."""
+    actions = np.zeros((40, 7), dtype=np.float32)
+    actions[:, 6] = [0.0 if t % 20 in range(5, 15) else 1.0 for t in range(40)]
+    xyz = np.zeros((40, 4, 3), dtype=np.float32)
+    for transfer, (moved, _) in enumerate(goals):
+        xyz[: 15 + 20 * transfer, moved] = 1.0
+    meta = {"objects": ["a", "b", "c", "d"], "goals": goals}
+    prompts = episode_visual_prompts(
+        Path(env_name), meta, actions, np.zeros((40, 2, 2), dtype=np.uint8), xyz, instruction, 0
+    )
+    return list(dict.fromkeys(e["subtask"] for e in json.loads(str(prompts["vlm_results"]))))
+
+
+def test_rewordings_split_only_between_clauses() -> None:
+    kept_whole = set()
+    for env_name, by_family in REWORDINGS.items():
+        two_goals = env_name.startswith("TwoStep")
+        for phrase in (p for phrases in by_family.values() for p in phrases):
+            parts = _prompt_parts(env_name, phrase, [[0, 1], [2, 3]] if two_goals else [[0, 1]])
+            if two_goals:
+                assert len(parts) == 2, phrase
+            elif len(split_subtasks(phrase.lower())) > 1 and parts == [phrase.lower()]:
+                kept_whole.add(phrase)
+            else:
+                assert re.split(CLAUSE_SPLIT, phrase.lower()) == split_subtasks(phrase.lower()), phrase
+    assert kept_whole == {
+        "put what is sliced and fried for parmigiana into the yellow basket",
+        "put what ratatouille and moussaka have in common into the yellow basket",
+        "put what is layered with cheese and tomato in parmigiana into the yellow basket",
+        "put the one a cook would peel and dice for a stir-fry on the plate",
+        "stack the block whose color comes from mixing blue and yellow on the yellow block",
+    }
+
+
+def test_prompt_masks_match_the_per_pixel_definition() -> None:
+    rng = np.random.default_rng(0)
+    for case in range(60):
+        steps = int(rng.integers(1, 12))
+        numbers = [0, 1, 2, 3, 255] if case % 2 else [0, 1, 2, 300]
+        object_map = rng.choice(numbers, size=(steps, 5, 6)).astype(np.uint8 if case % 2 else np.int32)
+        goals = [[int(n) - 1 for n in rng.choice(numbers[1:], 2)] for _ in range(2)]
+        starts = [0, *sorted(rng.choice(np.arange(1, steps), min(steps - 1, 2), replace=False).tolist())]
+        entries = [
+            {
+                "frame": t,
+                "subtask_idx": int(rng.integers(2)),
+                "target_object": "a" if rng.random() < 0.7 else None,
+                "target_location": "b" if rng.random() < 0.7 else None,
+            }
+            for t in starts
+        ]
+        got = _prompt_masks(object_map, entries, goals)
+        for slot, (prefix, key) in enumerate((("target", "target_object"), ("location", "target_location"))):
+            masks, boxes = np.zeros((steps, 5, 6), dtype=np.uint8), np.zeros((steps, 4), dtype=np.float32)
+            for t in range(steps):
+                entry = [e for e in entries if e["frame"] <= t][-1]
+                if entry[key] is not None:
+                    masks[t] = object_map[t] == goals[entry["subtask_idx"]][slot] + 1
+                if masks[t].any():
+                    y, x = np.nonzero(masks[t])
+                    boxes[t] = [x.min(), y.min(), x.max() + 1, y.max() + 1]
+            scores = masks.any((1, 2)).astype(np.float32)
+            for name, expected in (("masks", masks), ("boxes", boxes), ("scores", scores)):
+                np.testing.assert_array_equal(got[f"{prefix}_{name}"], expected)
+                assert got[f"{prefix}_{name}"].dtype == expected.dtype
+
+
+def _write_fake_parquet(path: Path, states, actions, episode, first_index, task_index) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps([episode, first_index, task_index]))
+
+
+def test_lerobot_export_does_not_depend_on_the_number_of_threads(tmp_path, monkeypatch) -> None:
+    for i in range(3):
+        _record_sample_demo(tmp_path / "demos", f"PutSpoonOnTableClothInScene-v0/e11/{i}", steps=5 + i)
+    entries = discover_demos([tmp_path / "demos"])
+
+    def export(root: Path, workers: int) -> dict:
+        return export_lerobot(
+            entries,
+            root / "set",
+            visual_prompts_dir=root / "vp",
+            reword=True,
+            parquet_writer=_write_fake_parquet,
+            workers=workers,
+        )
+
+    def contents(root: Path) -> dict[str, bytes]:
+        return {str(p.relative_to(root)): p.read_bytes() for p in root.rglob("*") if p.is_file()}
+
+    assert export(tmp_path / "one", 1) == export(tmp_path / "four", 4)
+    assert contents(tmp_path / "one") == contents(tmp_path / "four")
+    assert len(list((tmp_path / "one" / "vp").rglob("*.npz"))) == 3 * (1 + len(FAMILIES))
+
+    def full_disk(path: Path, **arrays) -> None:
+        if path.name == "episode_000014.npz":
+            raise OSError("No space left on device")
+
+    monkeypatch.setattr(np, "savez_compressed", full_disk)
+    with pytest.raises(OSError, match="No space"):
+        export(tmp_path / "failed", 4)
+    assert not (tmp_path / "failed" / "set" / "meta").exists()
+
+
+def test_exported_motion_is_relative_and_the_gripper_absolute() -> None:
+    # The loader pads a relative action with zeros and an absolute one with its last value.
+    absolute = {name: field["absolute"] for name, field in modality_json()["action"].items()}
+    assert absolute == {**dict.fromkeys(("x", "y", "z", "roll", "pitch", "yaw"), False), "gripper": True}
+
+
+def test_export_mimic_refuses_used_folders_and_repeated_episodes(tmp_path) -> None:
+    key = "PutSpoonOnTableClothInScene-v0/e11/0"
+    for root in ("a", "b"):
+        _record_sample_demo(tmp_path / root, key)
+    out = tmp_path / "out"
+
+    def export(roots: list[str]) -> None:
+        export_mimic(
+            discover_demos([tmp_path / r for r in roots]),
+            out,
+            tmp_path / "t5.npz",
+            make_encoder=lambda: pytest.fail("Encoded a prompt of a refused export"),
+            saver=lambda data, path: pytest.fail("Wrote an episode of a refused export"),
+        )
+
+    with pytest.raises(ValueError, match="share an episode_key: PutSpoonOnTableClothInScene-v0__e11__0"):
+        export(["a", "b"])
+    out.mkdir(exist_ok=True)
+    (out / "old.safetensors").write_bytes(b"")
+    with pytest.raises(FileExistsError, match="not empty"):
+        export(["a"])
 
 
 def test_export_mimic_measured_fingers_and_embedding_cache(tmp_path) -> None:
@@ -150,6 +360,143 @@ def test_export_mimic_measured_fingers_and_embedding_cache(tmp_path) -> None:
 
     with pytest.raises(ValueError, match="must lie outside"):
         export_mimic(entries, out_dir, out_dir / "inside.npz", saver=lambda d, p: None)
+
+    # NumPy adds .npz to a bare name, so both spellings are the same cache.
+    for i in range(2):
+        export_mimic(
+            entries,
+            tmp_path / f"again_{i}",
+            tmp_path / "t5_cache",
+            make_encoder=lambda: pytest.fail("The cached prompt was encoded again"),
+            frames_reader=lambda _: frames,
+            saver=lambda data, path: None,
+        )
+
+
+def test_embedding_cache_survives_a_failed_write(tmp_path, monkeypatch) -> None:
+    cache = tmp_path / "bare_name"
+    first = {"old": np.ones((1, 2, 3), dtype=np.float32)}
+    save_embeddings(cache, first)
+    np.testing.assert_array_equal(load_embeddings(cache)["old"], first["old"])
+
+    def interrupted(path: Path, data: bytes) -> int:
+        with path.open("wb") as stream:
+            stream.write(data[: len(data) // 2])
+        raise OSError("No space left on device")
+
+    monkeypatch.setattr(Path, "write_bytes", interrupted)
+    with pytest.raises(OSError, match="No space"):
+        save_embeddings(cache, {**first, "new": np.zeros((1, 2, 3), dtype=np.float32)})
+    assert list(load_embeddings(cache)) == ["old"]
+    assert [p.name for p in tmp_path.iterdir()] == ["bare_name.npz"]
+
+
+def _argument(cmd: list[str], name: str) -> str:
+    return cmd[cmd.index(name) + 1]
+
+
+def test_finetune_command_names_files_that_exist(tmp_path, monkeypatch) -> None:
+    machine = MachineConfig(starvla_python=str(tmp_path / "python"))
+    cfg = FinetuneConfig("run", "vla_p", "data", "vp", run_root=str(tmp_path / "runs"))
+    cmd, run_dir, _ = build_finetune_command(cfg, machine)
+    assert (REPO_ROOT / "starVLA/training/train_starvla_visual_prompt.py").is_file()
+    assert "starVLA/training/train_starvla_visual_prompt.py" in cmd
+    accelerate_config = REPO_ROOT / _argument(cmd, "--config_file")
+    check_accelerate_config(accelerate_config)
+    referenced = yaml.safe_load(accelerate_config.read_text())["deepspeed_config"]["deepspeed_config_file"]
+    deepspeed = HfDeepSpeedConfig(str(REPO_ROOT / referenced))
+    assert deepspeed.is_zero2() and deepspeed.is_true("bf16.enabled")
+    assert deepspeed.get_value("gradient_clipping") == 1.0
+    assert deepspeed.get_value("gradient_accumulation_steps") == 1
+
+    # A missing file is reported before the run folder is made, so the same run_id can be used again.
+    broken = tmp_path / "broken.yaml"
+    broken.write_text("deepspeed_config: {deepspeed_config_file: missing.json}")
+    (tmp_path / "accelerate").touch()
+    monkeypatch.setattr("vpvla.training.finetune.ACCELERATE_CONFIG", str(broken))
+    with pytest.raises(FileNotFoundError, match=r"DeepSpeed config not found: .*missing\.json"):
+        launch_finetune(cfg, machine)
+    assert not run_dir.exists()
+
+
+def test_finetune_paths_are_relative_to_the_caller(tmp_path, monkeypatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "blobs").mkdir()
+    (tmp_path / "blobs" / "abc").touch()
+    (tmp_path / "run" / "checkpoints").mkdir(parents=True)
+    (tmp_path / "run" / "checkpoints" / "a.pt").symlink_to(tmp_path / "blobs" / "abc")
+    cfg = FinetuneConfig(
+        "ft",
+        "vla_p",
+        "data",
+        "vp",
+        ckpt="run/checkpoints/a.pt",
+        run_root="out",
+        base_vlm="Qwen/Qwen3-VL-4B-Instruct",
+        validation_root="val",
+        validation_vp_dir="val_vp",
+    )
+    cmd, run_dir, _ = build_finetune_command(cfg, MachineConfig())
+    here = Path.cwd()
+    assert run_dir == here / "out" / "ft"
+    for name, expected in {
+        "--trainer.pretrained_checkpoint": "run/checkpoints/a.pt",
+        "--config_yaml": "run/config.yaml",
+        "--run_root_dir": "out",
+        "--datasets.vla_data.data_root_dir": "data",
+        "--datasets.vla_data.visual_prompt_dir": "vp",
+        "--trainer.validation_root": "val",
+        "--trainer.validation_vp_dir": "val_vp",
+    }.items():
+        assert _argument(cmd, name) == str(here / expected)
+    assert _argument(cmd, "--framework.qwenvl.base_vlm") == cfg.base_vlm
+
+    # The machine's own checkpoint starts at the repository, as in an evaluation.
+    cfg.ckpt = ""
+    cmd, _, _ = build_finetune_command(cfg, MachineConfig(default_ckpt="weights/run/checkpoints/a.pt"))
+    assert _argument(cmd, "--trainer.pretrained_checkpoint") == str(REPO_ROOT / "weights/run/checkpoints/a.pt")
+    assert _argument(cmd, "--config_yaml") == str(REPO_ROOT / "weights/run/config.yaml")
+
+
+def test_finetune_launches_from_any_folder(tmp_path, monkeypatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    accelerate = tmp_path / "accelerate"
+    accelerate.write_text(
+        f"#!{sys.executable}\nimport json, os, sys\n"
+        "keys = ('CUDA_VISIBLE_DEVICES', 'CUDA_DEVICE_ORDER', 'WANDB_MODE')\n"
+        "print(json.dumps([os.getcwd(), *map(os.environ.get, keys), *sys.argv[1:]]))\n"
+    )
+    accelerate.chmod(0o755)
+    for path in ("run/checkpoints/a.pt", "run/config.yaml", "data/planner_demos/meta/info.json"):
+        (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / path).touch()
+    machine = MachineConfig(starvla_python=str(tmp_path / "python"))
+    cfg = FinetuneConfig("001", "vla_p", "data", "vp", ckpt="run/checkpoints/a.pt", run_root="out", gpu=2)
+    cfg.allow_busy_gpu = True
+    with pytest.raises(FileNotFoundError, match="Missing visual prompts dir"):
+        launch_finetune(cfg, machine)
+    (tmp_path / "vp" / "planner_demos").mkdir(parents=True)
+    run_dir = launch_finetune(cfg, machine)
+    assert run_dir == Path.cwd() / "out" / "001"
+    cwd, gpu, order, wandb, *args = json.loads((run_dir / "train.log").read_text())
+    assert (Path(cwd), gpu, order, wandb) == (REPO_ROOT, "2", "PCI_BUS_ID", "offline")
+    assert shlex.join([str(accelerate), *args]) in (run_dir / "launch.txt").read_text()
+    with pytest.raises(FileExistsError, match="choose a new run_id"):
+        launch_finetune(cfg, machine)
+
+
+@pytest.mark.parametrize("run_id", ["001", "20261223", "1e3", "null", "true", "1_000", "0x10", "~", "[x]", "über"])
+def test_finetune_run_id_reaches_the_trainer_unchanged(run_id: str, tmp_path) -> None:
+    cfg = FinetuneConfig(run_id, "vla_p", "data", "vp", run_root=str(tmp_path))
+    cmd, run_dir, _ = build_finetune_command(cfg, MachineConfig())
+    trainer_args = cmd[cmd.index("--config_yaml") :]
+    assert OmegaConf.from_dotlist(normalize_dotlist_args(trainer_args)).run_id == run_id == run_dir.name
+
+
+@pytest.mark.parametrize("run_id", ["", ".", "..", "a/b", "/abs", "${seed}"])
+def test_finetune_rejects_a_run_id_that_is_not_a_folder_name(run_id: str, tmp_path) -> None:
+    with pytest.raises(ValueError, match="plain folder name"):
+        build_finetune_command(FinetuneConfig(run_id, "vla_p", "d", "v", run_root=str(tmp_path)), MachineConfig())
 
 
 def test_finetune_command_and_cli_subcommands(tmp_path, capsys) -> None:
@@ -202,4 +549,3 @@ def test_finetune_command_and_cli_subcommands(tmp_path, capsys) -> None:
     _record_sample_demo(tmp_path / "cli_demos", "PutSpoonOnTableClothInScene-v0/e11/0", success=True)
     cli_main(["demos", "inspect", str(tmp_path / "cli_demos")])
     assert "1 recorded demonstrations" in capsys.readouterr().out
-    assert json.dumps({"ok": True})

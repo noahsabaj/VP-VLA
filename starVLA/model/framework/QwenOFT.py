@@ -12,12 +12,6 @@ from PIL import Image
 from starVLA.model.framework.base_framework import baseframework
 from starVLA.model.modules.action_model.MLP_ActionHeader import get_action_model
 from starVLA.model.modules.vlm import get_vlm_model
-from starVLA.model.tools import FRAMEWORK_REGISTRY
-from starVLA.training.trainer_utils import initialize_overwatch
-from starVLA.training.trainer_utils.trainer_tools import resize_images
-
-logger = initialize_overwatch(__name__)
-IGNORE_INDEX = -100
 
 
 def to_pil_preserve(images: Any, scale_float: bool = True) -> Any:
@@ -44,7 +38,14 @@ def to_pil_preserve(images: Any, scale_float: bool = True) -> Any:
     raise TypeError(f"Unsupported element type: {type(images)}")
 
 
-@FRAMEWORK_REGISTRY.register("QwenOFT")
+def resize_images(images, target_size=(224, 224)):
+    if isinstance(images, Image.Image):
+        return images.resize(target_size)
+    if isinstance(images, list):
+        return [resize_images(img, target_size) for img in images]
+    raise ValueError("Unsupported image type or structure.")
+
+
 class Qwenvl_OFT(baseframework):
     """Predict continuous future action chunks conditioned on visual-prompted images and language."""
 
@@ -76,15 +77,23 @@ class Qwenvl_OFT(baseframework):
         qwen_inputs = self.qwen_vl_interface.build_qwenvl_inputs(images=batch_images, instructions=instructions)
         with torch.autocast("cuda", dtype=torch.bfloat16):
             qwenvl_outputs = self.qwen_vl_interface(
-                **qwen_inputs, output_attentions=False, output_hidden_states=True, return_dict=True
+                **qwen_inputs,
+                use_cache=False,
+                logits_to_keep=1,
+                output_attentions=False,
+                output_hidden_states=True,
+                return_dict=True,
             )
             last_hidden = qwenvl_outputs.hidden_states[-1]
 
         with torch.autocast("cuda", dtype=torch.float32):
-            queries = self._gather_action_token_embeddings(last_hidden, qwen_inputs.get("input_ids"), self.action_token_id)
+            queries = self._gather_action_token_embeddings(
+                last_hidden, qwen_inputs.get("input_ids"), self.action_token_id
+            )
             pred_actions = self.action_model.predict_action(queries)
             target = torch.tensor(np.array(actions), device=pred_actions.device, dtype=pred_actions.dtype)
-            target = target[:, -(self.future_action_window_size + 1) :, :]
+            if target.shape[1] != self.chunk_len:
+                raise ValueError(f"The model predicts {self.chunk_len} actions, but the targets have {target.shape[1]}")
             action_loss = self.l1_loss(pred_actions, target)
 
         return {"action_loss": action_loss}
@@ -116,7 +125,9 @@ class Qwenvl_OFT(baseframework):
             last_hidden = qwenvl_outputs.hidden_states[-1]
 
         with torch.autocast("cuda", dtype=torch.float32):
-            queries = self._gather_action_token_embeddings(last_hidden, qwen_inputs.get("input_ids"), self.action_token_id)
+            queries = self._gather_action_token_embeddings(
+                last_hidden, qwen_inputs.get("input_ids"), self.action_token_id
+            )
             pred_actions = self.action_model.predict_action(queries)
 
         return {"normalized_actions": pred_actions.detach().float().cpu().numpy()}
@@ -136,7 +147,9 @@ class Qwenvl_OFT(baseframework):
         counts = mask.sum(dim=1)
         if (counts < self.chunk_len).any():
             bad = (counts < self.chunk_len).nonzero(as_tuple=False).flatten().tolist()
-            raise RuntimeError(f"Insufficient action tokens (< {self.chunk_len}) in samples {bad}: counts={counts.tolist()}")
+            raise RuntimeError(
+                f"Insufficient action tokens (< {self.chunk_len}) in samples {bad}: counts={counts.tolist()}"
+            )
 
         idx = torch.arange(L, device=device).unsqueeze(0).expand(B, L)
         masked_pos = torch.where(mask, idx, torch.full_like(idx, -1))

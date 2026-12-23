@@ -62,9 +62,7 @@ class LeRobotStateActionMetadata(LeRobotModalityField):
         ...,
         description="The end index of the modality in the concatenated state/action vector",
     )
-    rotation_type: Optional[RotationType] = Field(
-        default=None, description="The type of rotation for the modality"
-    )
+    rotation_type: Optional[RotationType] = Field(default=None, description="The type of rotation for the modality")
     absolute: bool = Field(default=True, description="Whether the modality is absolute")
     dtype: str = Field(
         default="float64",
@@ -155,12 +153,11 @@ class LeRobotModalityMetadata(BaseModel):
                 )
             return self.video[subkey]
         elif modality == "annotation":
-            assert (
-                self.annotation is not None
-            ), "Trying to get annotation metadata for a dataset with no annotations"
+            assert self.annotation is not None, "Trying to get annotation metadata for a dataset with no annotations"
             if subkey not in self.annotation:
                 raise ValueError(
-                    f"Key: {key}, annotation key {subkey} not found in metadata, available annotation keys: {self.annotation.keys()}"
+                    f"Key: {key}, annotation key {subkey} not found in metadata, "
+                    f"available annotation keys: {self.annotation.keys()}"
                 )
             return self.annotation[subkey]
         else:
@@ -210,11 +207,7 @@ class DatasetModalities(BaseModel):
 
 
 class DatasetMetadata(BaseModel):
-    """Metadata of the trainable dataset
-
-    Changes:
-        - Update to use the new RawCommitHashMetadataMetadata_V1_2
-    """
+    """Metadata of the trainable dataset"""
 
     statistics: DatasetStatistics = Field(..., description="Statistics of the dataset")
     modalities: DatasetModalities = Field(..., description="Metadata of the modalities")

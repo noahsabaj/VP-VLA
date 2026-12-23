@@ -3,26 +3,27 @@
 from __future__ import annotations
 
 import json
+from dataclasses import asdict
+from functools import partial
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
+from helpers import make_obs
 
 from vpvla.config import EvalConfig, MachineConfig, NoiseConfig, PlannerConfig, PolicyConfig
 from vpvla.controllers import (
-    CameraObservation,
     CameraView,
     MotionExecutor,
     ObjectLocalizer,
-    Observation,
     PickAndPlaceController,
     PlanResult,
-    RobotState,
     SimTruth,
 )
-from vpvla.runner import build_server_plan
+from vpvla.runner import ServerEndpoints, build_server_plan, worker
 from vpvla.scenes import DepthNoise, MissingDepth, RGBNoise
 from vpvla.schema import EpisodeRecord, load_episodes
-from vpvla.sim.energy import GPUEnergy, NullController, energy_from_env, measure_idle_power
+from vpvla.sim.energy import GPUEnergy, NullController, measure_idle_power
 from vpvla.sim.evaluator import evaluate_episode
 
 
@@ -70,28 +71,7 @@ class _FakeSAM:
         return {"masks": [mask], "scores": np.array([0.92])}
 
 
-def _make_obs(actor_seg: np.ndarray | None = None, sim_truth: SimTruth | None = None) -> Observation:
-    h, w = 32, 32
-    rgb = np.full((h, w, 3), 128, dtype=np.uint8)
-    depth = np.full((h, w), 0.5, dtype=np.float64)
-    intrinsic = np.array([[50.0, 0.0, 16.0], [0.0, 50.0, 16.0], [0.0, 0.0, 1.0]], dtype=np.float64)
-    base_from_cam = np.eye(4, dtype=np.float64)
-    base_from_cam[:3, 3] = [0.2, 0.0, 0.0]
-    pose = np.array([0.1, 0.0, 0.2, 1.0, 0.0, 0.0, 0.0], dtype=np.float64)
-    qpos = np.array([0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.037, 0.037], dtype=np.float64)
-    return Observation(
-        rgb=rgb,
-        camera=CameraObservation(
-            rgb=rgb,
-            depth=depth,
-            intrinsic=intrinsic,
-            base_from_cam=base_from_cam,
-            actor_seg=actor_seg,
-        ),
-        robot=RobotState(qpos=qpos, target_pose=pose.copy(), ee_pose=pose.copy(), finger_mean=0.037),
-        instruction="put the spoon on the towel",
-        sim_truth=sim_truth,
-    )
+_make_obs = partial(make_obs, gray=128)
 
 
 def test_missing_depth_determinism_and_stream_isolation() -> None:
@@ -105,6 +85,10 @@ def test_missing_depth_determinism_and_stream_isolation() -> None:
     # Sink basket scenes are never dropped
     assert all(not md_a.new_episode(f"PutEggplantInBasketScene-v0/e16/{i}") for i in range(30))
     assert all(not md_a.new_episode(f"NovelCarrotInBasket-v0/e18/{i}") for i in range(30))
+    assert MissingDepth.SCENE_TARGETS == ("PutEggplantInBasketScene-v0", "NovelCarrotInBasket-v0")
+    always = MissingDepth("target", seed=7, p=1.0)
+    assert always.new_episode("PutCarrotOnPlateInScene-v0/e16/0")
+    assert not any(always.new_episode(f"{task}/e16/0") for task in MissingDepth.SCENE_TARGETS)
     assert not MissingDepth("none", seed=7).new_episode("PutCarrotOnPlateInScene-v0/e16/0")
 
     # DepthNoise + RGBNoise RNG streams stay unchanged regardless of MissingDepth
@@ -156,6 +140,25 @@ def test_camera_view_and_planner_mask_target_depth() -> None:
     assert stats["target_depth_missing"] is True
     assert stats["features"]["place_valid_depth_frac"] == pytest.approx(0.0)
 
+    # Without segmentation the fault cannot be injected. Only an episode that needs it is refused.
+    obs.camera.actor_seg = None
+    ctrl.reset(chosen_key, obs.instruction)
+    with pytest.raises(ValueError, match="requires target segmentation"):
+        ctrl._view(obs)
+    ctrl.reset("NovelCarrotInBasket-v0/e18/0", obs.instruction)
+    np.testing.assert_array_equal(ctrl._view(obs).depth, obs.camera.depth)
+
+
+def test_valid_fraction_counts_mask_pixels_inside_the_depth_range() -> None:
+    obs = _make_obs()
+    obs.camera.depth[0, :6] = [0.0, 1e-3, 0.0011, 1.0, 1.9999, 2.0]
+    view = CameraView(obs.camera)
+    mask = np.zeros((32, 32), dtype=np.uint8)
+    assert view.valid_fraction(mask) == 0.0
+    mask[0, :6] = 1
+    assert view.valid_fraction(mask) == 0.5
+    assert len(view.points(mask)) == 3
+
 
 def test_paired_depth_perturbs_destination_without_changing_source_or_original_frame(tmp_path, monkeypatch):
     key = "NovelEggplantOnPlate-v0/e34/0"
@@ -180,7 +183,7 @@ def test_paired_depth_perturbs_destination_without_changing_source_or_original_f
         assert np.all(obs.camera.depth == 0.5)
 
 
-def test_gpu_energy_null_controller_and_evaluator_recording(tmp_path, monkeypatch) -> None:
+def test_gpu_energy_null_controller_and_evaluator_recording(tmp_path) -> None:
     lib = _FakeNvmlLib([10_000, 12_500, 20_000, 25_000])
     meter = GPUEnergy(0, lib=lib)
     assert meter.joules() == pytest.approx(10.0)
@@ -193,8 +196,6 @@ def test_gpu_energy_null_controller_and_evaluator_recording(tmp_path, monkeypatc
     assert idle["joules"] == pytest.approx(5.0)
     assert idle["watts"] == pytest.approx(0.5)
 
-    monkeypatch.delenv("ENERGY_GPU", raising=False)
-    assert energy_from_env() is None
     with pytest.raises(RuntimeError, match="nvmlInit_v2"):
         GPUEnergy(0, lib=_FakeNvmlLib([], fail_code=3))
 
@@ -239,6 +240,31 @@ def test_gpu_energy_null_controller_and_evaluator_recording(tmp_path, monkeypatc
         }
     )
     assert legacy_rec.gpu_energy_joules is None
+
+
+def test_worker_meters_the_configured_gpu(tmp_path, monkeypatch) -> None:
+    meters = []
+    monkeypatch.delenv("ENERGY_GPU", raising=False)
+    monkeypatch.setattr(worker, "GPUEnergy", lambda index: ("meter", index))
+    monkeypatch.setattr(worker, "SimplerAdapter", lambda *args, **kwargs: SimpleNamespace(close=lambda: None))
+    monkeypatch.setattr(worker, "build_controller", lambda *args: NullController())
+
+    def episode(**kwargs):
+        meters.append(kwargs["gpu_energy"])
+        return SimpleNamespace(success=True, steps=1, wall_seconds=0.0)
+
+    monkeypatch.setattr(worker, "evaluate_episode", episode)
+    for measure in (True, False):
+        cfg = EvalConfig(name="energy", controller="null", gpu=2, workers=1, measure_energy=measure)
+        job = {
+            "config": cfg.to_dict(),
+            "endpoints": ServerEndpoints().to_dict(),
+            "machine": asdict(MachineConfig()),
+            "run_dir": str(tmp_path),
+            "items": [["PutSpoonOnTableClothInScene-v0", 0]],
+        }
+        assert worker.run_worker_job(json.loads(json.dumps(job))) == [True]
+    assert meters == [("meter", 2), None]
 
 
 def test_config_validation_for_missing_depth_energy_and_mimic_vlm_selector(tmp_path) -> None:
@@ -299,7 +325,8 @@ def test_config_validation_for_missing_depth_energy_and_mimic_vlm_selector(tmp_p
     )
     asm_agnostic = fit_two_model([rec_train, rec_train], np.array([0.0, 1.0]), task_columns=[])
     dec = asm_agnostic.decide(rec_train.controller, "NovelThreeStep-v0")
-    assert dec["choice"] in ("planner", "vla")
+    assert dec["choice"] == "planner"
+    assert dec["p_planner"] > 0.99 and dec["p_vla"] == pytest.approx(0.5)
 
 
 def test_services_import_without_circular_import_and_gpu_guard_strips_delimiter(monkeypatch) -> None:

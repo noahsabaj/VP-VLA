@@ -1,8 +1,8 @@
-"""Pure-Python EvalOrchestrator replacing all 6 legacy bash eval runners and common.sh.
+"""Run one evaluation from its validated EvalConfig to the final episode count.
 
-Validates EvalConfig up front, verifies Python environments & GPU guard, writes `run.json`,
-starts required model servers via `ServerManager`, dispatches sharded work items across `K`
-`vpvla.runner.worker` subprocesses, and supports automatic `--resume` via `episodes.jsonl`.
+Verifies Python environments & GPU guard, writes `run.json`, starts required model servers via
+`model_servers`, dispatches sharded work items across `K` `vpvla.runner.worker` subprocesses,
+and supports automatic `--resume` via `episodes.jsonl`.
 """
 
 from __future__ import annotations
@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from vpvla.config import REPO_ROOT, EvalConfig, MachineConfig
-from vpvla.provenance import check_config, check_identity, eval_provenance, run_lock
+from vpvla.provenance import check_config, check_identity, eval_models, eval_provenance, held_lock_fds, run_lock
 from vpvla.scenes import get_task
 from vpvla.schema import (
     EPISODES_FILE,
@@ -28,9 +28,10 @@ from vpvla.schema import (
     write_manifest,
 )
 
-from .gpu_guard import SETTING as OFF_LIMITS_ENV
 from .gpu_guard import wrap_command
-from .servers import ServerEndpoints, ServerManager
+from .servers import ServerEndpoints, child_env, exit_on_signals, model_servers, new_log_dir, stop_processes
+
+WORKER_STAGGER_SECONDS = 1.5
 
 
 def plan_work_items(cfg: EvalConfig, run_dir: Path | None = None) -> list[tuple[str, int]]:
@@ -82,41 +83,46 @@ def shard_work_items(
 
 
 def validate_machine_for_config(cfg: EvalConfig, machine: MachineConfig) -> None:
-    """Verify every required Python interpreter and directory exists before starting anything."""
+    """Verify every required interpreter and input before starting anything.
 
-    def check_exe(path: str, label: str) -> None:
-        if not path or not os.path.isfile(path):
-            raise FileNotFoundError(f"{label} not found: {path!r}")
+    Relative paths start at REPO_ROOT, because every server and worker runs there.
+    """
+
+    def check_file(path: str | Path, label: str) -> None:
+        if not path or not (REPO_ROOT / path).is_file():
+            raise FileNotFoundError(f"{label} not found: {str(REPO_ROOT / path) if path else 'not set'}")
 
     def check_dir(path: str, label: str) -> None:
-        if not path or not os.path.isdir(path):
-            raise FileNotFoundError(f"{label} directory not found: {path!r}")
+        if not path or not (REPO_ROOT / path).is_dir():
+            raise FileNotFoundError(f"{label} directory not found: {str(REPO_ROOT / path) if path else 'not set'}")
 
-    check_exe(machine.simpler_python, "SIMPLER_PYTHON")
+    check_file(machine.simpler_python, "SIMPLER_PYTHON")
     check_dir(machine.simplerenv_path, "SIMPLERENV_PATH")
     if cfg.needs_policy_server():
         if cfg.policy.kind == "mimic":
-            check_exe(machine.mimic_python, "MIMIC_PYTHON")
+            check_file(machine.mimic_python, "MIMIC_PYTHON")
             check_dir(machine.mimic_checkpoints, "MIMIC_CHECKPOINTS")
         else:
-            check_exe(machine.starvla_python, "STARVLA_PYTHON")
-            ckpt = cfg.policy.ckpt_path or machine.default_ckpt
-            if not os.path.isfile(ckpt):
-                raise FileNotFoundError(f"VP-VLA checkpoint not found: {ckpt!r}")
+            check_file(machine.starvla_python, "STARVLA_PYTHON")
+            check_file(cfg.checkpoint(machine), "VP-VLA checkpoint")
     if cfg.needs_vp_servers() or cfg.needs_planner_sam():
-        check_exe(machine.sam31_python, "SAM31_PYTHON")
-    if cfg.needs_vp_servers() or cfg.needs_planner_vlm() or cfg.needs_depth_server():
-        check_exe(machine.vlm_python, "VLM_PYTHON (or SAM3_PYTHON)")
-    if cfg.controller == "selector" and cfg.selector_path and not os.path.isfile(cfg.selector_path):
-        raise FileNotFoundError(f"Selector model file not found: {cfg.selector_path!r}")
+        check_file(machine.sam31_python, "SAM31_PYTHON")
+    models = eval_models(cfg)
+    if models:
+        check_file(machine.vlm_python, "VLM_PYTHON (or SAM3_PYTHON)")
+    for name, model in models.items():
+        # Anything else is a Hugging Face model id.
+        if model.startswith(("./", "../", "/")):
+            check_dir(model, f"{name} model")
+    if cfg.controller == "selector" and cfg.selector_path:
+        check_file(cfg.selector_path, "Selector model file")
 
 
 def _verify_gpu_guard(machine: MachineConfig) -> None:
     if not machine.off_limits_gpus:
         return
-    env = {**os.environ, OFF_LIMITS_ENV: ",".join(str(i) for i in machine.off_limits_gpus)}
     cmd = wrap_command(["true"], machine.simpler_python, machine.off_limits_gpus)
-    res = subprocess.run(cmd, env=env, capture_output=True, text=True)
+    res = subprocess.run(cmd, cwd=str(REPO_ROOT), env=child_env(machine), capture_output=True, text=True)
     if res.returncode != 0:
         raise RuntimeError(f"OFF_LIMITS_GPUS guard failed before launch: {res.stderr.strip() or res.stdout.strip()}")
 
@@ -150,7 +156,7 @@ def run_eval(cfg: EvalConfig, machine: MachineConfig, *, dry_run: bool = False) 
             raise ValueError(f"Choose a run directory below {root}")
     if dry_run:
         return _evaluate(cfg, machine, run_dir, dry_run=True)
-    with run_lock(run_dir):
+    with run_lock(run_dir), exit_on_signals():
         return _evaluate(cfg, machine, run_dir, dry_run=False)
 
 
@@ -181,17 +187,17 @@ def _evaluate(cfg: EvalConfig, machine: MachineConfig, run_dir: Path, *, dry_run
         write_manifest(run_dir, RunManifest(run_name=cfg.name, config=cfg.to_dict(), provenance=info))
     elif existing.provenance:
         check_identity(existing.provenance, info)
-    elif existing.git_commit == "unknown" or not info["commit"].startswith(existing.git_commit) or info["dirty"]:
+    elif (
+        existing.git_commit == "unknown"
+        or not info["commit"].startswith(existing.git_commit)
+        or info["dirty"] is not False
+    ):
         raise ValueError("Legacy manifest cannot verify code for resume. Use the original clean commit or a new run.")
 
-    log_dir = run_dir / "logs"
-    log_dir.mkdir(parents=True, exist_ok=True)
-    jobs_dir = log_dir / "jobs"
-    jobs_dir.mkdir(parents=True, exist_ok=True)
-
+    log_dir = new_log_dir(run_dir)
     t0 = time.perf_counter()
-    with ServerManager(cfg, machine, run_dir) as endpoints:
-        _launch_workers(cfg, machine, endpoints, run_dir, shards, jobs_dir, log_dir)
+    with model_servers(cfg, machine, log_dir) as endpoints:
+        _launch_workers(cfg, machine, endpoints, run_dir, shards, log_dir)
 
     elapsed = time.perf_counter() - t0
     records = load_episodes(run_dir, allow_missing=True)
@@ -209,21 +215,17 @@ def _launch_workers(
     endpoints: ServerEndpoints,
     run_dir: Path,
     shards: list[list[tuple[str, int]]],
-    jobs_dir: Path,
     log_dir: Path,
 ) -> None:
-    env = dict(os.environ)
-    existing_pp = env.get("PYTHONPATH", "")
-    env["PYTHONPATH"] = f"{REPO_ROOT}{os.pathsep}{existing_pp}" if existing_pp else str(REPO_ROOT)
-    env["CUDA_VISIBLE_DEVICES"] = str(cfg.gpu)
-    if cfg.measure_energy:
-        env["ENERGY_GPU"] = str(cfg.gpu)
-    if machine.off_limits_gpus:
-        env[OFF_LIMITS_ENV] = ",".join(str(i) for i in machine.off_limits_gpus)
+    env = child_env(machine, cfg.gpu, worker=True)
+    jobs_dir = log_dir / "jobs"
+    jobs_dir.mkdir()
 
-    procs: list[tuple[int, subprocess.Popen[Any], Any]] = []
+    procs: list[subprocess.Popen[Any]] = []
     try:
         for idx, shard in enumerate(shards):
+            if idx:
+                time.sleep(WORKER_STAGGER_SECONDS)
             job_file = jobs_dir / f"worker_{idx}.json"
             job_payload: dict[str, Any] = {
                 "config": cfg.to_dict(),
@@ -238,28 +240,21 @@ def _launch_workers(
                 machine.simpler_python,
                 machine.off_limits_gpus,
             )
-            log_fh = (log_dir / f"worker_{idx}.log").open("w", encoding="utf-8")
-            proc = subprocess.Popen(cmd, cwd=str(REPO_ROOT), env=env, stdout=log_fh, stderr=subprocess.STDOUT)
-            procs.append((idx, proc, log_fh))
-            if idx + 1 < len(shards):
-                time.sleep(1.5)
+            with (log_dir / f"worker_{idx}.log").open("w", encoding="utf-8") as log:
+                procs.append(
+                    subprocess.Popen(
+                        cmd,
+                        cwd=str(REPO_ROOT),
+                        env=env,
+                        stdout=log,
+                        stderr=subprocess.STDOUT,
+                        pass_fds=held_lock_fds(),
+                    )
+                )
 
-        failed = []
-        for idx, proc, log_fh in procs:
-            rc = proc.wait()
-            log_fh.close()
-            if rc != 0:
-                failed.append((idx, rc))
+        failed = [(idx, rc) for idx, proc in enumerate(procs) if (rc := proc.wait()) != 0]
         if failed:
             details = ", ".join(f"worker_{i} (exit {rc})" for i, rc in failed)
             raise RuntimeError(f"Evaluation workers failed: {details}; see {log_dir}")
     finally:
-        for _, proc, log_fh in procs:
-            if proc.poll() is None:
-                proc.terminate()
-                try:
-                    proc.wait(timeout=10)
-                except subprocess.TimeoutExpired:
-                    proc.kill()
-                    proc.wait()
-            log_fh.close()
+        stop_processes(procs)

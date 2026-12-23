@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-import csv
 import json
 import math
-from dataclasses import dataclass, fields
+from dataclasses import dataclass
 from pathlib import Path
 
+from experiments.common import read_csv
 from vpvla.controllers.selector import extract_features
 from vpvla.controllers.support import normalize_instruction
 from vpvla.provenance import file_digest
@@ -115,13 +115,6 @@ def verify(directory: Path, trials: list):
         or training["training_sha256"] != {k: base["sources"][k] for k in TRAINING}
     ):
         raise ValueError("Guard differs from the original task-free fit or its training sources")
-    with (directory / "first_look.csv").open() as f:
-        reader = csv.DictReader(f)
-        if reader.fieldnames != [x.name for x in fields(FirstLook)]:
-            raise ValueError("Invalid first-look header")
-        for trial, data in zip(trials, reader, strict=True):
-            for field in ("index", "steps", "source_instances", "destination_instances"):
-                data[field] = int(data[field])
-            for field in ("plan_path_ratio", "grasp_valid_depth_frac", "grasp_turn_rad", "grasp_reach_m"):
-                data[field] = float(data[field])
-            verify_one(trial, FirstLook(**data), model)
+    looks = read_csv(directory / "first_look.csv", FirstLook)
+    for trial, look in zip(trials, looks, strict=True):
+        verify_one(trial, look, model)

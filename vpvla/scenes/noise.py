@@ -15,6 +15,7 @@ from typing import Any, ClassVar
 import numpy as np
 
 from . import measured_depth
+from .specs import TASKS
 
 RGB_STREAM = 1
 MISSING_DEPTH_STREAM = 2
@@ -42,7 +43,7 @@ def _scaled_depth_level(cfg: dict[str, float], scale: float) -> dict[str, float]
     return out
 
 
-def _rotvec_to_matrix(rotvec: np.ndarray) -> np.ndarray:
+def rotvec_to_mat(rotvec: np.ndarray) -> np.ndarray:
     """Rodrigues' formula: 3D rotation vector -> 3x3 rotation matrix (pure NumPy)."""
     theta = float(np.linalg.norm(rotvec))
     if theta < 1e-12:
@@ -92,7 +93,7 @@ class DepthNoise:
             return
         axis = self.rng.normal(size=3)
         angle = np.deg2rad(self.cfg["rot_deg"]) * self.rng.normal()
-        self.pose_error[:3, :3] = _rotvec_to_matrix(axis / np.linalg.norm(axis) * angle)
+        self.pose_error[:3, :3] = rotvec_to_mat(axis / np.linalg.norm(axis) * angle)
         self.pose_error[:3, 3] = self.rng.normal(size=3) * self.cfg["pos_mm"] / 1000.0
 
     def apply(self, depth: np.ndarray) -> np.ndarray:
@@ -194,7 +195,8 @@ class MissingDepth:
     PARTIAL["target_mixed_80"] = ("mixed", 0.8)
     MODES: ClassVar[tuple[str, ...]] = ("none", "target", *PARTIAL, *measured_depth.MODES)
     STREAM: ClassVar[int] = MISSING_DEPTH_STREAM
-    SCENE_TARGETS: ClassVar[tuple[str, ...]] = ("PutEggplantInBasketScene-v0", "NovelCarrotInBasket-v0")
+    # The place target of a sink task is part of the fixed scene.
+    SCENE_TARGETS: ClassVar[tuple[str, ...]] = tuple(name for name, spec in TASKS.items() if spec.scene_type == "sink")
 
     def __init__(self, mode: str = "none", seed: int | None = None, p: float = 0.5) -> None:
         if mode not in self.MODES:

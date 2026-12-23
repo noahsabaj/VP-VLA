@@ -100,6 +100,7 @@ def evaluate_episode(
     gpu_energy_joules = (
         (gpu_energy.joules() - energy_start) if (gpu_energy is not None and energy_start is not None) else None
     )
+    model_calls = meter.snapshot()
     success = bool(done)
     ep_stats = _plain_stats(last_info.get("episode_stats") or {})
     layout_truth = adapter.layout_truth(episode_id)
@@ -134,16 +135,19 @@ def evaluate_episode(
         controller_seconds=meter.controller_seconds,
         controller_cpu_seconds=meter.controller_cpu_seconds,
         gpu_energy_joules=gpu_energy_joules,
-        model_calls=meter.snapshot(),
+        model_calls=model_calls,
         episode_stats=ep_stats,
         layout_truth=layout_truth,
         controller=ctrl_payload,
     )
-    append_episode(run_dir, record)
 
     if save_video:
-        outcome = "success" if success else "failure"
-        vid_path = Path(run_dir) / "videos" / task_name / f"ep_{episode_id:04d}_{outcome}.mp4"
-        (video_writer or _write_video)(vid_path, frames, 5)
+        outcome, other = ("success", "failure") if success else ("failure", "success")
+        videos = Path(run_dir) / "videos" / task_name
+        # An interrupted attempt at this episode may have ended the other way.
+        (videos / f"ep_{episode_id:04d}_{other}.mp4").unlink(missing_ok=True)
+        (video_writer or _write_video)(videos / f"ep_{episode_id:04d}_{outcome}.mp4", frames, 5)
 
+    # An episode with a record is complete, and --resume skips it, so the record comes last.
+    append_episode(run_dir, record)
     return record

@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import argparse
-import csv
 import json
 from pathlib import Path
 from statistics import median
 
 import numpy as np
+
+from experiments.common import write_csv, write_json
 
 from .run import delayed, feature_counts, load_data
 
@@ -57,13 +58,6 @@ def trajectory_table(rows: list[dict]) -> list[dict]:
     return records
 
 
-def write_csv(path: Path, rows: list[dict]) -> None:
-    with path.open("w", newline="") as stream:
-        writer = csv.DictWriter(stream, fieldnames=list(rows[0]), lineterminator="\n")
-        writer.writeheader()
-        writer.writerows(rows)
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("root", type=Path)
@@ -83,7 +77,7 @@ def main():
     args.out.mkdir(parents=True, exist_ok=True)
     for name, rows in tables.items():
         write_csv(args.out / (name + ".csv"), rows)
-    (args.out / "cohort.json").write_text(json.dumps(context, indent=2, sort_keys=True) + "\n")
+    write_json(args.out / "cohort.json", context)
     if args.out.resolve() != args.root.resolve():
         (args.out / "trials.npz").write_bytes((args.root / "trials.npz").read_bytes())
 

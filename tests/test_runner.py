@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from vpvla.config import EvalConfig, LayoutConfig, MachineConfig, PlannerConfig, PolicyConfig
+from vpvla.config import REPO_ROOT, EvalConfig, LayoutConfig, MachineConfig, PlannerConfig, PolicyConfig
 from vpvla.runner import allocate_ports, build_server_plan, plan_work_items, run_eval, shard_work_items
 from vpvla.runner.gpu_guard import allowed, gpu_nodes, off_limits, wrap_command
 from vpvla.schema import EpisodeRecord, RunManifest, append_episode, write_manifest
@@ -110,6 +110,88 @@ def test_allocate_ports_and_server_plans(tmp_path) -> None:
     # Null controller -> 0 servers
     _, null_specs = build_server_plan(EvalConfig(name="n", controller="null"), machine, tmp_path, ports=[])
     assert null_specs == []
+
+
+@pytest.mark.parametrize(
+    "flags",
+    [
+        ["--controller", "vla"],
+        ["--controller", "vla", "--policy", "mimic"],
+        ["--controller", "planner", "--task-source", "vlm"],
+        ["--controller", "planner", "--task-source", "vlm", "--monocular"],
+        ["--controller", "planner", "--task-source", "vp"],
+        ["--controller", "selector", "--selector", "asm.json"],
+    ],
+)
+def test_no_fast_reaches_every_server_but_keeps_seeding(tmp_path, flags) -> None:
+    from vpvla.__main__ import _eval_config, build_parser
+
+    machine = MachineConfig(default_ckpt="/ckpt.pt", mimic_checkpoints="/mimic")
+
+    def commands(*extra):
+        args = [f for f in flags if f != "--monocular"]
+        cfg = _eval_config(build_parser().parse_args(["eval", "--name", "x", *args, "--vlm-seed-offset", "3", *extra]))
+        if "--monocular" in flags:
+            cfg.planner.depth_completion = "monocular"
+        cfg.validate()
+        return {s.name: s.cmd for s in build_server_plan(cfg, machine, tmp_path)[1]}
+
+    fast, plain = commands(), commands("--no-fast")
+    assert fast.keys() == plain.keys()
+    for name, cmd in fast.items():
+        assert "--tf32" in cmd and not {"--tf32", "--compile"} & set(plain[name])
+        if "vlm" in name:
+            i = cmd.index("--seed-per-query")
+            assert cmd[i - 2 : i + 3] == ["--attn", "sdpa", "--seed-per-query", "--compile", "--tf32"]
+            assert plain[name][-3:] == ["--seed-per-query", "--seed-offset", "3"]
+        # SAM answers one frame at a time, so it takes no batching options.
+        assert ("--max-batch-size" in cmd) == ("sam" not in name and name != "depth")
+
+
+def test_planner_speed_setting_does_not_reach_the_vp_servers(tmp_path) -> None:
+    cfg = EvalConfig(name="x", controller="vla", policy=PolicyConfig(fast=False, ckpt_path="/ckpt.pt"))
+    assert cfg.planner.fast
+    assert not [s.name for s in build_server_plan(cfg, MachineConfig(), tmp_path)[1] if "--tf32" in s.cmd]
+
+
+@pytest.mark.parametrize("controller", ["planner", "vla", "selector", "takeover", "null"])
+def test_worker_builds_each_controller(monkeypatch, tmp_path, controller) -> None:
+    from types import SimpleNamespace
+
+    from vpvla.controllers import PickAndPlaceController, SelectorController, TakeoverController
+    from vpvla.runner import worker
+    from vpvla.sim.energy import NullController
+
+    def fake(kind):
+        return lambda *args, **kwargs: SimpleNamespace(kind=kind, args=args, kwargs=kwargs)
+
+    for name in ("SAMClient", "VLMClient", "DepthClient", "MPlibPlanner", "VpvlaPolicyController"):
+        monkeypatch.setattr(worker, name, fake(name))
+    monkeypatch.setattr("vpvla.controllers.motion.RobotSpheres", fake("spheres"))
+    monkeypatch.setattr(worker.TwoModelASM, "load", fake("asm"))
+    cfg = EvalConfig(name="x", controller=controller, planner=PlannerConfig(task_source="vlm"))
+    if controller == "selector":
+        cfg.selector_path = "asm.json"
+    if controller == "takeover":
+        cfg.takeover_steps = (3, 9)
+        cfg.planner.task_source = "rule"
+    cfg.validate()
+    machine = MachineConfig(default_ckpt="weights/a.pt")
+    endpoints, _ = build_server_plan(cfg, machine, tmp_path, socket_dir=tmp_path)
+    built = worker.build_controller(cfg, endpoints, machine)
+
+    kinds = {
+        "planner": PickAndPlaceController,
+        "selector": SelectorController,
+        "takeover": TakeoverController,
+        "null": NullController,
+    }
+    if controller != "vla":
+        assert type(built) is kinds[controller]
+    if cfg.needs_policy_server():
+        policy = built if controller == "vla" else built.policy
+        assert policy.kwargs["policy_ckpt_path"] == str(REPO_ROOT / "weights/a.pt")
+        assert policy.kwargs["unix_socket"] == str(tmp_path / "policy.sock")
 
 
 def test_work_planning_sharding_and_resume(tmp_path) -> None:

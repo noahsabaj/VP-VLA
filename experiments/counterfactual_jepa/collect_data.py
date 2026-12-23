@@ -13,6 +13,7 @@ import argparse
 import json
 import os
 import time
+import zipfile
 from pathlib import Path
 from typing import Any
 
@@ -34,6 +35,7 @@ from .disturbances import (
     transform_action,
     verify_snapshot_determinism,
 )
+from .storage import save_npz
 
 IMAGE_SIZE = 224
 MAX_H = max(HORIZONS)
@@ -300,7 +302,7 @@ def collect_counterfactual_triplets(
     *,
     anchors_per_regime: int,
     seed: int,
-) -> tuple[dict[str, np.ndarray], float]:
+) -> dict[str, np.ndarray]:
     """Collect exact paired counterfactual test triplets across all 4 regimes and all 4 horizons.
 
     From each anchor state s_t under fixed hidden disturbance u:
@@ -401,26 +403,49 @@ def collect_counterfactual_triplets(
             dist_params[idx] = dist.to_vector()
             idx += 1
 
-    return (
-        {
-            "horizons": np.array(HORIZONS, dtype=np.int32),
-            "rgb_t": rgb_t,
-            "rgb_obs": rgb_obs,
-            "rgb_cf": rgb_cf,
-            "state_t": state_t,
-            "state_obs": state_obs,
-            "state_cf": state_cf,
-            "contact_t": contact_t,
-            "contact_obs": contact_obs,
-            "contact_cf": contact_cf,
-            "a_fac": a_fac,
-            "a_cf": a_cf,
-            "task_id": task_ids,
-            "regime_id": regime_ids,
-            "dist_params": dist_params,
-        },
-        max_det_err,
-    )
+    return {
+        "horizons": np.array(HORIZONS, dtype=np.int32),
+        "rgb_t": rgb_t,
+        "rgb_obs": rgb_obs,
+        "rgb_cf": rgb_cf,
+        "state_t": state_t,
+        "state_obs": state_obs,
+        "state_cf": state_cf,
+        "contact_t": contact_t,
+        "contact_obs": contact_obs,
+        "contact_cf": contact_cf,
+        "a_fac": a_fac,
+        "a_cf": a_cf,
+        "task_id": task_ids,
+        "regime_id": regime_ids,
+        "dist_params": dist_params,
+        "snapshot_max_det_err": np.float64(max_det_err),
+    }
+
+
+def select_goal_and_nominal(
+    dist_outcomes: np.ndarray, nom_outcomes: np.ndarray, rng: np.random.Generator
+) -> tuple[int, int]:
+    """Choose a goal candidate and the nominal model's first attempt at it.
+
+    Prefers goals whose first attempt misses by more than 2.5 cm under the disturbance, drawn uniformly to
+    avoid picking extreme outliers. If every attempt succeeds, takes the pair at the 75th percentile of error.
+    """
+    ro = np.array(READOUT_INDICES, dtype=np.int64)
+    pairs: list[tuple[float, int, int]] = []
+    for g_i in range(len(dist_outcomes)):
+        y_g = dist_outcomes[g_i, ro]
+        nom_dists = np.linalg.norm(nom_outcomes[:, ro] - y_g[None, :], axis=1)
+        n_i = int(np.argmin(nom_dists))
+        real_err = float(np.linalg.norm(dist_outcomes[n_i, ro] - y_g))
+        pairs.append((real_err, g_i, n_i))
+    failing_pairs = [p for p in pairs if p[0] > 0.025]
+    if failing_pairs:
+        _, goal, nominal = failing_pairs[int(rng.integers(0, len(failing_pairs)))]
+    else:
+        pairs.sort(key=lambda item: item[0])
+        _, goal, nominal = pairs[len(pairs) * 3 // 4]
+    return goal, nominal
 
 
 def collect_hindsight_planning_tasks(
@@ -515,22 +540,7 @@ def collect_hindsight_planning_tasks(
                 st_n, _ = extract_physical_state(adapter.env, cur)
                 nom_outcomes[c_i] = st_n
 
-            # Choose an unbiased achievable goal candidate whose nominal attempt fails under disturbance u
-            # (avoids cherry-picking extreme worst-case outliers while guaranteeing non-trivial recovery tasks).
-            ro = np.array(READOUT_INDICES, dtype=np.int64)
-            pairs: list[tuple[float, int, int]] = []
-            for g_i in range(num_candidates):
-                y_g = dist_outcomes[g_i, ro]
-                nom_dists = np.linalg.norm(nom_outcomes[:, ro] - y_g[None, :], axis=1)
-                n_i = int(np.argmin(nom_dists))
-                real_err = float(np.linalg.norm(dist_outcomes[n_i, ro] - y_g))
-                pairs.append((real_err, g_i, n_i))
-            failing_pairs = [p for p in pairs if p[0] > 0.025]
-            if failing_pairs:
-                _, chosen_goal, chosen_nom = failing_pairs[int(rng.integers(0, len(failing_pairs)))]
-            else:
-                pairs.sort(key=lambda item: item[0])
-                _, chosen_goal, chosen_nom = pairs[len(pairs) * 3 // 4]
+            chosen_goal, chosen_nom = select_goal_and_nominal(dist_outcomes, nom_outcomes, rng)
 
             # Restore snapshot cleanly before next episode.
             restore_snapshot(adapter.env, snap, dist=nominal_dist)
@@ -570,6 +580,23 @@ def collect_hindsight_planning_tasks(
     }
 
 
+def stage_is_collected(path: Path, settings: dict[str, Any]) -> bool:
+    """Whether `path` holds this stage. A file that cannot be shown to match `settings` is an error."""
+    if not path.is_file():
+        return False
+    try:
+        with np.load(path) as saved:
+            recorded = json.loads(saved["settings"].item())
+    except (EOFError, KeyError, ValueError, zipfile.BadZipFile):
+        recorded = "unreadable or not recorded"
+    if recorded != settings:
+        raise ValueError(
+            f"Cannot reuse {path}. Its settings are {recorded}, but this run needs {settings}. "
+            "Choose a new --out-dir, or pass --force to replace all stages."
+        )
+    return True
+
+
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description="Collect SimplerEnv counterfactual JEPA stress-test dataset.")
     parser.add_argument("--out-dir", type=Path, required=True, help="Output directory for .npz datasets.")
@@ -583,7 +610,8 @@ def main(argv: list[str] | None = None) -> None:
         "--factual-eps-per-cell",
         type=int,
         default=10,
-        help="Factual episodes per (task, regime) cell (default 10 -> 120 eps x 30 windows = 3600 transitions).",
+        help="Factual episodes per (task, regime) cell (default 10: 96 training and 24 validation episodes). The "
+        "number of training windows depends on the horizon.",
     )
     parser.add_argument("--factual-steps", type=int, default=40, help="Steps per factual rollout episode.")
     parser.add_argument("--val-fraction", type=float, default=0.2, help="Fraction of factual episodes held for val.")
@@ -595,124 +623,65 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument(
         "--force",
         action="store_true",
-        help="Overwrite existing stage .npz outputs instead of resuming.",
+        help="Collect every stage again and replace existing .npz files.",
     )
     args = parser.parse_args(argv)
 
-    from vpvla.sim.adapter import SimplerAdapter, ensure_headless_env
-
-    ensure_headless_env()
-    args.out_dir.mkdir(parents=True, exist_ok=True)
-
+    stages = (
+        (
+            args.out_dir / "factual_rollouts.npz",
+            collect_factual_rollouts,
+            {
+                "episodes_per_task_regime": args.factual_eps_per_cell,
+                "val_fraction": args.val_fraction,
+                "episode_steps": args.factual_steps,
+                "seed": args.seed,
+            },
+        ),
+        (
+            args.out_dir / "counterfactual_test.npz",
+            collect_counterfactual_triplets,
+            {"anchors_per_regime": args.test_anchors_per_regime, "seed": args.seed + 1000},
+        ),
+        (
+            args.out_dir / "hindsight_planning.npz",
+            collect_hindsight_planning_tasks,
+            {
+                "tasks_per_regime": args.hindsight_tasks_per_regime,
+                "horizon": args.hindsight_horizon,
+                "num_candidates": args.hindsight_candidates,
+                "seed": args.seed + 2000,
+            },
+        ),
+    )
     t0 = time.perf_counter()
-    print(f"[collect_data] Initializing SimplerAdapter for {len(TASKS)} WidowX tasks...", flush=True)
-    adapters = {
-        task: SimplerAdapter(task, args.simplerenv_path, max_episode_steps=max(120, args.factual_steps + 40))
-        for task in TASKS
-    }
+    missing = [stage for stage in stages if args.force or not stage_is_collected(stage[0], stage[2])]
+    print(f"[collect_data] {len(stages) - len(missing)} of {len(stages)} stages already collected", flush=True)
 
-    try:
-        n_cells = len(TASKS) * len(REGIMES)
-        expected_factual_eps = args.factual_eps_per_cell * n_cells
-        factual_path = args.out_dir / "factual_rollouts.npz"
-        n_factual_eps = -1
-        n_tr = 0
-        n_va = 0
-        if not args.force and factual_path.is_file():
-            with np.load(factual_path) as existing:
-                if (
-                    existing["rgb"].shape[0] == expected_factual_eps
-                    and existing["rgb"].shape[1] == args.factual_steps + 1
-                ):
-                    n_factual_eps = int(existing["rgb"].shape[0])
-                    n_tr = int((~existing["is_val"]).sum())
-                    n_va = int(existing["is_val"].sum())
-                    print(
-                        f"[collect_data] 1/3 Reusing existing factual_rollouts.npz: {n_factual_eps} eps "
-                        f"(train={n_tr}, val={n_va})",
-                        flush=True,
-                    )
+    if missing:
+        from vpvla.sim.adapter import SimplerAdapter, ensure_headless_env
 
-        if n_factual_eps < 0:
-            print(
-                f"[collect_data] 1/3 Collecting unpaired factual rollouts "
-                f"({args.factual_eps_per_cell} eps/cell x {n_cells} cells x {args.factual_steps} steps)...",
-                flush=True,
-            )
-            t1 = time.perf_counter()
-            factual = collect_factual_rollouts(
-                adapters,
-                episodes_per_task_regime=args.factual_eps_per_cell,
-                val_fraction=args.val_fraction,
-                episode_steps=args.factual_steps,
-                seed=args.seed,
-            )
-            np.savez(factual_path, **factual)
-            n_factual_eps = int(factual["rgb"].shape[0])
-            n_tr = int((~factual["is_val"]).sum())
-            n_va = int(factual["is_val"].sum())
-            print(
-                f"[collect_data] Saved factual_rollouts.npz: {n_factual_eps} eps "
-                f"(train={n_tr}, val={n_va}) in {time.perf_counter() - t1:.1f}s",
-                flush=True,
-            )
+        ensure_headless_env()
+        args.out_dir.mkdir(parents=True, exist_ok=True)
+        print(f"[collect_data] Initializing SimplerAdapter for {len(TASKS)} WidowX tasks...", flush=True)
+        adapters = {
+            task: SimplerAdapter(task, args.simplerenv_path, max_episode_steps=max(120, args.factual_steps + 40))
+            for task in TASKS
+        }
+        try:
+            for path, collect, settings in missing:
+                print(f"[collect_data] Collecting {path.name} with {settings}...", flush=True)
+                t1 = time.perf_counter()
+                save_npz(path, {"settings": np.array(json.dumps(settings)), **collect(adapters, **settings)})
+                print(f"[collect_data] Saved {path.name} in {time.perf_counter() - t1:.1f}s", flush=True)
+        finally:
+            for ad in adapters.values():
+                ad.close()
 
-        cf_path = args.out_dir / "counterfactual_test.npz"
-        expected_cf_anchors = args.test_anchors_per_regime * len(REGIMES)
-        max_det_err = 0.0
-        reuse_cf = False
-        if not args.force and cf_path.is_file():
-            with np.load(cf_path) as existing_cf:
-                if existing_cf["rgb_t"].shape[0] == expected_cf_anchors:
-                    reuse_cf = True
-                    print(
-                        f"[collect_data] 2/3 Reusing existing counterfactual_test.npz ({expected_cf_anchors} anchors)",
-                        flush=True,
-                    )
-
-        if not reuse_cf:
-            print(
-                f"[collect_data] 2/3 Collecting exact paired counterfactual test triplets "
-                f"({args.test_anchors_per_regime} anchors/regime x {len(REGIMES)} regimes "
-                f"x {len(HORIZONS)} horizons)...",
-                flush=True,
-            )
-            t2 = time.perf_counter()
-            cf_test, max_det_err = collect_counterfactual_triplets(
-                adapters,
-                anchors_per_regime=args.test_anchors_per_regime,
-                seed=args.seed + 1000,
-            )
-            np.savez(cf_path, **cf_test)
-            print(
-                f"[collect_data] Saved counterfactual_test.npz: {cf_test['rgb_t'].shape[0]} anchors "
-                f"(snapshot pos max_det_err={max_det_err:.2e}) in {time.perf_counter() - t2:.1f}s",
-                flush=True,
-            )
-
-        print(
-            f"[collect_data] 3/3 Collecting 1-shot hindsight planning tasks "
-            f"({args.hindsight_tasks_per_regime} tasks/regime x {args.hindsight_candidates} cands, "
-            f"h={args.hindsight_horizon})...",
-            flush=True,
-        )
-        t3 = time.perf_counter()
-        hindsight = collect_hindsight_planning_tasks(
-            adapters,
-            tasks_per_regime=args.hindsight_tasks_per_regime,
-            horizon=args.hindsight_horizon,
-            num_candidates=args.hindsight_candidates,
-            seed=args.seed + 2000,
-        )
-        np.savez(args.out_dir / "hindsight_planning.npz", **hindsight)
-        print(
-            f"[collect_data] Saved hindsight_planning.npz: {hindsight['rgb_t'].shape[0]} tasks "
-            f"in {time.perf_counter() - t3:.1f}s",
-            flush=True,
-        )
-    finally:
-        for ad in adapters.values():
-            ad.close()
+    with np.load(args.out_dir / "factual_rollouts.npz") as factual:
+        is_val = factual["is_val"]
+    with np.load(args.out_dir / "counterfactual_test.npz") as cf_test:
+        max_det_err = float(cf_test["snapshot_max_det_err"])
 
     meta = {
         "tasks": list(TASKS),
@@ -721,9 +690,9 @@ def main(argv: list[str] | None = None) -> None:
         "image_size": IMAGE_SIZE,
         "state_dim": STATE_DIM,
         "readout_indices": list(READOUT_INDICES),
-        "factual_episodes": n_factual_eps,
-        "factual_train_episodes": n_tr,
-        "factual_val_episodes": n_va,
+        "factual_episodes": len(is_val),
+        "factual_train_episodes": int((~is_val).sum()),
+        "factual_val_episodes": int(is_val.sum()),
         "factual_steps": args.factual_steps,
         "test_anchors_per_regime": args.test_anchors_per_regime,
         "hindsight_tasks_per_regime": args.hindsight_tasks_per_regime,

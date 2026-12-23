@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 from dataclasses import replace
 from pathlib import Path
 
@@ -10,8 +11,16 @@ import pytest
 
 from vpvla.__main__ import _eval_config, build_parser
 from vpvla.analysis import Run, compare_runs
-from vpvla.config import EvalConfig, LayoutConfig, MachineConfig, NoiseConfig
-from vpvla.provenance import check_identity, eval_provenance, run_lock, source_digest
+from vpvla.config import REPO_ROOT, EvalConfig, LayoutConfig, MachineConfig, NoiseConfig
+from vpvla.provenance import (
+    check_identity,
+    checkout,
+    eval_provenance,
+    open_run,
+    require_clean,
+    run_lock,
+    source_digest,
+)
 from vpvla.runner import orchestrator
 from vpvla.schema import (
     EpisodeRecord,
@@ -58,6 +67,47 @@ def test_config_overrides_and_typo(tmp_path) -> None:
         EvalConfig.from_dict({"name": "x", "depht_noise": "harsh"})
     with pytest.raises(ValueError, match="duplicates"):
         replace(cfg, tasks=[cfg.resolved_tasks()[0]] * 2).validate()
+    for flags, expected in ((["iid19"], ("iid", 19, 48)), (["iid19", "--episodes", "5"], ("iid", 19, 5))):
+        layouts = _eval_config(build_parser().parse_args(["eval", "--config", str(path), "--layouts", *flags])).layouts
+        assert (layouts.mode, layouts.seed, layouts.episodes) == expected
+
+
+def test_eval_command_line_paths_start_at_the_current_folder(tmp_path, monkeypatch) -> None:
+    def paths(folder: Path, *flags: str) -> tuple[str | None, str | None]:
+        monkeypatch.chdir(folder)
+        cfg = _eval_config(build_parser().parse_args(["eval", *flags]))
+        return cfg.policy.ckpt_path, cfg.selector_path
+
+    flags = ("--name", "x", "--ckpt", "a.pt", "--selector", "models/asm.json")
+    here = Path(os.path.realpath(tmp_path))
+    assert paths(tmp_path, *flags) == (str(here / "a.pt"), str(here / "models/asm.json"))
+    # Inside the checkout the manifest does not depend on where the checkout is.
+    assert paths(REPO_ROOT, *flags) == ("a.pt", "models/asm.json")
+    assert paths(REPO_ROOT / "docs", *flags) == ("docs/a.pt", "docs/models/asm.json")
+    assert paths(tmp_path, "--name", "x", "--ckpt", str(REPO_ROOT / "a.pt")) == ("a.pt", None)
+
+    saved = tmp_path / "run.json"
+    saved.write_text(json.dumps(EvalConfig(name="x", selector_path="models/asm.json").to_dict()))
+    assert paths(tmp_path, "--config", str(saved)) == (None, "models/asm.json")
+
+
+@pytest.mark.parametrize(
+    ("args", "forwarded"),
+    [
+        (["--check"], ["--check"]),
+        (["--", "--check"], ["--check"]),
+        (["ls", "-l", "--check"], ["ls", "-l", "--check"]),
+        (["--", "ls", "--check"], ["ls", "--check"]),
+    ],
+)
+def test_gpu_guard_command_line(monkeypatch, args, forwarded) -> None:
+    from vpvla import __main__
+    from vpvla.runner import gpu_guard
+
+    calls = []
+    monkeypatch.setattr(gpu_guard, "main", lambda argv: calls.append(argv[1:] if argv[0] == "--" else argv))
+    __main__.main(["gpu-guard", *args])
+    assert calls == [forwarded]
 
 
 def test_all_paper_configs_are_valid() -> None:
@@ -92,6 +142,44 @@ def test_runtime_and_model_identity(tmp_path) -> None:
         check_identity(before, eval_provenance(cfg, machine))
     with pytest.raises(ValueError, match="source_sha256"):
         check_identity(before, {**before, "source_sha256": "other-source"})
+
+
+def test_only_identified_unmodified_checkouts_are_clean(tmp_path, monkeypatch) -> None:
+    monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path.parent))
+    unknown = checkout(tmp_path)
+    assert unknown == {"commit": "unknown", "dirty": None}
+    clean = {"commit": "abc", "dirty": False, "simulator": {"commit": "def", "dirty": False}}
+    require_clean(clean)
+    require_clean(clean, "abc", "run")
+    for bad in (
+        {**clean, "dirty": None},
+        {**clean, "dirty": True},
+        {**clean, "commit": "unknown"},
+        {**clean, "simulator": unknown},
+        {**clean, "simulator": {"commit": "def", "dirty": True}},
+        {**clean, "simulator": {"commit": "unknown", "dirty": False}},
+        {k: v for k, v in clean.items() if k != "simulator"},
+        {**unknown, "simulator": unknown},
+        {},
+    ):
+        with pytest.raises(ValueError, match="source revision in demo"):
+            require_clean(bad, bad.get("commit"), "demo")
+    with pytest.raises(ValueError, match="source revision"):
+        require_clean(clean, "other")
+
+
+@pytest.mark.parametrize("dirty", [None, True])
+def test_legacy_resume_needs_a_checkout_known_to_be_clean(tmp_path, monkeypatch, dirty) -> None:
+    from contextlib import nullcontext
+
+    cfg = EvalConfig(name="legacy", controller="null", layouts=LayoutConfig.parse("iid22", episodes=1), resume=True)
+    machine = MachineConfig(runs_dir=str(tmp_path), simpler_python=__file__, simplerenv_path=str(tmp_path))
+    write_manifest(tmp_path / "legacy", RunManifest("legacy", cfg.to_dict(), git_commit="abc"))
+    monkeypatch.setattr(orchestrator, "eval_provenance", lambda *_: {"commit": "abc", "dirty": dirty})
+    monkeypatch.setattr(orchestrator, "model_servers", lambda *_: nullcontext(None))
+    monkeypatch.setattr(orchestrator, "_launch_workers", lambda *_: None)
+    with pytest.raises(ValueError, match="Legacy manifest"):
+        orchestrator.run_eval(cfg, machine)
 
 
 def test_run_lock_is_exclusive_and_recovers(tmp_path) -> None:
@@ -130,15 +218,90 @@ def test_record_only_needed_services_for_evaluation():
     assert set(eval_provenance(cfg, machine)["environment"]) == {"simpler", "sam31", "vlm"}
 
 
+def test_depth_and_vlm_weights_are_inputs_even_without_local_files(tmp_path) -> None:
+    from vpvla.config import DEFAULT_DEPTH_MODEL
+
+    machine = MachineConfig()
+    cfg = EvalConfig(name="depth", controller="planner")
+    assert set(eval_provenance(cfg, machine)["inputs"]) == {"planner_sam"}
+    cfg.planner.task_source = "vlm"
+    cfg.planner.depth_completion = "monocular"
+    inputs = eval_provenance(cfg, machine)["inputs"]
+    assert inputs["depth"] == {"model_id": DEFAULT_DEPTH_MODEL, "sha256": None}
+    (tmp_path / "model.safetensors").write_bytes(b"depth weights")
+    cfg.planner.depth_model = str(tmp_path)
+    local = eval_provenance(cfg, machine)["inputs"]
+    assert local["depth/model.safetensors"]["sha256"] and "depth" not in local
+    cfg = EvalConfig(name="hub", controller="vla")
+    cfg.policy.ckpt_path = str(tmp_path / "model.safetensors")
+    cfg.policy.vlm_extra_args = ["--model-path", "Qwen/other"]
+    assert eval_provenance(cfg, machine)["inputs"]["vlm"] == {"model_id": "Qwen/other", "sha256": None}
+
+
+def test_relative_inputs_start_at_the_repository(tmp_path, monkeypatch) -> None:
+    from vpvla.runner import validate_machine_for_config
+
+    repo, elsewhere = tmp_path / "repo", tmp_path / "elsewhere"
+    (repo / "sim").mkdir(parents=True)
+    elsewhere.mkdir()
+    (repo / "sim/python").write_text("")
+    (elsewhere / "asm.json").write_text("caller")
+    (elsewhere / "p.pt").write_text("caller")
+    for module in ("vpvla.config", "vpvla.provenance", "vpvla.runner.orchestrator"):
+        monkeypatch.setattr(f"{module}.REPO_ROOT", repo)
+    monkeypatch.setattr("vpvla.provenance.source_digest", lambda *_: "source")
+    monkeypatch.chdir(elsewhere)
+    python = "sim/python"
+    machine = MachineConfig(
+        simpler_python=python, starvla_python=python, sam31_python=python, vlm_python=python, simplerenv_path="sim"
+    )
+    monkeypatch.setattr("vpvla.environment.inventory", lambda *_: {})
+    cfg = EvalConfig(name="s", controller="selector", selector_path="asm.json")
+    cfg.policy.ckpt_path = "p.pt"
+    with pytest.raises(FileNotFoundError, match=f"checkpoint not found: {repo / 'p.pt'}"):
+        validate_machine_for_config(cfg, machine)
+    (repo / "p.pt").write_text("repo")
+    with pytest.raises(FileNotFoundError, match="vlm model directory not found"):
+        validate_machine_for_config(cfg, machine)
+    cfg.policy.vlm_extra_args = ["--model-path=Qwen/hub-id"]
+    with pytest.raises(FileNotFoundError, match="Selector"):
+        validate_machine_for_config(cfg, machine)
+    (repo / "asm.json").write_text("repo")
+    validate_machine_for_config(cfg, machine)
+    recorded = eval_provenance(cfg, machine)
+    inputs = recorded["inputs"]
+    assert "simulator" in recorded
+    assert inputs["selector"]["path"] == str((repo / "asm.json").resolve())
+    assert inputs["checkpoint"]["path"] == str((repo / "p.pt").resolve())
+
+
+def test_open_run_refuses_a_different_run(tmp_path) -> None:
+    config, meta = {"seed": 1, "gpu": 0}, {"source_sha256": "a", "inputs": {}}
+    root = tmp_path / "study"
+    root.mkdir()
+    open_run(root, "study", config, meta)
+    manifest = (root / "run.json").read_bytes()
+    open_run(root, "study", {**config, "gpu": 1}, meta, ignore={"gpu"})
+    with pytest.raises(ValueError, match="fields gpu"):
+        open_run(root, "study", {**config, "gpu": 1}, meta)
+    with pytest.raises(ValueError, match="holds run 'study'"):
+        open_run(root, "renamed", config, meta)
+    with pytest.raises(ValueError, match="source_sha256 changed"):
+        open_run(root, "study", config, {**meta, "source_sha256": "b"})
+    assert (root / "run.json").read_bytes() == manifest
+    with pytest.raises(FileExistsError, match="Unversioned"):
+        open_run(tmp_path, "study", config, meta)
+
+
 def test_real_launch_path_and_resume_checks(tmp_path, monkeypatch) -> None:
     from contextlib import nullcontext
 
     cfg = EvalConfig(name="demo", controller="null", layouts=LayoutConfig.parse("iid22", episodes=2))
     machine = MachineConfig(runs_dir=str(tmp_path), simpler_python=__file__, simplerenv_path=str(tmp_path))
-    monkeypatch.setattr(orchestrator, "ServerManager", lambda *_: nullcontext(None))
+    monkeypatch.setattr(orchestrator, "model_servers", lambda *_: nullcontext(None))
     calls = []
 
-    def launch(cfg, machine, endpoints, run_dir, shards, jobs, logs):
+    def launch(cfg, machine, endpoints, run_dir, shards, logs):
         for shard in shards:
             for task, ep in shard:
                 calls.append((task, ep))

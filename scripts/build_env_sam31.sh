@@ -30,17 +30,18 @@ ${PY} -m pip install torch==2.10.0 torchvision --index-url https://download.pyto
 
 stage "3/5 Meta sam3 @ ${SAM3_COMMIT:0:7} + server deps"
 if [ ! -d "${SAM3_SRC}/.git" ]; then git clone "${SAM3_REPO}" "${SAM3_SRC}" || fail "git clone"; fi
-git -C "${SAM3_SRC}" fetch -q origin && git -C "${SAM3_SRC}" checkout -q "${SAM3_COMMIT}" || fail "checkout"
+git -C "${SAM3_SRC}" fetch -q origin || fail "git fetch"
+git -C "${SAM3_SRC}" checkout -q "${SAM3_COMMIT}" || fail "checkout"
 ${PY} -m pip install -e "${SAM3_SRC}" || fail "sam3"
-${PY} -m pip install -q einops pycocotools psutil websockets msgpack pillow \
+${PY} -m pip install -q einops pycocotools psutil "websockets>=15" msgpack pillow \
   "numpy>=1.26,<2" "opencv-python-headless<4.12" || fail "server deps"
 
-stage "4/5 download sam3.1_multiplex.pt (HF_HOME=${HF_HOME:-~/.cache/huggingface})"
-${PY} -c "from huggingface_hub import hf_hub_download as d; print(d('facebook/sam3.1', 'sam3.1_multiplex.pt'))" \
+stage "4/5 download and check the pinned checkpoint (HF_HOME=${HF_HOME:-~/.cache/huggingface})"
+PYTHONPATH="${REPO}" ${PY} -c "from vpvla.services.sam31 import default_checkpoint; print(default_checkpoint())" \
   || fail "download (license accepted and logged in?)"
 
 stage "5/5 smoke test: load SAM 3.1 via vpvla.services.sam31"
-PYTHONPATH="${REPO}" ${PY} - <<'PYEOF'
+PYTHONPATH="${REPO}" ${PY} - <<'PYEOF' || fail "smoke test"
 import time, numpy as np, torch
 from vpvla.services.sam31 import SAM31Model
 
@@ -53,6 +54,7 @@ t0 = time.time()
 res = model.segment(a, "a red square")
 dt = time.time() - t0
 print(f"  detections: {res['num_masks']} ({dt * 1000:.0f} ms on {device})")
-if res["num_masks"]:
-    print("  SAM3.1 SMOKE TEST: PASS")
+if not res["num_masks"]:
+    raise SystemExit("  SAM 3.1 SMOKE TEST: no detection")
+print("  SAM 3.1 SMOKE TEST: PASS")
 PYEOF

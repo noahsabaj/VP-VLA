@@ -2,17 +2,13 @@
 
 from __future__ import annotations
 
-import asyncio
-import shutil
-import tempfile
-import threading
-import time
+from contextlib import closing
 from pathlib import Path
-from typing import Any
 
 import numpy as np
 import pytest
 import torch
+from helpers import rpc_server
 
 from experiments.ark_memory.memory_probes import (
     BlackoutTransform,
@@ -30,7 +26,6 @@ from vpvla.live.ark_policy import ArkTemporalDiffusionConfig, ArkTemporalDiffusi
 from vpvla.live.buffer import EpisodePayload, LiveReplayBuffer
 from vpvla.live.network import LiveDiffusionConfig
 from vpvla.services.live_learner import LiveLearnerConfig, LiveLearnerEngine, make_live_learner_handler
-from vpvla.services.rpc import RpcServer
 
 
 def _tiny_ark_cfg(**overrides) -> ArkConfig:
@@ -68,6 +63,20 @@ def _tiny_policy_cfg(**ark_overrides) -> ArkTemporalDiffusionConfig:
     )
 
 
+def _routing_override(pattern: str, shape: tuple[int, int, int, int], threshold: float) -> str | torch.Tensor | None:
+    """Routing for one test pattern. A mask has the shape (batch, layers, time, groups)."""
+    if pattern == "learned":
+        return None
+    if pattern in ("all_kv", "all_linear"):
+        return pattern
+    if pattern == "random_per_layer":
+        return torch.rand(shape) > threshold
+    steps = {"alternating": slice(None, None, 2), "first_only": 0, "last_only": -1}[pattern]
+    mask = torch.zeros(shape, dtype=torch.bool)
+    mask[:, :, steps, :] = True
+    return mask
+
+
 @pytest.mark.parametrize(
     "pattern",
     ["learned", "all_kv", "all_linear", "alternating", "first_only", "last_only", "random_per_layer"],
@@ -87,27 +96,7 @@ def test_ark_sequence_matches_step_decode_exact(pattern: str) -> None:
     b, t_len, d = 2, 13, cfg.d_model
     x = torch.randn((b, t_len, d), dtype=torch.float32)
 
-    override_seq: object
-    if pattern == "learned":
-        override_seq = None
-    elif pattern == "all_kv":
-        override_seq = "all_kv"
-    elif pattern == "all_linear":
-        override_seq = "all_linear"
-    elif pattern == "alternating":
-        m = torch.zeros((b, cfg.num_layers, t_len, cfg.num_kv_groups), dtype=torch.bool)
-        m[:, :, ::2, :] = True
-        override_seq = m
-    elif pattern == "first_only":
-        m = torch.zeros((b, cfg.num_layers, t_len, cfg.num_kv_groups), dtype=torch.bool)
-        m[:, :, 0, :] = True
-        override_seq = m
-    elif pattern == "last_only":
-        m = torch.zeros((b, cfg.num_layers, t_len, cfg.num_kv_groups), dtype=torch.bool)
-        m[:, :, -1, :] = True
-        override_seq = m
-    else:
-        override_seq = torch.rand((b, cfg.num_layers, t_len, cfg.num_kv_groups)) > 0.65
+    override_seq = _routing_override(pattern, (b, cfg.num_layers, t_len, cfg.num_kv_groups), threshold=0.65)
 
     with torch.no_grad():
         seq_out, _ = stack.forward_sequence(x, routing_override=override_seq, compute_router_loss=False)
@@ -257,6 +246,21 @@ def test_ark_causal_rerouting_and_memory_footprint() -> None:
     assert carried["all_kv"]["retained_entries"] == 20 * cfg.num_layers * cfg.num_kv_groups
     assert carried["keep_only_keyframes"]["kv"] < carried["all_kv"]["kv"]
     assert float(torch.max(torch.abs(outputs["all_kv"] - outputs["all_linear"])).item()) > 1e-4
+    assert carried["all_kv"]["async_fifo"] == 0
+    assert carried["all_kv"]["total"] == carried["all_kv"]["recurrent"] + carried["all_kv"]["kv"]
+
+    # Async attention also carries the outputs that are still waiting for their shifted step
+    per_step = {"exp_only": cfg.num_heads * (cfg.head_dim + 1), "full_mixer": cfg.d_model}
+    for mode, size in per_step.items():
+        delayed = ArkStack(_tiny_ark_cfg(async_shift=3, async_mode=mode)).eval()
+        cache = delayed.init_cache(batch_size=2)
+        with torch.no_grad():
+            for t in range(6):
+                delayed.step_decode(xs[t].expand(2, -1), cache, routing_override="all_linear")
+        stats = cache.carried_scalars()
+        assert stats["async_fifo"] == 3 * size * cfg.num_layers
+        assert stats["total"] == stats["recurrent"] + stats["async_fifo"]
+        assert stats["recurrent"] == carried["all_linear"]["total"]
 
 
 def test_sequence_buffer_episode_isolation_and_ring_wrap() -> None:
@@ -344,30 +348,10 @@ def test_ark_live_learner_stateful_rpc_and_checkpoint(tmp_path: Path) -> None:
         checkpoint_dir=str(tmp_path / "ckpts"),
     )
     engine = LiveLearnerEngine(cfg)
-    sock_dir = Path(tempfile.mkdtemp(prefix="vpvla_ark_t_", dir="/tmp"))
-    sock_path = sock_dir / "ark.sock"
-    server = RpcServer(handler=make_live_learner_handler(engine), unix_socket=sock_path, use_shm=False)
-    loop = asyncio.new_event_loop()
-    holder: dict[str, Any] = {}
-
-    def _run_srv() -> None:
-        asyncio.set_event_loop(loop)
-        task = loop.create_task(server.run())
-        holder["task"] = task
-        try:
-            loop.run_until_complete(task)
-        except asyncio.CancelledError:
-            pass
-
-    thread = threading.Thread(target=_run_srv, daemon=True)
-    thread.start()
-    deadline = time.monotonic() + 10.0
-    while not sock_path.exists() and time.monotonic() < deadline:
-        time.sleep(0.02)
-    assert sock_path.exists()
-
-    client = LivePolicyClient(unix_socket=str(sock_path), use_shm=False)
-    try:
+    with (
+        rpc_server(make_live_learner_handler(engine)) as sock_path,
+        closing(LivePolicyClient(unix_socket=str(sock_path), use_shm=False)) as client,
+    ):
         rng = np.random.default_rng(0)
         ep_t = 12
         commit = client.commit_episode(
@@ -405,13 +389,6 @@ def test_ark_live_learner_stateful_rpc_and_checkpoint(tmp_path: Path) -> None:
         client.save_checkpoint(ckpt_file, include_buffer=True)
         loaded = client.load_checkpoint(ckpt_file, load_buffer=True)
         assert loaded["grad_steps"] == 3
-    finally:
-        client.close()
-        if "task" in holder:
-            loop.call_soon_threadsafe(holder["task"].cancel)
-        thread.join(timeout=5.0)
-        loop.close()
-        shutil.rmtree(sock_dir, ignore_errors=True)
 
 
 def test_multistep_rule_planner_probes_and_takeover_advance() -> None:
@@ -526,23 +503,7 @@ def test_async_ark_sequence_matches_step_decode_exact(async_mode: str, async_shi
     b, t_len, d = 2, 11, cfg.d_model
     x = torch.randn((b, t_len, d), dtype=torch.float32)
 
-    override_seq: object
-    if pattern == "learned":
-        override_seq = None
-    elif pattern == "all_kv":
-        override_seq = "all_kv"
-    elif pattern == "all_linear":
-        override_seq = "all_linear"
-    elif pattern == "alternating":
-        m = torch.zeros((b, cfg.num_layers, t_len, cfg.num_kv_groups), dtype=torch.bool)
-        m[:, :, ::2, :] = True
-        override_seq = m
-    elif pattern == "first_only":
-        m = torch.zeros((b, cfg.num_layers, t_len, cfg.num_kv_groups), dtype=torch.bool)
-        m[:, :, 0, :] = True
-        override_seq = m
-    else:
-        override_seq = torch.rand((b, cfg.num_layers, t_len, cfg.num_kv_groups)) > 0.6
+    override_seq = _routing_override(pattern, (b, cfg.num_layers, t_len, cfg.num_kv_groups), threshold=0.6)
 
     with torch.no_grad():
         seq_out, _ = stack.forward_sequence(x, routing_override=override_seq, compute_router_loss=False)
@@ -693,12 +654,14 @@ def test_frozen_vision_cached_features_learner_and_resume(
     assert np.isfinite(engine2.status()["train_loss"])
 
 
-@pytest.mark.parametrize("policy_type", ["ark", "markov"])
-def test_eval_ddim_pairs_noise_without_changing_training_rng(policy_type: str) -> None:
+@pytest.mark.parametrize(
+    ("policy_type", "routing_mode"), [("ark", "learned"), ("ark", "random_budget"), ("markov", "learned")]
+)
+def test_eval_ddim_pairs_noise_without_changing_training_rng(policy_type: str, routing_mode: str) -> None:
     cfg = LiveLearnerConfig(
         policy_type=policy_type,
         model=_tiny_policy_cfg().vision,
-        ark=_tiny_ark_cfg(),
+        ark=_tiny_ark_cfg(routing_mode=routing_mode, target_linear_frac=0.5),
         device="cpu",
         buffer_capacity=16,
         num_candidates=3,
@@ -715,11 +678,227 @@ def test_eval_ddim_pairs_noise_without_changing_training_rng(policy_type: str) -
     rng = torch.get_rng_state()
     chunks = []
     for seed in (123, 456, 123):
-        rpc({"type": "reset_episode"})
+        rpc({"type": "reset_episode", "routing_seed": 11})
+        for _ in range(5):
+            rpc({**request, "type": "observe_step"})
         chunks.append(rpc({**request, "sample_seed": seed})["action_chunk"])
     np.testing.assert_array_equal(chunks[0], chunks[2])
     assert not np.array_equal(chunks[0], chunks[1])
+    rpc({"type": "reset_episode"})
+    rpc({**request, "sample_seed": 1})
     assert torch.equal(rng, torch.get_rng_state())
+
+
+def test_random_budget_routing_follows_the_episode_seed() -> None:
+    engine = LiveLearnerEngine(
+        LiveLearnerConfig(
+            policy_type="ark",
+            model=_tiny_policy_cfg().vision,
+            ark=_tiny_ark_cfg(routing_mode="random_budget", target_linear_frac=0.5),
+            device="cpu",
+            buffer_capacity=16,
+        )
+    )
+    frame, state = np.zeros((3, 32, 32), dtype=np.uint8), np.zeros(8, dtype=np.float32)
+
+    def routing(seed: int | None) -> list[list[float]]:
+        engine.reset_episode("e", routing_seed=seed)
+        return [engine.observe_step(frame, state, session_id="e")["per_layer_kv_frac"] for _ in range(16)]
+
+    first = routing(1)
+    assert first == routing(1) and first != routing(2)
+    assert routing(None) != routing(None)
+    # Layers and steps draw independently
+    assert [a for a, _ in first] != [b for _, b in first] and len({tuple(r) for r in first}) > 2
+    assert 0.25 < np.mean(first) < 0.75
+
+
+@pytest.mark.parametrize("target", [0.85, 0.6, 0.5, 0.4, 0.3, 0.1, 0.0])
+def test_periodic_budget_reaches_its_target_and_keeps_the_first_step(target: float) -> None:
+    torch.manual_seed(4)
+    cfg = _tiny_ark_cfg(routing_mode="periodic_budget", target_linear_frac=target)
+    stack = ArkStack(cfg).eval()
+    x = torch.randn(1, 40, cfg.d_model)
+    with torch.no_grad():
+        seq_out, aux = stack.forward_sequence(x, compute_router_loss=False)
+        cache = stack.init_cache()
+        dec_out = torch.stack([stack.step_decode(x[:, t], cache)[0] for t in range(40)], dim=1)
+    assert float((seq_out - dec_out).abs().max()) < 1e-5
+
+    steps = torch.arange(1000)
+    mask = stack.blocks[0].mixer._resolve_hard_routing(torch.zeros(1000, 2), step_indices=steps)
+    assert torch.equal(aux["r_hard"][0, 0], mask[:40]) and mask[0].all()
+    if target >= 0.5:
+        # The recorded 0.85 runs use this integer stride
+        assert torch.equal(mask[:, 0], steps % {0.85: 7, 0.6: 2, 0.5: 2}[target] == 0)
+    else:
+        assert float((~mask).float().mean()) == pytest.approx(target, abs=0.01)
+
+
+def test_unknown_routing_override_is_rejected_before_memory_changes() -> None:
+    cfg = _tiny_ark_cfg()
+    stack = ArkStack(cfg).eval()
+    cache = stack.init_cache()
+    with pytest.raises(ValueError, match="all_kvs"):
+        stack.step_decode(torch.zeros(1, cfg.d_model), cache, routing_override="all_kvs")
+    with pytest.raises(ValueError, match="all_kvs"):
+        stack.forward_sequence(torch.zeros(1, 3, cfg.d_model), routing_override="all_kvs")
+    assert cache.step == cache.layers[0].step == 0
+
+    model = LiveDiffusionConfig(image_size=32, backbone="mock_levjepa", embed_dim=32, denoiser_width=32, noise_levels=2)
+    engine = LiveLearnerEngine(
+        LiveLearnerConfig(policy_type="ark", model=model, ark=cfg, device="cpu", buffer_capacity=16)
+    )
+    engine.reset_episode()
+    rpc = make_live_learner_handler(engine)
+    request = {"obs_rgb": np.zeros((3, 32, 32), dtype=np.uint8), "obs_state": np.zeros(8, dtype=np.float32)}
+    for kind in ("infer", "observe_step"):
+        with pytest.raises(ValueError, match="all_kvs"):
+            rpc({"type": kind, **request, "routing_override": "all_kvs"})
+    assert engine._caches["default"].step == 0 and not engine._frame_histories["default"]
+    assert rpc({"type": "infer", **request, "routing_override": "all_kv"})["kv_retained_frac"] == 1.0
+
+
+def test_both_ark_loss_branches_receive_the_recorded_previous_action(monkeypatch) -> None:
+    engine = LiveLearnerEngine(
+        LiveLearnerConfig(
+            policy_type="ark",
+            model=_tiny_policy_cfg().vision,
+            ark=_tiny_ark_cfg(),
+            seq_len=4,
+            include_prev_action=True,
+            device="cpu",
+            batch_size=4,
+            iid_batch_size=32,
+            buffer_capacity=32,
+            update_mode="offline",
+        )
+    )
+    actions = np.arange(1, 13, dtype=np.float32)[:, None] * np.full(7, 1e-3, dtype=np.float32)
+    engine.commit_episode(
+        {
+            "frames": np.zeros((12, 3, 32, 32), dtype=np.uint8),
+            "states": np.tile(np.arange(12, dtype=np.float32)[:, None], (1, 8)),
+            "actions": actions,
+            "intervened": np.ones(12, dtype=np.bool_),
+            "success": True,
+        }
+    )
+    batch = engine.buffer.sample_imitation_batch(64)
+    step = batch["obs_state"][:, 0]
+    assert 0 in step
+    torch.testing.assert_close(batch["prev_actions"][:, 0], step * 1e-3)
+
+    seen = []
+    build = engine.train_model._build_step_tokens
+
+    def spy(vis, state, prev, task):
+        seen.append(prev)
+        return build(vis, state, prev, task)
+
+    monkeypatch.setattr(engine.train_model, "_build_step_tokens", spy)
+    engine.train_steps(1)
+    sequence, single = seen
+    assert sequence.shape == (4, 4, 7) and single.shape == (32, 1, 7)
+    assert float(sequence.max()) > 0 and float(single.max()) > 0
+
+
+def test_levjepa_extractor_takes_patches_and_cls_from_the_two_requested_blocks(monkeypatch) -> None:
+    import sys
+    from dataclasses import replace
+    from types import SimpleNamespace
+
+    from vpvla.live import vision
+
+    spec = vision.FROZEN_BACKBONE_SPECS["levjepa"]
+    calls = []
+
+    class Encoder(torch.nn.Module):
+        single_output = False
+
+        def __init__(self) -> None:
+            super().__init__()
+            self.blocks = torch.nn.ModuleList(torch.nn.Identity() for _ in range(4))
+
+        def forward(self, clip):
+            assert self.out_layers == [2, 3] and clip.shape == (1, 3, 2, 224, 224)
+            outs = [torch.full((1, 1 + 2 * spec.num_patches, spec.feature_dim), float(i)) for i in self.out_layers]
+            return outs[-1] if self.single_output else outs
+
+    class Model(torch.nn.Module):
+        def __init__(self) -> None:
+            super().__init__()
+            self.encoder = Encoder()
+            self.config = SimpleNamespace(_commit_hash="abc123")
+
+    def load(model_id, **kwargs):
+        calls.append((model_id, kwargs))
+        return Model()
+
+    fake_library = SimpleNamespace(AutoModel=SimpleNamespace(from_pretrained=load))
+    monkeypatch.setitem(sys.modules, "transformers", fake_library)
+    extractor = vision.FrozenVisionExtractor("levjepa")
+    tokens = extractor.encode_step(np.zeros((3, 32, 32), dtype=np.uint8))
+    assert tokens.shape == (1, *extractor.feature_shape)
+    assert tokens[:, 0].unique().tolist() == [3.0] and tokens[:, 1:].unique().tolist() == [2.0]
+    assert extractor.revision == "abc123"
+    extractor._model.encoder.single_output = True
+    with pytest.raises(RuntimeError, match="penultimate"):
+        extractor.encode_step(np.zeros((3, 32, 32), dtype=np.uint8))
+
+    monkeypatch.setitem(vision.FROZEN_BACKBONE_SPECS, "levjepa", replace(spec, revision="abc123"))
+    vision.FrozenVisionExtractor("levjepa")
+    vision.FrozenVisionExtractor("levjepa", model_id="other/model")
+    assert calls == [
+        (spec.default_model_id, {"trust_remote_code": True}),
+        (spec.default_model_id, {"trust_remote_code": True, "revision": "abc123"}),
+        ("other/model", {"trust_remote_code": True}),
+    ]
+
+
+def test_loaded_vision_revision_is_reported_and_saved(tmp_path) -> None:
+    model = LiveDiffusionConfig(image_size=32, backbone="mock_vit", embed_dim=32, denoiser_width=32, noise_levels=2)
+    engine = LiveLearnerEngine(LiveLearnerConfig(model=model, device="cpu", buffer_capacity=16, update_mode="offline"))
+    engine.vision_extractor.revision = "abc123"
+    assert engine.status()["vision_revision"] == "abc123"
+    path = engine.save_checkpoint(tmp_path / "step.pt", include_buffer=False)
+    saved = torch.load(path, weights_only=True)
+    assert saved.pop("vision_revision") == "abc123"
+    torch.save(saved, path)
+    assert engine.load_checkpoint(path)["grad_steps"] == 0
+
+
+def test_markov_and_ark_policies_sample_the_same_chunk_from_the_same_denoiser(monkeypatch) -> None:
+    """The two study arms may differ in their features, not in the sampler or in the choice of a candidate."""
+    from vpvla.live.network import LiveDiffusionPolicy
+
+    cfg = _tiny_policy_cfg()
+    markov, ark = LiveDiffusionPolicy(cfg.vision).eval(), ArkTemporalDiffusionPolicy(cfg).eval()
+
+    def fake_noise(noised, t):
+        return torch.sin(3.0 * noised) * (1.0 + t.view(-1, 1, 1))
+
+    monkeypatch.setattr(markov, "_predict_noise", lambda vis, state, noised, t, task: fake_noise(noised, t))
+    monkeypatch.setattr(ark, "_predict_noise", lambda mem, vis, state, noised, t, task: fake_noise(noised, t))
+    frame, state = torch.zeros(3, 32, 32, dtype=torch.uint8), torch.zeros(8)
+    for eta in (0.0, 1.0):
+        a = markov.sample_chunks(frame, state, eta=eta, generator=torch.Generator().manual_seed(2))
+        b = ark.sample_chunks_step(frame, state, ark.init_cache(), eta=eta, generator=torch.Generator().manual_seed(2))
+        np.testing.assert_array_equal(a[0], b[0])
+        np.testing.assert_array_equal(a[2], b[2])
+        assert a[1] == b[1] > 0
+
+
+def test_chunk_choice_prefers_safe_steps_near_the_median() -> None:
+    from vpvla.live.diffusion import select_chunk
+
+    candidates = np.zeros((5, 2, 7))
+    candidates[:, :, 0] = np.array([0.001, 0.002, 0.004, 0.2, 0.3])[:, None]
+    chunk, spread = select_chunk(candidates, 0.035)
+    assert chunk[0, 0] == 0.002
+    assert spread == pytest.approx(np.std(candidates[:, 0, 0]) / 3)
+    chunk, spread = select_chunk(candidates[3:4], 0.035)
+    assert chunk[0, 0] == 0.2 and spread == 0.0
 
 
 def test_offline_ark_runner_trains_and_keeps_identical_snapshot(tmp_path, monkeypatch) -> None:
@@ -769,6 +948,9 @@ def test_offline_ark_runner_trains_and_keeps_identical_snapshot(tmp_path, monkey
         task, idx, ctrl = kwargs["task_name"], kwargs["episode_id"], kwargs["controller"]
         if ctrl.commit_to_learner:
             assert not engine.status()["paused"]
+            ctrl.monitor.start_episode(f"{task}/{idx}", first_look_stats={})
+            assert ctrl.monitor.check_pre_step(0, policy_version=0) == "seed_episode"
+            assert ctrl.monitor.cfg.handback_mode == "finish"
             client.commit_episode(
                 frames=np.full((5, 3, 32, 32), idx, dtype=np.uint8),
                 states=np.zeros((5, 8), dtype=np.float32),
@@ -944,7 +1126,7 @@ def test_assisted_placement_replays_prefix_and_refreshes_marker_only_after_hando
     class Engine:
         cfg = SimpleNamespace(policy_type="ark")
 
-        def reset_episode(self, session):
+        def reset_episode(self, session, *, routing_seed):
             frames.clear()
 
         def status(self):
@@ -1018,3 +1200,189 @@ def test_retargeted_carry_preserves_pickup_and_lands_at_the_other_center(tmp_pat
     labels[:, 6] = 0
     with pytest.raises(ValueError, match="release"):
         commands(p, "near")
+
+
+def test_two_plate_plans_need_a_detector_only_for_camera_targets(monkeypatch) -> None:
+    from types import SimpleNamespace
+
+    from experiments.ark_memory import run_ark_live as runner
+
+    monkeypatch.setattr(runner, "MPlibPlanner", lambda **kwargs: SimpleNamespace())
+    monkeypatch.setattr("vpvla.controllers.motion.RobotSpheres", lambda **kwargs: None)
+    monkeypatch.setattr(runner, "SAMClient", lambda *args, **kwargs: "sam")
+    image = np.zeros((32, 32, 3), dtype=np.uint8)
+    simulator = runner.ArkLiveRunConfig("demo", target_source="sim")
+    controller, sam, plates = runner._build_planner(simulator, {"host": "localhost"})
+    assert sam is None and plates is None
+    for distance in ("closer to", "farther from"):
+        plan = controller.task_planner.plan("k", f"put the carrot on the plate that is {distance} the camera", image)
+        assert plan.feasible and len(plan.steps) == 1
+
+    # The marker probe draws where the detector finds the plate, also with simulator targets.
+    for cfg in (runner.ArkLiveRunConfig("demo"), simulator):
+        controller, sam, plates = runner._build_planner(cfg, {"host": "localhost", "sam_port": 1})
+        assert controller.task_planner is plates and isinstance(plates, TwoPlatesRuleTaskPlanner) and plates.sam == sam
+
+
+def test_rescue_step_follows_the_task_length_unless_it_is_given() -> None:
+    from experiments.ark_memory.run_ark_live import ArkLiveRunConfig
+
+    two_step = ["TwoStepSpoonAndCarrot-v0"]
+    assert ArkLiveRunConfig("demo").rescue_step == 55
+    assert ArkLiveRunConfig("demo", tasks=two_step).rescue_step == 144
+    explicit = ArkLiveRunConfig("demo", tasks=two_step, rescue_step=55)
+    assert explicit.rescue_step == 55 and ArkLiveRunConfig.from_dict(explicit.to_dict()) == explicit
+    # Archived configurations predate the batch schedule.
+    archived = {k: v for k, v in explicit.to_dict().items() if k not in ("batch_collect_episodes", "batch_train_steps")}
+    assert ArkLiveRunConfig.from_dict(archived) == explicit
+
+
+def test_final_checkpoint_refuses_a_run_stopped_before_its_budget(tmp_path) -> None:
+    import json
+
+    from experiments.ark_memory.common import final_checkpoint
+
+    (tmp_path / "config.json").write_text(json.dumps({"minutes": 12}))
+    rows = [
+        {"active_wall_seconds": 480.0, "probe_tag": "min_008"},
+        {"active_wall_seconds": 724.7, "probe_tag": "min_012"},
+    ]
+    curve = tmp_path / "live_curve.jsonl"
+    curve.write_text("".join(json.dumps(row) + "\n" for row in rows))
+    assert final_checkpoint(tmp_path) == (rows[-1], tmp_path / "checkpoints/min_012.pt")
+    curve.write_text(json.dumps(rows[0]) + "\n")
+    with pytest.raises(ValueError, match="No final training probe"):
+        final_checkpoint(tmp_path)
+
+
+def test_placement_accepts_only_complete_checkpoints_on_unseen_layouts(tmp_path) -> None:
+    import json
+
+    from experiments.ark_memory.placement import ARMS, Prefix, checkpoints
+    from vpvla.schema import EpisodeRecord, append_episode
+
+    for arm in ARMS:
+        run = tmp_path / f"ark_memory_runs/p1_cue_{arm}_12m"
+        record = EpisodeRecord("t/e100/3", "t", 3, 100, True, "put", True, 5, 1.0)
+        append_episode(run / "train_rollouts", record)
+        (run / "config.json").write_text(json.dumps({"minutes": 12}))
+        row = {"active_wall_seconds": 724.7, "probe_tag": "min_012", "train_episodes": 1}
+        (run / "live_curve.jsonl").write_text(json.dumps(row) + "\n")
+    seen, unseen = (Prefix(i, np.zeros((3, 3)), np.zeros((9, 7)), 7, {}, Path("demo.npz")) for i in (3, 171))
+    assert checkpoints(tmp_path, [unseen])["ark"] == run / "checkpoints/min_012.pt"
+    with pytest.raises(ValueError, match="Overlapping"):
+        checkpoints(tmp_path, [seen])
+    (run / "live_curve.jsonl").write_text(json.dumps({**row, "active_wall_seconds": 480.0}) + "\n")
+    with pytest.raises(ValueError, match="No final training probe"):
+        checkpoints(tmp_path, [unseen])
+
+
+@pytest.mark.parametrize(
+    "name, inputs",
+    [
+        ("frozen", {"settings": (None, Path("policy.pt"))}),
+        ("placement", {"examples": [], "checkpoints": {}}),
+        ("retarget", {"examples": []}),
+    ],
+)
+def test_recheck_launchers_reject_an_unidentified_checkout(tmp_path, monkeypatch, name, inputs) -> None:
+    import importlib
+
+    from vpvla.config import MachineConfig
+
+    module = importlib.import_module(f"experiments.ark_memory.{name}")
+    source = {"commit": "abc", "dirty": None, "simulator": {"commit": "abc", "dirty": False}}
+    for function, value in {**inputs, "require_gpu0": None, "ensure_headless_env": None, "provenance": source}.items():
+        monkeypatch.setattr(module, function, lambda *_, _value=value, **__: _value)
+    monkeypatch.setattr(MachineConfig, "resolve", lambda: MachineConfig())
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+    with pytest.raises(ValueError, match="Modified or unknown source revision"):
+        module.run(tmp_path, tmp_path / "out")
+
+
+def test_recheck_scorer_and_runner_agree_on_every_condition() -> None:
+    from experiments.ark_memory.frozen import BLACKOUT, TWO_STEP, variants
+    from experiments.ark_memory.rechecks import SEEDS, design
+    from experiments.ark_memory.run_ark_live import ArkLiveRunConfig
+
+    routing = {"all_linear": "all_linear", "all_kv": "all_kv", "periodic_15pct": "periodic_budget"}
+    ran = set()
+    for arm in BLACKOUT + TWO_STEP:
+        kind = arm.removeprefix("p2_5way_").removeprefix("p3_twostep_")
+        cfg = ArkLiveRunConfig(
+            arm,
+            policy_type="markov" if kind == "markov" else "ark",
+            ark_routing_mode=routing.get(kind, "learned"),
+            probe="blackout" if arm in BLACKOUT else "none",
+        )
+        for seed in SEEDS:
+            ran |= {(arm, seed, "native" if mode == "learned" else mode) for mode in variants(cfg, seed)}
+    assert ran == set(design())
+
+
+def test_checking_archived_rechecks_loads_no_model_or_simulator() -> None:
+    import subprocess
+    import sys
+
+    from vpvla.config import REPO_ROOT
+
+    code = "import sys, experiments.ark_memory.rechecks; print({'torch', 'vpvla.sim.adapter'} & set(sys.modules))"
+    result = subprocess.run([sys.executable, "-c", code], cwd=REPO_ROOT, capture_output=True, text=True, check=True)
+    assert result.stdout.strip() == "set()"
+
+
+def test_run_script_launches_every_arm_that_the_rechecks_need(tmp_path) -> None:
+    import os
+    import subprocess
+
+    from experiments.ark_memory.common import BLACKOUT, TWO_STEP
+    from experiments.learning_audit import CUE
+    from vpvla.config import REPO_ROOT
+
+    script = tmp_path / "experiments/ark_memory/run_yilab.sh"
+    script.parent.mkdir(parents=True)
+    script.write_text((REPO_ROOT / "experiments/ark_memory/run_yilab.sh").read_text())
+    launcher = tmp_path / "scripts/gpu0.sh"
+    launcher.parent.mkdir()
+    launcher.write_text('#!/bin/sh\necho "$3"\n')
+    launcher.chmod(0o755)
+
+    def arms(mode: str, **settings: str) -> set[str]:
+        env = {**os.environ, "ARK_OUT_ROOT": str(tmp_path / "out"), "STARVLA_PYTHON": "true", **settings}
+        result = subprocess.run(["bash", script, mode], env=env, capture_output=True, text=True, check=True)
+        return set(result.stdout.split())
+
+    assert arms("fiveway_p2") == set(BLACKOUT)
+    assert arms("twostep") == set(TWO_STEP)
+    assert arms("cue_flash_ab") == set(CUE)
+    assert arms("cue_flash_ab", NAME_SUFFIX="_12m") == {f"{name}_12m" for name in CUE}
+
+
+def test_ark_summary_names_the_grasp_markers_once(tmp_path, monkeypatch) -> None:
+    import json
+
+    import matplotlib.pyplot as plt
+
+    from experiments.ark_memory.plot_ark import main
+
+    run = tmp_path / "ark"
+    run.mkdir()
+    (run / "live_curve.jsonl").write_text(json.dumps({"active_wall_seconds": 60.0, "eval_success": 0.5}) + "\n")
+    mode = {"eval_success": 0.5, "mean_kv_retained_frac": 0.15}
+    (run / "causal_rerouting.json").write_text(json.dumps({"learned": mode, "all_kv": mode}))
+    episode = {
+        "task": "demo",
+        "success": True,
+        "grasp_contact_steps": [1, 2],
+        "router_timeline": [{"step": i, "per_layer_kv_frac": [0.1, 0.9]} for i in range(4)],
+    }
+    (run / "timelines_min_001_learned.json").write_text(json.dumps([episode]))
+    figures = []
+    monkeypatch.setattr(plt, "close", figures.append)
+    main(["--runs", str(run), "--out", str(tmp_path / "summary.png")])
+    monkeypatch.undo()
+    assert (tmp_path / "summary.png").is_file()
+    routing = figures[0].axes[2]
+    assert len(routing.lines) == 2
+    assert [text.get_text() for text in routing.get_legend().get_texts()] == ["grasp"]
+    plt.close(figures[0])

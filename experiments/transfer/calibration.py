@@ -8,11 +8,12 @@ from collections import Counter, defaultdict
 from math import comb
 from pathlib import Path
 
+from experiments.common import read_csv, write_json
 from vpvla.analysis import Run, compare_arms
 from vpvla.controllers.support import normalize_instruction
 from vpvla.schema import matched_keys
 
-from .score import Trial, load_csv
+from .score import Trial
 
 BUDGETS = (2, 4, 8, 16, 32)
 
@@ -213,7 +214,7 @@ def main():
     group.add_argument("--check", action="store_true")
     args = parser.parse_args()
     path = args.directory / "calibration.json"
-    rows = load_csv(args.directory / "paired.csv", Trial)
+    rows = read_csv(args.directory / "paired.csv", Trial)
     if args.check:
         data = json.loads(path.read_text())
         if data["reference_budget"] != 8 or data["results"] != evaluate(rows, data["iid18_policy"]):
@@ -222,7 +223,7 @@ def main():
     else:
         history = calibration_prefix(args.paper_runs)
         data = {"reference_budget": 8, "iid18_policy": history, "results": evaluate(rows, history)}
-        path.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n")
+        write_json(path, data)
 
 
 if __name__ == "__main__":

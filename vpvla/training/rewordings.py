@@ -4,15 +4,15 @@ sets' phrasings and concepts out of them.
 REWORDINGS gives each of SimplerEnv's 4 WidowX tasks and each of the 5 harder scenes 8 rewordings in each of the test
 sets' four families: other words (synonyms), the objects named by what they look like (attributes), other sentence
 forms (order) and the objects named by what they are used for or known for (reasoning).
-planner_demos_to_lerobot.py --reword pairs each demonstration with one rewording of each family (rewording). The visual
-prompts keep the objects of the task's own instruction.
+vpvla/training/export_lerobot.py (`vpvla demos export-lerobot --reword`) pairs each demonstration with one rewording of
+each family (rewording). The visual prompts keep the objects of the task's own instruction.
 
 The exclusion list (TEST_INSTRUCTIONS and EXCLUDED) was fixed on 2026-10-30, before any training rewording was
 written. A training rewording may not be a test instruction (compared in lower case, without punctuation) and may not
 contain an excluded word or phrase (whole words). The test sets are:
-- T2, the four reworded sets of the language study (eval_files/instruction_sets.py): synonyms, attributes, other word
+- T2, the four reworded sets of the language study (vpvla/scenes/instructions.py): synonyms, attributes, other word
   orders and reasoning;
-- T5, the new test scenes (eval_files/novel_scenes.py): new objects, an object and a target that no training task
+- T5, the new test scenes (vpvla/scenes/specs.py): new objects, an object and a target that no training task
   pairs, an object named by what it is not or by the object next to it, and long tasks (a stack built on the plate,
   three pick-and-places in one instruction).
 EXCLUDED holds, for each test family, the words that carry its concepts (its new names, verbs, structures and facts)
@@ -20,7 +20,7 @@ with their close variants. SimplerEnv's own names of the objects stay allowed, a
 instructions too.
 
 Change of 2026-10-30, before any rewording of the harder scenes was written: the harder scenes (T3,
-eval_files/harder_scenes.py) are now in the training (the marriage study's change of that date), so their
+vpvla/scenes/specs.py) are now in the training (the marriage study's change of that date), so their
 instructions and their family's words ("camera", "closer", "farther" ...) left the list, and T5 came in.
 """
 
@@ -30,9 +30,7 @@ from typing import List
 
 from vpvla.scenes import INSTRUCTION_SETS, suite_tasks
 from vpvla.scenes import TASKS as ALL_TASKS
-from vpvla.scenes.instructions import OWN_INSTRUCTIONS, SIMPLER_TASKS
 
-OWN = dict(zip(SIMPLER_TASKS, OWN_INSTRUCTIONS, strict=True))
 TEST_INSTRUCTIONS = tuple(i for s in INSTRUCTION_SETS.values() for i in s) + tuple(
     ALL_TASKS[name].default_instruction for name in suite_tasks("novel")
 )
@@ -403,7 +401,7 @@ REWORDINGS = {
             "put the carrot on what you would serve a slice of cake on",
         ),
     },
-    # One part for each goal, the spoon's first (planner_demos_to_lerobot.py takes part N for goal N).
+    # One part for each goal, the spoon's first (vpvla/training/export_lerobot.py takes part N for goal N).
     "TwoStepSpoonAndCarrot-v0": {
         "synonyms": (
             "lay the spoon on the towel and the carrot on the platter",

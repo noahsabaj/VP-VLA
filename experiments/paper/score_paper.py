@@ -14,6 +14,23 @@ from typing import Any
 import numpy as np
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
+if str(REPO_ROOT) not in sys.path:  # CI and the README run this file by path
+    sys.path.insert(0, str(REPO_ROOT))
+
+from vpvla.analysis import (  # noqa: E402
+    PairComparison,
+    Run,
+    bootstrap_interval,
+    cluster_bootstrap_interval,
+    compare_arms,
+    holm,
+    offline_asm_eval,
+    sign_flip,
+    unit_sums,
+)
+from vpvla.controllers.selector import TwoModelASM  # noqa: E402
+from vpvla.schema import matched_keys  # noqa: E402
+
 DEFAULT_VERIFIED_JSON = REPO_ROOT / "paper" / "data" / "verified_results.json"
 T2_SETS = ("synonyms", "attributes", "order", "reasoning")
 FINAL_RUNS = (
@@ -27,41 +44,43 @@ FINAL_RUNS = (
     "g2_closed_loop_mimic0_asm_t1_harsh",
 )
 T5_DEPTHS = ("harsh", "miss")
+TRIALS = {"T1": 400, "T2": 96, "T3": 240, "T5": 384}
+# Condition, planner run, policy run. replay.py writes its pinned table in this order.
+CONDITIONS = (
+    ("T1_clean", "vlmplan_iid16_none", "vlapl_iid16"),
+    ("T1_harsh", "g1_vlmplan_t1_harsh", "vlapl_iid16"),
+    ("T1_miss", "g1_vlmplan_t1_miss", "vlapl_iid16"),
+    *((f"T2_{s}", f"vlmplan_words_{s}_paper_none", f"vlapl_words_{s}_paper") for s in T2_SETS),
+    ("T3_clean", "vlmplan_harder_iid17_none", "vlapl_harder_iid17"),
+    ("T3_harsh", "g1_vlmplan_t3_harsh", "vlapl_harder_iid17"),
+    ("T5_clean", "vlmplan_novel_iid18_none", "vlapl_novel_iid18"),
+    ("T5_harsh", "ablation_vlmplan_t5_harsh", "vlapl_novel_iid18"),
+    ("T5_miss", "ablation_vlmplan_t5_miss", "vlapl_novel_iid18"),
+)
 
 
-def _vpvla_analysis():
-    if str(REPO_ROOT) not in sys.path:
-        sys.path.insert(0, str(REPO_ROOT))
-    from vpvla.analysis import (
-        Run,
-        bootstrap_interval,
-        cluster_bootstrap_interval,
-        compare_arms,
-        compare_runs,
-        holm_report,
-        offline_asm_eval,
-    )
-    from vpvla.controllers.selector import TwoModelASM
-
-    return (
-        Run,
-        bootstrap_interval,
-        cluster_bootstrap_interval,
-        compare_arms,
-        compare_runs,
-        holm_report,
-        offline_asm_eval,
-        TwoModelASM,
-    )
+def run_folder(name: str, base: Path, final: Path) -> Path:
+    """The follow-up ablations are in a separate folder from the original runs."""
+    return (final if name.startswith("ablation_") else base) / name
 
 
-def _try_load(runs_dir: Path, name: str) -> Any | None:
-    Run, *_ = _vpvla_analysis()
+def expected_trials(name: str) -> int:
+    """Full episode count of a T1, T3, T5 or choice run."""
+    if "_choice" in name:
+        return 192
+    if "_harder_" in name or "_t3_" in name:
+        return TRIALS["T3"]
+    if "_novel_" in name or "_t5_" in name:
+        return TRIALS["T5"]
+    return TRIALS["T1"]
+
+
+def _try_load(runs_dir: Path, name: str) -> Run | None:
     p = runs_dir / name
     return Run.load(p) if (p / "episodes.jsonl").is_file() else None
 
 
-def _sim_joules_per_step(null_run: Any | None) -> dict[str, float]:
+def _sim_joules_per_step(null_run: Run | None) -> dict[str, float]:
     """Simulator GPU energy per step for each task from the null-controller run."""
     by_task: dict[str, list[float]] = {}
     if null_run is not None:
@@ -71,7 +90,7 @@ def _sim_joules_per_step(null_run: Any | None) -> dict[str, float]:
     return {t: float(np.mean(v)) for t, v in by_task.items()}
 
 
-def _controller_joules(run: Any, sim_per_step: dict[str, float]) -> dict[tuple[str, int], float]:
+def _controller_joules(run: Run, sim_per_step: dict[str, float]) -> dict[tuple[str, int], float]:
     missing = {r.task for r in run.records} - sim_per_step.keys()
     if missing:
         raise ValueError(f"Missing simulator energy measurements for {sorted(missing)}")
@@ -80,26 +99,23 @@ def _controller_joules(run: Any, sim_per_step: dict[str, float]) -> dict[tuple[s
     return {(r.task, r.episode_id): r.gpu_energy_joules - sim_per_step[r.task] * r.steps for r in run.records}
 
 
-def _planner_share_pct(run: Any) -> float | None:
+def _planner_share_pct(run: Run) -> float | None:
     choices = [
         str(p["choice"]) for r in run.records if isinstance(p := r.controller.get("selector"), dict) and "choice" in p
     ]
     return round(100.0 * float(np.mean([c == "planner" for c in choices])), 1) if choices else None
 
 
-def _score_energy_run(run: Any, null_run: Any | None, idle_watts: float | None) -> dict[str, Any]:
-    _, _, cluster_bootstrap_interval, *_ = _vpvla_analysis()
-    energies = [r.gpu_energy_joules for r in run.records if r.gpu_energy_joules is not None]
-    if not energies:
-        return {"episodes": len(run.records), "missing_energy": True}
-    arr = np.array(energies, dtype=np.float64)
-    ctrl_arr = np.array(list(_controller_joules(run, _sim_joules_per_step(null_run)).values()), dtype=np.float64)
-    units = np.array([str(r.episode_id) for r in run.records if r.gpu_energy_joules is not None])
+def _score_energy_run(run: Run, null_run: Run, idle_watts: float | None) -> dict[str, Any]:
+    ctrl = _controller_joules(run, _sim_joules_per_step(null_run))
+    ctrl_arr = np.array(list(ctrl.values()), dtype=np.float64)
+    total_arr = np.array([r.gpu_energy_joules for r in run.records], dtype=np.float64)
+    units = np.array([str(i) for _, i in ctrl])
     lo, hi = cluster_bootstrap_interval(ctrl_arr / 1000.0, units, draws=10000, seed=0)
     out: dict[str, Any] = {
         "episodes": len(ctrl_arr),
         "success_pct": round(100.0 * run.success_rate(), 1),
-        "total_gpu_kj": round(float(arr.mean()) / 1000.0, 2),
+        "total_gpu_kj": round(float(total_arr.mean()) / 1000.0, 2),
         "controller_gpu_kj": round(float(ctrl_arr.mean()) / 1000.0, 2),
         "controller_gpu_kj_ci": [round(lo, 2), round(hi, 2)],
         "mean_seconds": round(float(np.mean([r.wall_seconds for r in run.records])), 1),
@@ -112,9 +128,7 @@ def _score_energy_run(run: Any, null_run: Any | None, idle_watts: float | None) 
     return out
 
 
-def _energy_test(new_run: Any, base_run: Any, sim_per_step: dict[str, float], label: str) -> dict[str, Any]:
-    from vpvla.schema import matched_keys
-
+def _energy_test(new_run: Run, base_run: Run, sim_per_step: dict[str, float], label: str) -> dict[str, Any]:
     matched_keys(new_run.by_key, base_run.by_key)
     new_j = {k: float(round(v)) for k, v in _controller_joules(new_run, sim_per_step).items()}
     base_j = {k: float(round(v)) for k, v in _controller_joules(base_run, sim_per_step).items()}
@@ -123,7 +137,6 @@ def _energy_test(new_run: Any, base_run: Any, sim_per_step: dict[str, float], la
 
 def energy_contrast(new_j: dict, base_j: dict, label: str) -> dict:
     """Compare integer Joules on identical task and layout keys."""
-    _, _, _, compare_arms, *_ = _vpvla_analysis()
     if new_j.keys() != base_j.keys():
         raise ValueError("Unmatched energy trials")
     c = compare_arms(new_j, base_j, label=label, unit_mode="index")
@@ -163,9 +176,8 @@ def _cell_row(
     }
 
 
-def routing_tests(scored: dict) -> tuple[list, dict]:
+def routing_tests(scored: dict) -> tuple[list[PairComparison], dict]:
     """Reproduce U1 through U3 on either the original rollout logs or the compact public table."""
-    _, _, cluster_bootstrap_interval, compare_arms, *_ = _vpvla_analysis()
     secondary = {}
     planned = []
     if "T1_harsh" in scored and "T1_miss" in scored:
@@ -196,8 +208,6 @@ def routing_tests(scored: dict) -> tuple[list, dict]:
         )
         planned.append(compare_arms(asm_u3, vla_u3, label="U3_married_vs_vlapl_degraded_plus_T5", unit_mode="episode"))
 
-        from vpvla.analysis.stats import sign_flip, unit_sums
-
         u3_keys = sorted(set(asm_u3) & set(vla_u3))
         u3_d = np.array([asm_u3[k] - vla_u3[k] for k in u3_keys], dtype=np.float64)
         u3_units = np.array([f"t1:{k[1]}" if not k[0].startswith("t5:") else f"t5:{k[0]}:{k[1]}" for k in u3_keys])
@@ -216,14 +226,12 @@ def routing_tests(scored: dict) -> tuple[list, dict]:
     return planned, secondary
 
 
-def planned_family(planned: list, u4_parts: dict) -> dict:
+def planned_family(planned: list[PairComparison], u4_parts: dict) -> dict:
     tests = {}
     p_values = [c.p_value for c in planned] + (
         [max(p["p_value"] for p in u4_parts.values())] if len(u4_parts) == 2 else []
     )
     if p_values:
-        from vpvla.analysis.stats import holm
-
         # Never shrink the family just because another arm is missing.
         flags = holm(p_values, alpha=0.05) if len(p_values) == 4 else [None] * len(p_values)
         for cmp_obj, sig in zip(planned, flags, strict=False):
@@ -243,7 +251,6 @@ def planned_family(planned: list, u4_parts: dict) -> dict:
 
 def score_gap1(runs_dir: Path, models_dir: Path) -> dict[str, Any]:
     """Score Gap #1 (Unified Qwen3-VL vlmplan + VLA-PL + depth-aware ASM + NVML energy)."""
-    *_, offline_asm_eval, TwoModelASM = _vpvla_analysis()
     out: dict[str, Any] = {"status": "incomplete", "cells": {}, "tests": {}, "secondary": {}, "energy": {}}
     seen_p, t5_p = models_dir / "asm_unified_seen.json", models_dir / "asm_unified_t5.json"
     if not seen_p.is_file() or not t5_p.is_file():
@@ -251,28 +258,21 @@ def score_gap1(runs_dir: Path, models_dir: Path) -> dict[str, Any]:
         return out
 
     asm_seen, asm_t5 = TwoModelASM.load(seen_p), TwoModelASM.load(t5_p)
-    cells = [
-        ("T1_clean", "vlmplan_iid16_none", "vlapl_iid16", asm_seen),
-        ("T1_harsh", "g1_vlmplan_t1_harsh", "vlapl_iid16", asm_seen),
-        ("T1_miss", "g1_vlmplan_t1_miss", "vlapl_iid16", asm_seen),
-        ("T3_clean", "vlmplan_harder_iid17_none", "vlapl_harder_iid17", asm_seen),
-        ("T3_harsh", "g1_vlmplan_t3_harsh", "vlapl_harder_iid17", asm_seen),
-        ("T5_clean", "vlmplan_novel_iid18_none", "vlapl_novel_iid18", asm_t5),
-        *((f"T2_{s}", f"vlmplan_words_{s}_paper_none", f"vlapl_words_{s}_paper", asm_seen) for s in T2_SETS),
-    ]
-
     scored: dict[str, dict[str, Any]] = {}
     missing: list[str] = []
-    for label, p_name, v_name, asm in cells:
+    # Reports have always listed the word sets last.
+    for label, p_name, v_name in sorted(CONDITIONS, key=lambda c: c[0].startswith("T2_")):
+        if label in ("T5_harsh", "T5_miss"):  # follow-up runs, scored in score_final_tests
+            continue
         pr, vr = _try_load(runs_dir, p_name), _try_load(runs_dir, v_name)
         if pr is None or vr is None:
             missing.extend(n for n, r in ((p_name, pr), (v_name, vr)) if r is None)
             continue
-        expected = {"T1": 400, "T2": 96, "T3": 240, "T5": 384}[label[:2]]
+        expected = TRIALS[label[:2]]
         if len(pr.records) != expected or len(vr.records) != expected:
             missing.append(f"{label}: expected {expected} paired trials")
             continue
-        scored[label] = offline_asm_eval(pr, vr, asm)
+        scored[label] = offline_asm_eval(pr, vr, asm_t5 if label == "T5_clean" else asm_seen)
         out["cells"][label] = _cell_row(scored[label])
 
     planned, secondary = routing_tests(scored)
@@ -309,7 +309,7 @@ def score_gap1(runs_dir: Path, models_dir: Path) -> dict[str, Any]:
         null_r = None
     if idle_w is None:
         missing.append("idle_power.json")
-    energy_runs: dict[str, Any] = {}
+    energy_runs: dict[str, Run] = {}
     for ename in (
         "g1_energy_vlmplan_t1_clean",
         "g1_energy_vlapl_t1_clean",
@@ -319,8 +319,6 @@ def score_gap1(runs_dir: Path, models_dir: Path) -> dict[str, Any]:
         if (er := _try_load(runs_dir, ename)) is None or len(er.records) != 64:
             missing.append(ename)
         elif null_r is not None:
-            from vpvla.schema import matched_keys
-
             matched_keys(null_r.by_key, er.by_key)
             if any(r.gpu_energy_joules is None for r in er.records):
                 missing.append(f"{ename}: missing energy")
@@ -340,7 +338,7 @@ def score_gap1(runs_dir: Path, models_dir: Path) -> dict[str, Any]:
     return out
 
 
-def _choice_metrics(run: Any) -> dict[str, Any]:
+def _choice_metrics(run: Run) -> dict[str, Any]:
     """Trained/new pairing rates, following score, and wrong-target rate on choice_scenes."""
     by_task: dict[str, dict[int, Any]] = {}
     for r in run.records:
@@ -373,15 +371,15 @@ def _choice_metrics(run: Any) -> dict[str, Any]:
 
 def score_gap2(runs_dir: Path) -> dict[str, Any]:
     """Score Gap #2 (mimic-video baseline vs fine-tuned mimic-P + choice_scenes + ASM)."""
-    Run, _, _, _, compare_runs, holm_report, *_ = _vpvla_analysis()
+    # mimic-P failed its smoke gate, so M1 to M3 have no test (SCOPE_FREEZE.md, section 5).
     out: dict[str, Any] = {"status": "incomplete", "runs": {}, "tests": {}, "missing": []}
     names = ("g2_mimic0_t1", "g2_mimic0_choice", "g2_mimicp_t1", "g2_mimicp_choice", "g2_closed_loop_mimic_asm_t1_harsh")
-    loaded: dict[str, Any] = {}
     for n in names:
         if (r := _try_load(runs_dir, n)) is None:
             out["missing"].append(n)
         else:
-            loaded[n] = r
+            if len(r.records) != expected_trials(n):
+                out["missing"].append(f"{n}: expected {expected_trials(n)} trials")
             entry: dict[str, Any] = {
                 "episodes": len(r.records),
                 "success_pct": round(100.0 * r.success_rate(), 1),
@@ -390,28 +388,6 @@ def score_gap2(runs_dir: Path) -> dict[str, Any]:
             if n.endswith("_choice"):
                 entry.update(_choice_metrics(r))
             out["runs"][n] = entry
-
-    planned = []
-    if "g2_mimicp_t1" in loaded and "g2_mimic0_t1" in loaded:
-        planned.append(compare_runs(loaded["g2_mimicp_t1"], loaded["g2_mimic0_t1"], label="M1_mimicp_vs_mimic0_T1"))
-    if "g2_closed_loop_mimic_asm_t1_harsh" in loaded and "g2_mimicp_t1" in loaded:
-        planned.append(
-            compare_runs(
-                loaded["g2_closed_loop_mimic_asm_t1_harsh"],
-                loaded["g2_mimicp_t1"],
-                label="M2_mimic_asm_vs_mimicp_T1_harsh",
-                unit_mode="index",
-            )
-        )
-    if planned:
-        flags, lines = holm_report(planned, alpha=0.05)
-        for c, sig, line in zip(planned, flags, lines, strict=True):
-            out["tests"][c.label] = {
-                "diff_pp": round(100.0 * c.diff, 1),
-                "p_value": c.p_value,
-                "significant": sig,
-                "summary": line,
-            }
 
     if halted := sorted(p for p in runs_dir.glob("g2_mimicp_iid11_BROKEN*") if (p / "episodes.jsonl").is_file()):
         v1 = Run.load(halted[0])
@@ -431,12 +407,11 @@ def score_gap2(runs_dir: Path) -> dict[str, Any]:
             "passed": bool(smoke["decision"]["passed"]),
         }
 
-    out["status"] = "complete" if not out["missing"] else ("partial" if loaded else "incomplete")
+    out["status"] = "complete" if not out["missing"] else ("partial" if out["runs"] else "incomplete")
     return out
 
 
-def _run_summary(run: Any) -> dict[str, Any]:
-    _, bootstrap_interval, *_ = _vpvla_analysis()
+def _run_summary(run: Run) -> dict[str, Any]:
     y = np.array([float(r.success) for r in run.records], dtype=np.float64)
     lo, hi = bootstrap_interval(y, np.array([r.task for r in run.records]), draws=10000, seed=0)
     out: dict[str, Any] = {
@@ -451,7 +426,7 @@ def _run_summary(run: Any) -> dict[str, Any]:
     return out
 
 
-def _comparison(c: Any) -> dict[str, Any]:
+def _comparison(c: PairComparison) -> dict[str, Any]:
     return {
         "new_pct": round(100.0 * c.new_rate, 1),
         "base_pct": round(100.0 * c.base_rate, 1),
@@ -467,12 +442,17 @@ def _comparison(c: Any) -> dict[str, Any]:
 
 def score_final_tests(final_dir: Path, base_dir: Path, models_dir: Path) -> dict[str, Any]:
     """Score the post-freeze exploratory final tests with exact paired sign-flip tests."""
-    _, _, _, compare_arms, _, _, offline_asm_eval, TwoModelASM = _vpvla_analysis()
     out: dict[str, Any] = {"status": "incomplete", "runs": {}, "offline": {}, "tests": {}, "missing": []}
 
-    def load(root: Path, name: str) -> Any | None:
+    def check_size(name: str, run: Run) -> None:
+        if len(run.records) != expected_trials(name):
+            out["missing"].append(f"{name}: expected {expected_trials(name)} trials")
+
+    def load(root: Path, name: str) -> Run | None:
         if (run := _try_load(root, name)) is None:
             out["missing"].append(name)
+        else:
+            check_size(name, run)
         return run
 
     final = {name: load(final_dir, name) for name in FINAL_RUNS}
@@ -500,12 +480,10 @@ def score_final_tests(final_dir: Path, base_dir: Path, models_dir: Path) -> dict
         else:
             out["missing"].append(path.name)
 
-    def test(label: str, new: Any, old: Any, unit_mode: str = "index") -> None:
+    def test(label: str, new: Run | dict | None, old: Run | dict | None, unit_mode: str = "index") -> None:
         if new is None or old is None:
             return
         if not isinstance(new, dict) and not isinstance(old, dict):
-            from vpvla.schema import matched_keys
-
             matched_keys(new.by_key, old.by_key)
         new_out = new if isinstance(new, dict) else {k: float(r.success) for k, r in new.by_key.items()}
         old_out = old if isinstance(old, dict) else {k: float(r.success) for k, r in old.by_key.items()}
@@ -584,6 +562,7 @@ def score_final_tests(final_dir: Path, base_dir: Path, models_dir: Path) -> dict
         if (planner_t5 := _try_load(final_dir, name)) is None:
             out.setdefault("not_run", []).append(name)
             continue
+        check_size(name, planner_t5)
         out["runs"][name] = _run_summary(planner_t5)
         per_sub = final[f"ablation_per_subtask_t5_{depth}"]
         test(f"per_subtask_{depth}_vs_vlmplan_T5", per_sub, planner_t5, unit_mode="episode")
@@ -653,7 +632,6 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--models-dir", type=Path, default=None)
     p.add_argument("--final-runs-dir", type=Path, default=None, help="also score the final tests in this folder")
     p.add_argument("--out", type=Path, default=None, help="write the report to this file as well as to stdout")
-    p.add_argument("--merge-into", type=Path, default=None)
     p.add_argument("--check-verified", action="store_true")
     p.add_argument("--verified-json", type=Path, default=DEFAULT_VERIFIED_JSON)
     args = p.parse_args(argv)
@@ -673,15 +651,6 @@ def main(argv: list[str] | None = None) -> None:
     print(text, end="")
     if args.out is not None:
         args.out.write_text(text, encoding="utf-8")
-    if args.merge_into is not None:
-        base = json.loads(args.merge_into.read_text(encoding="utf-8"))
-        for name, results in report.items():
-            if name in base and results.get("status") != "complete":
-                raise ValueError(f"Refusing to replace {name} with partial results. Use --out for a separate report.")
-            base[name] = {**base.get(name, {}), **results}
-        tmp = args.merge_into.with_suffix(".json.tmp")
-        tmp.write_text(json.dumps(base, indent=2) + "\n", encoding="utf-8")
-        tmp.replace(args.merge_into)
 
 
 if __name__ == "__main__":

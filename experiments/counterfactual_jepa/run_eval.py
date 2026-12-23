@@ -15,11 +15,14 @@ from __future__ import annotations
 import argparse
 import json
 import time
+import zipfile
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 import torch
+
+from vpvla.provenance import file_digest
 
 from .disturbances import HORIZONS, REGIMES
 from .jepa_models import (
@@ -37,6 +40,9 @@ from .jepa_models import (
     extract_readout,
     r2_score,
 )
+from .storage import save_npz
+
+PREDICTOR_BATCH_SIZE = 256
 
 
 def build_unpaired_windows(
@@ -70,6 +76,20 @@ def build_unpaired_windows(
     return zt_tr, a_tr, zn_tr, zt_va, a_va, zn_va
 
 
+def _read_cache(path: Path, key: list[str]) -> dict[str, np.ndarray] | None:
+    """Return cached embeddings if they were made from the inputs and model named by `key`."""
+    if not path.is_file():
+        return None
+    try:
+        with np.load(path) as saved:
+            if "key" in saved.files and saved["key"].tolist() == key:
+                return {name: saved[name] for name in saved.files if name != "key"}
+    except (EOFError, ValueError, zipfile.BadZipFile):
+        pass
+    print(f"[run_eval] {path} is unreadable or was made from other inputs.", flush=True)
+    return None
+
+
 def _load_or_encode_backbone(
     backbone: str,
     *,
@@ -77,10 +97,11 @@ def _load_or_encode_backbone(
     factual: Any,
     cf_test: Any,
     hindsight: Any,
+    input_digests: list[str],
     batch_size: int,
     device: str,
 ) -> dict[str, np.ndarray]:
-    """Encode all RGB arrays with a frozen HF backbone (or load cached `.npz` if present)."""
+    """Encode all RGB arrays with a frozen HF backbone, or reuse embeddings of the same inputs and model."""
     if backbone == "state_oracle":
         return {
             "factual_z": factual["state"].astype(np.float32),
@@ -93,10 +114,11 @@ def _load_or_encode_backbone(
         }
 
     cache_path = data_dir / f"embeddings_{backbone}.npz"
-    if cache_path.is_file():
+    key = [BACKBONE_MODEL_IDS[backbone], *input_digests]
+    cached = _read_cache(cache_path, key)
+    if cached is not None:
         print(f"[run_eval] Loading cached embeddings: {cache_path}", flush=True)
-        loaded = np.load(cache_path)
-        return {k: loaded[k] for k in loaded.files}
+        return cached
 
     t0 = time.perf_counter()
     print(f"[run_eval] Encoding frames with frozen {backbone} ({BACKBONE_MODEL_IDS[backbone]})...", flush=True)
@@ -109,7 +131,7 @@ def _load_or_encode_backbone(
         "hs_z_obs": encode_frames_hf(hindsight["rgb_obs"], backbone, batch_size=batch_size, device=device),
         "hs_z_goal": encode_frames_hf(hindsight["rgb_goal"], backbone, batch_size=batch_size, device=device),
     }
-    np.savez(cache_path, **embs)
+    save_npz(cache_path, {"key": np.array(key), **embs})
     print(
         f"[run_eval] Cached {cache_path} (dim={embs['factual_z'].shape[-1]}) in {time.perf_counter() - t0:.1f}s",
         flush=True,
@@ -144,6 +166,10 @@ def _metric_block(
     }
 
 
+def _percent(rate: float | None) -> str:
+    return "n/a" if rate is None else f"{rate:.1%}"
+
+
 def evaluate_hindsight_planning(
     *,
     predictor: FactualJEPAPredictor,
@@ -156,7 +182,10 @@ def evaluate_hindsight_planning(
     hindsight: Any,
     tol_m: float = 0.025,
 ) -> dict[str, Any]:
-    """Evaluate 1-shot hindsight planning recovery across all K candidate actions and all 4 regimes."""
+    """Evaluate 1-shot hindsight planning recovery across all K candidate actions and all 4 regimes.
+
+    The `*_on_failed` metrics are None when every first attempt reached its goal.
+    """
     n_tasks, n_cand, horizon, _ = hindsight["cand_actions"].shape
     state_t = hindsight["state_t"]
     state_obs = hindsight["state_obs"]
@@ -260,13 +289,15 @@ def evaluate_hindsight_planning(
             y_chosen = y_cands[np.arange(n_tasks), chosen]
             errs = np.linalg.norm(y_chosen - y_goal, axis=-1)
             succ = float((errs[mask] <= tol_m).mean()) if mask.any() else 0.0
-            recov = float((errs[m_fail] <= tol_m).mean()) if m_fail.any() else 0.0
-            err_red = float(1.0 - errs[m_fail].mean() / max(float(err0[m_fail].mean()), 1e-8)) if m_fail.any() else 0.0
+            recov = err_red = None
+            if m_fail.any():
+                recov = round(float((errs[m_fail] <= tol_m).mean()), 4)
+                err_red = round(float(1.0 - errs[m_fail].mean() / max(float(err0[m_fail].mean()), 1e-8)), 4)
             out["methods"][name] = {
                 "mean_err_m": round(float(errs[mask].mean()), 5) if mask.any() else 0.0,
                 "success_rate": round(succ, 4),
-                "recovery_rate_on_failed": round(recov, 4),
-                "err_reduction_on_failed": round(err_red, 4),
+                "recovery_rate_on_failed": recov,
+                "err_reduction_on_failed": err_red,
             }
         return out
 
@@ -299,9 +330,9 @@ def run_benchmark(
     dev = device or ("cuda" if torch.cuda.is_available() else "cpu")
     t0 = time.perf_counter()
 
-    factual = np.load(data_dir / "factual_rollouts.npz")
-    cf_test = np.load(data_dir / "counterfactual_test.npz")
-    hindsight = np.load(data_dir / "hindsight_planning.npz")
+    inputs = [data_dir / f"{stage}.npz" for stage in ("factual_rollouts", "counterfactual_test", "hindsight_planning")]
+    factual, cf_test, hindsight = (np.load(path) for path in inputs)
+    input_digests = [file_digest(path) for path in inputs] if set(backbones) & set(BACKBONE_MODEL_IDS) else []
     meta_path = data_dir / "dataset_meta.json"
     dataset_meta = json.loads(meta_path.read_text(encoding="utf-8")) if meta_path.is_file() else {}
 
@@ -315,6 +346,15 @@ def run_benchmark(
         "horizons": list(horizons),
         "probe_feature_names": list(ALL_PROBE_FEATURES),
         "dataset_meta": dataset_meta,
+        "config": {
+            "seed": seed,
+            "epochs": epochs,
+            "oracle_epochs": oracle_epochs,
+            "hidden": hidden,
+            "encode_batch_size": batch_size,
+            "predictor_batch_size": PREDICTOR_BATCH_SIZE,
+            "hindsight_tol_m": hindsight_tol_m,
+        },
         "results": {},
     }
 
@@ -340,11 +380,13 @@ def run_benchmark(
             factual=factual,
             cf_test=cf_test,
             hindsight=hindsight,
+            input_digests=input_digests,
             batch_size=batch_size,
             device=dev,
         )
         z_fac = embs["factual_z"]
         d_z = int(z_fac.shape[-1])
+        predictor_hidden = min(hidden, max(128, d_z))
 
         # Fit linear physical readout g_phi(z) -> [ee_xyz, obj_xyz] strictly on unpaired factual frames.
         readout: RidgeReadout | None = None
@@ -368,6 +410,7 @@ def run_benchmark(
 
         backbone_res: dict[str, Any] = {
             "embedding_dim": d_z,
+            "predictor_hidden": predictor_hidden,
             "readout": readout_info,
             "by_horizon": {},
             "failure_probe_all_horizons": {},
@@ -393,9 +436,9 @@ def run_benchmark(
             zt_tr, a_tr, zn_tr, zt_va, a_va, zn_va = build_unpaired_windows(z_fac, f_actions, is_val, h)
 
             pred = FactualJEPAPredictor(
-                hidden=min(hidden, max(128, d_z)),
+                hidden=predictor_hidden,
                 epochs=epochs,
-                batch_size=256,
+                batch_size=PREDICTOR_BATCH_SIZE,
                 device=dev,
                 seed=seed + 100 * b_idx + h,
             )
@@ -551,6 +594,7 @@ def run_benchmark(
                 y_base=np.concatenate(pooled_ybase, axis=0),
                 y_cf=np.concatenate(pooled_ycf, axis=0),
                 regimes=np.concatenate(pooled_reg, axis=0),
+                groups=np.tile(np.arange(len(cf_y_t)), len(pooled_feats)),
             )
             fp = backbone_res["failure_probe_all_horizons"]
             print(
@@ -578,10 +622,10 @@ def run_benchmark(
             ov = hs_res["overall"]["methods"]
             print(
                 f"[{backbone} HINDSIGHT h={hs_horizon}] recovery: "
-                f"base={ov['readout_factual_base']['recovery_rate_on_failed']:.1%} "
-                f"cf={ov['readout_residual_reuse']['recovery_rate_on_failed']:.1%} "
-                f"gated={ov['readout_soft_gated_full']['recovery_rate_on_failed']:.1%} "
-                f"ora={ov['oracle_candidate']['recovery_rate_on_failed']:.1%}",
+                f"base={_percent(ov['readout_factual_base']['recovery_rate_on_failed'])} "
+                f"cf={_percent(ov['readout_residual_reuse']['recovery_rate_on_failed'])} "
+                f"gated={_percent(ov['readout_soft_gated_full']['recovery_rate_on_failed'])} "
+                f"ora={_percent(ov['oracle_candidate']['recovery_rate_on_failed'])}",
                 flush=True,
             )
 
@@ -607,8 +651,18 @@ def main(argv: list[str] | None = None) -> None:
     )
     parser.add_argument("--epochs", type=int, default=60)
     parser.add_argument("--oracle-epochs", type=int, default=50)
-    parser.add_argument("--hidden", type=int, default=512)
-    parser.add_argument("--batch-size", type=int, default=128)
+    parser.add_argument(
+        "--hidden",
+        type=int,
+        default=512,
+        help="Largest predictor width. The width used is at most max(128, embedding size), so 128 for state_oracle.",
+    )
+    parser.add_argument(
+        "--batch-size",
+        type=int,
+        default=128,
+        help=f"Images per batch for the frozen encoders. The predictor always uses {PREDICTOR_BATCH_SIZE}.",
+    )
     parser.add_argument("--device", type=str, default=None)
     parser.add_argument("--seed", type=int, default=2026)
     parser.add_argument("--hindsight-tol-m", type=float, default=0.025)

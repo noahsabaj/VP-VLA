@@ -9,9 +9,10 @@ import math
 from collections import defaultdict
 from pathlib import Path
 
+from experiments.common import write_csv, write_immutable, write_json
 from vpvla.analysis import Run, compare_arms
 from vpvla.config import EvalConfig, LayoutConfig
-from vpvla.provenance import check_config, check_identity, file_digest
+from vpvla.provenance import check_config, check_identity, file_digest, require_clean
 from vpvla.scenes import suite_tasks
 from vpvla.schema import matched_keys, read_manifest
 
@@ -57,24 +58,16 @@ def inputs(sweep: Path, profile: dict):
 def prepare(sweep: Path, root: Path, profile: dict):
     selection(sweep, profile)
     configs = inputs(sweep, profile)
-    folder = root / "configs"
-    folder.mkdir(parents=True, exist_ok=True)
     for cfg in configs.values():
-        path = folder / f"{cfg.name}.json"
-        rendered = json.dumps(cfg.to_dict(), indent=2, sort_keys=True) + "\n"
-        if path.exists() and path.read_text() != rendered:
-            raise ValueError(f"Changed settings in {path}")
-        if not path.exists():
-            path.write_text(rendered)
+        write_immutable(root / "configs" / f"{cfg.name}.json", cfg.to_dict())
         print(cfg.name)
 
 
 def check_run(run: Run, config: EvalConfig):
     stamp = run.manifest
-    if not stamp or stamp.run_name != config.name or stamp.provenance.get("dirty") is not False:
-        raise ValueError("Missing or dirty input revision")
-    if stamp.git_commit != stamp.provenance["commit"] or stamp.provenance["simulator"]["dirty"]:
-        raise ValueError("Invalid simulator or code identity")
+    if not stamp or stamp.run_name != config.name:
+        raise ValueError(f"Missing manifest for {config.name}")
+    require_clean(stamp.provenance, stamp.git_commit, config.name)
     check_config(EvalConfig.from_dict(stamp.config).to_dict(), config.to_dict(), ignore=set())
     if (
         len(run.records) != len(TASKS)
@@ -203,11 +196,9 @@ def selection(sweep: Path, profile: dict, *, sources: dict | None = None):
         if not stamp or run.name != name:
             raise ValueError("Missing sweep manifest")
         cfg = EvalConfig.from_dict(stamp.config)
+        require_clean(stamp.provenance, stamp.git_commit, name)
         if (
-            stamp.provenance.get("dirty") is not False
-            or stamp.provenance.get("commit") != stamp.git_commit
-            or stamp.provenance["simulator"]["dirty"] is not False
-            or cfg.name != name
+            cfg.name != name
             or cfg.layouts.seed != 16
             or cfg.episode_range != (0, 16)
             or any(
@@ -282,17 +273,14 @@ def export(sweep: Path, root: Path, out: Path, profile: dict):
     result = summarize(rows, profile)
     out.mkdir(exist_ok=True, parents=True)
     for filename, records in (("selection.csv", development), ("validation.csv", rows)):
-        with (out / filename).open("w", newline="") as f:
-            w = csv.DictWriter(f, fieldnames=records[0].keys(), lineterminator="\n")
-            w.writeheader()
-            w.writerows(records)
+        write_csv(out / filename, records)
     for name, payload in (
         ("winning_profile", profile),
         ("validation", result),
         ("sources", sources),
         ("selection_sources", selection_sources),
     ):
-        (out / f"{name}.json").write_text(json.dumps(payload, indent=2, sort_keys=True, allow_nan=False) + "\n")
+        write_json(out / f"{name}.json", payload)
 
 
 def main():

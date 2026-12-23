@@ -6,9 +6,10 @@ import argparse
 from dataclasses import replace
 from pathlib import Path
 
+from experiments.common import write_immutable
 from vpvla.config import EvalConfig, NoiseConfig
 
-from .prepare import _write_immutable, configs
+from .prepare import configs
 
 LOSSES = (80, 50)
 ORDER = (("scatter", "raw"), ("side", "plane"), ("side", "raw"), ("scatter", "plane"))
@@ -36,7 +37,7 @@ def main():
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
     for cfg in partial_runs():
-        _write_immutable(args.out / "configs" / f"{cfg.name}.json", cfg.to_dict())
+        write_immutable(args.out / "configs" / f"{cfg.name}.json", cfg.to_dict())
         print(cfg.name)
 
 

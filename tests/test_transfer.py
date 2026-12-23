@@ -8,6 +8,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from experiments.common import read_csv, read_jsonl, write_csv, write_immutable, write_json
 from experiments.transfer.prepare import configs
 from vpvla.analysis import Run, offline_asm_eval
 from vpvla.controllers.selector import SuccessModel, TwoModelASM
@@ -106,6 +107,7 @@ def test_frozen_config_schedule():
     assert len(schedule) == 13
     for name, cfg in schedule.items():
         assert cfg.layouts.seed == 27 and cfg.gpu == 0 and cfg.planner.planning_time == 0.75
+        assert cfg.workers == 4  # Every extractor requires this value.
         expected = 256 if name.startswith("t5") and cfg.controller != "selector" else 128
         assert len(plan_work_items(cfg)) == expected
         assert not cfg.measure_energy and not cfg.record_demos and not cfg.save_videos
@@ -131,8 +133,7 @@ def test_compact_replay_uses_only_frame_zero(tmp_path):
 
 
 def test_score_fails_closed_on_partial_or_misaligned_transfer_trials(tmp_path):
-    from experiments.transfer.export import _csv
-    from experiments.transfer.score import CELLS, Trial, load_csv, score
+    from experiments.transfer.score import CELLS, Trial, score
     from vpvla.scenes import suite_tasks
 
     rows = []
@@ -157,8 +158,8 @@ def test_score_fails_closed_on_partial_or_misaligned_transfer_trials(tmp_path):
                         "none" if novel else "move",
                     )
                 )
-    _csv(tmp_path / "trial.csv", rows)
-    assert rows == load_csv(tmp_path / "trial.csv", Trial)
+    write_csv(tmp_path / "trial.csv", rows)
+    assert rows == read_csv(tmp_path / "trial.csv", Trial)
     with pytest.raises(ValueError, match="Missing"):
         score(rows[:-1])
     with pytest.raises(ValueError, match="duplicated"):
@@ -213,8 +214,7 @@ def test_complete_holes_can_be_a_much_simpler_problem():
 
 
 def test_partial_losses_use_the_same_layout_units_for_both_corrections(tmp_path):
-    from experiments.transfer.export import _csv
-    from experiments.transfer.partial import ELIGIBLE, KEYS, ORDER, PartialTrial, load_table, summarize
+    from experiments.transfer.partial import ELIGIBLE, KEYS, ORDER, PartialTrial, summarize
 
     rows = []
     for pattern, method in ORDER:
@@ -246,9 +246,9 @@ def test_partial_losses_use_the_same_layout_units_for_both_corrections(tmp_path)
                 )
             )
     path = tmp_path / "trials.csv"
-    _csv(path, rows)
-    assert list(load_table(path)) == rows
-    report = summarize(load_table(path), (80,))["80"]
+    write_csv(path, rows)
+    assert read_csv(path, PartialTrial) == rows
+    report = summarize(rows, (80,))["80"]
     assert report["matched_error_n"] == 217 and report["same_mask_count"] == 224
     assert report["interaction"]["diff_pp"] == 100 and report["correction_side"]["positive"] == 224
     assert report["cells"]["scatter_raw"]["median_error_mm"] == 1
@@ -408,6 +408,79 @@ def test_repeated_wording_contrast_is_symmetric_over_both_pairings():
     assert r["reversed"] == r["same_switch"] == 1 and r["excess_pp"] == 25
 
 
+def test_rewording_check_rejects_changed_trials_and_sources(tmp_path, monkeypatch):
+    import csv
+    import json
+    from shutil import copytree
+
+    from experiments.transfer import repeat_words
+    from vpvla.provenance import file_digest
+
+    out = tmp_path / "rewording"
+    copytree(repeat_words.OUT, out)
+    monkeypatch.setattr("sys.argv", ["repeat_words", "--check", "--out", str(out)])
+    repeat_words.main()
+
+    # Exchange two layouts of one task. This leaves every published summary unchanged.
+    sources = json.loads((out / "sources.json").read_text())
+    with (out / "trials.csv").open() as f:
+        rows = list(csv.DictReader(f))
+    groups = {}
+    for row in rows:
+        groups.setdefault((row["task"], tuple(row[name] for name in repeat_words.NAMES)), row)
+    task = next(t for t, v in groups if v == ("0",) * 4 and (t, ("1",) * 4) in groups)
+    pair = groups[task, ("0",) * 4], groups[task, ("1",) * 4]
+    for name in repeat_words.NAMES:
+        pair[0][name], pair[1][name] = "1", "0"
+    write_csv(out / "trials.csv", rows)
+    with pytest.raises(SystemExit, match="recorded digest"):
+        repeat_words.main()
+    write_json(out / "sources.json", {**sources, "trials": file_digest(out / "trials.csv")})
+    with pytest.raises(SystemExit, match="standard outcomes differ"):
+        repeat_words.main()
+
+    (out / "trials.csv").write_bytes((repeat_words.OUT / "trials.csv").read_bytes())
+    sources["synonym"]["episodes"] = "other"
+    write_json(out / "sources.json", sources)
+    with pytest.raises(SystemExit, match="synonym source"):
+        repeat_words.main()
+
+    # An export of the released trials restores every file exactly. Any other table gets its own digest.
+    sources = json.loads((repeat_words.OUT / "sources.json").read_text())
+    with (repeat_words.OUT / "trials.csv").open() as f:
+        rows = list(csv.DictReader(f))
+    monkeypatch.setattr(repeat_words, "extract", lambda _: (rows, dict(sources)))
+    monkeypatch.setattr("sys.argv", ["repeat_words", "--snapshot", "raw", "--out", str(out)])
+    repeat_words.main()
+    for path in repeat_words.OUT.iterdir():
+        assert (out / path.name).read_bytes() == path.read_bytes()
+    rows[0]["synonym_repeat"] = str(1 - int(rows[0]["synonym_repeat"]))
+    repeat_words.main()
+    assert json.loads((out / "sources.json").read_text())["trials"] == file_digest(out / "trials.csv")
+
+
+def test_holm_adjustment_covers_any_family_and_keeps_the_input_order():
+    from experiments.common import holm_adjusted
+    from vpvla.analysis import holm
+
+    assert holm_adjusted([0.01, 0.02, 0.03]) == pytest.approx([0.03, 0.04, 0.04])
+    assert holm_adjusted([0.03, 0.01, 0.02]) == pytest.approx([0.04, 0.03, 0.04])
+    assert holm_adjusted([0.02, 0.02, 0.9]) == pytest.approx([0.06, 0.06, 0.9])
+    assert holm_adjusted([0.6, 0.7]) == [1.0, 1.0]
+    rng = np.random.default_rng(0)
+    for n in (1, 2, 4) * 50:
+        ps = (rng.random(n) ** 3).tolist()
+        assert [p < 0.05 for p in holm_adjusted(ps)] == holm(ps)
+
+
+def test_shared_paired_summaries_weight_trials_and_resample_within_tasks():
+    from experiments.common import leave_one_task_out, paired_effect
+
+    assert leave_one_task_out({("a", 0): 1, ("a", 1): 0, ("b", 0): -1, ("c", 0): 0}) == [-50.0, 33.333]
+    constant = paired_effect([1, 1, 0, 0, 0], ["a", "a", "b", "b", "b"])
+    assert constant == {"diff_pp": 40.0, "ci_pp": [40.0, 40.0]}
+
+
 def test_shuffle_exact_counts_and_forced_deferrals():
     from collections import Counter
     from itertools import combinations
@@ -495,3 +568,63 @@ def test_execution_log_reconciles_the_nonduplicated_outcomes():
         check_outcomes(records[:-1])
     with pytest.raises(ValueError, match="time"):
         summarize([{**records[0], "sam_seconds": "nan"}, *records[1:]], references)
+
+
+def test_shared_writers_reproduce_the_committed_files(tmp_path):
+    import csv
+    import json
+
+    from experiments.depth_audit.transfer import SensorTrial
+    from experiments.transfer.first_look import FirstLook
+    from experiments.transfer.partial import PartialTrial
+    from experiments.transfer.score import OnlineTrial, Trial
+
+    root = Path(__file__).resolve().parents[1]
+    released = root / "paper/data/transfer"
+    diagnostics = root / "experiments/transfer/diagnostics"
+    copy = tmp_path / "copy"
+    for path, record_type in (
+        (released / "paired.csv", Trial),
+        (released / "first_look.csv", FirstLook),
+        (released / "online.csv", OnlineTrial),
+        (diagnostics / "partial/trials.csv", PartialTrial),
+        (root / "experiments/depth_audit/stress/trials.csv", SensorTrial),
+    ):
+        write_csv(copy, read_csv(path, record_type))
+        assert copy.read_bytes() == path.read_bytes()
+    with (diagnostics / "second_view/trials.csv").open(newline="") as stream:
+        write_csv(copy, list(csv.DictReader(stream)))
+    assert copy.read_bytes() == (diagnostics / "second_view/trials.csv").read_bytes()
+    write_json(copy, json.loads((released / "summary.json").read_text()))
+    assert copy.read_bytes() == (released / "summary.json").read_bytes()
+
+
+def test_shared_readers_reject_unexpected_input(tmp_path):
+    from experiments.transfer.score import OnlineTrial
+
+    path = tmp_path / "online.csv"
+    row = dict(task="a", index=1, guard=1, chose_planner=0, episode_prompt=1, atomic_prompt=0)
+    write_csv(path, [{**row, "episode_segments": 2, "atomic_segments": 0}])
+    assert read_csv(path, OnlineTrial) == [OnlineTrial("a", 1, 1, 0, 1, 0, 2, 0)]
+    write_csv(path, [{**row, "episode_segments": "", "atomic_segments": 0}])
+    with pytest.raises(ValueError, match="invalid literal"):
+        read_csv(path, OnlineTrial)
+    write_csv(path, [row])
+    with pytest.raises(ValueError, match="Unexpected columns"):
+        read_csv(path, OnlineTrial)
+    with pytest.raises(ValueError, match="JSON compliant"):
+        write_json(tmp_path / "bad.json", {"x": float("nan")})
+
+    frozen = tmp_path / "configs/run.json"
+    write_immutable(frozen, {"seed": 1})
+    write_immutable(frozen, {"seed": 1})
+    with pytest.raises(FileExistsError, match="Study inputs changed"):
+        write_immutable(frozen, {"seed": 2})
+    assert frozen.read_text() == '{\n  "seed": 1\n}\n'
+
+    log = tmp_path / "curve.jsonl"
+    assert read_jsonl(log, allow_missing=True) == []
+    with pytest.raises(FileNotFoundError):
+        read_jsonl(log)
+    log.write_text('{"a": 1}\n\n{"a": 2}\n')
+    assert read_jsonl(log) == [{"a": 1}, {"a": 2}]

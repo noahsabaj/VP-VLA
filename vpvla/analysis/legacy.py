@@ -31,63 +31,86 @@ def _infer_task(path: Path, root: Path, rec: dict[str, Any] | None = None) -> st
     return None
 
 
+def _claim(sources: dict[tuple[str, int], Path], key: tuple[str, int], path: Path) -> None:
+    """Record which file describes an episode, and refuse a second description from the same kind of file."""
+    if key in sources:
+        raise ValueError(
+            f"{key[0]} episode {key[1]} is in both {sources[key]} and {path}; "
+            "import one condition or layout seed subfolder at a time"
+        )
+    sources[key] = path
+
+
+def _read_rows(root: Path, filename: str) -> dict[tuple[str, int], dict[str, Any]]:
+    """Collect the rows of every `filename` below `root` by (task, episode_id)."""
+    rows: dict[tuple[str, int], dict[str, Any]] = {}
+    sources: dict[tuple[str, int], Path] = {}
+    for path in sorted(root.rglob(filename)):
+        for line in path.read_text(encoding="utf-8").splitlines():
+            if not line.strip():
+                continue
+            row = json.loads(line)
+            task = _infer_task(path, root, row)
+            if task is None or row.get("obj_episode_id") is None:
+                continue
+            key = (task, int(row["obj_episode_id"]))
+            _claim(sources, key, path)
+            rows[key] = row
+    return rows
+
+
+def _cost_fields(cost: dict[str, Any]) -> dict[str, Any]:
+    """Timing, model-call and energy fields of an `EpisodeRecord` from one `episode_costs.jsonl` row."""
+    controller = cost.get("controller") or {}
+    joules = cost.get("gpu_joules")
+    return {
+        "wall_seconds": float(cost.get("seconds", 0.0)),
+        "controller_seconds": float(controller.get("seconds", 0.0)),
+        "controller_cpu_seconds": float(controller.get("cpu_seconds", 0.0)),
+        "model_calls": dict(cost.get("model") or {}),
+        "gpu_energy_joules": float(joules) if joules is not None else None,
+    }
+
+
 def import_legacy_run(legacy_dir: str | Path, out_dir: str | Path, *, run_name: str | None = None) -> int:
-    """Convert a legacy run directory into v2 (`run.json` + `episodes.jsonl`). Returns episode count."""
+    """Convert a legacy run directory into v2 (`run.json` + `episodes.jsonl`). Returns episode count.
+
+    The folder must hold one condition: a (task, episode) described twice by the same kind of file is an error.
+    """
     src = Path(legacy_dir)
     dst = Path(out_dir)
     if not src.is_dir():
         raise FileNotFoundError(f"Legacy run directory not found: {src}")
 
     by_key: dict[tuple[str, int], EpisodeRecord] = {}
-    costs_by_key: dict[tuple[str, int], dict[str, Any]] = {}
 
     # 1. Read episode_costs.jsonl if present (contains timing + episode_stats for any controller)
-    for cost_file in sorted(src.rglob("episode_costs.jsonl")):
-        for line in cost_file.read_text(encoding="utf-8").splitlines():
-            if not line.strip():
-                continue
-            r = json.loads(line)
-            task = _infer_task(cost_file, src, r)
-            if task is None or r.get("obj_episode_id") is None:
-                continue
-            costs_by_key[(task, int(r["obj_episode_id"]))] = r
+    costs_by_key = _read_rows(src, "episode_costs.jsonl")
 
     # 2. Prefer structured planner_stats.jsonl / agent_stats.jsonl when present
     source_kind = "vla"
     for filename, kind in (("planner_stats.jsonl", "planner"), ("agent_stats.jsonl", "agent")):
-        files = sorted(src.rglob(filename))
-        if not files:
-            continue
-        source_kind = kind
-        for stats_file in files:
-            for line in stats_file.read_text(encoding="utf-8").splitlines():
-                if not line.strip():
-                    continue
-                r = json.loads(line)
-                task = _infer_task(stats_file, src, r)
-                if task is None or r.get("obj_episode_id") is None:
-                    continue
-                ep_id = int(r["obj_episode_id"])
-                cost = costs_by_key.get((task, ep_id), {})
-                lseed = r.get("layout_seed", cost.get("layout_seed"))
-                lpe = bool(r.get("layout_per_episode", cost.get("layout_per_episode", False)))
-                by_key[(task, ep_id)] = EpisodeRecord(
-                    episode_key=make_episode_key(task, lseed, lpe, ep_id),
-                    task=task,
-                    episode_id=ep_id,
-                    layout_seed=lseed,
-                    layout_per_episode=lpe,
-                    instruction=str(r.get("task", "")),
-                    success=bool(r["success"]),
-                    steps=int(r.get("steps", cost.get("steps", 0))),
-                    wall_seconds=float(cost.get("seconds", 0.0)),
-                    controller_seconds=float((cost.get("controller") or {}).get("seconds", 0.0)),
-                    controller_cpu_seconds=float((cost.get("controller") or {}).get("cpu_seconds", 0.0)),
-                    model_calls=dict(cost.get("model") or {}),
-                    episode_stats=dict(r.get("episode_stats") or cost.get("episode_stats") or {}),
-                    layout_truth=r.get("layout"),
-                    controller=r,
-                )
+        rows = _read_rows(src, filename)
+        if rows:
+            source_kind = kind
+        for (task, ep_id), r in rows.items():
+            cost = costs_by_key.get((task, ep_id), {})
+            lseed = r.get("layout_seed", cost.get("layout_seed"))
+            lpe = bool(r.get("layout_per_episode", cost.get("layout_per_episode", False)))
+            by_key[(task, ep_id)] = EpisodeRecord(
+                episode_key=make_episode_key(task, lseed, lpe, ep_id),
+                task=task,
+                episode_id=ep_id,
+                layout_seed=lseed,
+                layout_per_episode=lpe,
+                instruction=str(r.get("task", "")),
+                success=bool(r["success"]),
+                steps=int(r.get("steps", cost.get("steps", 0))),
+                episode_stats=dict(r.get("episode_stats") or cost.get("episode_stats") or {}),
+                layout_truth=r.get("layout"),
+                controller=r,
+                **_cost_fields(cost),
+            )
 
     # 3. Fill remaining episodes from episode_costs.jsonl (modern legacy VLA runs)
     for (task, ep_id), cost in sorted(costs_by_key.items()):
@@ -104,22 +127,21 @@ def import_legacy_run(legacy_dir: str | Path, out_dir: str | Path, *, run_name: 
             instruction="",
             success=bool(cost["success"]),
             steps=int(cost.get("steps", 0)),
-            wall_seconds=float(cost.get("seconds", 0.0)),
-            controller_seconds=float((cost.get("controller") or {}).get("seconds", 0.0)),
-            controller_cpu_seconds=float((cost.get("controller") or {}).get("cpu_seconds", 0.0)),
-            model_calls=dict(cost.get("model") or {}),
             episode_stats=dict(cost.get("episode_stats") or {}),
             controller={"mode": "vla", "legacy_source": "episode_costs"},
+            **_cost_fields(cost),
         )
 
     # 4. Fallback: oldest legacy VLA runs that only have .mp4 video filenames
     if not by_key:
+        videos: dict[tuple[str, int], Path] = {}
         for mp4 in sorted(src.rglob("*.mp4")):
             m = LEGACY_VIDEO_RE.search(str(mp4).replace("\\", "/"))
             task = _infer_task(mp4, src)
             if not m or task is None:
                 continue
             ep_id = int(m.group(2))
+            _claim(videos, (task, ep_id), mp4)
             by_key[(task, ep_id)] = EpisodeRecord(
                 episode_key=make_episode_key(task, None, False, ep_id),
                 task=task,

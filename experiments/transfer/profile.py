@@ -9,11 +9,10 @@ import math
 from collections import Counter, defaultdict
 from pathlib import Path
 
+from experiments.common import write_csv, write_json
 from vpvla.analysis import Run
 from vpvla.provenance import file_digest
 from vpvla.scenes import suite_tasks
-
-from .export import _json
 
 SERVICES = ("sam", "vlm", "vla")
 DATA = Path(__file__).resolve().parents[2] / "paper/data/transfer"
@@ -171,11 +170,8 @@ def main():
         check_outcomes(records)
         result = summarize(records, source)
         args.out.mkdir(exist_ok=True, parents=True)
-        with path.open("w", newline="") as stream:
-            writer = csv.DictWriter(stream, fieldnames=list(records[0]), lineterminator="\n")
-            writer.writeheader()
-            writer.writerows(records)
-        _json(output, {"sha256": file_digest(path), "runs": result})
+        write_csv(path, records)
+        write_json(output, {"sha256": file_digest(path), "runs": result})
     with path.open() as stream:
         records = list(csv.DictReader(stream))
         check_outcomes(records)

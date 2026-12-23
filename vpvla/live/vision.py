@@ -10,8 +10,8 @@ Supports:
 
 Because the ViT backbone stays frozen, `LiveLearnerEngine` keeps a single shared extractor and
 caches compact `(1 + H_p * W_p, D)` fp16 token maps per step in `LiveReplayBuffer`, allowing
-`SpatialPatchAdapter + ArkStack + FourierNoiseMLP` to train at high throughput without
-backpropagating through the ViT.
+`SpatialPatchAdapter`, `ArkStack` and the Fourier-conditioned residual MLP denoiser to train at
+high throughput without backpropagating through the ViT.
 """
 
 from __future__ import annotations
@@ -24,7 +24,7 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-from .network import _gn, _SpatialSoftmax
+from .layers import BACKBONE_BLOCKS, SpatialSoftmax, group_norm
 
 IMAGENET_MEAN = (0.485, 0.456, 0.406)
 IMAGENET_STD = (0.229, 0.224, 0.225)
@@ -45,6 +45,7 @@ class FrozenBackboneSpec:
     temporal_stride: int  # >0 -> feed 2-frame clip [t - stride, t]; 0 -> single frame
     mean: tuple[float, float, float]
     std: tuple[float, float, float]
+    revision: str | None = None  # Hub commit of `default_model_id`. None loads its current main branch.
 
     @property
     def num_patches(self) -> int:
@@ -113,7 +114,7 @@ FROZEN_BACKBONE_SPECS: dict[str, FrozenBackboneSpec] = {
     ),
 }
 
-ALL_BACKBONES: tuple[str, ...] = ("tiny", "resnet18", "resnet34", *FROZEN_BACKBONE_SPECS.keys())
+ALL_BACKBONES: tuple[str, ...] = (*BACKBONE_BLOCKS, *FROZEN_BACKBONE_SPECS)
 
 
 def is_frozen_backbone(backbone: str) -> bool:
@@ -163,7 +164,6 @@ class FrozenVisionExtractor(nn.Module):
         model_id: str | None = None,
         device: torch.device | str = "cpu",
         use_bf16: bool = True,
-        temporal_stride: int | None = None,
     ) -> None:
         super().__init__()
         spec = get_frozen_backbone_spec(backbone)
@@ -171,7 +171,7 @@ class FrozenVisionExtractor(nn.Module):
         self.backbone_name = backbone
         self.model_id = model_id or spec.default_model_id
         self.device = torch.device(device)
-        self.temporal_stride = int(spec.temporal_stride if temporal_stride is None else temporal_stride)
+        self.temporal_stride = int(spec.temporal_stride)
         self.use_bf16 = bool(use_bf16 and self.device.type == "cuda")
         self._amp_dtype = torch.bfloat16 if self.use_bf16 else torch.float32
 
@@ -188,12 +188,15 @@ class FrozenVisionExtractor(nn.Module):
 
         self._model: nn.Module
         self._num_register_tokens = 0
+        self.revision: str | None = None  # Commit that was actually loaded
+        pinned = {"revision": spec.revision} if spec.revision and self.model_id == spec.default_model_id else {}
         if backbone in ("mock_vit", "mock_levjepa"):
             self._model = _MockPatchBackbone(spec).to(self.device)
         elif backbone == "levjepa":
             from transformers import AutoModel
 
-            model = AutoModel.from_pretrained(self.model_id, trust_remote_code=True)
+            model = AutoModel.from_pretrained(self.model_id, trust_remote_code=True, **pinned)
+            self.revision = getattr(model.config, "_commit_hash", None)
             depth = len(model.encoder.blocks)
             # Appendix G.2 (arXiv:2612.06223v1): penultimate-block patches + final-block [CLS]
             model.encoder.out_layers = [max(0, depth - 2), depth - 1]
@@ -201,13 +204,15 @@ class FrozenVisionExtractor(nn.Module):
         elif backbone == "dinov2":
             from transformers import AutoModel
 
-            model = AutoModel.from_pretrained(self.model_id)
+            model = AutoModel.from_pretrained(self.model_id, **pinned)
+            self.revision = getattr(model.config, "_commit_hash", None)
             self._num_register_tokens = int(getattr(model.config, "num_register_tokens", 0))
             self._model = model.to(device=self.device, dtype=self._amp_dtype)
         elif backbone == "siglip2":
             from transformers import AutoModel
 
-            model = AutoModel.from_pretrained(self.model_id)
+            model = AutoModel.from_pretrained(self.model_id, **pinned)
+            self.revision = getattr(model.config, "_commit_hash", None)
             vision = getattr(model, "vision_model", model)
             self._model = vision.to(device=self.device, dtype=self._amp_dtype)
         else:
@@ -218,30 +223,14 @@ class FrozenVisionExtractor(nn.Module):
             p.requires_grad_(False)
 
     @property
-    def grid_h(self) -> int:
-        return self.spec.grid_h
-
-    @property
-    def grid_w(self) -> int:
-        return self.spec.grid_w
-
-    @property
-    def feature_dim(self) -> int:
-        return self.spec.feature_dim
-
-    @property
-    def num_tokens(self) -> int:
-        return self.spec.num_tokens
-
-    @property
     def feature_shape(self) -> tuple[int, int]:
         return (self.spec.num_tokens, self.spec.feature_dim)
 
     def _preprocess(self, rgb: torch.Tensor) -> torch.Tensor:
         if rgb.ndim == 3:
             rgb = rgb.unsqueeze(0)
-        if rgb.shape[1] > 3:
-            rgb = rgb[:, :3]
+        if rgb.shape[1] != 3:
+            raise ValueError(f"Frozen backbones take 3-channel RGB, got {rgb.shape[1]} channels")
         x = rgb.to(device=self.device, dtype=torch.float32)
         if rgb.dtype == torch.uint8:
             x = x / 255.0
@@ -272,10 +261,9 @@ class FrozenVisionExtractor(nn.Module):
             # (B, 3, T=2, 224, 224): block-causal [t - stride, t]
             clip = torch.stack([prev_in, cur], dim=2).to(dtype=self._amp_dtype)
             outs: Any = self._model.encoder(clip)  # type: ignore[operator]
-            if isinstance(outs, (list, tuple)) and len(outs) >= 2:
-                penult, final = outs[0], outs[-1]
-            else:
-                penult = final = outs
+            if not isinstance(outs, (list, tuple)) or len(outs) != 2:
+                raise RuntimeError("Expected the penultimate and final block outputs from the LeVJEPA encoder")
+            penult, final = outs
             n_patch = self.spec.num_patches
             cls_tok = final[:, 0:1, :]
             # Tokens are laid out as [CLS, frame0_patches(196), frame1_patches(196)]
@@ -362,11 +350,11 @@ class SpatialPatchAdapter(nn.Module):
         # Project D -> K directly in (N, N_patch, D) layout before transposing to NCHW
         # (avoids allocating/transposing 10x larger D-channel spatial maps on sequence batches)
         self.patch_proj = nn.Linear(self.feature_dim, k, bias=False)
-        self.gn1 = _gn(k)
+        self.gn1 = group_norm(k)
         self.dw_conv = nn.Conv2d(k, k, kernel_size=3, padding=1, groups=k, bias=False)
         self.pw_conv = nn.Conv2d(k, k, kernel_size=1, bias=False)
-        self.gn2 = _gn(k)
-        self.spatial_softmax = _SpatialSoftmax(k)
+        self.gn2 = group_norm(k)
+        self.spatial_softmax = SpatialSoftmax(k)
 
         self.cls_norm = nn.LayerNorm(self.feature_dim)
         self.cls_proj = nn.Linear(self.feature_dim, cls_dim)

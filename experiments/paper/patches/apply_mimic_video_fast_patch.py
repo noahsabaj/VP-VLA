@@ -1,25 +1,23 @@
 """Idempotent, reversible performance patcher for the external `mimic-video` checkout on yilab.
 
-Applies three surgical, output-preserving optimizations to `/data2/noah/mimic-video`:
+Applies three optimizations to `/data2/noah/mimic-video`:
 1. `video2world.py:_get_data_batch_input`: fix hardcoded `self.batch_size = 1` -> `self.batch_size = _B`
    and per-batch `num_conditional_frames` so `Video2World2ActionPipeline` natively supports B > 1
    micro-batching across concurrent SimplerEnv workers.
 2. `video2world.py:get_x0_fn_from_batch`: when `guidance == 0.0`, skip constructing the unused
    `uncondition` branch (saves conditioner work and GPU allocations on every chunk).
 3. `video_action_model.py:_process_image`: skip PIL `Image.fromarray` + `Resize((480, 640))` when
-   the frame is already `(480, 640, 3)` uint8 (bit-for-bit identical, ~10x faster CPU prep).
+   the frame is already `(480, 640, 3)` uint8 (~10x faster CPU prep). The scaled float32 values
+   agree with the original within 1.2e-7 (one rounding step).
 
-Every patched file is backed up to `<file>.vpvla_orig` before modification; pass `--revert` to
-restore the exact original files cleanly.
+Both files are checked before either is written, so a changed upstream file stops the command with the
+checkout untouched. `--revert` puts the original snippets back in place and keeps any other edits.
 """
 
 from __future__ import annotations
 
 import argparse
-import shutil
 from pathlib import Path
-
-PATCH_MARKER = "# [vpvla-fast]"
 
 VIDEO2WORLD_REL = Path("model/cosmos_predict2/pipelines/video2world.py")
 VAM_REL = Path("eval/bridge/SimplerEnv/simpler_env/policies/vam/video_action_model.py")
@@ -137,32 +135,25 @@ PATCHES: list[tuple[Path, list[tuple[str, str]]]] = [
 ]
 
 
-def _backup_path(target: Path) -> Path:
-    return target.with_name(target.name + ".vpvla_orig")
-
-
 def apply_patches(mimic_root: Path) -> list[str]:
     messages: list[str] = []
+    updates: dict[Path, str] = {}
     for rel, replacements in PATCHES:
         target = mimic_root / rel
-        if not target.is_file():
-            raise FileNotFoundError(f"Expected mimic-video file not found: {target}")
-        text = target.read_text(encoding="utf-8")
-        if all(new in text for _, new in replacements):
-            messages.append(f"ALREADY PATCHED: {rel}")
-            continue
-        backup = _backup_path(target)
-        if not backup.exists():
-            shutil.copy2(target, backup)
-        updated = text
+        text = updated = target.read_text(encoding="utf-8")
         for old, new in replacements:
             if new in updated:
                 continue
-            if old not in updated:
-                raise RuntimeError(f"Target snippet not found in {target}; upstream code may have changed")
-            updated = updated.replace(old, new, 1)
+            if updated.count(old) != 1:
+                raise RuntimeError(f"Target snippet not found once in {target}; upstream code may have changed")
+            updated = updated.replace(old, new)
+        if updated == text:
+            messages.append(f"ALREADY PATCHED: {rel}")
+        else:
+            updates[target] = updated
+            messages.append(f"PATCHED: {rel}")
+    for target, updated in updates.items():
         target.write_text(updated, encoding="utf-8")
-        messages.append(f"PATCHED: {rel} (backup: {backup.name})")
     return messages
 
 
@@ -179,15 +170,29 @@ def check_patches(mimic_root: Path) -> bool:
 
 def revert_patches(mimic_root: Path) -> list[str]:
     messages: list[str] = []
-    for rel, _ in PATCHES:
+    originals: dict[Path, str] = {}
+    for rel, replacements in PATCHES:
         target = mimic_root / rel
-        backup = _backup_path(target)
+        text = original = target.read_text(encoding="utf-8")
+        for old, new in replacements:
+            if new not in original:
+                continue
+            if original.count(new) != 1:
+                raise RuntimeError(f"Patched snippet repeated in {target}")
+            original = original.replace(new, old)
+        if "[vpvla-fast]" in original:
+            raise RuntimeError(f"A patched snippet was edited in {target}; restore it by hand")
+        originals[target] = original
+        messages.append(f"{'NOT PATCHED' if original == text else 'REVERTED'}: {rel}")
+    for target, original in originals.items():
+        target.write_text(original, encoding="utf-8")
+        # Earlier versions of this script kept a copy of the original file.
+        backup = target.with_name(target.name + ".vpvla_orig")
         if backup.is_file():
-            shutil.copy2(backup, target)
-            backup.unlink()
-            messages.append(f"REVERTED: {rel}")
-        else:
-            messages.append(f"NO BACKUP: {rel}")
+            if backup.read_text(encoding="utf-8") == original:
+                backup.unlink()
+            else:
+                messages.append(f"KEPT {backup}: it differs from the reverted file")
     return messages
 
 

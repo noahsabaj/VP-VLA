@@ -6,7 +6,6 @@ import argparse
 import json
 import os
 import pathlib
-import socket
 import subprocess
 import sys
 import time
@@ -146,7 +145,13 @@ def select_best_checkpoint(
     """Choose best fused checkpoint (overall SR -> StackCube SR -> grasp rate -> iteration) and apply smoke gate."""
     mimic0_sr = float(mimic0_result.get("overall_sr", 0.0))
     if not candidate_results:
-        return {"passed": False, "reason": "no candidate checkpoints evaluated", "mimic0_sr": mimic0_sr, "threshold_sr": float(min_abs_sr), "best": None}
+        return {
+            "passed": False,
+            "reason": "no candidate checkpoints evaluated",
+            "mimic0_sr": mimic0_sr,
+            "threshold_sr": float(min_abs_sr),
+            "best": None,
+        }
 
     threshold = max(float(min_abs_sr), mimic0_sr - float(max_drop_below_mimic0))
 
@@ -159,14 +164,11 @@ def select_best_checkpoint(
     passed = best_sr >= threshold - 1e-9
     status = "PASSED" if passed else "FAILED"
     cmp = ">=" if passed else "<"
-    reason = f"{status}: {'best ' if not passed else ''}{best['name']} SR={best_sr:.3f} {cmp} threshold={threshold:.3f} (mimic0={mimic0_sr:.3f})"
+    reason = (
+        f"{status}: {'best ' if not passed else ''}{best['name']} SR={best_sr:.3f} "
+        f"{cmp} threshold={threshold:.3f} (mimic0={mimic0_sr:.3f})"
+    )
     return {"passed": passed, "reason": reason, "mimic0_sr": mimic0_sr, "threshold_sr": threshold, "best": best}
-
-
-def _find_free_port() -> int:
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
-        s.bind(("127.0.0.1", 0))
-        return int(s.getsockname()[1])
 
 
 def _run_smoke_server(args: argparse.Namespace) -> None:
@@ -212,15 +214,22 @@ def _run_smoke_server(args: argparse.Namespace) -> None:
     cfg = override(make_config(), ["--", f"experiment={args.experiment}"])
     cfg.model.config.video_pipe_config.guardrail_config.enabled = False
     v2w = Video2WorldPipeline.from_config(
-        config=cfg.model.config.video_pipe_config, dit_path=args.video_model, device="cuda",
-        torch_dtype=torch.bfloat16, load_ema_to_reg=False, use_text_encoder=False,
+        config=cfg.model.config.video_pipe_config,
+        dit_path=args.video_model,
+        device="cuda",
+        torch_dtype=torch.bfloat16,
+        load_ema_to_reg=False,
+        use_text_encoder=False,
     )
     v2w.encode_prompt = encode_prompt_fast
     w2a = World2ActionPipeline.from_config(
         config=cfg.model.config.pipe_config, dit_path=args.init_action_model, device="cuda", dtype=torch.bfloat16
     )
     data_cfg = instantiate(cfg.data_config)
-    norm_types, concat_groups = extract_normalization_types(data_cfg.policy_io.policy_io), data_cfg.policy_io.concat_groups
+    norm_types, concat_groups = (
+        extract_normalization_types(data_cfg.policy_io.policy_io),
+        data_cfg.policy_io.concat_groups,
+    )
     pipe = Video2World2ActionPipeline(v2w, w2a).cuda()
 
     class NoGraphWrapper:
@@ -235,11 +244,16 @@ def _run_smoke_server(args: argparse.Namespace) -> None:
 
     def load_ckpt(ckpt: str, stats_path: str) -> None:
         sd = torch.load(ckpt, map_location="cpu", weights_only=False)
-        w2a.dit.load_state_dict({(k[4:] if k.startswith("net.") else k): v for k, v in sd.items()}, strict=True, assign=True)
+        w2a.dit.load_state_dict(
+            {(k[4:] if k.startswith("net.") else k): v for k, v in sd.items()}, strict=True, assign=True
+        )
         w2a.dit = w2a.dit.to(device="cuda", dtype=torch.bfloat16).eval()
         w2a.normalizer.build_from_stats(
             json.loads(pathlib.Path(stats_path).read_text()),
-            normalization_types=norm_types, concat_groups=concat_groups, device="cuda", dtype=torch.bfloat16,
+            normalization_types=norm_types,
+            concat_groups=concat_groups,
+            device="cuda",
+            dtype=torch.bfloat16,
         )
         torch.cuda.empty_cache()
 
@@ -268,6 +282,7 @@ def _run_smoke_gate(args: argparse.Namespace) -> None:
     if args.repo_dir not in sys.path:
         sys.path.insert(0, args.repo_dir)
     from vpvla.controllers.base import StepAction
+    from vpvla.runner.servers import allocate_ports
     from vpvla.services.mimic_video import scale_gripper_opening
     from vpvla.services.rpc import RpcClient
     from vpvla.sim.adapter import SimplerAdapter, ensure_headless_env
@@ -275,19 +290,40 @@ def _run_smoke_gate(args: argparse.Namespace) -> None:
     ensure_headless_env()
     out_dir = pathlib.Path(args.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
-    port = _find_free_port()
-    env = {**os.environ, "CUDA_VISIBLE_DEVICES": str(args.gpu), "COSMOS_PREDICT2_ARGS": f"--checkpoints {args.checkpoints}"}
+    port = allocate_ports(1)[0]
+    env = {
+        **os.environ,
+        "CUDA_DEVICE_ORDER": "PCI_BUS_ID",
+        "CUDA_VISIBLE_DEVICES": str(args.gpu),
+        "COSMOS_PREDICT2_ARGS": f"--checkpoints {args.checkpoints}",
+    }
 
     srv_log_path = out_dir / "smoke_server.log"
     srv_log = srv_log_path.open("w")
     cmd = [
-        args.mimic_python, str(pathlib.Path(__file__).resolve()), "smoke-server",
-        "--port", str(port), "--repo-dir", args.repo_dir, "--mimic-root", args.mimic_root,
-        "--checkpoints", args.checkpoints, "--episodes-dir", args.episodes_dir,
-        "--experiment", args.experiment, "--video-model", args.video_model, "--init-action-model", args.mimic0_ckpt,
+        args.mimic_python,
+        str(pathlib.Path(__file__).resolve()),
+        "smoke-server",
+        "--port",
+        str(port),
+        "--repo-dir",
+        args.repo_dir,
+        "--mimic-root",
+        args.mimic_root,
+        "--checkpoints",
+        args.checkpoints,
+        "--episodes-dir",
+        args.episodes_dir,
+        "--experiment",
+        args.experiment,
+        "--video-model",
+        args.video_model,
+        "--init-action-model",
+        args.mimic0_ckpt,
     ]
     proc = subprocess.Popen(cmd, env=env, stdout=srv_log, stderr=subprocess.STDOUT)
     rpc: RpcClient | None = None
+    last: TimeoutError | None = None
     try:
         for _ in range(180):
             if proc.poll() is not None:
@@ -295,10 +331,11 @@ def _run_smoke_gate(args: argparse.Namespace) -> None:
             try:
                 rpc = RpcClient("127.0.0.1", port, connect_timeout=2.0)
                 break
-            except Exception:
+            except TimeoutError as exc:
+                last = exc
                 time.sleep(1.0)
         if rpc is None:
-            raise RuntimeError("Timed out waiting for smoke-server")
+            raise RuntimeError("Timed out waiting for smoke-server") from last
 
         def eval_one(name: str, ckpt: str, stats: str, iteration: int) -> dict[str, Any]:
             t0 = time.perf_counter()
@@ -316,16 +353,23 @@ def _run_smoke_gate(args: argparse.Namespace) -> None:
                         ep_s = ep_g = False
                         min_z = 9.0
                         for _ in range(120):
-                            ans = rpc.call({
-                                "op": "step", "image": np.ascontiguousarray(obs.rgb), "task": obs.instruction,
-                                "ee_p": obs.robot.ee_pose[:3], "ee_q": obs.robot.ee_pose[3:],
-                                "gripper": scale_gripper_opening(obs.robot.finger_mean),
-                            })
-                            obs, done, trunc, info = ad.step(StepAction(
-                                world_vector=np.asarray(ans["world_vector"], dtype=np.float64).reshape(3),
-                                rot_axangle=np.asarray(ans["rot_axangle"], dtype=np.float64).reshape(3),
-                                gripper=float(np.asarray(ans["gripper"]).reshape(-1)[0]),
-                            ))
+                            ans = rpc.call(
+                                {
+                                    "op": "step",
+                                    "image": np.ascontiguousarray(obs.rgb),
+                                    "task": obs.instruction,
+                                    "ee_p": obs.robot.ee_pose[:3],
+                                    "ee_q": obs.robot.ee_pose[3:],
+                                    "gripper": scale_gripper_opening(obs.robot.finger_mean),
+                                }
+                            )
+                            obs, done, trunc, info = ad.step(
+                                StepAction(
+                                    world_vector=np.asarray(ans["world_vector"], dtype=np.float64).reshape(3),
+                                    rot_axangle=np.asarray(ans["rot_axangle"], dtype=np.float64).reshape(3),
+                                    gripper=float(np.asarray(ans["gripper"]).reshape(-1)[0]),
+                                )
+                            )
                             min_z = min(min_z, float(obs.robot.ee_pose[2]))
                             ep_g = ep_g or bool(info.get("is_src_obj_grasped"))
                             if info.get("success"):
@@ -340,28 +384,51 @@ def _run_smoke_gate(args: argparse.Namespace) -> None:
                     ad.close()
                 n = args.episodes_per_task
                 per_task[task] = {
-                    "successes": t_succ, "grasps": t_grasp, "episodes": n,
-                    "sr": t_succ / n, "grasp_rate": t_grasp / n, "mean_min_z": float(np.mean(min_zs)),
+                    "successes": t_succ,
+                    "grasps": t_grasp,
+                    "episodes": n,
+                    "sr": t_succ / n,
+                    "grasp_rate": t_grasp / n,
+                    "mean_min_z": float(np.mean(min_zs)),
                 }
                 tot_succ, tot_grasp, tot_eps = tot_succ + t_succ, tot_grasp + t_grasp, tot_eps + n
 
             elapsed = time.perf_counter() - t0
             row = {
-                "name": name, "ckpt": ckpt, "stats": stats, "iteration": iteration,
-                "successes": tot_succ, "grasps": tot_grasp, "episodes": tot_eps,
-                "overall_sr": tot_succ / tot_eps, "grasp_rate": tot_grasp / tot_eps,
-                "seconds": round(elapsed, 1), "tasks": per_task,
+                "name": name,
+                "ckpt": ckpt,
+                "stats": stats,
+                "iteration": iteration,
+                "successes": tot_succ,
+                "grasps": tot_grasp,
+                "episodes": tot_eps,
+                "overall_sr": tot_succ / tot_eps,
+                "grasp_rate": tot_grasp / tot_eps,
+                "seconds": round(elapsed, 1),
+                "tasks": per_task,
             }
             task_str = " ".join(f"{t[:6]}={per_task[t]['successes']}/{per_task[t]['episodes']}" for t in BRIDGE_TASKS)
-            print(f"[SMOKE] {name:20s} | total={tot_succ:2d}/{tot_eps} ({100 * row['overall_sr']:5.1f}%) grasp={tot_grasp:2d}/{tot_eps} | {task_str} ({elapsed:.0f}s)", flush=True)
+            print(
+                f"[SMOKE] {name:20s} | total={tot_succ:2d}/{tot_eps} "
+                f"({100 * row['overall_sr']:5.1f}%) grasp={tot_grasp:2d}/{tot_eps} | {task_str} ({elapsed:.0f}s)",
+                flush=True,
+            )
             return row
 
         mimic0_res = eval_one("mimic0_ref", args.mimic0_ckpt, args.stats, 0)
-        cand_results = [eval_one(pathlib.Path(c).stem, c, args.stats, _parse_iteration(pathlib.Path(c))) for c in args.candidates]
-        decision = select_best_checkpoint(mimic0_res, cand_results, min_abs_sr=args.min_abs_sr, max_drop_below_mimic0=args.max_drop_below_mimic0)
+        cand_results = [
+            eval_one(pathlib.Path(c).stem, c, args.stats, _parse_iteration(pathlib.Path(c))) for c in args.candidates
+        ]
+        decision = select_best_checkpoint(
+            mimic0_res, cand_results, min_abs_sr=args.min_abs_sr, max_drop_below_mimic0=args.max_drop_below_mimic0
+        )
         report = {
-            "layout_seed": args.layout_seed, "episodes_per_task": args.episodes_per_task, "stats": args.stats,
-            "mimic0_ref": mimic0_res, "candidates": cand_results, "decision": decision,
+            "layout_seed": args.layout_seed,
+            "episodes_per_task": args.episodes_per_task,
+            "stats": args.stats,
+            "mimic0_ref": mimic0_res,
+            "candidates": cand_results,
+            "decision": decision,
         }
         report_path = out_dir / "smoke_report.json"
         report_path.write_text(json.dumps(report, indent=2) + "\n")
@@ -382,27 +449,54 @@ def main(argv: list[str] | None = None) -> None:
     sub = p.add_subparsers(dest="cmd", required=True)
 
     pf = sub.add_parser("fuse")
-    for flag, kw in (("--ckpt", {"required": True}), ("--out", {"required": True}), ("--lora-alpha", {"type": float, "required": True}), ("--prefix", {"default": "net."}), ("--ref-ckpt", {"default": None})):
+    for flag, kw in (
+        ("--ckpt", {"required": True}),
+        ("--out", {"required": True}),
+        ("--lora-alpha", {"type": float, "required": True}),
+        ("--prefix", {"default": "net."}),
+        ("--ref-ckpt", {"default": None}),
+    ):
         pf.add_argument(flag, **kw)
 
-    shared = (("--repo-dir", {"required": True}), ("--mimic-root", {"required": True}), ("--checkpoints", {"required": True}), ("--episodes-dir", {"required": True}), ("--experiment", {"default": DEFAULT_EXP_RAW}), ("--video-model", {"required": True}))
+    shared = (
+        ("--repo-dir", {"required": True}),
+        ("--mimic-root", {"required": True}),
+        ("--checkpoints", {"required": True}),
+        ("--episodes-dir", {"required": True}),
+        ("--experiment", {"default": DEFAULT_EXP_RAW}),
+        ("--video-model", {"required": True}),
+    )
     ps = sub.add_parser("smoke-server")
     for flag, kw in (("--port", {"type": int, "required": True}), *shared, ("--init-action-model", {"required": True})):
         ps.add_argument(flag, **kw)
 
     pg = sub.add_parser("smoke-gate")
     for flag, kw in (
-        *shared, ("--mimic-python", {"required": True}), ("--simplerenv-path", {"required": True}),
-        ("--mimic0-ckpt", {"required": True}), ("--stats", {"required": True}), ("--candidates", {"nargs": "+", "required": True}),
-        ("--out-dir", {"required": True}), ("--gpu", {"type": int, "default": 0}), ("--layout-seed", {"type": int, "default": 11}),
-        ("--episodes-per-task", {"type": int, "default": 4}), ("--min-abs-sr", {"type": float, "default": 0.4375}),
+        *shared,
+        ("--mimic-python", {"required": True}),
+        ("--simplerenv-path", {"required": True}),
+        ("--mimic0-ckpt", {"required": True}),
+        ("--stats", {"required": True}),
+        ("--candidates", {"nargs": "+", "required": True}),
+        ("--out-dir", {"required": True}),
+        ("--gpu", {"type": int, "default": 0}),
+        ("--layout-seed", {"type": int, "default": 11}),
+        ("--episodes-per-task", {"type": int, "default": 4}),
+        ("--min-abs-sr", {"type": float, "default": 0.4375}),
         ("--max-drop-below-mimic0", {"type": float, "default": 0.0625}),
     ):
         pg.add_argument(flag, **kw)
 
     args = p.parse_args(argv)
     if args.cmd == "fuse":
-        print(json.dumps(fuse_lora_checkpoint(args.ckpt, args.out, lora_alpha=args.lora_alpha, prefix=args.prefix, ref_ckpt=args.ref_ckpt), indent=2))
+        print(
+            json.dumps(
+                fuse_lora_checkpoint(
+                    args.ckpt, args.out, lora_alpha=args.lora_alpha, prefix=args.prefix, ref_ckpt=args.ref_ckpt
+                ),
+                indent=2,
+            )
+        )
     elif args.cmd == "smoke-server":
         _run_smoke_server(args)
     elif args.cmd == "smoke-gate":

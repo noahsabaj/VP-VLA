@@ -7,9 +7,11 @@ Faithful PyTorch implementation of Bick et al., "Not Every Token Deserves Softma
 - Shared per-KV-group scalar forget gate `f_{t,g} in (0, 1)` (no RoPE; data-dependent decay).
 - Linear-branch-only QK-LoRA applied BEFORE per-branch QK-RMSNorm, positive feature map
   `phi(u) = 1 + elu(u)`, and no short convolutions (Table 7 & Table 8).
-- Shared-denominator branch combination (Eqs. 5 & 12) with exact numerical parity between:
+- Shared-denominator branch combination (Eqs. 5 & 12) with exact numerical parity, outside autocast, between:
   1. Parallel sequence training (`forward_sequence`) in fp32 log-space, and
   2. Incremental O(1) log-space recurrent + packed-KV online decode (`step_decode`, Algs. 3/7/8).
+  Under bf16 autocast, as in training on CUDA, the projections and matmuls of `forward_sequence` run in
+  bf16. Only the log-space softmax and the decay sums stay in fp32, so the parity is approximate there.
 - Detached router objective (`L_approx` over `|Q|` sampled queries mixing branch-normalized
   distributions Eq. 8 + pooled one-sided STE `L_budget` with online EMA dual weight Eq. 9).
 """
@@ -21,6 +23,7 @@ import math
 from dataclasses import asdict, dataclass, field
 from typing import Any, Literal
 
+import numpy as np
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
@@ -172,7 +175,6 @@ class _GroupKVCache:
         self._v = torch.empty((self._b, self._cap, self._dh), device=device, dtype=torch.float32)
         self._log_f = torch.empty((self._b, self._cap), device=device, dtype=torch.float32)
         self._valid = torch.empty((self._b, self._cap), device=device, dtype=torch.bool)
-        self.positions: list[int] = []
 
     def _grow(self) -> None:
         new_cap = self._cap * 2
@@ -194,7 +196,6 @@ class _GroupKVCache:
         v: torch.Tensor,
         pos_log_f: torch.Tensor,
         valid: torch.Tensor,
-        pos: int,
     ) -> None:
         if self.num_slots >= self._cap:
             self._grow()
@@ -203,15 +204,11 @@ class _GroupKVCache:
         self._v[:, idx] = v
         self._log_f[:, idx] = pos_log_f
         self._valid[:, idx] = valid
-        self.positions.append(int(pos))
         self.num_slots += 1
 
     def packed(self) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
         n = self.num_slots
         return self._k[:, :n], self._v[:, :n], self._log_f[:, :n], self._valid[:, :n]
-
-    def valid_count(self) -> int:
-        return int(self._valid[:, : self.num_slots].sum().item()) if self.num_slots > 0 else 0
 
 
 @dataclass
@@ -223,6 +220,7 @@ class ArkLayerCache:
     cum_log_f: torch.Tensor  # (B, G) fp32, initialized to 0.0
     kv_groups: list[_GroupKVCache]
     step: int = 0
+    routing_seed: int = 0  # Fixes the `random_budget` draws of this episode
     pending_exp_o: collections.deque[torch.Tensor] = field(default_factory=collections.deque)
     pending_exp_logz: collections.deque[torch.Tensor] = field(default_factory=collections.deque)
     pending_mix_out: collections.deque[torch.Tensor] = field(default_factory=collections.deque)
@@ -234,6 +232,7 @@ class ArkLayerCache:
         num_kv_groups: int,
         head_dim: int,
         device: torch.device | str,
+        routing_seed: int = 0,
     ) -> ArkLayerCache:
         dev = torch.device(device)
         return cls(
@@ -242,19 +241,28 @@ class ArkLayerCache:
             cum_log_f=torch.zeros((batch_size, num_kv_groups), device=dev, dtype=torch.float32),
             kv_groups=[_GroupKVCache(batch_size, head_dim, dev) for _ in range(num_kv_groups)],
             step=0,
+            routing_seed=int(routing_seed),
         )
 
-    def kv_slots_per_group(self) -> list[int]:
-        return [g.valid_count() for g in self.kv_groups]
-
     def carried_scalars(self) -> dict[str, int]:
-        """Exact carried memory footprint (Ark Appendix A.4) for batch size 1."""
+        """Carried memory footprint per sequence (Ark Appendix A.4), including delayed Async-Ark outputs.
+
+        The G cumulative log-forget scalars of the layer are not counted.
+        """
         g = self.v_mean.shape[1]
         d = self.v_mean.shape[2]
         recurrent = int(g * (d * d + d))
         retained_entries = sum(grp.num_slots for grp in self.kv_groups)
         kv = int(retained_entries * (2 * d + 1))  # k_exp, v, L(p_n)
-        return {"recurrent": recurrent, "kv": kv, "total": recurrent + kv, "retained_entries": retained_entries}
+        pending = (*self.pending_exp_o, *self.pending_exp_logz, *self.pending_mix_out)
+        async_fifo = sum(t.numel() // t.shape[0] for t in pending)
+        return {
+            "recurrent": recurrent,
+            "kv": kv,
+            "async_fifo": async_fifo,
+            "total": recurrent + kv + async_fifo,
+            "retained_entries": retained_entries,
+        }
 
 
 @dataclass
@@ -265,10 +273,17 @@ class ArkStackCache:
     step: int = 0
 
     @classmethod
-    def empty(cls, cfg: ArkConfig, batch_size: int = 1, device: torch.device | str = "cpu") -> ArkStackCache:
+    def empty(
+        cls,
+        cfg: ArkConfig,
+        batch_size: int = 1,
+        device: torch.device | str = "cpu",
+        routing_seed: int = 0,
+    ) -> ArkStackCache:
         return cls(
             layers=[
-                ArkLayerCache.empty(batch_size, cfg.num_kv_groups, cfg.head_dim, device) for _ in range(cfg.num_layers)
+                ArkLayerCache.empty(batch_size, cfg.num_kv_groups, cfg.head_dim, device, routing_seed)
+                for _ in range(cfg.num_layers)
             ],
             step=0,
         )
@@ -278,6 +293,7 @@ class ArkStackCache:
         return {
             "recurrent": sum(s["recurrent"] for s in stats),
             "kv": sum(s["kv"] for s in stats),
+            "async_fifo": sum(s["async_fifo"] for s in stats),
             "total": sum(s["total"] for s in stats),
             "retained_entries": sum(s["retained_entries"] for s in stats),
             "step": self.step,
@@ -377,8 +393,12 @@ class ArkMixer(nn.Module):
         *,
         step_indices: torch.Tensor,
         routing_override: RoutingOverride = None,
+        random_seed: tuple[int, ...] | None = None,
     ) -> torch.Tensor:
-        """Return detached boolean hard routing mask `r_hard` (`True` = retain in KV cache)."""
+        """Return detached boolean hard routing mask `r_hard` (`True` = retain in KV cache).
+
+        `random_budget` draws from `random_seed` when given, otherwise from the global training RNG.
+        """
         if isinstance(routing_override, torch.Tensor):
             mask = routing_override.to(device=r_prob.device, dtype=torch.bool)
             if mask.ndim == r_prob.ndim - 1:
@@ -388,6 +408,8 @@ class ArkMixer(nn.Module):
             return torch.ones_like(r_prob, dtype=torch.bool)
         if routing_override == "all_linear":
             return torch.zeros_like(r_prob, dtype=torch.bool)
+        if routing_override is not None:
+            raise ValueError(f"Unknown routing_override: {routing_override!r}")
 
         mode = self.cfg.routing_mode
         if mode == "learned":
@@ -398,14 +420,21 @@ class ArkMixer(nn.Module):
             return torch.zeros_like(r_prob, dtype=torch.bool)
         if mode == "random_budget":
             kv_prob = max(0.0, min(1.0, 1.0 - self.cfg.target_linear_frac))
-            return (torch.rand_like(r_prob) < kv_prob).detach()
+            if random_seed is None:
+                draw = torch.rand_like(r_prob)
+            else:
+                draw = torch.from_numpy(np.random.default_rng(random_seed).random(r_prob.shape)).to(r_prob.device)
+            return (draw < kv_prob).detach()
         if mode == "periodic_budget":
             kv_prob = 1.0 - self.cfg.target_linear_frac
             if kv_prob <= 0.0:
                 return torch.zeros_like(r_prob, dtype=torch.bool)
-            stride = max(1, round(1.0 / kv_prob))
-            # Retain step 0 and every stride-th step across all KV groups
-            keep = (step_indices % stride) == 0
+            # Both rules are evenly spaced, retain step 0 and treat all KV groups alike
+            if kv_prob <= 0.5:
+                keep = (step_indices % round(1.0 / kv_prob)) == 0
+            else:
+                per_mille = round(kv_prob * 1000)
+                keep = (step_indices * per_mille) % 1000 < per_mille
             while keep.ndim < r_prob.ndim:
                 keep = keep.unsqueeze(-1)
             return keep.expand_as(r_prob).detach()
@@ -473,7 +502,7 @@ class ArkMixer(nn.Module):
         routing_override: RoutingOverride = None,
         compute_router_aux: bool = True,
     ) -> tuple[torch.Tensor, dict[str, torch.Tensor]]:
-        """Exact parallel causal Ark forward over sequence `x (B, T, D)`.
+        """Parallel causal Ark forward over sequence `x (B, T, D)`, exact against `step_decode` outside autocast.
 
         Returns `(out (B, T, D), aux)` where `aux` contains `r_prob` (grad ONLY into `w_r`),
         `r_hard` (bool), and `approx_loss` (scalar fp32).
@@ -501,7 +530,7 @@ class ArkMixer(nn.Module):
         decay_g = (cum_log_f[:, :, None, :] - cum_log_f[:, None, :, :]).permute(0, 3, 1, 2)  # (B, G, T, T)
         decay_h = decay_g.repeat_interleave(self._hpg, dim=1)  # (B, H, T, T)
 
-        # Expand GQA tensors to (B, H, T, d_h) in fp32 for exact log-space attention
+        # Expand GQA tensors to (B, H, T, d_h) in fp32. Autocast still runs the matmuls below in bf16.
         q_exp_h = q_exp.float().permute(0, 2, 1, 3)
         k_exp_h = k_exp.float().permute(0, 2, 1, 3).repeat_interleave(self._hpg, dim=1)
         q_lin_h = q_lin.float().permute(0, 2, 1, 3)
@@ -602,7 +631,12 @@ class ArkMixer(nn.Module):
         q_exp, k_exp, q_lin, k_lin, v, log_f = self._project_branches(x_t)
         r_prob = torch.sigmoid(self.w_r(x_t.detach()).float())  # (B, G)
         step_ids = torch.full((b,), pos, device=device, dtype=torch.long)
-        r_hard = self._resolve_hard_routing(r_prob.detach(), step_indices=step_ids, routing_override=routing_override)
+        r_hard = self._resolve_hard_routing(
+            r_prob.detach(),
+            step_indices=step_ids,
+            routing_override=routing_override,
+            random_seed=(cache.routing_seed, pos, self.layer_idx),
+        )
 
         # 1. Advance cumulative log-forget and decay recurrent log-mass on full timeline (Alg. 7)
         cache.cum_log_f = cache.cum_log_f + log_f
@@ -635,7 +669,6 @@ class ArkMixer(nn.Module):
                     v_f[:, g_idx],
                     cache.cum_log_f[:, g_idx].clone(),
                     r_g,
-                    pos,
                 )
 
             # Linear branch readout in log-space: (B, hpg, d_h)
@@ -783,9 +816,14 @@ class ArkStack(nn.Module):
         self.register_buffer("budget_lambda", torch.tensor(float(self.cfg.budget_lambda_init), dtype=torch.float32))
         self.register_buffer("budget_ema", torch.tensor(0.0, dtype=torch.float32))
 
-    def init_cache(self, batch_size: int = 1, device: torch.device | str | None = None) -> ArkStackCache:
+    def init_cache(
+        self,
+        batch_size: int = 1,
+        device: torch.device | str | None = None,
+        routing_seed: int = 0,
+    ) -> ArkStackCache:
         dev = device if device is not None else next(self.parameters()).device
-        return ArkStackCache.empty(self.cfg, batch_size=batch_size, device=dev)
+        return ArkStackCache.empty(self.cfg, batch_size=batch_size, device=dev, routing_seed=routing_seed)
 
     def router_parameters(self) -> list[nn.Parameter]:
         params: list[nn.Parameter] = []

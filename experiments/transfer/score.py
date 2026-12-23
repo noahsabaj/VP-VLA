@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 import argparse
-import csv
 import json
 from collections import Counter, defaultdict
-from dataclasses import dataclass, fields
+from dataclasses import dataclass
 from pathlib import Path
 
-from vpvla.analysis import compare_arms, holm
+from experiments.common import holm_adjusted, leave_one_task_out, paired_contrast, read_csv
+from vpvla.analysis import holm
 from vpvla.scenes import suite_tasks
 
 from . import first_look
@@ -97,36 +97,6 @@ class OnlineTrial:
             raise ValueError("Invalid activation counts")
 
 
-def load_csv(path: Path, record_type: type) -> list:
-    with path.open(newline="") as stream:
-        rows = csv.DictReader(stream)
-        if rows.fieldnames != [f.name for f in fields(record_type)]:
-            raise ValueError(f"Unexpected columns in {path}")
-        return [record_type(**{k: _parse(k, v) for k, v in row.items()}) for row in rows]
-
-
-def _parse(name: str, value: str):
-    if name in ("condition", "task", "support", "instruction"):
-        return value
-    return float(value) if name in ("p_planner", "p_policy", "valid_depth") else int(value)
-
-
-def _contrast(a: dict, b: dict, *, clustered: bool = False) -> dict:
-    if a.keys() != b.keys():
-        raise ValueError("Unpaired trial keys")
-    comp = compare_arms(a, b, unit_mode="index" if clustered else "episode")
-    if comp.n_episodes != len(a):
-        raise ValueError("Incomplete index clusters")
-    return {
-        "diff_pp": round(comp.diff * 100, 3),
-        "ci_pp": [round(100 * comp.ci_low, 3), round(100 * comp.ci_high, 3)],
-        "up": comp.units_up,
-        "down": comp.units_down,
-        "units": comp.n_units,
-        "p": comp.p_value,
-    }
-
-
 def _outcomes(trials: list[Trial], arm: str) -> dict:
     return {t.key: t.outcome(arm) for t in trials}
 
@@ -156,13 +126,12 @@ def summarize(trials: list[Trial], *, clustered: bool) -> dict:
     result["by_task"] = {task: _counts([t for t in trials if t.task == task]) for task in tasks}
     result["G_vs"] = {}
     for arm in ("planner", "policy", "A", "F", "L"):
-        stats = _contrast(_outcomes(trials, "G"), _outcomes(trials, arm), clustered=clustered)
+        stats = paired_contrast(_outcomes(trials, "G"), _outcomes(trials, arm), clustered=clustered)
         if len(tasks) > 1 and not clustered:
-            gaps = []
-            for task in tasks:
-                others = [t for t in trials if t.task != task]
-                gaps.append(100 * sum(t.outcome("G") - t.outcome(arm) for t in others) / len(others))
-            stats["leave_one_task_out_pp"] = [round(min(gaps), 3), round(max(gaps), 3)]
+            # The pinned summary stores an exact zero as a float.
+            stats["leave_one_task_out_pp"] = leave_one_task_out(
+                {t.key: float(t.outcome("G") - t.outcome(arm)) for t in trials}
+            )
         result["G_vs"][arm] = stats
     return result
 
@@ -189,12 +158,12 @@ def online_checks(rows: list[OnlineTrial], reference: list[Trial]) -> dict:
         "replay_successes": sum(g.values()),
         "choice_disagreements": sum(r.chose_planner != replay[r.key].uses_planner("G") for r in rows),
         "outcome_disagreements": sum(r.guard != g[r.key] for r in rows),
-        "guard_vs_replay": _contrast(arm("guard"), g),
+        "guard_vs_replay": paired_contrast(arm("guard"), g),
         "episode_successes": sum(arm("episode_prompt").values()),
         "atomic_successes": sum(arm("atomic_prompt").values()),
         "episode_activations": sum(r.episode_segments for r in rows),
         "atomic_activations": sum(r.atomic_segments for r in rows),
-        "atomic_vs_episode": _contrast(arm("atomic_prompt"), arm("episode_prompt")),
+        "atomic_vs_episode": paired_contrast(arm("atomic_prompt"), arm("episode_prompt")),
     }
 
 
@@ -207,7 +176,7 @@ def word_pairs(first: dict, second: dict):
         counts = Counter((first[k], second[k]) for k in keys)
         return {"both": counts[1, 1], "neither": counts[0, 0], "gains": counts[0, 1], "losses": counts[1, 0]}
 
-    stats = _contrast(second, first, clustered=True)
+    stats = paired_contrast(second, first, clustered=True)
     return {
         **changes(first),
         "diff_pp": stats["diff_pp"],
@@ -248,14 +217,11 @@ def score(trials: list[Trial], online: list[OnlineTrial] | None = None) -> dict:
     if all(cell in cells for cell, _ in PRIMARY):
         parts = [cells[cell]["G_vs"][arm] for cell, arm in PRIMARY]
         ps = [x["p"] for x in parts]
-        adjust = 0.0
-        for rank, i in enumerate(sorted(range(len(ps)), key=ps.__getitem__)):
-            adjust = max(adjust, min(1.0, (len(ps) - rank) * ps[i]))
-            cell, arm = PRIMARY[i]
+        for (cell, arm), part, adjusted, passed in zip(PRIMARY, parts, holm_adjusted(ps), holm(ps), strict=True):
             result["primary"][f"{cell}_G_vs_{arm}"] = {
-                **parts[i],
-                "holm_p": adjust,
-                "pass": bool(holm(ps)[i] and parts[i]["diff_pp"] > 0),
+                **part,
+                "holm_p": adjusted,
+                "pass": bool(passed and part["diff_pp"] > 0),
             }
     if "t5_harsh" in groups and "t5_miss" in groups:
         a = {
@@ -278,8 +244,8 @@ def main():
     parser.add_argument("--check", action="store_true", help="Require all cells and reproduce the committed summary")
     args = parser.parse_args()
     online = args.directory / "online.csv"
-    trials = load_csv(args.directory / "paired.csv", Trial)
-    report = score(trials, load_csv(online, OnlineTrial) if online.exists() else None)
+    trials = read_csv(args.directory / "paired.csv", Trial)
+    report = score(trials, read_csv(online, OnlineTrial) if online.exists() else None)
     if args.check:
         if report["missing"] or report["online"] is None or not report["primary"]:
             raise SystemExit("Incomplete transfer report")

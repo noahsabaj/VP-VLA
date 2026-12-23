@@ -27,18 +27,16 @@ class ModalityTransform(BaseModel, ABC):
     """
 
     apply_to: list[str] = Field(..., description="The keys to apply the transform to.")
-    training: bool = Field(
-        default=True, description="Whether to apply the transform in training mode."
-    )
+    training: bool = Field(default=True, description="Whether to apply the transform in training mode.")
     _dataset_metadata: DatasetMetadata | None = PrivateAttr(default=None)
 
     model_config = ConfigDict(arbitrary_types_allowed=True)
 
     @property
     def dataset_metadata(self) -> DatasetMetadata:
-        assert (
-            self._dataset_metadata is not None
-        ), "Dataset metadata is not set. Please call set_metadata() before calling apply()."
+        assert self._dataset_metadata is not None, (
+            "Dataset metadata is not set. Please call set_metadata() before calling apply()."
+        )
         return self._dataset_metadata
 
     @dataset_metadata.setter
@@ -47,7 +45,7 @@ class ModalityTransform(BaseModel, ABC):
 
     def set_metadata(self, dataset_metadata: DatasetMetadata):
         """
-        Set the dataset metadata. This is useful for transforms that need to know the dataset metadata, e.g. to normalize actions.
+        Set the dataset metadata. This is useful for transforms that need it, e.g. to normalize actions.
         Subclasses can override this method if they need to do something more complex.
         """
         self.dataset_metadata = dataset_metadata
@@ -75,7 +73,7 @@ class ModalityTransform(BaseModel, ABC):
 
     @abstractmethod
     def apply(self, data: dict[str, Any]) -> dict[str, Any]:
-        """Apply the transformation to the data corresponding to keys matching the `apply_to` regular expression and return the processed data."""
+        """Transform the `apply_to` keys of `data` and return it."""
 
     def train(self):
         self.training = True
@@ -84,22 +82,12 @@ class ModalityTransform(BaseModel, ABC):
         self.training = False
 
 
-class InvertibleModalityTransform(ModalityTransform):
-    @abstractmethod
-    def unapply(self, data: dict[str, Any]) -> dict[str, Any]:
-        """Reverse the transformation to the data corresponding to keys matching the `apply_to` regular expression and return the processed data."""
-
-
 class ComposedModalityTransform(ModalityTransform):
     """Compose multiple modality transforms."""
 
     transforms: list[ModalityTransform] = Field(..., description="The transforms to compose.")
-    apply_to: list[str] = Field(
-        default_factory=list, description="Will be ignored for composed transforms."
-    )
-    training: bool = Field(
-        default=True, description="Whether to apply the transform in training mode."
-    )
+    apply_to: list[str] = Field(default_factory=list, description="Will be ignored for composed transforms.")
+    training: bool = Field(default=True, description="Whether to apply the transform in training mode.")
 
     model_config = ConfigDict(arbitrary_types_allowed=True, from_attributes=True)
 
@@ -113,16 +101,6 @@ class ComposedModalityTransform(ModalityTransform):
                 data = transform(data)
             except Exception as e:
                 raise ValueError(f"Error applying transform {i} to data: {e}") from e
-        return data
-
-    def unapply(self, data: dict[str, Any]) -> dict[str, Any]:
-        for i, transform in enumerate(reversed(self.transforms)):
-            if isinstance(transform, InvertibleModalityTransform):
-                try:
-                    data = transform.unapply(data)
-                except Exception as e:
-                    step = len(self.transforms) - i - 1
-                    raise ValueError(f"Error unapplying transform {step} to data: {e}") from e
         return data
 
     def train(self):

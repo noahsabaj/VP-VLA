@@ -9,6 +9,7 @@ from pathlib import Path
 
 import numpy as np
 
+from experiments.common import write_csv, write_json
 from vpvla.analysis import Run, offline_asm_eval, offline_energy_pareto
 from vpvla.controllers.selector import (
     PLANNER_FEATURES,
@@ -21,10 +22,12 @@ from vpvla.controllers.selector import (
 from vpvla.schema import matched_keys
 
 from .replay import TRAIN
-from .score_paper import DEFAULT_VERIFIED_JSON
+from .score_paper import CONDITIONS, DEFAULT_VERIFIED_JSON, run_folder
 
 WEIGHTS = (0.0, 0.005, 0.01, 0.02, 0.035, 0.05, 0.075, 0.1, 0.15)
 TESTS = ("T1_clean", "T1_harsh", "T1_harsh_x2", "T1_miss")
+# Planner and policy cost of the recorded sweep, separate from the selector's current defaults.
+HISTORICAL_KJ = (0.58, 9.5)
 
 
 def selection(base: Path, final: Path):
@@ -65,17 +68,10 @@ def export(snapshot: Path, out: Path):
     model = TwoModelASM.load(final / "models/asm_rich_seen.json")
     policy = Run.load(base / "vlapl_iid16")
     rows = []
-    for condition, folder in zip(
-        TESTS,
-        (
-            base / "vlmplan_iid16_none",
-            base / "g1_vlmplan_t1_harsh",
-            final / "ablation_vlmplan_t1_harsh_x2",
-            base / "g1_vlmplan_t1_miss",
-        ),
-        strict=True,
-    ):
-        planner = Run.load(folder)
+    planners = {condition: name for condition, name, _ in CONDITIONS} | {"T1_harsh_x2": "ablation_vlmplan_t1_harsh_x2"}
+    planner_kj, policy_kj = HISTORICAL_KJ
+    for condition in TESTS:
+        planner = Run.load(run_folder(planners[condition], base, final))
         baseline = offline_asm_eval(planner, policy, model)
         records = []
         for k in matched_keys(planner.by_key, policy.by_key, same_instruction=True):
@@ -95,9 +91,13 @@ def export(snapshot: Path, out: Path):
             if baseline["choices"][k] != pred["choice"]:
                 raise ValueError("Inconsistent base routing decision")
         # Verify all historical cost weights against the deployed selector.
-        expected = offline_energy_pareto(planner, policy, model, lambdas=WEIGHTS)
+        expected = offline_energy_pareto(
+            planner, policy, model, lambdas=WEIGHTS, energy_planner_kj=planner_kj, energy_vla_kj=policy_kj
+        )
         for row in expected:
-            active = [not t[5] and t[6] - row["lambda"] * 0.58 >= t[7] - row["lambda"] * 9.5 for t in records]
+            active = [
+                not t[5] and t[6] - row["lambda"] * planner_kj >= t[7] - row["lambda"] * policy_kj for t in records
+            ]
             if (
                 np.mean(active) != row["planner_share"]
                 or np.mean([t[3] if p else t[4] for p, t in zip(active, records, strict=True)]) != row["asm_rate"]
@@ -105,7 +105,7 @@ def export(snapshot: Path, out: Path):
                 raise ValueError("Inconsistent energy-weighted replay")
         rows.extend(records)
     out.mkdir(parents=True, exist_ok=True)
-    (out / "selection.json").write_text(json.dumps(cv, indent=2, sort_keys=True) + "\n")
+    write_json(out / "selection.json", cv)
     with (out / "predictions.csv").open("w", newline="") as stream:
         w = csv.writer(stream, lineterminator="\n")
         w.writerow(["condition", "task", "index", "planner", "policy", "gated", "p_planner", "p_policy"])
@@ -118,7 +118,7 @@ def evaluate(path: Path):
     data = DEFAULT_VERIFIED_JSON.parent
     cells = json.loads(DEFAULT_VERIFIED_JSON.read_text())["final_tests"]["offline"]
     measured = json.loads((data / "energy.json").read_text())["original"]["mean_kj"]
-    references = {"historical": (0.58, 9.5), "clean_means": (measured["vlmplan_t1_clean"], measured["vlapl_t1_clean"])}
+    references = {"historical": HISTORICAL_KJ, "clean_means": (measured["vlmplan_t1_clean"], measured["vlapl_t1_clean"])}
     results = []
     keys = None
     if {r["condition"] for r in raw} != set(TESTS):
@@ -173,10 +173,7 @@ def main():
     rows = evaluate(args.out / "predictions.csv")
     path = args.out / "tradeoffs.csv"
     if args.snapshot:
-        with path.open("w", newline="") as fh:
-            w = csv.DictWriter(fh, fieldnames=list(rows[0]), lineterminator="\n")
-            w.writeheader()
-            w.writerows(rows)
+        write_csv(path, rows)
     with path.open() as fh:
         if list(csv.DictReader(fh)) != [{k: str(v) for k, v in r.items()} for r in rows]:
             raise SystemExit("Cost-response sweep differs from recorded results")

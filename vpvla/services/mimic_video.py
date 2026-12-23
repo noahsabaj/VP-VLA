@@ -5,7 +5,8 @@ Wraps mimic-video's `VAMInference` class with per-episode sessions sharing one l
   11B CPU<->GPU offloads + gc.collect() on every 5-step action chunk — bit-for-bit identical!).
 - Dynamically micro-batches concurrent `new_chunk` calls from K workers into one batched
   `Video2World2ActionPipeline` forward pass when `B > 1` is supported (falling back cleanly to
-  per-session `step()` otherwise), while serving buffered chunk steps immediately on CPU.
+  per-session `step()` otherwise), while serving buffered chunk steps immediately on CPU. The
+  upstream checkout supports `B > 1` after experiments/paper/patches/apply_mimic_video_fast_patch.py.
 - Exposes `--execute`, `--action-steps` (updating both `num_denoising_steps` and `dt`),
   `--tf32`, `--compile`, `--unix-socket`, and `--max-batch-size`.
 """
@@ -91,14 +92,6 @@ def _trim_eval_buffers(policy: Any) -> None:
         del obs_hist[:-1]
 
 
-def _fast_process_image(policy: Any, image: np.ndarray) -> np.ndarray:
-    """Avoid PIL round-trip when frame is already (480, 640, 3) uint8; delegate otherwise."""
-    if image.ndim == 3 and image.shape == (480, 640, 3) and image.dtype == np.uint8:
-        arr = np.transpose(image, (2, 0, 1))[:, None, :, :].astype(np.float32)
-        return arr * (2.0 / 255.0) - 1.0
-    return policy._process_image(image)
-
-
 def _batched_chunk_inference(
     pending: list[tuple[Any, dict[str, Any], np.ndarray, np.ndarray]],
 ) -> list[np.ndarray]:
@@ -141,7 +134,7 @@ def _prepare_session_for_chunk(policy: Any, req: dict[str, Any]) -> tuple[np.nda
     pose = SimpleNamespace(p=req["ee_p"], q=req["ee_q"])
     gripper = req["gripper"]
 
-    proc = _fast_process_image(policy, image)
+    proc = policy._process_image(image)
     policy._add_image_to_history(proc)
     if task != policy.task_description:
         policy.reset(task)
@@ -208,6 +201,16 @@ def _finish_session_step_from_buffer(
     }
 
 
+def _snapshot(policy: Any) -> dict[str, Any]:
+    """Copy a session's state and its history containers, but share the model and other large objects."""
+    return {k: copy.copy(v) if isinstance(v, (list, collections.deque)) else v for k, v in vars(policy).items()}
+
+
+def _restore(policy: Any, snapshot: dict[str, Any]) -> None:
+    vars(policy).clear()
+    vars(policy).update(snapshot)
+
+
 class MimicSessions:
     """Manages bounded per-episode VAMInference sessions sharing one loaded backbone with optional batching."""
 
@@ -261,78 +264,71 @@ class MimicSessions:
             logging.info("session %s: new action chunk in %.2f s", session[:8], seconds)
         return {**{k: np.asarray(action[k]) for k in ACTION_KEYS}, "new_chunk": new_chunk, "seconds": seconds}
 
-    def handle_batch(self, reqs: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        """Coalesce concurrent `new_chunk` steps across sessions into one batched GPU forward pass."""
+    def _handle_or_error(self, req: dict[str, Any]) -> dict[str, Any] | Exception:
+        try:
+            return self.handle(req)
+        except Exception as exc:
+            return exc
+
+    def _can_batch(self, req: dict[str, Any]) -> bool:
+        session = req.get("session")
+        if req.get("op") != "step" or not isinstance(session, str) or session not in self._sessions:
+            return False
+        policy = self._sessions[session]
+        return (
+            policy.action_buffer is None
+            and hasattr(policy, "model")
+            and hasattr(policy, "_add_image_to_history")
+            and hasattr(policy, "_pose_from_lowdim")
+            and not getattr(policy, "is_hil", False)
+        )
+
+    def handle_batch(self, reqs: list[dict[str, Any]]) -> list[dict[str, Any] | Exception]:
+        """Coalesce concurrent `new_chunk` steps across sessions into one batched GPU forward pass.
+
+        Sessions are stateful, so a failure is returned as the result of its own request. If it were raised,
+        `RpcServer` would run the whole batch again and step the healthy sessions twice.
+        """
         if len(reqs) <= 1 or not self._enable_batching or self._batch_failed_once:
-            return [self.handle(r) for r in reqs]
+            return [self._handle_or_error(r) for r in reqs]
 
-        results: list[dict[str, Any] | None] = [None] * len(reqs)
-        chunk_indices: list[int] = []
-
+        results: list[dict[str, Any] | Exception | None] = [None] * len(reqs)
+        chunk_items: list[tuple[int, Any, dict[str, Any]]] = []
         for idx, req in enumerate(reqs):
-            op = req.get("op")
-            session = req.get("session")
-            if op != "step" or not isinstance(session, str) or session not in self._sessions:
-                results[idx] = self.handle(req)
-                continue
-            policy = self._sessions[session]
-            can_batch = (
-                policy.action_buffer is None
-                and hasattr(policy, "model")
-                and hasattr(policy, "_add_image_to_history")
-                and hasattr(policy, "_pose_from_lowdim")
-                and not getattr(policy, "is_hil", False)
-            )
-            if can_batch:
-                chunk_indices.append(idx)
+            if self._can_batch(req):
+                chunk_items.append((idx, self._sessions[req["session"]], req))
             else:
-                results[idx] = self.handle(req)
+                results[idx] = self._handle_or_error(req)
 
-        if len(chunk_indices) <= 1:
-            for idx in chunk_indices:
-                results[idx] = self.handle(reqs[idx])
-            return [r if r is not None else {} for r in results]
+        if len(chunk_items) == 1:
+            idx, _, req = chunk_items[0]
+            results[idx] = self._handle_or_error(req)
+        elif chunk_items:
+            chunk_results = self._step_chunks([(policy, req) for _, policy, req in chunk_items])
+            for (idx, _, _), result in zip(chunk_items, chunk_results, strict=True):
+                results[idx] = result
 
-        # Snapshot pre-step histories so fallback never double-appends on OOM/error
-        snapshots: list[tuple[Any, list[Any], list[Any], Any]] = []
-        prepared: list[tuple[int, Any, dict[str, Any], np.ndarray, np.ndarray]] = []
+        assert all(r is not None for r in results)
+        return results
+
+    def _step_chunks(self, items: list[tuple[Any, dict[str, Any]]]) -> list[dict[str, Any] | Exception]:
+        """Step sessions that all need a new chunk. A session is restored before its step is repeated alone."""
+        snapshots = [_snapshot(policy) for policy, _ in items]
         t0 = time.perf_counter()
         try:
-            for idx in chunk_indices:
-                req = reqs[idx]
-                policy = self._sessions[req["session"]]
-                snapshots.append(
-                    (
-                        policy,
-                        list(getattr(policy, "_image_history", [])),
-                        list(getattr(policy, "_lowdim_history", [])),
-                        getattr(policy, "task_description", None),
-                    )
-                )
-                images, lowdims = _prepare_session_for_chunk(policy, req)
-                prepared.append((idx, policy, req, images, lowdims))
-            chunks = self._batch_chunk_fn([(p, r, im, ld) for _, p, r, im, ld in prepared])
-            elapsed = time.perf_counter() - t0
-            per_item_s = elapsed / len(prepared)
-            logging.info("batched %d mimic-video chunks in %.2f s (%.2f s/chunk)", len(prepared), elapsed, per_item_s)
-            for (idx, policy, req, _, lowdims), pred_chunk in zip(prepared, chunks, strict=True):
-                action = _finish_session_step_from_buffer(policy, req, pred_chunk, lowdims)
-                _trim_eval_buffers(policy)
-                results[idx] = {
-                    **{k: np.asarray(action[k]) for k in ACTION_KEYS},
-                    "new_chunk": True,
-                    "seconds": per_item_s,
-                }
+            pending = [(policy, req, *_prepare_session_for_chunk(policy, req)) for policy, req in items]
+            chunks = self._batch_chunk_fn(pending)
+            if len(chunks) != len(pending):
+                raise RuntimeError(f"got {len(chunks)} chunks for {len(pending)} sessions")
         except Exception as exc:
-            logging.warning("mimic-video batched chunk inference failed (%s); falling back to sequential chunks", exc)
+            logging.warning(
+                "mimic-video batched chunk inference failed (%s); falling back to sequential chunks. Batching needs "
+                "experiments/paper/patches/apply_mimic_video_fast_patch.py applied to the mimic-video checkout",
+                exc,
+            )
             self._batch_failed_once = True
-            for policy, img_hist, ld_hist, task_desc in snapshots:
-                if hasattr(policy, "_image_history"):
-                    policy._image_history = img_hist
-                if hasattr(policy, "_lowdim_history"):
-                    policy._lowdim_history = ld_hist
-                if hasattr(policy, "task_description"):
-                    policy.task_description = task_desc
+            for (policy, _), snapshot in zip(items, snapshots, strict=True):
+                _restore(policy, snapshot)
             try:
                 import torch
 
@@ -340,10 +336,24 @@ class MimicSessions:
                     torch.cuda.empty_cache()
             except Exception:
                 pass
-            for idx in chunk_indices:
-                results[idx] = self.handle(reqs[idx])
+            return [self._handle_or_error(req) for _, req in items]
 
-        return [r if r is not None else {} for r in results]
+        elapsed = time.perf_counter() - t0
+        per_item_s = elapsed / len(pending)
+        logging.info("batched %d mimic-video chunks in %.2f s (%.2f s/chunk)", len(pending), elapsed, per_item_s)
+        results: list[dict[str, Any] | Exception] = []
+        for (policy, req, _, lowdims), pred_chunk, snapshot in zip(pending, chunks, snapshots, strict=True):
+            try:
+                action = _finish_session_step_from_buffer(policy, req, pred_chunk, lowdims)
+                _trim_eval_buffers(policy)
+                results.append(
+                    {**{k: np.asarray(action[k]) for k in ACTION_KEYS}, "new_chunk": True, "seconds": per_item_s}
+                )
+            except Exception as exc:
+                logging.warning("mimic-video batched chunk is unusable (%s); repeating this session alone", exc)
+                _restore(policy, snapshot)
+                results.append(self._handle_or_error(req))
+        return results
 
 
 def checkpoint_files(

@@ -19,14 +19,12 @@ jobs:
         with:
           python-version: "3.10"
       - run: pip install ruff==0.15.8
-      - name: Ruff (runtime errors, whole repo)
-        run: ruff check . --select E9,F63,F7,F82 --output-format github
-      - name: Check runtime, experiments and tools
-        run: |
-          paths=(vpvla tests experiments/{live_imitation,ark_memory,transfer,dynamics,depth_audit} experiments/learning_audit.py scripts/snapshot.py experiments/paper/{chunk_control,score_paper,audit,demonstrations,frontier,replay,speed_check,sweep_optimizations}.py starVLA/training/{action_probe,train_starvla_visual_prompt}.py paper/scripts)
-          ruff check "${paths[@]}" --output-format github
-          ruff format --check "${paths[@]}"
-          shellcheck scripts/{yilab,gpu0}.sh experiments/{ark_memory,live_imitation}/run_yilab.sh experiments/paper/replay_legacy.sh
+      - name: Ruff
+        run: ruff check . --output-format github
+      - name: Formatting
+        run: ruff format --check .
+      - name: Shell scripts
+        run: git ls-files -z '*.sh' | xargs -0 shellcheck
 
   smoke-test:
     runs-on: ubuntu-latest
@@ -40,36 +38,12 @@ jobs:
         with:
           python-version: "3.10"
           cache: pip
+          cache-dependency-path: pyproject.toml
       - name: Install dependencies
         run: |
           pip install torch==2.6.0 torchvision==0.21.0 --index-url https://download.pytorch.org/whl/cpu
-          pip install transformers==4.57.0 accelerate==1.5.2 numpy==1.26.4 pillow omegaconf rich msgpack opencv-python-headless matplotlib pytest websockets==16.1.1 tomli
+          pip install -e '.[test]'
       - name: Run test suite
         run: pytest -v
       - name: Verify paper ledger and manuscript numbers
-        run: |
-          python experiments/paper/score_paper.py --check-verified
-          python -m experiments.paper.audit
-          python -m experiments.paper.replay
-          python -m experiments.transfer.depth_check
-          python -m experiments.transfer.score paper/data/transfer --check
-          python -m experiments.transfer.calibration paper/data/transfer --check
-          python -m experiments.transfer.depth_check --fresh paper/data/transfer
-          python -m experiments.transfer.repeat_words --check
-          python -m experiments.transfer.views --check
-          python -m experiments.transfer.profile --check
-          python -m experiments.transfer.partial --check
-          python -m experiments.learning_audit --check
-          python -m experiments.live_imitation.fixed_actions --check
-          python -m experiments.ark_memory.single_history --check
-          python -m experiments.depth_audit.cleargrasp
-          python -m experiments.depth_audit.thresholds
-          python -m experiments.depth_audit.transfer --check
-          python -m experiments.ark_memory.rechecks placement
-          python -m experiments.ark_memory.rechecks retarget
-          python -m experiments.ark_memory.rechecks frozen
-          python -m experiments.paper.frontier
-          python -m experiments.paper.demonstrations
-          python paper/scripts/make_tables.py --check
-          python paper/scripts/check_numbers.py
-          python paper/scripts/release.py
+        run: scripts/verify_results.sh

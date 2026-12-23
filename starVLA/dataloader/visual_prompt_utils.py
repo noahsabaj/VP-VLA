@@ -5,6 +5,8 @@ from __future__ import annotations
 import cv2
 import numpy as np
 
+from vpvla.services import visual_prompts
+
 SUPPORTED_TARGET_OBJECT_TYPES = ["crosshair", "point"]
 SUPPORTED_TARGET_LOCATION_TYPES = ["box"]
 
@@ -12,11 +14,12 @@ SUPPORTED_TARGET_LOCATION_TYPES = ["box"]
 def validate_prompt_types(target_object_type: str, target_location_type: str) -> None:
     if target_object_type not in SUPPORTED_TARGET_OBJECT_TYPES:
         raise ValueError(
-            f"Unsupported target_object_prompt_type: '{target_object_type}'. Only {SUPPORTED_TARGET_OBJECT_TYPES} are supported."
+            f"Unsupported target_object_prompt_type {target_object_type!r}; supported: {SUPPORTED_TARGET_OBJECT_TYPES}"
         )
     if target_location_type not in SUPPORTED_TARGET_LOCATION_TYPES:
         raise ValueError(
-            f"Unsupported target_location_prompt_type: '{target_location_type}'. Only {SUPPORTED_TARGET_LOCATION_TYPES} are supported."
+            f"Unsupported target_location_prompt_type {target_location_type!r}; "
+            f"supported: {SUPPORTED_TARGET_LOCATION_TYPES}"
         )
 
 
@@ -48,25 +51,8 @@ def scale_coordinates_to_1000(coords: tuple[float, ...], image_size: tuple[int, 
     raise ValueError(f"Unexpected coordinates length: {len(coords)}")
 
 
-def overlay_crosshair(
-    image: np.ndarray,
-    mask: np.ndarray,
-    line_length: int = 10,
-    gap: int = 6,
-    center_color: tuple[int, int, int] = (255, 0, 0),
-    crosshair_color: tuple[int, int, int] = (0, 255, 0),
-) -> np.ndarray:
-    center = get_crosshair_center(mask)
-    if center is None:
-        return image
-    result = image.copy()
-    x_c, y_c = int(center[0]), int(center[1])
-    cv2.circle(result, (x_c, y_c), 2, center_color, -1)
-    cv2.line(result, (x_c - gap - line_length, y_c), (x_c - gap, y_c), crosshair_color, 2)
-    cv2.line(result, (x_c + gap, y_c), (x_c + gap + line_length, y_c), crosshair_color, 2)
-    cv2.line(result, (x_c, y_c - gap - line_length), (x_c, y_c - gap), crosshair_color, 2)
-    cv2.line(result, (x_c, y_c + gap), (x_c, y_c + gap + line_length), crosshair_color, 2)
-    return result
+def overlay_crosshair(image: np.ndarray, mask: np.ndarray) -> np.ndarray:
+    return visual_prompts.overlay_crosshair(image, mask[None]) if is_valid_mask(mask) else image
 
 
 def overlay_point(
@@ -80,15 +66,11 @@ def overlay_point(
     return result
 
 
-def overlay_box(
-    image: np.ndarray, box: np.ndarray, color: tuple[int, int, int] = (255, 0, 0), thickness: int = 2
-) -> np.ndarray:
-    if box is None or len(box) != 4 or box[2] <= box[0] or box[3] <= box[1]:
+def overlay_box(image: np.ndarray, box: np.ndarray) -> np.ndarray:
+    """Draw a box. Training skips a degenerate one, which inference would still draw."""
+    if len(box) != 4 or box[2] <= box[0] or box[3] <= box[1]:
         return image
-    result = image.copy()
-    x1, y1, x2, y2 = map(int, box)
-    cv2.rectangle(result, (x1, y1), (x2, y2), color, thickness)
-    return result
+    return visual_prompts.overlay_boxes(image, box[None])
 
 
 def apply_visual_prompts(

@@ -15,6 +15,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from .files import atomic_write
 from .scenes import layout_label
 
 SCHEMA_VERSION = 2
@@ -39,6 +40,10 @@ def make_episode_key(task: str, layout_seed: int | None, layout_per_episode: boo
     return f"{task}/{layout_label(layout_seed, layout_per_episode)}/{episode_id}"
 
 
+def task_from_episode_key(key: str) -> str:
+    return key.split("/", 1)[0]
+
+
 @dataclass
 class RunManifest:
     """Immutable metadata written to `<run_dir>/run.json` when an evaluation starts."""
@@ -47,7 +52,6 @@ class RunManifest:
     config: dict[str, Any]
     git_commit: str = ""
     created_at: str = ""
-    server_metadata: dict[str, Any] = field(default_factory=dict)
     schema_version: int = SCHEMA_VERSION
     provenance: dict[str, Any] = field(default_factory=dict)
 
@@ -67,7 +71,6 @@ class RunManifest:
             config=dict(data["config"]),
             git_commit=data.get("git_commit", "unknown"),
             created_at=data.get("created_at", ""),
-            server_metadata=dict(data.get("server_metadata") or {}),
             schema_version=int(data.get("schema_version", SCHEMA_VERSION)),
             provenance=dict(data.get("provenance") or {}),
         )
@@ -128,9 +131,7 @@ def write_manifest(run_dir: str | Path, manifest: RunManifest) -> Path:
     root = Path(run_dir)
     root.mkdir(parents=True, exist_ok=True)
     path = root / MANIFEST_FILE
-    tmp = root / f".{MANIFEST_FILE}.tmp.{os.getpid()}"
-    tmp.write_text(json.dumps(manifest.to_dict(), indent=2, default=float) + "\n", encoding="utf-8")
-    os.replace(tmp, path)
+    atomic_write(path, json.dumps(manifest.to_dict(), indent=2, default=float) + "\n")
     return path
 
 
@@ -176,11 +177,6 @@ def load_episodes(run_dir: str | Path, *, allow_missing: bool = False) -> list[E
             seen.add(key)
             records.append(rec)
     return records
-
-
-def completed_episode_ids(run_dir: str | Path) -> set[tuple[str, int]]:
-    """Return {(task, episode_id)} already written in `run_dir`, for automatic --resume."""
-    return {(r.task, r.episode_id) for r in load_episodes(run_dir, allow_missing=True)}
 
 
 def matched_keys(

@@ -5,19 +5,20 @@ from __future__ import annotations
 import argparse
 import json
 import math
-import os
 from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
 
 from vpvla.config import MachineConfig
-from vpvla.provenance import check_identity, provenance, run_lock
-from vpvla.schema import RunManifest, load_episodes, read_manifest, write_manifest
+from vpvla.controllers.labels import action_from_label
+from vpvla.provenance import open_run, provenance, require_clean, run_lock
+from vpvla.schema import load_episodes
 from vpvla.sim.adapter import SimplerAdapter, ensure_headless_env
 from vpvla.sim.evaluator import evaluate_episode
-from vpvla.training.demos import action_from_label, scene_object_xyz
+from vpvla.training.demos import scene_object_xyz
 
+from .common import require_gpu0
 from .placement import TASK, Prefix, examples, read_prefix
 
 GOALS = ("far", "near")
@@ -111,8 +112,7 @@ def history_examples(data: Path, *, test: bool):
 
 def run(data: Path, out: Path, *, history=False):
     machine = MachineConfig.resolve()
-    if 0 in machine.off_limits_gpus or os.environ.get("CUDA_VISIBLE_DEVICES") != "0":
-        raise ValueError("Use the guarded simulator launcher")
+    require_gpu0(machine)
     ensure_headless_env()
     cohort = history_examples(data, test=True) if history else examples(data)
     config = {
@@ -123,17 +123,8 @@ def run(data: Path, out: Path, *, history=False):
     meta = provenance(
         machine, extra_packages=["experiments/ark_memory"], files={f"prefix_{p.index}": p.path for p in cohort}
     )
-    if meta["dirty"] or meta["simulator"]["dirty"]:
-        raise ValueError("Use a clean worktree")
-    if (out / "run.json").exists():
-        manifest = read_manifest(out)
-        if manifest.config != config or manifest.run_name != "retarget":
-            raise ValueError("Changed control")
-        check_identity(manifest.provenance, meta)
-    elif any(out.iterdir()):
-        raise ValueError("Existing unversioned results")
-    else:
-        write_manifest(out, RunManifest("retarget", config, provenance=meta))
+    require_clean(meta)
+    open_run(out, "retarget", config, meta)
     adapter = SimplerAdapter(TASK, machine.simplerenv_path)
     try:
         for goal in GOALS:

@@ -1,5 +1,7 @@
 """Time alignment is defined by the control clock, independent of when inference was requested."""
 
+import json
+from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
@@ -52,7 +54,7 @@ def test_queue_flushes_only_once_per_closed_transition_and_logs_late_openings():
     actions[2:, 6] = 1
     controller._call_policy = lambda *_: actions
     executed = [controller.step(obs) for _ in range(5)]
-    np.testing.assert_array_equal([x.raw["world_vector"][0] for x in executed], [0, 0, 1, 0, 1])
+    np.testing.assert_array_equal([x.world_vector[0] for x in executed], [0, 0, 1, 0, 1])
     report = controller.finish_episode(False, {})
     assert report["command_changes"] == [(1, "CLOSED")]
     assert report["closed_queries"] == report["later_open"] == 2
@@ -166,3 +168,90 @@ def test_chunk_confirmation_uses_both_order_blocks_and_paired_time_samples():
     assert report["two_vs_one"]["episodes_lost"] == 1
     with pytest.raises(ValueError, match="Incomplete"):
         summarize(rows[1:], True)
+
+
+def test_chunk_export_accepts_only_one_clean_matched_study(tmp_path, monkeypatch):
+    from experiments.paper import chunk_control
+    from vpvla.runner import plan_work_items
+    from vpvla.schema import EpisodeRecord, RunManifest, append_episode, read_manifest, write_manifest
+
+    origin = json.loads((Path(chunk_control.__file__).parents[2] / "paper/data/transfer/provenance.json").read_text())[
+        "sha256"
+    ]
+    raw, out = tmp_path / "raw", tmp_path / "out"
+    for _, _, cfg in chunk_control.schedule("ckpt.pt", confirmation=True):
+        stamp = {
+            "dirty": False,
+            "commit": "abc1234",
+            "source_sha256": "code",
+            "simulator": {"dirty": False, "commit": "def5678", "source_sha256": "sim"},
+            "inputs": {k: {"sha256": origin[k]} for k in ("checkpoint", "config.yaml", "dataset_statistics.json")},
+        }
+        write_manifest(raw / cfg.name, RunManifest(cfg.name, cfg.to_dict(), "abc1234", provenance=stamp))
+        policy = cfg.policy
+        calls = 120 // policy.action_stride
+        for task, i in plan_work_items(cfg):
+            append_episode(
+                raw / cfg.name,
+                EpisodeRecord(
+                    f"{task}/e37/{i}",
+                    task,
+                    i,
+                    37,
+                    True,
+                    "place",
+                    True,
+                    120,
+                    50.0 / policy.action_stride,
+                    model_calls={"vla": {"calls": calls}},
+                    episode_stats={"is_src_obj_grasped": True},
+                    layout_truth={"source_xy": [0, i]},
+                    controller={
+                        "action_stride": policy.action_stride,
+                        "sam_refresh_every": policy.sam_refresh_every,
+                        "action_aggregation": policy.action_aggregation,
+                        "command_changes": [[10, "CLOSED"], [30, "OPEN"]],
+                        "policy_queries": calls,
+                        "sam_queries": calls,
+                        "closed_queries": 10,
+                        "later_open": 2,
+                    },
+                ),
+            )
+
+    def run(*args):
+        monkeypatch.setattr("sys.argv", ["chunk_control", "--confirmation", "--out", str(out), *map(str, args)])
+        chunk_control.main()
+
+    run("--raw", raw)
+    run("--check")
+    assert json.loads((out / "summary.json").read_text())["two_vs_one"]["speed_ratio"] == 2
+    assert json.loads((out / "sources.json").read_text())["commit"] == "abc1234"
+
+    # The checkpoint hash is compared with the published model on the first arm of the schedule.
+    folder = raw / "confirm_0_one"
+
+    def changed_manifest(edit, message):
+        original = (folder / "run.json").read_text()
+        manifest = read_manifest(folder)
+        edit(manifest)
+        write_manifest(folder, manifest)
+        with pytest.raises(ValueError, match=message):
+            run("--raw", raw)
+        (folder / "run.json").write_text(original)
+
+    def another_commit(manifest):
+        manifest.git_commit = manifest.provenance["commit"] = "fff9999"
+
+    changed_manifest(another_commit, "Mixed revisions")
+    changed_manifest(lambda m: m.provenance["inputs"]["checkpoint"].update(sha256="other"), "Changed action model")
+    changed_manifest(lambda m: m.provenance.update(dirty=None), "source revision")
+    changed_manifest(lambda m: m.provenance["simulator"].update(dirty=None), "source revision")
+    changed_manifest(lambda m: m.config["layouts"].update(seed=35), "layouts")
+
+    episodes = folder / "episodes.jsonl"
+    rows = [json.loads(line) for line in episodes.read_text().splitlines()]
+    rows[0]["layout_seed"] = 35
+    episodes.write_text("".join(json.dumps(row) + "\n" for row in rows))
+    with pytest.raises(ValueError, match="measured iid37 layouts"):
+        run("--raw", raw)

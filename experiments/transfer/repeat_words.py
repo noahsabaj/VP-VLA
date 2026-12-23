@@ -9,17 +9,21 @@ from pathlib import Path
 
 import numpy as np
 
-from vpvla.analysis import Run, cluster_bootstrap_interval
-from vpvla.provenance import check_config, check_identity, file_digest
+from experiments.common import load_verified, read_csv, write_csv, write_json
+from vpvla.analysis import cluster_bootstrap_interval
+from vpvla.provenance import check_identity, file_digest
 from vpvla.scenes import instruction_for, suite_tasks
 from vpvla.schema import matched_keys
 
-from .export import _json
 from .prepare import COUNT, SEED, configs
-from .score import word_pairs
+from .score import Trial, word_pairs
 
+REFERENCE = Path(__file__).resolve().parents[2] / "paper/data/transfer"
 OUT = Path(__file__).with_name("diagnostics") / "rewording"
 NAMES = ("standard", "synonym", "standard_repeat", "synonym_repeat")
+ORIGINALS = {"standard": ("t1_vla", "t1_clean"), "synonym": ("t2_vla", "t2_clean")}
+# The released sources.json was written before exports recorded the digest of trials.csv.
+RELEASED_TRIALS = "b2bd529c0f7c58c9e52a07b6ccd27dfe1b64a17a95a6a3e2138d5ce8cd76fc54"
 
 
 def disagreements(a, b, c, d):
@@ -32,30 +36,18 @@ def disagreements(a, b, c, d):
 
 
 def extract(snapshot: Path):
+    expected = {c.name: c for c in configs(Path(), Path(), Path())}
     runs = []
     audit = {}
     for folder in ("transfer", "repeat_words"):
         for label in ("t1_vla", "t2_vla"):
-            run = Run.load(snapshot / folder / label)
+            run = load_verified(snapshot / folder / label, expected[label], seed=SEED)
             stamp = run.manifest
-            if not stamp or run.name != label or stamp.git_commit != stamp.provenance.get("commit"):
-                raise ValueError(f"Unknown measurement at {run.path}")
             p = stamp.provenance
-            if p["dirty"] is not False or p["simulator"]["dirty"] is not False:
-                raise ValueError("Uncommitted environment")
-            expected = next(
-                c for c in configs(Path(stamp.config["policy"]["ckpt_path"]), Path(), Path()) if c.name == label
-            )
-            check_config(stamp.config, expected.to_dict(), ignore=set())
             if runs:
                 check_identity(runs[0].manifest.provenance, p)
                 if stamp.git_commit != runs[0].manifest.git_commit:
                     raise ValueError("Mixed code revisions")
-            if any(
-                r.layout_seed != SEED or not r.layout_per_episode or not r.layout_truth or not r.instruction
-                for r in run.records
-            ):
-                raise ValueError("Missing layout information")
             audit[NAMES[len(runs)]] = dict(
                 commit=stamp.git_commit,
                 manifest=file_digest(run.path / "run.json"),
@@ -112,6 +104,22 @@ def score(rows):
     }
 
 
+def verify_sources(folder: Path, rows: list[dict]):
+    """Tie the table to its digest, and the two original runs to the released transfer outcomes."""
+    audit = json.loads((folder / "sources.json").read_text())
+    if file_digest(folder / "trials.csv") != audit.get("trials", RELEASED_TRIALS):
+        raise SystemExit("Wording trials differ from their recorded digest")
+    released = json.loads((REFERENCE / "provenance.json").read_text())["runs"]
+    paired = read_csv(REFERENCE / "paired.csv", Trial)
+    for name, (run, condition) in ORIGINALS.items():
+        if any(audit.get(name, {}).get(k) != released[run][k] for k in ("episodes", "manifest")):
+            raise SystemExit(f"The {name} source is not the released {run} run")
+        if {(r["task"], int(r["index"])): int(r[name]) for r in rows} != {
+            t.key: t.policy for t in paired if t.condition == condition
+        }:
+            raise SystemExit(f"The {name} outcomes differ from the released {run} outcomes")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     group = parser.add_mutually_exclusive_group(required=True)
@@ -124,15 +132,16 @@ def main():
         rows, audit = extract(args.snapshot)
         report = score(rows)
         out.mkdir(exist_ok=True, parents=True)
-        with (out / "trials.csv").open("w", newline="") as f:
-            writer = csv.DictWriter(f, fieldnames=rows[0].keys(), lineterminator="\n")
-            writer.writeheader()
-            writer.writerows(rows)
-        _json(out / "sources.json", audit)
-        _json(out / "results.json", report)
+        write_csv(out / "trials.csv", rows)
+        digest = file_digest(out / "trials.csv")
+        if digest != RELEASED_TRIALS:  # The released sources.json has no digest and must stay reproducible.
+            audit["trials"] = digest
+        write_json(out / "sources.json", audit)
+        write_json(out / "results.json", report)
     with (out / "trials.csv").open() as f:
-        result = score(csv.DictReader(f))
-    if result != json.loads((out / "results.json").read_text()):
+        rows = list(csv.DictReader(f))
+    verify_sources(out, rows)
+    if score(rows) != json.loads((out / "results.json").read_text()):
         raise SystemExit("Stale wording comparison")
     print("Verified all four outcomes per layout and the paired repeat-control comparison.")
 

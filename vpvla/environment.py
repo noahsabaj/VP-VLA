@@ -10,7 +10,7 @@ import subprocess
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from vpvla.config import MachineConfig
+from vpvla.config import REPO_ROOT, MachineConfig
 from vpvla.provenance import file_digest
 
 ROLES = ("simpler", "starvla", "sam31", "vlm", "mimic")
@@ -64,6 +64,8 @@ print(json.dumps(result,sort_keys=True))
 
 
 def inspect_python(executable: str):
+    if os.sep in executable:
+        executable = str(REPO_ROOT / executable)
     if not executable or not shutil.which(executable):
         return {"available": False}
     env = dict(os.environ, CUDA_VISIBLE_DEVICES="")

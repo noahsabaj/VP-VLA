@@ -3,12 +3,29 @@
 from __future__ import annotations
 
 import json
+import subprocess
+from fnmatch import fnmatchcase
+from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
 
-from vpvla.config import EvalConfig, LayoutConfig, MachineConfig, NoiseConfig, PlannerConfig, PolicyConfig
+from vpvla.config import (
+    DEFAULT_VPVLA_CKPT,
+    REPO_ROOT,
+    EvalConfig,
+    LayoutConfig,
+    MachineConfig,
+    NoiseConfig,
+    PlannerConfig,
+    PolicyConfig,
+    _load_structured_file,
+    checkpoint_sidecar,
+)
+from vpvla.files import atomic_write
 from vpvla.scenes import (
+    CONTROL_SETS,
     CUSTOM_TASKS,
     INSTRUCTION_SETS,
     SUITES,
@@ -25,15 +42,16 @@ from vpvla.scenes import (
     suite_tasks,
     sweep_level,
 )
+from vpvla.scenes.instructions import SIMPLER_TASKS
 from vpvla.scenes.specs import CAMERA_XY, NEARER_BY, SIZES, apart
 from vpvla.schema import (
     EpisodeRecord,
     RunManifest,
     append_episode,
-    completed_episode_ids,
     load_episodes,
     make_episode_key,
     read_manifest,
+    task_from_episode_key,
     write_manifest,
 )
 from vpvla.sim.timing import ModelMeter
@@ -56,7 +74,6 @@ def test_task_registry_completeness() -> None:
     three = get_task("NovelThreeStep-v0")
     assert three.default_steps == 360
     assert not three.has_fixed_layouts
-    assert three.kind == "long"
 
     two_step = get_task("TwoStepSpoonAndCarrot-v0")
     assert two_step.default_steps == 240
@@ -120,6 +137,18 @@ def test_draw_bridge_layouts_preserves_fixed_target() -> None:
     assert len(new_q) == 2
     for pair in new_xy:
         np.testing.assert_allclose(pair[1], [-0.125, 0.025])
+
+
+def test_instruction_sets_follow_the_registry_order() -> None:
+    assert SIMPLER_TASKS == (
+        "PutSpoonOnTableClothInScene-v0",
+        "PutCarrotOnPlateInScene-v0",
+        "StackGreenCubeOnYellowCubeBakedTexInScene-v0",
+        "PutEggplantInBasketScene-v0",
+    )
+    assert all(len(texts) == len(SIMPLER_TASKS) for texts in (*INSTRUCTION_SETS.values(), *CONTROL_SETS.values()))
+    assert instruction_for("wrong", "PutSpoonOnTableClothInScene-v0") == "put carrot on plate"
+    assert instruction_for("wrong", "PutEggplantInBasketScene-v0") == "stack the green block on the yellow block"
 
 
 def test_instructions_and_noise_determinism() -> None:
@@ -192,6 +221,112 @@ def test_machine_config_resolution(tmp_path) -> None:
     assert m.starvla_python.replace("\\", "/") == "/opt/conda/envs/starVLA/bin/python"
     assert m.runs_dir == "/data/runs"
     assert m.off_limits_gpus == [2, 3]
+    # An empty variable means unset, so the file still protects its GPUs.
+    assert MachineConfig.resolve(cfg_file, env={"OFF_LIMITS_GPUS": ""}).off_limits_gpus == [2, 3]
+    assert MachineConfig.resolve(cfg_file, env={"OFF_LIMITS_GPUS": "0, 1"}).off_limits_gpus == [0, 1]
+
+
+@pytest.mark.parametrize(("value", "expected"), [("1, 2", [1, 2]), (0, [0]), ([], []), ("", []), (None, [])])
+def test_off_limits_gpus_from_the_machine_file(tmp_path, value, expected) -> None:
+    path = tmp_path / "machine.json"
+    path.write_text(json.dumps({"off_limits_gpus": value}))
+    assert MachineConfig.resolve(path, env={}).off_limits_gpus == expected
+
+
+def test_machine_file_rejects_typos_and_expands_home(tmp_path) -> None:
+    path = tmp_path / "machine.json"
+    for key in ("off_limit_gpus", "SIMPLER_PYTHON"):
+        path.write_text(json.dumps({key: [1]}))
+        with pytest.raises(ValueError, match=key):
+            MachineConfig.resolve(path, env={})
+    path.write_text(json.dumps({"off_limits_gpus": ["one"]}))
+    with pytest.raises(ValueError, match="off_limits_gpus must be"):
+        MachineConfig.resolve(path, env={})
+    path.write_text(json.dumps({"runs_dir": "~/runs", "sam3_python": "~/sam3/python"}))
+    machine = MachineConfig.resolve(path, env={"SIMPLERENV_PATH": "~/sim"})
+    home = str(Path.home())
+    assert (machine.runs_dir, machine.simplerenv_path) == (f"{home}/runs", f"{home}/sim")
+    assert machine.vlm_python == f"{home}/sam3/python"
+
+
+def test_default_checkpoint_precedence(tmp_path) -> None:
+    path = tmp_path / "machine.json"
+    path.write_text(json.dumps({"default_ckpt": "/file.pt"}))
+    assert MachineConfig.resolve(path, env={"CKPT": "/env.pt"}).default_ckpt == "/env.pt"
+    assert MachineConfig.resolve(path, env={}).default_ckpt == "/file.pt"
+    machine = MachineConfig.resolve(env={})
+    assert machine.default_ckpt == DEFAULT_VPVLA_CKPT
+    cfg = EvalConfig(name="v", controller="vla")
+    assert cfg.checkpoint(machine) == Path(DEFAULT_VPVLA_CKPT)
+    cfg.policy.ckpt_path = "weights/a.pt"
+    assert cfg.checkpoint(machine) == REPO_ROOT / "weights/a.pt"
+
+
+def test_checkpoint_sidecar_prefers_the_run_folder(tmp_path) -> None:
+    ckpt = tmp_path / "checkpoints/a.pt"
+    ckpt.parent.mkdir()
+    assert checkpoint_sidecar(ckpt, "config.yaml") is None
+    beside = ckpt.parent / "config.yaml"
+    beside.touch()
+    assert checkpoint_sidecar(ckpt, "config.yaml") == beside
+    (tmp_path / "config.yaml").touch()
+    assert checkpoint_sidecar(ckpt, "config.yaml") == tmp_path / "config.yaml"
+
+
+@pytest.mark.parametrize(
+    ("options", "message"),
+    [
+        ({"kind": "mimic", "ckpt_path": "/a.pt"}, "ckpt_path"),
+        ({"kind": "mimic", "action_stride": 4}, "action_stride"),
+        ({"mimic_execute": 4}, "mimic_"),
+        ({"mimic_action_steps": 4}, "mimic_"),
+        ({"mimic_compile": True}, "mimic_"),
+        ({"mimic_visual_prompts": True}, "mimic_"),
+        ({"policy_extra_args": ["--ckpt_path=/b.pt"]}, "ckpt_path"),
+        ({"policy_extra_args": ["--ckpt", "/b.pt"]}, "ckpt_path"),
+    ],
+)
+def test_policy_options_that_the_server_would_ignore_are_rejected(options, message) -> None:
+    with pytest.raises(ValueError, match=message):
+        EvalConfig(name="x", controller="vla", policy=PolicyConfig(**options)).validate()
+    extra = PolicyConfig(kind="mimic", mimic_execute=4, policy_extra_args=["--action-model", "/b.pt"])
+    EvalConfig(name="x", controller="vla", policy=extra).validate()
+
+
+@pytest.mark.parametrize(
+    "option",
+    [
+        {"selector_path": "/nope"},
+        {"energy_lambda": 5.0},
+        {"escalate_on_failure": True},
+        {"escalate_margin": 0.5},
+        {"vla_confidence_probe": True},
+    ],
+)
+def test_selector_options_need_the_selector(option) -> None:
+    with pytest.raises(ValueError, match=next(iter(option))):
+        EvalConfig(name="x", controller="planner", **option).validate()
+    EvalConfig(name="x", controller="selector", **{"selector_path": "asm.json", **option}).validate()
+
+
+def test_ignored_depth_completion_and_empty_tasks_are_rejected() -> None:
+    planner = PlannerConfig(target_source="sim", depth_completion="monocular")
+    with pytest.raises(ValueError, match="depth_completion"):
+        EvalConfig(name="x", planner=planner).validate()
+    empty = EvalConfig.from_dict({"name": "x", "tasks": []})
+    assert empty.resolved_tasks() == []
+    with pytest.raises(ValueError, match="tasks is empty"):
+        empty.validate()
+
+
+def test_episode_count_cannot_repeat_fixed_layouts() -> None:
+    spoon, harder = "PutSpoonOnTableClothInScene-v0", "CarrotOnNearPlate-v0"
+    limit = get_task(harder).fixed_episodes
+    for task, layouts, most in ((spoon, "paper", 24), (harder, "paper", limit), (spoon, "heldout", 48)):
+        LayoutConfig.parse(layouts, most).validate([task])
+        with pytest.raises(ValueError, match=f"{task}' has only {most} distinct"):
+            LayoutConfig.parse(layouts, most + 1).validate([task])
+    LayoutConfig.parse("iid16", 100).validate([spoon])
 
 
 def test_schema_manifest_episodes_and_resume(tmp_path) -> None:
@@ -199,6 +334,8 @@ def test_schema_manifest_episodes_and_resume(tmp_path) -> None:
     manifest = RunManifest(run_name="my_run", config={"controller": "planner"}, git_commit="abc1234")
     write_manifest(run_dir, manifest)
     assert read_manifest(run_dir).run_name == "my_run"
+    archived = {**manifest.to_dict(), "server_metadata": {}}
+    assert RunManifest.from_dict(archived) == manifest
 
     rec0 = EpisodeRecord(
         episode_key=make_episode_key("PutSpoonOnTableClothInScene-v0", 16, True, 0),
@@ -212,8 +349,8 @@ def test_schema_manifest_episodes_and_resume(tmp_path) -> None:
         wall_seconds=1.5,
         controller={"mode": "planner", "failure": None},
     )
+    assert task_from_episode_key(rec0.episode_key) == rec0.task == task_from_episode_key(rec0.task)
     append_episode(run_dir, rec0)
-    assert completed_episode_ids(run_dir) == {("PutSpoonOnTableClothInScene-v0", 0)}
     assert load_episodes(run_dir)[0].success is True
 
     # Duplicate episode detection
@@ -222,14 +359,48 @@ def test_schema_manifest_episodes_and_resume(tmp_path) -> None:
         load_episodes(run_dir)
 
 
-def test_model_meter() -> None:
+def test_atomic_write_replaces_text_and_bytes(tmp_path) -> None:
+    path = tmp_path / "state.json"
+    atomic_write(path, "é\n")
+    assert path.read_bytes() == "é\n".encode()
+    atomic_write(path, b"\x00\x01")
+    assert path.read_bytes() == b"\x00\x01"
+    assert list(tmp_path.iterdir()) == [path]
+
+
+def test_model_meter(monkeypatch) -> None:
+    wall, cpu = iter([1.0, 3.5, 10.0, 11.0]), iter([5.0, 5.25, 6.0, 6.5])
+    clock = SimpleNamespace(perf_counter=lambda: next(wall), process_time=lambda: next(cpu))
+    monkeypatch.setattr("vpvla.sim.timing.time", clock)
     meter = ModelMeter()
-    with meter.call("sam"):
-        pass
-    with meter.controller():
-        pass
-    snap = meter.snapshot()
-    assert snap["sam"]["calls"] == 1
-    assert meter.controller_seconds >= 0.0
+    for seconds in (0.25, 0.5):
+        meter.record_call("sam", seconds)
+        with meter.controller():
+            pass
+    assert meter.snapshot() == {"sam": {"calls": 2, "seconds": 0.75}}
+    assert (meter.controller_seconds, meter.controller_cpu_seconds) == (3.5, 0.75)
     meter.reset()
     assert meter.snapshot() == {}
+    assert (meter.controller_seconds, meter.controller_cpu_seconds) == (0.0, 0.0)
+
+
+def test_only_the_two_python_packages_are_installed() -> None:
+    project = _load_structured_file(REPO_ROOT / "pyproject.toml")
+    assert "pyyaml" in project["project"]["dependencies"]  # finetune reads its accelerate config without any extra
+    config = project["tool"]["setuptools"]
+    find = config["packages"]["find"]
+    # setuptools treats every folder as a namespace package and compares its dotted name with these patterns.
+    tracked = subprocess.check_output(["git", "ls-files", "-z"], cwd=REPO_ROOT, text=True).split("\0")
+    folders = {".".join(parent.parts) for name in tracked for parent in list(Path(name).parents)[:-1]}
+    selected = {name for name in folders if any(fnmatchcase(name, pattern) for pattern in find["include"])}
+    assert {name.partition(".")[0] for name in selected} == {"vpvla", "starVLA"}
+    assert "exclude" not in find
+    packaged = set()
+    for package, patterns in config["package-data"].items():
+        assert package in selected
+        for pattern in patterns:
+            matches = set((REPO_ROOT / package.replace(".", "/")).glob(pattern))
+            assert matches
+            packaged |= matches
+    data = {REPO_ROOT / n for n in tracked if n.startswith(("vpvla/", "starVLA/")) and not n.endswith(".py")}
+    assert data and data <= packaged

@@ -10,11 +10,14 @@ import numpy as np
 from vpvla.scenes.noise import DepthNoise, MissingDepth
 from vpvla.sim.timing import METER
 
-from .base import GRIPPER_CLOSED, GRIPPER_OPEN, Observation, StepAction
+from .base import GRIPPER_CLOSED, GRIPPER_OPEN, MIN_GRIP_M, Observation, StepAction, gripper_holds
 from .geometry import CameraView, corridor_points, grasp_orientation, path_length, rotation_angle
 from .motion import WORKSPACE, MotionExecutor
 from .perception import LocatedObject, ObjectLocalizer
 from .task_planners import MoveStep, RuleTaskPlanner, TaskPlanner
+
+# A later move's object counts as held only within this distance of the gripper, as in `obstacle_view`.
+HELD_RADIUS_M = 0.08
 
 
 class PickAndPlaceController:
@@ -31,7 +34,7 @@ class PickAndPlaceController:
         second_view: str = "none",
         pregrasp_height: float = 0.06,
         place_height: float = 0.05,
-        min_grip: float = 0.0165,
+        min_grip: float = MIN_GRIP_M,
         grasp_retries: int = 1,
         retry_perturb_m: float = 0.015,
         retry_lower_z_m: float = 0.005,
@@ -48,14 +51,15 @@ class PickAndPlaceController:
         self.retry_perturb_m, self.retry_lower_z_m = float(retry_perturb_m), float(retry_lower_z_m)
         self.pause_between_steps = bool(pause_between_steps)
         self.pause_after_lift = bool(pause_after_lift)
-        self.episode_key = self.instruction = ""
+        self.episode_key = ""
         self._clear()
 
     def _clear(self) -> None:
         self.phase = "start"
         self.motion.reset_state()
         self.steps: list[MoveStep] = []
-        self.step_index = self.retry_attempt = self.step_count = 0
+        self.step_index = self.retry_attempt = 0
+        self._log_steps = False
         self.grasp: LocatedObject | None = None
         self.place: LocatedObject | None = None
         self.hold_offset = self.place_top = 0.0
@@ -80,7 +84,7 @@ class PickAndPlaceController:
         self.phase = "done"
 
     def reset(self, episode_key: str, instruction: str) -> None:
-        self.episode_key, self.instruction = episode_key, instruction
+        self.episode_key = episode_key
         self._clear()
         self.depth_noise.new_episode(episode_key)
         self.target_depth_missing = self.missing_depth.new_episode(episode_key)
@@ -90,6 +94,8 @@ class PickAndPlaceController:
         ids = obs.sim_truth.target_actor_ids if (self.target_depth_missing and obs.sim_truth is not None) else ()
         measured = self.missing_depth.measured
         partial = self.target_depth_missing and (self.missing_depth.mode in MissingDepth.PARTIAL or measured is not None)
+        if ids and not partial and obs.camera.actor_seg is None:
+            raise ValueError("Target dropout requires target segmentation for fault injection")
         view = self.motion.obstacle_view(
             obs, self.depth_noise, no_depth_ids=() if partial else ids, ignore_held=ignore_held
         )
@@ -137,15 +143,11 @@ class PickAndPlaceController:
 
     def is_holding(self, obs: Observation) -> bool:
         """Proprioceptive hardware-real check: gripper commanded closed and fingers resting on an object."""
-        return float(obs.robot.finger_mean) >= self.min_grip and self.motion.gripper < 0.0
+        return gripper_holds(float(obs.robot.finger_mean), self.motion.gripper, self.min_grip)
 
     def current_targets(self) -> tuple[np.ndarray | None, np.ndarray | None]:
         """Return localized 3D `(grasp_xyz, place_xyz)` in robot base frame, or None if unavailable."""
-        grasp_xyz = (
-            np.array([self.grasp.center[0], self.grasp.center[1], 0.5 * (self.grasp.top + self.grasp.bottom)], float)
-            if self.grasp is not None
-            else None
-        )
+        grasp_xyz = self.grasp.center3 if self.grasp is not None else None
         place_xyz = (
             np.array([self.place.center[0], self.place.center[1], self.place.top], float)
             if self.place is not None
@@ -155,11 +157,8 @@ class PickAndPlaceController:
 
     def inspect_step(self, obs: Observation, step_index: int) -> dict[str, Any]:
         """Inspect and pre-plan MoveStep `step_index` on live frame `obs`, returning step-local ASM stats."""
-        # Discard any unexecuted motion from the last decision. Keep the episode's
-        # reference orientation, even when the preceding action came from the VLA.
-        home = self.motion.ensure_home(obs).copy()
-        self.motion.reset_state()
-        self.motion.home_orientation = home
+        self.motion.ensure_home(obs)
+        self.motion.discard_motion()
         self.grasp = self.place = None
         self.step_index, self.retries_left, self.retry_attempt = int(step_index), self.grasp_retries, 0
         self.stats["failure"] = None
@@ -195,8 +194,10 @@ class PickAndPlaceController:
         view = self._view(obs)
         while self.step_index < len(self.steps) - 1:
             move = self.steps[self.step_index]
-            obj = self.localizer.locate(obs, view, move.object_name, "grasp", point=move.object_point)
-            tgt = self.localizer.locate(obs, view, move.target_name, "place", point=move.target_point)
+            obj = self._locate_grasp(obs, view, self.step_index, point_is_hint=True)
+            tgt = self.localizer.locate(
+                obs, view, move.target_name, "place", point=move.target_point, step_index=self.step_index
+            )
             if obj is None or tgt is None:
                 break
             dist_xy = float(np.linalg.norm(obj.center[:2] - tgt.center[:2]))
@@ -206,15 +207,62 @@ class PickAndPlaceController:
                 break
         return self.step_index
 
+    def _load_plan(self, obs: Observation) -> bool:
+        """Plan the task on this frame and store its steps. Records the failure and returns False without a plan."""
+        plan = self.task_planner.plan(self.episode_key, obs.instruction, obs.rgb)
+        self.stats.update(plan.metadata)
+        self.stats["vlm_plan_feasible"] = plan.feasible
+        self._log_steps = plan.source != "rule"
+        if self._log_steps:
+            self.stats["steps_done"], self.stats["vlm_plan_sam"] = 0, []
+        if not plan.feasible or not plan.steps:
+            self._fail(plan.failure or f"{plan.source}: {plan.error or 'no feasible plan'}")
+            return False
+        self.steps, self.step_index = plan.steps, 0
+        return True
+
+    def _locate_grasp(
+        self, obs: Observation, view: CameraView, step_index: int, *, point_is_hint: bool, **log: Any
+    ) -> LocatedObject | None:
+        move = self.steps[step_index]
+        return self.localizer.locate(
+            obs,
+            view,
+            move.object_name,
+            "grasp",
+            point=move.object_point,
+            point_is_hint=point_is_hint,
+            step_index=step_index,
+            **log,
+        )
+
+    def _find_held(self, obs: Observation, *, point_is_hint: bool) -> LocatedObject | None:
+        """Locate the held object. It belongs to the current move unless a later move's object is nearer and in reach.
+
+        `step_index` moves to that object's move. An earlier move that is still incomplete is not revisited.
+        If the current object is not found and no later one is within `HELD_RADIUS_M`, the result is None.
+        """
+        view = self._view(obs)
+        found = {
+            i: obj
+            for i in range(self.step_index, len(self.steps))
+            if (obj := self._locate_grasp(obs, view, i, point_is_hint=point_is_hint)) is not None
+        }
+        distance = {i: float(np.linalg.norm(obj.center3 - obs.robot.ee_pose[:3])) for i, obj in found.items()}
+        nearest = min(distance, key=distance.__getitem__, default=self.step_index)
+        if nearest != self.step_index and distance[nearest] <= HELD_RADIUS_M:
+            self.step_index, self.place = nearest, None
+        return found.get(self.step_index)
+
     def begin_takeover(self, obs: Observation, last_policy_gripper: float) -> dict[str, Any]:
         """DAgger / live-imitation takeover entry point after a policy drove N steps."""
         self.motion.ensure_home(obs)
         self.motion.seed_episode(self.episode_key)
-        self.motion.reset_state()
+        self.motion.discard_motion()
         self.stats["failure"] = None
         self.retries_left, self.retry_attempt = self.grasp_retries, 0
         grip = float(obs.robot.finger_mean)
-        holding = last_policy_gripper < 0.0 and grip >= self.min_grip
+        holding = gripper_holds(grip, last_policy_gripper, self.min_grip)
         info = {"takeover": "holding" if holding else "grasp", "takeover_grip": grip}
         self.stats.update(info)
         if not holding:
@@ -232,23 +280,11 @@ class PickAndPlaceController:
             return info
 
         self.first_look_done, self.motion.gripper = True, GRIPPER_CLOSED
-        if not self.steps:
-            plan = self.task_planner.plan(self.episode_key, obs.instruction, obs.rgb)
-            self.stats.update(plan.metadata)
-            self.stats["vlm_plan_feasible"] = plan.feasible
-            if not plan.feasible or not plan.steps:
-                self._fail("takeover: no feasible plan")
-                return info
-            self.steps, self.step_index = plan.steps, 0
-        view = self._view(obs)
-        held = self.localizer.locate(
-            obs,
-            view,
-            self.steps[self.step_index].object_name if self.step_index < len(self.steps) else None,
-            "grasp",
-            point=self.steps[self.step_index].object_point if self.step_index < len(self.steps) else None,
-            step_index=self.step_index,
-        )
+        planned_earlier = bool(self.steps)
+        if not planned_earlier and not self._load_plan(obs):
+            self._fail("takeover: no feasible plan")
+            return info
+        held = self._find_held(obs, point_is_hint=planned_earlier)
         if held is None:
             self._fail("held object not found")
             return info
@@ -260,7 +296,6 @@ class PickAndPlaceController:
         return info
 
     def step(self, obs: Observation) -> StepAction:
-        self.step_count += 1
         if self.phase == "start":
             self.first_look(obs)
         if self.phase == "done":
@@ -316,16 +351,8 @@ class PickAndPlaceController:
     ) -> None:
         if is_first_look:
             self.first_look_done = True
-            plan = self.task_planner.plan(self.episode_key, obs.instruction, obs.rgb)
-            self.stats.update(plan.metadata)
-            self.stats["vlm_plan_feasible"] = plan.feasible
-            if plan.source != "rule":
-                self.stats["steps_done"], self.stats["vlm_plan_sam"] = 0, []
-            if not plan.feasible or not plan.steps:
-                prefix = "VLM plan: not pick-and-place" if plan.source == "vlm" else "VLM marks: no target"
-                self._fail(prefix + (f" ({plan.error})" if plan.error and plan.source == "vlm" else ""))
+            if not self._load_plan(obs):
                 return
-            self.steps, self.step_index = plan.steps, 0
 
         move = self.steps[self.step_index]
         view = self._view(obs)
@@ -334,15 +361,9 @@ class PickAndPlaceController:
         )
         sam_log = self.stats.get("vlm_plan_sam")
 
-        grasp = self.localizer.locate(
-            obs,
-            view,
-            move.object_name,
-            "grasp",
-            point=move.object_point if is_first_look else None,
-            step_index=self.step_index,
-            features_out=feat_out,
-            vlm_sam_log=sam_log,
+        # The points mark pixels of the planned frame, so later looks use them only to tell lookalikes apart.
+        grasp = self._locate_grasp(
+            obs, view, self.step_index, point_is_hint=not is_first_look, features_out=feat_out, vlm_sam_log=sam_log
         )
         if grasp is not None:
             self._record_loc_stats("grasp", grasp)
@@ -353,7 +374,8 @@ class PickAndPlaceController:
                 view,
                 move.target_name,
                 "place",
-                point=move.target_point if is_first_look else None,
+                point=move.target_point,
+                point_is_hint=not is_first_look,
                 step_index=self.step_index,
                 features_out=feat_out,
                 vlm_sam_log=sam_log,
@@ -472,8 +494,8 @@ class PickAndPlaceController:
             self.motion.start_gripper(GRIPPER_OPEN)
             self.phase = "open"
         elif phase == "open":
-            if self.task_planner.source != "rule":
-                self.stats["steps_done"] = self.stats.get("steps_done", 0) + 1
+            if self._log_steps:
+                self.stats["steps_done"] += 1
             if self.step_index + 1 >= len(self.steps):
                 self.phase = "done"
                 return

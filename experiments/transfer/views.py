@@ -10,10 +10,10 @@ from pathlib import Path
 
 import numpy as np
 
+from experiments.common import write_csv, write_json
 from vpvla.provenance import file_digest
 from vpvla.schema import matched_keys
 
-from .export import _json
 from .partial import ELIGIBLE, EXEMPT, KEYS, verified_arms
 from .view_config import MODES, view_runs
 
@@ -213,13 +213,10 @@ def main():
         rows, meta = extract(args.raw)
         report = summarize(rows)
         args.out.mkdir(parents=True, exist_ok=True)
-        with path.open("w", newline="") as f:
-            w = csv.DictWriter(f, fieldnames=rows[0].keys(), lineterminator="\n")
-            w.writeheader()
-            w.writerows(rows)
+        write_csv(path, rows)
         meta["trials"] = file_digest(path)
-        _json(args.out / "summary.json", report)
-        _json(args.out / "sources.json", meta)
+        write_json(args.out / "summary.json", report)
+        write_json(args.out / "sources.json", meta)
     if file_digest(path) != json.loads((args.out / "sources.json").read_text())["trials"]:
         raise SystemExit("Unexpected view trial contents")
     with path.open() as f:

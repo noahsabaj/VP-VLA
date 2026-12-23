@@ -27,14 +27,6 @@ class ModelMeter:
         self.seconds[kind] = self.seconds.get(kind, 0.0) + elapsed
 
     @contextmanager
-    def call(self, kind: str) -> Iterator[None]:
-        t0 = time.perf_counter()
-        try:
-            yield
-        finally:
-            self.record_call(kind, time.perf_counter() - t0)
-
-    @contextmanager
     def controller(self) -> Iterator[None]:
         t0, c0 = time.perf_counter(), time.process_time()
         try:

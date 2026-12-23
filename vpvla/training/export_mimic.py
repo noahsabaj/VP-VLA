@@ -1,25 +1,29 @@
 """Export recorded demonstrations into mimic-video `.safetensors` episodes with cached T5 embeddings.
 
-Folded from the `mimic-video-train` branch (`archive/mimic-video-train-2026-11`) and unified
-on top of `vpvla.training.demos` (`discover_demos`, `filter_demos`, `euler_to_matrix`).
+Folded from the `mimic-video-train` branch and unified on top of `vpvla.training.demos`
+(`discover_demos`, `filter_demos`).
 """
 
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 import os
 import shlex
+from collections import Counter
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 
+from vpvla.controllers.geometry import euler_to_matrix
+from vpvla.files import atomic_write
 from vpvla.services.mimic_video import GRIPPER_CLOSED, GRIPPER_OPEN
 from vpvla.services.visual_prompts import overlay_boxes, overlay_crosshair
 
-from .demos import FPS, DemoEntry, discover_demos, euler_to_matrix, filter_demos
+from .demos import FPS, DemoEntry, discover_demos, filter_demos
 from .export_lerobot import episode_visual_prompts
 
 S_TO_NS = 1_000_000_000
@@ -100,8 +104,14 @@ def _embedding_key(instruction: str) -> str:
     return "t5_" + hashlib.sha256(instruction.encode("utf-8")).hexdigest()[:24]
 
 
-def load_embeddings(path: str | Path) -> dict[str, np.ndarray]:
+def _cache_file(path: str | Path) -> Path:
+    """Add the suffix that `np.savez` gives a bare name, so that earlier caches are still found."""
     p = Path(path)
+    return p if p.name.endswith(".npz") else p.with_name(p.name + ".npz")
+
+
+def load_embeddings(path: str | Path) -> dict[str, np.ndarray]:
+    p = _cache_file(path)
     if not p.exists():
         return {}
     with np.load(p) as f:
@@ -110,10 +120,12 @@ def load_embeddings(path: str | Path) -> dict[str, np.ndarray]:
 
 
 def save_embeddings(path: str | Path, embeddings: dict[str, np.ndarray]) -> None:
-    p = Path(path)
+    p = _cache_file(path)
     p.parent.mkdir(parents=True, exist_ok=True)
     arrays = {_embedding_key(text): np.asarray(e, dtype=np.float32) for text, e in embeddings.items()}
-    np.savez(p, instructions=np.array(json.dumps(sorted(embeddings))), **arrays)
+    data = io.BytesIO()
+    np.savez(data, instructions=np.array(json.dumps(sorted(embeddings))), **arrays)
+    atomic_write(p, data.getvalue())
 
 
 def make_t5_encoder(device: str = "cpu", checkpoints: str | Path | None = None) -> Callable[[str], np.ndarray]:
@@ -158,6 +170,8 @@ def export_mimic(
     emb_path = Path(embeddings_path).resolve()
     if os.path.commonpath([str(out), str(emb_path)]) == str(out):
         raise ValueError("embeddings_path must lie outside out_dir (training loads every file in out_dir)")
+    if out.exists() and any(out.iterdir()):
+        raise FileExistsError(f"Output directory {out} exists and is not empty")
 
     if saver is None:
         import safetensors.numpy
@@ -171,6 +185,9 @@ def export_mimic(
         if len(insts) != 1:
             raise ValueError(f"{entry.episode_key}: expected 1 instruction per episode, got {len(insts)}")
         chosen.append((entry, insts.pop()))
+    names = [entry.episode_key.replace("/", "__") + ".safetensors" for entry, _ in chosen]
+    if repeated := sorted(name for name, count in Counter(names).items() if count > 1):
+        raise ValueError(f"Several demonstrations share an episode_key: {', '.join(repeated)}")
 
     embeddings = load_embeddings(emb_path)
     missing = sorted({text for _, text in chosen} - set(embeddings))
@@ -181,12 +198,10 @@ def export_mimic(
         save_embeddings(emb_path, embeddings)
 
     out.mkdir(parents=True, exist_ok=True)
-    written: list[str] = []
     gripper_sources: dict[str, int] = {}
     inst_counts: dict[str, int] = {}
 
-    for ep_idx, (entry, text) in enumerate(chosen):
-        name = entry.episode_key.replace("/", "__") + ".safetensors"
+    for ep_idx, ((entry, text), name) in enumerate(zip(chosen, names, strict=True)):
         with np.load(entry.folder / "episode.npz") as f:
             arrays = {k: f[k] for k in f.files if k in ("actions", "states", "fingers")}
             object_map = f["object_map"] if "object_map" in f.files else None
@@ -199,16 +214,12 @@ def export_mimic(
             frames = apply_vp_to_frames(frames, vp_data)
         data, source = episode_tensors(frames, arrays, text, embeddings[text])
         saver(data, str(out / name))
-        written.append(name)
         gripper_sources[source] = gripper_sources.get(source, 0) + 1
         inst_counts[text] = inst_counts.get(text, 0) + 1
 
-    if len(set(written)) != len(written):
-        raise ValueError("Duplicate episode_key encountered during mimic-video export")
-
     return {
-        "written": len(written),
-        "files": written,
+        "written": len(names),
+        "files": names,
         "left_out": left_out,
         "gripper_state": gripper_sources,
         "instructions": inst_counts,

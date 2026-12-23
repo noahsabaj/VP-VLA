@@ -12,6 +12,7 @@ from pathlib import Path
 
 import numpy as np
 
+from experiments.common import write_json
 from experiments.transfer.switching import Switch, contrast, describe
 from vpvla.analysis import Run, compare_arms
 from vpvla.controllers.selector import LogisticRegression, TwoModelASM, extract_features, vlm_plan_gate
@@ -19,7 +20,7 @@ from vpvla.provenance import file_digest
 from vpvla.schema import matched_keys
 
 from .audit import compare_tree, energy_sensitivity
-from .score_paper import DEFAULT_VERIFIED_JSON, T2_SETS, planned_family, routing_tests
+from .score_paper import CONDITIONS, DEFAULT_VERIFIED_JSON, planned_family, routing_tests, run_folder
 
 DATA = DEFAULT_VERIFIED_JSON.parent / "routing"
 PLAN = ["plan_ok", "plan_path_ratio", "grasp_valid_depth_frac", "place_valid_depth_frac"]
@@ -32,17 +33,6 @@ TRAIN = (
     ("T3_clean", "g1_vlmplan_harder_paper_none", "vlapl_harder_paper"),
     ("T3_harsh", "vlmplan_harder_paper_harsh", "vlapl_harder_paper"),
 )
-TEST = (
-    ("T1_clean", "vlmplan_iid16_none", "vlapl_iid16"),
-    ("T1_harsh", "g1_vlmplan_t1_harsh", "vlapl_iid16"),
-    ("T1_miss", "g1_vlmplan_t1_miss", "vlapl_iid16"),
-    *((f"T2_{s}", f"vlmplan_words_{s}_paper_none", f"vlapl_words_{s}_paper") for s in T2_SETS),
-    ("T3_clean", "vlmplan_harder_iid17_none", "vlapl_harder_iid17"),
-    ("T3_harsh", "g1_vlmplan_t3_harsh", "vlapl_harder_iid17"),
-    ("T5_clean", "vlmplan_novel_iid18_none", "vlapl_novel_iid18"),
-    ("T5_harsh", "ablation_vlmplan_t5_harsh", "vlapl_novel_iid18"),
-    ("T5_miss", "ablation_vlmplan_t5_miss", "vlapl_novel_iid18"),
-)
 
 
 def export(snapshot: Path, out: Path) -> None:
@@ -53,10 +43,10 @@ def export(snapshot: Path, out: Path) -> None:
     text = io.StringIO()
     writer = csv.writer(text, lineterminator="\n")
     writer.writerow(FIELDS)
-    for split, partitions in (("train", TRAIN), ("test", TEST)):
+    for split, partitions in (("train", TRAIN), ("test", CONDITIONS)):
         reference = {}
         for condition, pl, vl in partitions:
-            a = (final if pl.startswith("ablation_") else base) / pl
+            a = run_folder(pl, base, final)
             b = base / vl
             for folder in (a, b):
                 files[folder.name] = file_digest(folder / "episodes.jsonl")
@@ -77,7 +67,7 @@ def export(snapshot: Path, out: Path) -> None:
     if (base / "models/asm_unified_t5.json").read_bytes() != (final / "models/asm_rich_t5.json").read_bytes():
         raise ValueError("The two historical unseen-task selectors differ")
     info = {"models": models, "sources": files, "trials_sha256": file_digest(out / "trials.csv.gz")}
-    (out / "inputs.json").write_text(json.dumps(info, indent=2, sort_keys=True) + "\n")
+    write_json(out / "inputs.json", info)
 
 
 def load_records(path: Path):
@@ -102,7 +92,7 @@ def load_records(path: Path):
         layout = (r["split"], group, r["task"], int(r["index"]))
         if reused.setdefault(layout, r["policy"]) != r["policy"]:
             raise ValueError(f"Inconsistent RGB-only outcome at {layout}")
-    if {r["condition"] for r in rows if r["split"] == "test"} != {k for k, _, _ in TEST}:
+    if {r["condition"] for r in rows if r["split"] == "test"} != {k for k, _, _ in CONDITIONS}:
         raise ValueError("Missing evaluation conditions")
     return rows
 
@@ -237,7 +227,7 @@ def main():
     result = evaluate(args.folder)
     path = args.folder / "diagnostics.json"
     if args.snapshot:
-        path.write_text(json.dumps(result, indent=2, sort_keys=True) + "\n")
+        write_json(path, result)
     compare_tree(json.loads(path.read_text()), result)
     print("Refit four success predictors and reproduced 13 cells, U1-U4 and the grouped U3 sensitivity check.")
 

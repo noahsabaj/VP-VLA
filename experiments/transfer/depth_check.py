@@ -7,12 +7,13 @@ import json
 from collections import defaultdict
 from pathlib import Path
 
+from experiments.common import read_csv, write_json
 from experiments.paper.replay import DATA, design, load_records, refit
 from vpvla.analysis import Run, compare_arms
 from vpvla.scenes import MissingDepth
 from vpvla.schema import make_episode_key
 
-from .score import Trial, load_csv
+from .score import Trial
 
 OUT = Path(__file__).with_name("diagnostics")
 LEVELS = ("clean", "harsh", "miss")
@@ -154,7 +155,7 @@ def evaluate(fresh: Path | None = None):
         rows = legacy()
         design = (("t1", 16, 400), ("t5", 18, 384))
     else:
-        rows = load_csv(fresh / "paired.csv", Trial)
+        rows = read_csv(fresh / "paired.csv", Trial)
         design = (("t1", 27, 128), ("t5", 27, 256))
     out = {}
     for group, seed, size in design:
@@ -180,7 +181,7 @@ def main():
             if args.fresh
             else [("paper_runs/g1_vlmplan_t1_miss", 16), ("paper_runs_final/ablation_vlmplan_t5_miss", 18)]
         )
-        rows = load_csv(args.fresh / "paired.csv", Trial) if args.fresh else legacy()
+        rows = read_csv(args.fresh / "paired.csv", Trial) if args.fresh else legacy()
         for name, seed in runs:
             r = Run.load(args.raw / name)
             check_draws(r, seed, rows)
@@ -188,7 +189,7 @@ def main():
             if len(r.records) != result[key]["miss"]["n"]:
                 raise ValueError("Wrong number of assignment records")
         OUT.mkdir(parents=True, exist_ok=True)
-        output.write_text(json.dumps(result, indent=2, sort_keys=True, allow_nan=False) + "\n")
+        write_json(output, result)
     if json.loads(output.read_text()) != result:
         raise SystemExit("Target-validity comparison is stale")
     print("Verified", output.name)

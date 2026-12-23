@@ -3,13 +3,19 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any, Protocol
 
 import numpy as np
 
 GRIPPER_OPEN = 1.0
 GRIPPER_CLOSED = -1.0
+MIN_GRIP_M = 0.0165  # mean finger position below which closed fingers hold nothing
+
+
+def gripper_holds(finger_mean: float, gripper: float, min_grip: float = MIN_GRIP_M) -> bool:
+    """True when the gripper is commanded closed and the fingers rest on an object."""
+    return bool(gripper < 0.0 and finger_mean >= min_grip)
 
 
 @dataclass
@@ -20,7 +26,9 @@ class CameraObservation:
     depth: np.ndarray  # (H, W) float64 meters
     intrinsic: np.ndarray  # (3, 3) float64
     base_from_cam: np.ndarray  # (4, 4) float64
-    actor_seg: np.ndarray | None = None  # (H, W) int actor IDs (optional; used for demo recording only)
+    # (H, W) int actor IDs; optional. Used only for simulated depth-fault injection (MissingDepth)
+    # and demo recording, never for localization.
+    actor_seg: np.ndarray | None = None
 
 
 @dataclass
@@ -66,7 +74,6 @@ class StepAction:
     rot_axangle: np.ndarray  # (3,) float64 delta axis-angle rotation
     gripper: float = GRIPPER_OPEN  # +1.0 open, -1.0 closed
     terminate: bool = False
-    raw: dict[str, Any] = field(default_factory=dict)
 
     def to_env_vector(self) -> np.ndarray:
         return np.concatenate(
@@ -77,28 +84,10 @@ class StepAction:
             ]
         )
 
-    def to_action_dict(self) -> dict[str, np.ndarray]:
-        return {
-            "world_vector": np.asarray(self.world_vector, dtype=np.float64).reshape(3),
-            "rot_axangle": np.asarray(self.rot_axangle, dtype=np.float64).reshape(3),
-            "gripper": np.array([float(self.gripper)], dtype=np.float64),
-            "terminate_episode": np.array([1.0 if self.terminate else 0.0], dtype=np.float64),
-        }
-
     @classmethod
     def hold(cls, gripper: float = GRIPPER_OPEN, *, terminate: bool = False) -> StepAction:
         zero = np.zeros(3, dtype=np.float64)
-        return cls(
-            world_vector=zero,
-            rot_axangle=zero.copy(),
-            gripper=gripper,
-            terminate=terminate,
-            raw={
-                "world_vector": zero,
-                "rotation_delta": zero.copy(),
-                "open_gripper": np.array([1.0 if gripper > 0 else 0.0]),
-            },
-        )
+        return cls(world_vector=zero, rot_axangle=zero.copy(), gripper=gripper, terminate=terminate)
 
 
 class Controller(Protocol):

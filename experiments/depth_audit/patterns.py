@@ -9,7 +9,8 @@ from pathlib import Path
 
 import numpy as np
 
-from experiments.transfer.prepare import _write_immutable, configs
+from experiments.common import write_immutable
+from experiments.transfer.prepare import configs
 from vpvla.config import LayoutConfig, NoiseConfig
 from vpvla.provenance import file_digest
 from vpvla.scenes import MissingDepth, suite_tasks
@@ -119,7 +120,7 @@ def main():
         raise ValueError("Wrong mapping")
     print(f"Depth patterns {file_digest(path)}")
     for cfg in jobs(args.data.resolve() / "marriage/runs/vlapl/checkpoints/steps_20000_pytorch_model.pt"):
-        _write_immutable(args.out / "configs" / f"{cfg.name}.json", cfg.to_dict())
+        write_immutable(args.out / "configs" / f"{cfg.name}.json", cfg.to_dict())
         print(cfg.name)
 
 

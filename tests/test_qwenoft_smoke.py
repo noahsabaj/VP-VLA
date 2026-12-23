@@ -1,12 +1,15 @@
 """
 CPU smoke test for the QwenOFT framework.
 
-The real Qwen2.5-VL backbone is swapped for a tiny stub (character-level tokenizer + one embedding layer),
+The real Qwen3-VL backbone is swapped for a tiny stub (character-level tokenizer + one embedding layer),
 so this runs in seconds without GPUs, network access or pretrained weights. What it covers is the framework
 glue around the VLM: prompt construction with action tokens, action-token gathering under left padding,
 the L1 regression head, and the dtype/shape contract of `predict_action`.
 """
 
+import subprocess
+import sys
+from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
@@ -15,10 +18,13 @@ import torch
 import torch.nn as nn
 from omegaconf import OmegaConf
 from PIL import Image
+from transformers import Qwen3VLConfig, Qwen3VLForConditionalGeneration
 
 import starVLA.model.framework.QwenOFT as qwen_oft
 from starVLA.model.framework import build_framework
+from starVLA.model.modules.vlm.QWen3 import _QWen3_VL_Interface
 
+REPO_ROOT = Path(__file__).resolve().parents[1]
 HIDDEN_SIZE = 32
 ACTION_DIM = 7
 FUTURE_WINDOW = 7
@@ -53,7 +59,7 @@ class _StubBackbone(nn.Module):
 
 
 class _StubVLInterface(nn.Module):
-    """Mimics the parts of `_QWen_VL_Interface` that QwenOFT relies on."""
+    """Mimics the parts of `_QWen3_VL_Interface` that QwenOFT relies on."""
 
     def __init__(self):
         super().__init__()
@@ -86,12 +92,13 @@ class _StubVLInterface(nn.Module):
         }
 
     def forward(self, input_ids=None, attention_mask=None, pixel_values=None, **kwargs):
+        self.options = kwargs
         h0 = self.model.embed(input_ids) + self.model.image_proj(pixel_values).unsqueeze(1)
         h1 = torch.tanh(self.model.layer(h0)) * attention_mask.unsqueeze(-1).to(h0.dtype)
         return SimpleNamespace(hidden_states=(h0, h1))
 
 
-def _make_config():
+def _make_config(future=FUTURE_WINDOW, past=PAST_WINDOW):
     return OmegaConf.create(
         {
             "framework": {
@@ -100,8 +107,8 @@ def _make_config():
                 "action_model": {
                     "action_model_type": "MLP",
                     "action_dim": ACTION_DIM,
-                    "future_action_window_size": FUTURE_WINDOW,
-                    "past_action_window_size": PAST_WINDOW,
+                    "future_action_window_size": future,
+                    "past_action_window_size": past,
                 },
             },
             "datasets": {"vla_data": {"image_size": [64, 64]}},
@@ -159,7 +166,133 @@ def test_forward_returns_finite_scalar_loss(model):
 
     loss = model(examples)["action_loss"]
 
+    assert model.qwen_vl_interface.options["logits_to_keep"] == 1
+    assert model.qwen_vl_interface.options["use_cache"] is False
     assert loss.ndim == 0
     assert torch.isfinite(loss)
     loss.backward()
     assert model.action_model.model.fc2.weight.grad is not None
+
+
+@pytest.mark.parametrize(("past", "future", "rows", "accepted"), [(0, 7, 16, False), (0, 7, 8, True), (4, 15, 20, True)])
+def test_forward_needs_one_target_per_predicted_action(monkeypatch, past, future, rows, accepted):
+    monkeypatch.setattr(qwen_oft, "get_vlm_model", lambda config: _StubVLInterface())
+    model = build_framework(_make_config(future, past))
+    example = {"image": [Image.new("RGB", (8, 8))], "lang": "move", "action": np.zeros((rows, ACTION_DIM))}
+    if accepted:
+        assert torch.isfinite(model([example])["action_loss"])
+    else:
+        with pytest.raises(ValueError, match="predicts 8 actions, but the targets have 16"):
+            model([example])
+
+
+def test_checkpoint_keys_and_unknown_framework(model):
+    assert {key.split(".")[0] for key in model.state_dict()} == {"qwen_vl_interface", "action_model"}
+    layers = (
+        "layer_norm1",
+        "fc1",
+        "layer_norm2",
+        "fc2",
+        *(f"mlp_resnet_blocks.{i}.ffn.{j}" for i in (0, 1) for j in (0, 1)),
+    )
+    assert set(model.action_model.state_dict()) == {
+        f"model.{name}.{kind}" for name in layers for kind in ("weight", "bias")
+    }
+    config = _make_config()
+    config.framework.name = "Other"
+    with pytest.raises(NotImplementedError, match="'Other'"):
+        build_framework(config)
+
+
+@pytest.mark.parametrize("frozen", [0, 2])
+def test_action_loss_needs_no_logits_or_cache(frozen):
+    """`QwenOFT.forward` skips the unused logits and cache. Hidden states and gradients must stay bit-identical."""
+    torch.manual_seed(0)
+    rope = {"rope_type": "default", "mrope_section": [4, 2, 2], "mrope_interleaved": True}
+    config = Qwen3VLConfig(
+        text_config={
+            "hidden_size": 64,
+            "intermediate_size": 128,
+            "num_hidden_layers": 4,
+            "num_attention_heads": 4,
+            "num_key_value_heads": 2,
+            "head_dim": 16,
+            "vocab_size": 1000,
+            "rope_scaling": rope,
+        },
+        vision_config={
+            "depth": 3,
+            "hidden_size": 32,
+            "intermediate_size": 64,
+            "num_heads": 2,
+            "out_hidden_size": 64,
+            "patch_size": 16,
+            "deepstack_visual_indexes": [0, 1, 2],
+        },
+        image_token_id=990,
+        video_token_id=991,
+        vision_start_token_id=992,
+        vision_end_token_id=993,
+    )
+    vlm = Qwen3VLForConditionalGeneration(config).train()
+    for layer in vlm.model.language_model.layers[:frozen]:
+        layer.requires_grad_(False)
+    ids = torch.randint(1, 900, (2, 40))
+    ids[:, 8], ids[:, 9:25], ids[:, 25] = 992, 990, 993
+    mask = torch.ones_like(ids)
+    mask[0, :5] = 0
+    inputs = {
+        "input_ids": ids,
+        "attention_mask": mask,
+        "pixel_values": torch.randn(2 * 64, 3 * 2 * 16 * 16),
+        "image_grid_thw": torch.tensor([[1, 8, 8]] * 2),
+    }
+
+    def run(**options):
+        vlm.zero_grad(set_to_none=True)
+        output = vlm(**inputs, output_hidden_states=True, return_dict=True, **options)
+        output.hidden_states[-1][:, -8:].abs().mean().backward()
+        return output, {name: p.grad.clone() for name, p in vlm.named_parameters() if p.grad is not None}
+
+    full, full_grads = run()
+    short, short_grads = run(use_cache=False, logits_to_keep=1)
+    assert full.logits.shape[1] == 40 and short.logits.shape[1] == 1
+    assert full.past_key_values is not None and short.past_key_values is None
+    assert torch.equal(full.hidden_states[-1], short.hidden_states[-1])
+    assert full_grads.keys() == short_grads.keys()
+    assert all(torch.equal(grad, short_grads[name]) for name, grad in full_grads.items())
+
+
+@pytest.mark.parametrize(("template", "text"), [(None, "move"), ("Task: {instruction}!", "Task: move!")])
+def test_qwen3_inputs_hold_images_then_prompt(template, text):
+    class Batch(dict):
+        def to(self, device):
+            return self
+
+    calls = []
+    vlm = _QWen3_VL_Interface.__new__(_QWen3_VL_Interface)
+    nn.Module.__init__(vlm)
+    vlm.config = OmegaConf.create({"datasets": {"vla_data": {"CoT_prompt": template} if template else {}}})
+    vlm.model = SimpleNamespace(device="cpu")
+    vlm.processor = SimpleNamespace(
+        apply_chat_template=lambda messages, **options: calls.append((messages, options)) or Batch()
+    )
+    vlm.build_qwenvl_inputs(images=[["first", "second"]], instructions=["move"])
+    messages, options = calls[0]
+    content = [{"type": "image", "image": "first"}, {"type": "image", "image": "second"}, {"type": "text", "text": text}]
+    assert messages == [[{"role": "user", "content": content}]]
+    assert options["padding"] and options["add_generation_prompt"]
+
+
+def test_importing_the_model_keeps_the_logging_setup():
+    code = """
+import logging
+logging.basicConfig(level=logging.INFO)
+handlers = logging.root.handlers[:]
+loggers = [logging.getLogger(name) for name in ("asyncio", "vpvla.services.rpc")]
+import starVLA.model.framework.base_framework
+import starVLA.model.framework.QwenOFT
+assert logging.root.handlers == handlers, logging.root.handlers
+assert not any(logger.disabled for logger in loggers)
+"""
+    subprocess.run([sys.executable, "-c", code], check=True, cwd=REPO_ROOT)

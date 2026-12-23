@@ -3,14 +3,19 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 import os
+import shlex
 import subprocess
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
-from vpvla.config import REPO_ROOT, MachineConfig
+from vpvla.config import REPO_ROOT, MachineConfig, _load_structured_file
 from vpvla.runner.gpu_guard import wrap_command
+from vpvla.runner.servers import child_env
 from vpvla.schema import current_git_commit
+
+ACCELERATE_CONFIG = "starVLA/config/deepseeds/deepspeed_zero2.yaml"
 
 
 @dataclass
@@ -52,6 +57,37 @@ def lookup_mixture_datasets(data_mix: str) -> list[str]:
     return [str(name) for name, _, _ in mix]
 
 
+def with_absolute_paths(cfg: FinetuneConfig, machine: MachineConfig) -> FinetuneConfig:
+    """Fill in the default paths and make every path absolute, because the trainer runs from the repository root.
+
+    Symlinks are kept: a checkpoint linked into a run folder must still find the config.yaml of that folder.
+    """
+
+    def absolute(path: str | Path) -> str:
+        return str(Path(path).expanduser().absolute())
+
+    ckpt = absolute(cfg.ckpt or REPO_ROOT / machine.default_ckpt)
+    return replace(
+        cfg,
+        ckpt=ckpt,
+        config_yaml=absolute(cfg.config_yaml or Path(ckpt).parent.parent / "config.yaml"),
+        run_root=absolute(cfg.run_root or REPO_ROOT / "playground" / "Checkpoints"),
+        data_root=absolute(cfg.data_root),
+        vp_dir=absolute(cfg.vp_dir),
+        validation_root=absolute(cfg.validation_root) if cfg.validation_root else None,
+        validation_vp_dir=absolute(cfg.validation_vp_dir) if cfg.validation_vp_dir else None,
+    )
+
+
+def check_accelerate_config(path: Path) -> None:
+    """The accelerate config names its DeepSpeed config relative to the repository root."""
+    if not path.is_file():
+        raise FileNotFoundError(f"Accelerate config not found: {path}")
+    deepspeed = REPO_ROOT / _load_structured_file(path)["deepspeed_config"]["deepspeed_config_file"]
+    if not deepspeed.is_file():
+        raise FileNotFoundError(f"DeepSpeed config not found: {deepspeed}")
+
+
 def build_finetune_command(cfg: FinetuneConfig, machine: MachineConfig) -> tuple[list[str], Path, list[str]]:
     """Validate settings and assemble the `accelerate launch` command without side effects."""
     save_interval = cfg.save_interval if cfg.save_interval is not None else cfg.max_steps
@@ -65,11 +101,11 @@ def build_finetune_command(cfg: FinetuneConfig, machine: MachineConfig) -> tuple
         raise ValueError("Supply --validation-root and --validation-vp-dir together")
     if cfg.eval_interval is not None and cfg.eval_interval <= 0:
         raise ValueError("eval_interval must be positive")
+    if cfg.run_id in ("", ".", "..") or "/" in cfg.run_id or "\\" in cfg.run_id or "${" in cfg.run_id:
+        raise ValueError(f"run_id must be a plain folder name, got {cfg.run_id!r}")
 
-    ckpt = Path(cfg.ckpt or machine.default_ckpt)
-    config_yaml = Path(cfg.config_yaml) if cfg.config_yaml else ckpt.parent.parent / "config.yaml"
-    run_root = Path(cfg.run_root) if cfg.run_root else REPO_ROOT / "playground" / "Checkpoints"
-    run_dir = run_root / cfg.run_id
+    cfg = with_absolute_paths(cfg, machine)
+    run_dir = Path(cfg.run_root) / cfg.run_id
     if run_dir.exists():
         raise FileExistsError(f"Fine-tune output {run_dir} already exists; choose a new run_id")
 
@@ -84,20 +120,20 @@ def build_finetune_command(cfg: FinetuneConfig, machine: MachineConfig) -> tuple
         accelerate,
         "launch",
         "--config_file",
-        "starVLA/config/deepseeds/deepspeed_zero2.yaml",
+        ACCELERATE_CONFIG,
         "--num_processes",
         "1",
         "--main_process_port",
         str(cfg.port),
         "starVLA/training/train_starvla_visual_prompt.py",
         "--config_yaml",
-        str(config_yaml),
+        cfg.config_yaml,
         "--is_debug",
         "false",
         "--run_root_dir",
-        str(run_root),
+        cfg.run_root,
         "--run_id",
-        cfg.run_id,
+        json.dumps(cfg.run_id, ensure_ascii=False),  # the trainer parses values as YAML, where 001 or 1e3 is a number
         "--wandb_entity",
         "null",
         "--use_inline_vp",
@@ -115,7 +151,7 @@ def build_finetune_command(cfg: FinetuneConfig, machine: MachineConfig) -> tuple
         "--datasets.vla_data.num_workers",
         str(cfg.workers),
         "--trainer.pretrained_checkpoint",
-        str(ckpt),
+        cfg.ckpt,
         "--trainer.reload_modules",
         "qwen_vl_interface,action_model",
         "--trainer.freeze_modules",
@@ -127,9 +163,9 @@ def build_finetune_command(cfg: FinetuneConfig, machine: MachineConfig) -> tuple
         "--trainer.save_interval",
         str(save_interval),
         "--trainer.validation_root",
-        str(Path(cfg.validation_root).resolve()) if cfg.validation_root else "null",
+        cfg.validation_root or "null",
         "--trainer.validation_vp_dir",
-        str(Path(cfg.validation_vp_dir).resolve()) if cfg.validation_vp_dir else "null",
+        cfg.validation_vp_dir or "null",
     ]
     if cfg.eval_interval is not None:
         cmd += ["--trainer.eval_interval", str(cfg.eval_interval)]
@@ -147,31 +183,27 @@ def launch_finetune(cfg: FinetuneConfig, machine: MachineConfig, *, dry_run: boo
     cmd, run_dir, datasets = build_finetune_command(cfg, machine)
     if dry_run:
         print(f"DRY RUN finetune {cfg.run_id} (sets: {' '.join(datasets)})")
-        print(f"CUDA_VISIBLE_DEVICES={cfg.gpu} {' '.join(cmd)}")
+        print(f"CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES={cfg.gpu} {shlex.join(cmd)}")
         return run_dir
 
     if not os.path.isfile(cmd[0]):
         raise FileNotFoundError(f"accelerate executable not found next to STARVLA_PYTHON: {cmd[0]}")
-    ckpt = Path(cfg.ckpt or machine.default_ckpt)
-    config_yaml = Path(cfg.config_yaml) if cfg.config_yaml else ckpt.parent.parent / "config.yaml"
-    if not ckpt.is_file():
-        raise FileNotFoundError(f"Checkpoint not found: {ckpt}")
-    if not config_yaml.is_file():
-        raise FileNotFoundError(f"Training config.yaml not found: {config_yaml}")
+    check_accelerate_config(REPO_ROOT / ACCELERATE_CONFIG)
+    cfg = with_absolute_paths(cfg, machine)
+    if not os.path.isfile(cfg.ckpt):
+        raise FileNotFoundError(f"Checkpoint not found: {cfg.ckpt}")
+    if not os.path.isfile(cfg.config_yaml):
+        raise FileNotFoundError(f"Training config.yaml not found: {cfg.config_yaml}")
+    data_root, vp_dir = Path(cfg.data_root), Path(cfg.vp_dir)
     for ds in datasets:
-        if not (Path(cfg.data_root) / ds / "meta" / "info.json").is_file():
-            raise FileNotFoundError(f"Missing LeRobot dataset {Path(cfg.data_root) / ds}")
-        if not (Path(cfg.vp_dir) / ds).is_dir():
-            raise FileNotFoundError(f"Missing visual prompts dir {Path(cfg.vp_dir) / ds}")
+        if not (data_root / ds / "meta" / "info.json").is_file():
+            raise FileNotFoundError(f"Missing LeRobot dataset {data_root / ds}")
+        if not (vp_dir / ds).is_dir():
+            raise FileNotFoundError(f"Missing visual prompts dir {vp_dir / ds}")
     if cfg.validation_root and cfg.validation_vp_dir:
         from starVLA.training.action_probe import validate_split
 
-        validate_split(Path(cfg.data_root), Path(cfg.validation_root), datasets)
-        for ds in datasets:
-            if not (Path(cfg.validation_vp_dir) / ds).is_dir():
-                raise FileNotFoundError(f"Missing validation prompts dir {Path(cfg.validation_vp_dir) / ds}")
-            if (Path(cfg.validation_vp_dir) / ds).samefile(Path(cfg.vp_dir) / ds):
-                raise ValueError("Use separate visual prompts for validation")
+        validate_split(data_root, Path(cfg.validation_root), datasets, vp_dir, Path(cfg.validation_vp_dir))
 
     if not cfg.allow_busy_gpu:
         pids = subprocess.check_output(
@@ -186,16 +218,10 @@ def launch_finetune(cfg: FinetuneConfig, machine: MachineConfig, *, dry_run: boo
     (run_dir / "launch.txt").write_text(
         f"git {current_git_commit(REPO_ROOT)}\n"
         f"sets: {' '.join(datasets)}\n"
-        f"CUDA_VISIBLE_DEVICES={cfg.gpu} {' '.join(cmd)}\n",
+        f"CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES={cfg.gpu} {shlex.join(cmd)}\n",
         encoding="utf-8",
     )
-    env = dict(os.environ)
-    env["CUDA_VISIBLE_DEVICES"] = str(cfg.gpu)
-    if machine.off_limits_gpus:
-        env["OFF_LIMITS_GPUS"] = ",".join(map(str, machine.off_limits_gpus))
-    env["WANDB_MODE"] = "offline"
-    existing_pp = env.get("PYTHONPATH", "")
-    env["PYTHONPATH"] = f"{REPO_ROOT}{os.pathsep}{existing_pp}" if existing_pp else str(REPO_ROOT)
+    env = {**child_env(machine, cfg.gpu), "WANDB_MODE": "offline"}
 
     with (run_dir / "train.log").open("w", encoding="utf-8") as log_fh:
         proc = subprocess.Popen(

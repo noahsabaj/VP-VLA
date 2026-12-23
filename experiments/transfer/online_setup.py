@@ -6,12 +6,13 @@ import argparse
 from dataclasses import replace
 from pathlib import Path
 
+from experiments.common import write_immutable
 from vpvla.config import LayoutConfig
 from vpvla.controllers.selector import TwoModelASM
 from vpvla.controllers.support import PolicyCalibration
 
 from .calibration import calibration_prefix
-from .prepare import COUNT, _write_immutable, build_selector, configs
+from .prepare import COUNT, build_selector, configs
 
 ARMS = ("guard", "scene", "request")
 BLOCKS = ((0, 11), (11, 22), (22, COUNT))
@@ -59,10 +60,10 @@ def prepare(data: Path, folder: Path):
     archive = data / "paper_runs"
     guard = build_selector(archive, data / "marriage/data/planner_demos_reworded/meta/tasks.jsonl")
     for label, model in models(guard, calibration_prefix(archive)).items():
-        _write_immutable(folder / "models" / f"{label}.json", model.to_json())
+        write_immutable(folder / "models" / f"{label}.json", model.to_json())
     checkpoint = data / "marriage/runs/vlapl/checkpoints/steps_20000_pytorch_model.pt"
     for _, _, cfg in schedule(checkpoint, folder):
-        _write_immutable(folder / "configs" / f"{cfg.name}.json", cfg.to_dict())
+        write_immutable(folder / "configs" / f"{cfg.name}.json", cfg.to_dict())
         print(cfg.name)
 
 

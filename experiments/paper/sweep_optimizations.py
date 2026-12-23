@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from vpvla.config import EvalConfig, LayoutConfig, MachineConfig, NoiseConfig, PlannerConfig, PolicyConfig
-from vpvla.provenance import check_config
+from vpvla.provenance import check_config, require_clean
 from vpvla.runner import run_eval
 from vpvla.schema import load_episodes, matched_keys, read_manifest
 
@@ -248,219 +248,9 @@ def run_mimic_sweep(
     return _pack_sweep(results, max_drop_pp)
 
 
-def generate_optimized_configs(
-    base_configs_dir: Path,
-    out_configs_dir: Path,
-    profile: dict[str, Any],
-    *,
-    models_dir: Path,
-    vlapl_ckpt: str = "/data2/noah/marriage/runs/vlapl/checkpoints/steps_20000_pytorch_model.pt",
-    workers: int = 4,
-    mimic_workers: int = 1,
-) -> list[Path]:
-    """Stamp the winning settings onto eligible templates. Keep the failed mimic-P gate closed."""
-    out_configs_dir.mkdir(parents=True, exist_ok=True)
-    vlapl_win = profile["vlapl"]["winner"]["params"]
-    plan_win = profile["planner"]["winner"]["params"]
-    handoff_win = profile["handoff"]["winner"]["params"]
-    mimic_win = profile["mimic"]["winner"]["params"]
-
-    opt_planner = {
-        "task_source": "vlm",
-        "target_source": "camera",
-        "planner_seed": 0,
-        "planning_time": float(plan_win["planning_time"]),
-        "use_screw_precheck": bool(plan_win["use_screw_precheck"]),
-        "fast": True,
-    }
-    opt_vlapl = {
-        "kind": "vpvla",
-        "ckpt_path": vlapl_ckpt,
-        "fast": True,
-        "action_stride": int(vlapl_win["action_stride"]),
-        "sam_refresh_every": int(vlapl_win["sam_refresh_every"]),
-        "handoff_first_look": bool(handoff_win["handoff_first_look"]),
-    }
-    written: list[Path] = []
-
-    def write_cfg(filename: str, data: dict[str, Any]) -> None:
-        if filename.startswith(("g2_mimicp_", "ablation_mimicp_", "g2_closed_loop_mimic_asm_")):
-            return
-        dst = out_configs_dir / filename
-        dst.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
-        written.append(dst)
-
-    for src in sorted(base_configs_dir.glob("*.json")):
-        data = json.loads(src.read_text(encoding="utf-8"))
-        ctrl = data.get("controller", "planner")
-        if ctrl in ("planner", "selector", "takeover"):
-            data.setdefault("planner", {}).update(
-                planning_time=float(plan_win["planning_time"]),
-                use_screw_precheck=bool(plan_win["use_screw_precheck"]),
-                fast=True,
-            )
-        if ctrl in ("vla", "selector", "takeover"):
-            pol = data.setdefault("policy", {})
-            if pol.get("kind", "vpvla") == "vpvla":
-                pol.update(
-                    ckpt_path=vlapl_ckpt,
-                    fast=True,
-                    action_stride=int(vlapl_win["action_stride"]),
-                    sam_refresh_every=int(vlapl_win["sam_refresh_every"]),
-                    handoff_first_look=bool(handoff_win["handoff_first_look"]),
-                )
-            elif pol.get("kind") == "mimic":
-                pol.update(
-                    fast=True,
-                    mimic_execute=int(mimic_win["mimic_execute"]),
-                    mimic_action_steps=int(mimic_win["mimic_action_steps"]),
-                )
-                if not data.get("measure_energy", False):
-                    data["workers"] = int(mimic_workers)
-        if data.get("selector_path"):
-            data["selector_path"] = str(models_dir / Path(data["selector_path"]).name)
-        data.update(save_videos=False, resume=True)
-        write_cfg(src.name, data)
-
-    def _base(name: str, ctrl: str, suite: str, layouts: Any, *, w: int = workers, **extra: Any) -> dict[str, Any]:
-        return {
-            "name": name,
-            "controller": ctrl,
-            "suite": suite,
-            "layouts": layouts,
-            "gpu": 0,
-            "workers": w,
-            "save_videos": False,
-            "resume": True,
-            **extra,
-        }
-
-    def planner_cfg(
-        name: str, suite: str, layouts: Any, *, depth="none", missing_depth="none", instruction_set="default", **p_extra
-    ) -> dict[str, Any]:
-        return _base(
-            name,
-            "planner",
-            suite,
-            layouts,
-            instruction_set=instruction_set,
-            noise={"depth": depth, "rgb": "none", "missing_depth": missing_depth, "seed": 0},
-            planner={**opt_planner, **p_extra},
-        )
-
-    def vla_cfg(name: str, suite: str, layouts: Any, *, instruction_set="default") -> dict[str, Any]:
-        return _base(name, "vla", suite, layouts, instruction_set=instruction_set, policy=dict(opt_vlapl))
-
-    def selector_cfg(
-        name: str,
-        suite: str,
-        layouts: Any,
-        *,
-        depth="none",
-        missing_depth="none",
-        selector_file="asm_rich_seen.json",
-        escalate=False,
-        per_subtask=False,
-        vla_probe=False,
-        energy_lambda=0.0,
-        measure_energy=False,
-        ep_range: list[int] | None = None,
-    ) -> dict[str, Any]:
-        d = _base(
-            name,
-            "selector",
-            suite,
-            layouts,
-            w=1 if measure_energy else workers,
-            noise={"depth": depth, "rgb": "none", "missing_depth": missing_depth, "seed": 0},
-            planner=dict(opt_planner),
-            policy=dict(opt_vlapl),
-            selector_path=str(models_dir / selector_file),
-            energy_lambda=float(energy_lambda),
-            escalate_on_failure=bool(escalate),
-            escalate_margin=0.25,
-            per_subtask_routing=bool(per_subtask),
-            vla_confidence_probe=bool(vla_probe),
-            measure_energy=bool(measure_energy),
-        )
-        if ep_range is not None:
-            d["episode_range"] = ep_range
-        return d
-
-    iid17 = {"mode": "iid", "seed": 17, "episodes": 48}
-    iid18 = {"mode": "iid", "seed": 18, "episodes": 48}
-
-    extra_specs: list[dict[str, Any]] = [
-        planner_cfg("vlmplan_iid11_none", "simpler", "iid11"),
-        planner_cfg("vlmplan_iid11_harsh", "simpler", "iid11", depth="harsh"),
-        planner_cfg("miss_iid11_none", "simpler", "iid11", missing_depth="target"),
-        vla_cfg("vlapl_iid11", "simpler", "iid11"),
-        planner_cfg("vlmplan_harder_paper_harsh", "harder", "paper", depth="harsh"),
-        vla_cfg("vlapl_harder_paper", "harder", "paper"),
-        planner_cfg("vlmplan_iid16_none", "simpler", "iid16"),
-        vla_cfg("vlapl_iid16", "simpler", "iid16"),
-        planner_cfg("vlmplan_harder_iid17_none", "harder", iid17),
-        vla_cfg("vlapl_harder_iid17", "harder", iid17),
-        planner_cfg("vlmplan_novel_iid18_none", "novel", iid18),
-        vla_cfg("vlapl_novel_iid18", "novel", iid18),
-        *(
-            cfg
-            for ws in ("synonyms", "attributes", "order", "reasoning")
-            for cfg in (
-                planner_cfg(f"vlmplan_words_{ws}_paper_none", "simpler", "paper", instruction_set=ws),
-                vla_cfg(f"vlapl_words_{ws}_paper", "simpler", "paper", instruction_set=ws),
-            )
-        ),
-        planner_cfg(
-            "ablation_t1_miss_monodepth",
-            "simpler",
-            "iid16",
-            missing_depth="target",
-            depth_completion="monocular",
-            depth_completion_threshold=0.3,
-        ),
-        selector_cfg("ablation_escalate_t1_harsh", "simpler", "iid16", depth="harsh", escalate=True),
-        selector_cfg("ablation_escalate_t3_harsh", "harder", iid17, depth="harsh", escalate=True),
-        selector_cfg(
-            "ablation_energy_escalate_t1_harsh",
-            "simpler",
-            "iid16",
-            depth="harsh",
-            escalate=True,
-            measure_energy=True,
-            ep_range=[0, 16],
-        ),
-        selector_cfg(
-            "ablation_per_subtask_t5_harsh",
-            "novel",
-            iid18,
-            depth="harsh",
-            selector_file="asm_rich_t5.json",
-            escalate=True,
-            per_subtask=True,
-        ),
-        selector_cfg(
-            "ablation_per_subtask_t5_miss",
-            "novel",
-            iid18,
-            missing_depth="target",
-            selector_file="asm_rich_t5.json",
-            escalate=True,
-            per_subtask=True,
-        ),
-        planner_cfg("ablation_vlmplan_t1_harsh_x2", "simpler", "iid16", depth="harsh_x2"),
-    ]
-    for spec in extra_specs:
-        write_cfg(f"{spec['name']}.json", spec)
-    return written
-
-
 def main(argv: list[str] | None = None) -> None:
-    p = argparse.ArgumentParser(description="Run 64-ep Pareto optimization sweep and emit winning configs")
+    p = argparse.ArgumentParser(description="Run the 64-episode Pareto sweep and save the winning settings")
     p.add_argument("--out-profile", type=Path, required=True)
-    p.add_argument("--out-configs-dir", type=Path, help="Optional destination for unvalidated historical templates")
-    p.add_argument("--base-configs-dir", type=Path, default=Path("experiments/paper/configs"))
-    p.add_argument("--models-dir", type=Path, default=Path("/data2/noah/paper_runs_fast/models"))
     p.add_argument(
         "--vlapl-ckpt", type=str, default="/data2/noah/marriage/runs/vlapl/checkpoints/steps_20000_pytorch_model.pt"
     )
@@ -518,14 +308,8 @@ def main(argv: list[str] | None = None) -> None:
                 key: stamp.get(key)
                 for key in ("source_sha256", "inputs", "mimic_checkpoints", "simulator", "environment")
             }
-            if (
-                stamp.get("dirty") is not False
-                or manifest.git_commit != stamp.get("commit")
-                or not identity["source_sha256"]
-                or not identity["simulator"]
-                or identity["simulator"].get("dirty") is not False
-                or (seen is not None and seen != identity)
-            ):
+            require_clean(stamp, manifest.git_commit, row["name"])
+            if not identity["source_sha256"] or (seen is not None and seen != identity):
                 raise ValueError(f"Incompatible source or model in {series} sweep")
             current = {(r.task, r.episode_id): r for r in load_episodes(root)}
             if not all(r.instruction and r.layout_truth for r in current.values()):
@@ -539,16 +323,6 @@ def main(argv: list[str] | None = None) -> None:
     profile["runtime_sha256"] = provenance
     args.out_profile.parent.mkdir(parents=True, exist_ok=True)
     args.out_profile.write_text(json.dumps(profile, indent=2) + "\n", encoding="utf-8")
-    if args.out_configs_dir is not None:
-        generate_optimized_configs(
-            args.base_configs_dir,
-            args.out_configs_dir,
-            profile,
-            models_dir=args.models_dir,
-            vlapl_ckpt=args.vlapl_ckpt,
-            workers=args.workers,
-            mimic_workers=args.mimic_workers,
-        )
     print(f"Saved winning profile -> {args.out_profile}")
     print(json.dumps({k: profile[k]["winner"] for k in ("vlapl", "planner", "handoff", "mimic")}, indent=2))
 

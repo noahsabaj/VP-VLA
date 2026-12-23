@@ -8,7 +8,9 @@ from statistics import median
 import numpy as np
 import pytest
 
-from experiments.dynamics.report import width_table
+from experiments.common import write_csv
+from experiments.dynamics import report, run
+from experiments.dynamics.report import trajectory_table, width_table
 from experiments.dynamics.run import delayed, feature_counts, load_data, metrics, trajectory, width_sweep
 
 STUDY = Path(__file__).resolve().parents[1] / "experiments" / "dynamics" / "iid16"
@@ -33,7 +35,45 @@ def test_delayed_improvement_must_be_sustained_after_fit():
     assert not delayed([*curve[:-1], row(300, 0.61)])["delayed_gain"]
     assert not delayed([*curve[:-1], row(300, 0.78, 0.91)])["delayed_gain"]
     assert not delayed(curve[:-1])["delayed_gain"]
-    assert delayed(curve[:1])["step_at_fit"] is None
+    assert delayed(curve[:1]) == {"step_at_fit": None, "at_fit": None, "final": 0.6, "delayed_gain": False}
+
+
+def test_fit_table_keeps_the_final_accuracy_of_a_seed_that_never_fits(tmp_path):
+    def row(step, train):
+        scores = {"route_success": 0.8, "bce": 0.4}
+        return {"step": step, "train": {"label_accuracy": train, **scores}, "test": {"label_accuracy": 0.7, **scores}}
+
+    rows = []
+    for decay in (0.01, 0.5):
+        for seed in range(5):
+            fitted = 0.9 if not rows else 1.0
+            curve = [row(0, 0.5), row(10, fitted), row(16384, fitted)]
+            rows.append({"seed": seed, "decay": decay, "check": delayed(curve), "curve": curve})
+    write_csv(tmp_path / "fits.csv", trajectory_table(rows))
+    with (tmp_path / "fits.csv").open() as f:
+        table = list(csv.DictReader(f))
+    assert [r["step_at_fit"] for r in table] == [""] + ["10"] * 9
+    assert table[0]["at_fit"] == "" and all(r["final"] == "0.7" for r in table)
+
+
+def test_documented_commands_turn_a_cohort_into_the_report(tmp_path, monkeypatch):
+    source = STUDY.with_name("iid27") / "trials.npz"
+    out = tmp_path / "learning"
+    for module in (run, report):
+        monkeypatch.setattr(module, "feature_counts", lambda n=349: [8, n])
+    out.mkdir()
+    (out / "trials.npz").write_bytes(b"an earlier cohort")
+    monkeypatch.setattr("sys.argv", ["run", str(source), "--out", str(out)])
+    run.main()
+    assert (out / "trials.npz").read_bytes() == source.read_bytes()
+    monkeypatch.setattr("sys.argv", ["report", str(out), "--out", str(out / "summary")])
+    report.main()
+    assert {p.name for p in (out / "summary").iterdir()} == {
+        "cohort.json",
+        "trials.npz",
+        "width.csv",
+        "width_bounded.csv",
+    }
 
 
 def test_minimum_norm_fit_is_nested_and_does_not_train_on_test_outcomes():

@@ -1,25 +1,13 @@
 """Robot dataset modality & normalization config (WidowX / Bridge)."""
 
-from abc import ABC, abstractmethod
-
 from starVLA.dataloader.gr00t_lerobot.datasets import ModalityConfig
-from starVLA.dataloader.gr00t_lerobot.transform.base import ComposedModalityTransform, ModalityTransform
+from starVLA.dataloader.gr00t_lerobot.transform.base import ComposedModalityTransform
 from starVLA.dataloader.gr00t_lerobot.transform.state_action import StateActionToTensor, StateActionTransform
 
 
-class BaseDataConfig(ABC):
-    @abstractmethod
-    def modality_config(self) -> dict[str, ModalityConfig]:
-        pass
-
-    @abstractmethod
-    def transform(self) -> ModalityTransform:
-        pass
-
-
 class OxeBridgeDataConfig:
-    video_keys = ["video.image_0"]
-    state_keys = [
+    video_keys = ("video.image_0",)
+    state_keys = (
         "state.x",
         "state.y",
         "state.z",
@@ -28,8 +16,8 @@ class OxeBridgeDataConfig:
         "state.yaw",
         "state.pad",
         "state.gripper",
-    ]
-    action_keys = [
+    )
+    action_keys = (
         "action.x",
         "action.y",
         "action.z",
@@ -37,17 +25,15 @@ class OxeBridgeDataConfig:
         "action.pitch",
         "action.yaw",
         "action.gripper",
-    ]
-    language_keys = ["annotation.human.action.task_description"]
-    observation_indices = [0]
-    action_indices = list(range(16))
+    )
+    language_keys = ("annotation.human.action.task_description",)
 
-    def modality_config(self):
+    def modality_config(self, action_indices):
         return {
-            "video": ModalityConfig(delta_indices=self.observation_indices, modality_keys=self.video_keys),
-            "state": ModalityConfig(delta_indices=self.observation_indices, modality_keys=self.state_keys),
-            "action": ModalityConfig(delta_indices=self.action_indices, modality_keys=self.action_keys),
-            "language": ModalityConfig(delta_indices=self.observation_indices, modality_keys=self.language_keys),
+            "video": ModalityConfig(delta_indices=[0], modality_keys=self.video_keys),
+            "state": ModalityConfig(delta_indices=[0], modality_keys=self.state_keys),
+            "action": ModalityConfig(delta_indices=list(action_indices), modality_keys=self.action_keys),
+            "language": ModalityConfig(delta_indices=[0], modality_keys=self.language_keys),
         }
 
     def transform(self):

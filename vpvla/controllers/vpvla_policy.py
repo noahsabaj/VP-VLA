@@ -5,36 +5,30 @@ from __future__ import annotations
 import json
 import logging
 import math
-import re
 from collections import deque
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 
+from vpvla.config import checkpoint_sidecar
 from vpvla.scenes.instructions import subtask_instruction
 from vpvla.services.rpc import RpcClient
 from vpvla.services.sam31 import SAMClient
 from vpvla.services.visual_prompts import (
+    VP_INSTRUCTION_PREFIX,
     VisualPromptOverlay,
     apply_visual_prompt_overlay,
     detect_visual_prompt,
     extract_target_from_task,
+    split_subtasks,
 )
-from vpvla.services.vlm import VLMClient
+from vpvla.services.vlm import VLMClient, clean_mark
 
 from .base import Observation, StepAction
 
 GRIPPER_OPEN_THRESHOLD = 0.5
-VP_INSTRUCTION_PREFIX = (
-    "You are given two images: the first is the original robot observation, "
-    "and the second has visual prompts overlaid highlighting the target object "
-    "and target location. "
-)
-
-
-def parse_explicit_task(task: str) -> list[str]:
-    return [p.strip() for p in re.split(r",\s*and\s*|,\s*|\s+and\s+", task.lower()) if p.strip()]
 
 
 def euler_xyz_to_axangle(roll: float, pitch: float, yaw: float) -> np.ndarray:
@@ -113,17 +107,15 @@ class AlignedEnsembler:
 def load_action_norm_stats(ckpt_path: str | Path, unnorm_key: str = "oxe_bridge") -> dict[str, Any]:
     """Read VP-VLA's dataset_statistics.json next to the checkpoint directory."""
     ckpt = Path(ckpt_path)
-    for stats_path in (ckpt.parent.parent / "dataset_statistics.json", ckpt.parent / "dataset_statistics.json"):
-        if stats_path.is_file():
-            stats = json.loads(stats_path.read_text(encoding="utf-8"))
-            if unnorm_key in stats:
-                return stats[unnorm_key]["action"]
-            if len(stats) == 1:
-                return next(iter(stats.values()))["action"]
-            raise KeyError(f"unnorm_key {unnorm_key!r} not found in {stats_path}; keys: {list(stats)}")
-    from starVLA.model.tools import read_mode_config
-
-    return read_mode_config(ckpt)[1][unnorm_key]["action"]
+    stats_path = checkpoint_sidecar(ckpt, "dataset_statistics.json")
+    if stats_path is None:
+        raise FileNotFoundError(f"No dataset_statistics.json in {ckpt.parent.parent} or {ckpt.parent}")
+    stats = json.loads(stats_path.read_text(encoding="utf-8"))
+    if unnorm_key in stats:
+        return stats[unnorm_key]["action"]
+    if len(stats) == 1:
+        return next(iter(stats.values()))["action"]
+    raise KeyError(f"unnorm_key {unnorm_key!r} not found in {stats_path}; keys: {list(stats)}")
 
 
 def unnormalize_actions(normalized_actions: np.ndarray, action_norm_stats: dict[str, Any]) -> np.ndarray:
@@ -157,8 +149,6 @@ class VpvlaPolicyController:
         unnorm_key: str = "oxe_bridge",
         image_size: tuple[int, int] = (224, 224),
         action_scale: float = 1.0,
-        use_ddim: bool = True,
-        num_ddim_steps: int = 10,
         action_ensemble: bool = True,
         action_ensemble_horizon: int = 7,
         adaptive_ensemble_alpha: float = 0.1,
@@ -168,8 +158,6 @@ class VpvlaPolicyController:
         sam_threshold: float = 0.5,
         sam_mask_threshold: float = 0.5,
         sam_batch_prompts: bool = True,
-        vlm_decompose_subtasks: bool = True,
-        vlm_query_on_gripper_change: bool = True,
         action_instruction: str = "task",
     ) -> None:
         if action_instruction not in ("task", "subtask"):
@@ -195,14 +183,14 @@ class VpvlaPolicyController:
                 else None
             )
         )
-        if action_instruction == "subtask" and not (self.sam and self.vlm and vlm_decompose_subtasks):
-            raise ValueError("action_instruction='subtask' requires SAM, VLM, and vlm_decompose_subtasks=True")
+        if action_instruction == "subtask" and not (self.sam and self.vlm):
+            raise ValueError("action_instruction='subtask' requires SAM and a VLM")
 
         self.action_norm_stats = (
             action_norm_stats if action_norm_stats is not None else load_action_norm_stats(policy_ckpt_path, unnorm_key)
         )
         self.image_size = tuple(image_size)
-        self.action_scale, self.use_ddim, self.num_ddim_steps = action_scale, use_ddim, num_ddim_steps
+        self.action_scale = action_scale
         self.action_stride, self.sam_refresh_every = int(action_stride), int(sam_refresh_every)
         if action_aggregation not in ("legacy", "aligned", "direct", "gripper"):
             raise ValueError("Unknown action aggregation mode")
@@ -224,8 +212,6 @@ class VpvlaPolicyController:
             sam_mask_threshold,
             sam_batch_prompts,
         )
-        self.vlm_decompose_subtasks = vlm_decompose_subtasks
-        self.vlm_query_on_gripper_change = vlm_query_on_gripper_change
         self.action_instruction = action_instruction
         self.episode_key = self.task_description = ""
         self._clear()
@@ -252,11 +238,11 @@ class VpvlaPolicyController:
     def reset(self, episode_key: str, instruction: str) -> None:
         self.episode_key, self.task_description = episode_key, instruction
         self._clear()
-        vlm_subtasks = self.vlm.decompose_task(instruction) if (self.vlm_decompose_subtasks and self.vlm) else []
+        vlm_subtasks = self.vlm.decompose_task(instruction) if self.vlm else []
         if vlm_subtasks:
             self._subtasks, self._subtasks_from_vlm = vlm_subtasks, True
         else:
-            self._subtasks = parse_explicit_task(instruction) or [instruction]
+            self._subtasks = split_subtasks(instruction.lower())
 
     def reset_with_first_look(
         self, episode_key: str, instruction: str, first_look_stats: dict[str, Any], frame0: np.ndarray
@@ -264,48 +250,40 @@ class VpvlaPolicyController:
         """Initialize episode reusing Planner First Look's frame-0 VLM plan (zero duplicate VLM calls)."""
         vlm_plan = first_look_stats.get("vlm_plan")
         steps = vlm_plan.get("steps") if isinstance(vlm_plan, dict) and vlm_plan.get("feasible") else None
-        obj = str(steps[0].get("object") or "").strip() if steps else ""
+        obj = clean_mark(steps[0].get("object")) if steps else None
         if not obj:
             self.reset(episode_key, instruction)
             return
-        tgt = str(steps[0].get("target") or "").strip() or None
-        self.reset_for_subtask(episode_key, instruction, obj, tgt, frame0)
+        self.reset_for_subtask(episode_key, instruction, obj, clean_mark(steps[0].get("target")), frame0)
 
     def reset_for_subtask(
         self,
         episode_key: str,
-        atomic_instruction: str,
+        instruction: str,
         grasp_object: str,
         place_target: str | None,
         frame: np.ndarray,
         *,
         holding: bool = False,
+        remaining_moves: Sequence[tuple[str, str | None]] = (),
     ) -> None:
-        """Initialize controller for a single atomic MoveStep (per-subtask routing or online escalation)."""
-        self.episode_key, self.task_description = episode_key, atomic_instruction
+        """Start at one move of a known plan, then continue with `remaining_moves` as (object, target) pairs."""
+        self.episode_key, self.task_description = episode_key, instruction
         self._clear()
         self._cached_grasp_object, self._cached_place_target = grasp_object, place_target
         self._is_first_frame, self._reference_image = False, frame.copy()
         self._vlm_queried = self._subtasks_from_vlm = self._handoff_used = True
-        self._subtasks = (
-            [f"pick up the {grasp_object}", f"place the {grasp_object} on the {place_target}"]
-            if place_target
-            else [f"pick up the {grasp_object}"]
-        )
+        for obj, target in ((grasp_object, place_target), *remaining_moves):
+            self._subtasks.append(f"pick up the {obj}")
+            if target:
+                self._subtasks.append(f"place the {obj} on the {target}")
         if holding:
             self._recorded_gripper = self._last_action_gripper = "CLOSED"
-            if len(self._subtasks) > 1:
+            if place_target:
                 self._current_subtask_idx = 1
 
     def _call_policy(self, images: list[np.ndarray], prompt: str) -> np.ndarray:
-        reply = self.policy_rpc.call(
-            {
-                "examples": [{"image": images, "lang": prompt}],
-                "do_sample": False,
-                "use_ddim": self.use_ddim,
-                "num_ddim_steps": self.num_ddim_steps,
-            }
-        )
+        reply = self.policy_rpc.call({"examples": [{"image": images, "lang": prompt}]})
         return unnormalize_actions(reply["data"]["normalized_actions"][0], self.action_norm_stats)
 
     def _detect_overlay(self, image: np.ndarray, grasp_object: str, place_target: str | None) -> VisualPromptOverlay:
@@ -318,7 +296,6 @@ class VpvlaPolicyController:
             threshold=self.sam_threshold,
             mask_threshold=self.sam_mask_threshold,
             batch_prompts=self.sam_batch_prompts,
-            top_score_only=True,
         )
 
     def probe_frame0_confidence(
@@ -356,11 +333,13 @@ class VpvlaPolicyController:
             "vla_chunk_disp_var": float(np.var(raw_vp[:, :3], axis=0).mean()) if len(raw_vp) > 1 else 0.0,
         }
         if counterfactual and has_vp:
-            raw_null = self._call_policy(null_images, VP_INSTRUCTION_PREFIX)
+            raw_null = self._call_policy(null_images, VP_INSTRUCTION_PREFIX + obs.instruction)
             out["vla_vp_sensitivity"] = float(np.linalg.norm(raw_vp[:steps_k, :3] - raw_null[:steps_k, :3]))
         return out
 
     def _resize(self, image: np.ndarray) -> np.ndarray:
+        # Training resizes with PIL's bicubic filter (starVLA/dataloader/visual_prompt_datasets.py).
+        # Published results used this difference, so keep both filters.
         import cv2
 
         return cv2.resize(image, self.image_size, interpolation=cv2.INTER_AREA)
@@ -378,7 +357,6 @@ class VpvlaPolicyController:
             rot_axangle=euler_xyz_to_axangle(*map(float, rot_euler)) * self.action_scale,
             gripper=1.0 if open_grip > 0.5 else -1.0,
             terminate=False,
-            raw={"world_vector": world_raw, "rotation_delta": rot_euler, "open_gripper": np.array([open_grip])},
         )
 
     def step(self, obs: Observation) -> StepAction:
@@ -387,7 +365,7 @@ class VpvlaPolicyController:
         self._step_count += 1
 
         gripper_changed = self._last_action_gripper != self._recorded_gripper
-        if self._action_queue and not (gripper_changed and self.vlm_query_on_gripper_change):
+        if self._action_queue and not gripper_changed:
             return self._emit_step_action(self._action_queue.popleft())
         self._action_queue.clear()
 
@@ -395,11 +373,8 @@ class VpvlaPolicyController:
         if self.sam is not None:
             original_image = image.copy()
             current_gripper = self._last_action_gripper
-            should_query_vlm = self.vlm is not None and (
-                (self._is_first_frame or gripper_changed) if self.vlm_query_on_gripper_change else not self._vlm_queried
-            )
             vlm_updated = False
-            if should_query_vlm and self.vlm is not None:
+            if self.vlm is not None and (self._is_first_frame or gripper_changed):
                 vlm_updated = True
                 cur_sub = self._subtasks[self._current_subtask_idx] if self._subtasks else ""
                 next_sub = (
@@ -417,10 +392,10 @@ class VpvlaPolicyController:
                     gripper_state_changed=gripper_changed,
                     previous_gripper_state=self._recorded_gripper if gripper_changed else None,
                 )
-                if vlm_res.get("target_object"):
-                    self._cached_grasp_object = str(vlm_res["target_object"])
-                if vlm_res.get("target_location"):
-                    self._cached_place_target = str(vlm_res["target_location"])
+                if obj := clean_mark(vlm_res.get("target_object")):
+                    self._cached_grasp_object = obj
+                if target := clean_mark(vlm_res.get("target_location")):
+                    self._cached_place_target = target
                 if self._is_first_frame:
                     self._is_first_frame, self._reference_image, self._vlm_queried = False, image.copy(), True
                     if not self._cached_grasp_object:
@@ -477,6 +452,10 @@ class VpvlaPolicyController:
             self._action_queue.extend(raw_actions[1 : min(self.action_stride, len(raw_actions))])
         return self._emit_step_action(raw_actions[0])
 
+    def stats(self) -> dict[str, int]:
+        """Query counts since the last reset."""
+        return {"policy_queries": self._policy_queries, "sam_queries": self._sam_queries}
+
     def finish_episode(self, success: bool, info: dict[str, Any]) -> dict[str, Any]:
         return {
             "mode": "vla",
@@ -485,8 +464,7 @@ class VpvlaPolicyController:
             "subtasks_from_vlm": self._subtasks_from_vlm,
             "action_stride": self.action_stride,
             "sam_refresh_every": self.sam_refresh_every,
-            "policy_queries": self._policy_queries,
-            "sam_queries": self._sam_queries,
+            **self.stats(),
             "handoff_used": self._handoff_used,
             **(
                 {

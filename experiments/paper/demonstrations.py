@@ -10,6 +10,10 @@ from pathlib import Path
 
 import numpy as np
 
+from experiments.common import write_json
+
+from .score_paper import DEFAULT_VERIFIED_JSON
+
 FAMILIES = (None, "synonyms", "attributes", "order", "reasoning")
 DATASETS = ("planner_demos_reworded", "vla_successes_reworded")
 COLUMNS = ("task", "layout", "index", "planner_steps", "self_steps", "same_instructions", "max_initial_xyz_error_m")
@@ -116,7 +120,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--data", type=Path)
     parser.add_argument("--source-root", type=Path)
-    parser.add_argument("--out", type=Path, default=Path("paper/data"))
+    parser.add_argument("--out", type=Path, default=DEFAULT_VERIFIED_JSON.parent)
     args = parser.parse_args()
     if bool(args.data) != bool(args.source_root):
         parser.error("--data and --source-root must be provided together")
@@ -126,7 +130,7 @@ def main():
     stats = summarize(path)
     result = args.out / "demonstrations.json"
     if args.data:
-        result.write_text(json.dumps(stats, indent=2, sort_keys=True) + "\n")
+        write_json(result, stats)
     elif stats != json.loads(result.read_text()):
         raise SystemExit("Training demonstration statistics do not reproduce")
     if not args.data:

@@ -9,16 +9,17 @@ from typing import Any
 
 import numpy as np
 
+from vpvla.files import atomic_write
 from vpvla.scenes import fixed_layout_group, get_task, suite_tasks
-from vpvla.schema import EpisodeRecord, load_episodes, matched_keys
+from vpvla.schema import EpisodeRecord, load_episodes, matched_keys, task_from_episode_key
 
-from .base import Controller, Observation, StepAction
+from .base import MIN_GRIP_M, Controller, Observation, StepAction
 from .planner import PickAndPlaceController
 from .support import PolicyCalibration, TrainingSupport, geometric_choice
 
 PLANNER_FEATURES = ["plan_ok", "plan_path_ratio"]
 VLA_FEATURES = ["grasp_turn_rad", "grasp_reach_m"]
-VLA_CONFIDENCE_FEATURES = [*VLA_FEATURES, "vla_target_align", "vla_vp_sensitivity", "vla_chunk_disp_var"]
+FIRST_PLAN_FEATURES = ("plan_ok", "plan_time", "plan_ee_length", "plan_path_ratio")  # derived by extract_features
 _VALID_DEPTH = [*PLANNER_FEATURES, "grasp_valid_depth_frac", "place_valid_depth_frac"]
 RICH_PLANNER_CANDIDATES: tuple[list[str], ...] = (
     list(PLANNER_FEATURES),
@@ -34,6 +35,9 @@ RICH_PLANNER_CANDIDATES: tuple[list[str], ...] = (
     [*_VALID_DEPTH, "grasp_depth_roughness", "place_depth_roughness", "grasp_sam3_score", "place_sam3_score"],
 )
 DEFAULT_TASKS = list(suite_tasks("simpler"))
+# Mean energy of one episode, used to weigh the two controllers when energy_lambda > 0.
+ENERGY_PLANNER_KJ = 0.58
+ENERGY_VLA_KJ = 9.5
 
 
 def sigmoid(z: np.ndarray) -> np.ndarray:
@@ -186,8 +190,8 @@ class TwoModelASM:
         *,
         instruction: str | None = None,
         energy_lambda: float = 0.0,
-        energy_planner_kj: float = 0.58,
-        energy_vla_kj: float = 9.5,
+        energy_planner_kj: float = ENERGY_PLANNER_KJ,
+        energy_vla_kj: float = ENERGY_VLA_KJ,
     ) -> dict[str, Any]:
         support = None
         if self.support is not None:
@@ -242,7 +246,7 @@ class TwoModelASM:
     def save(self, path: str | Path) -> Path:
         out = Path(path)
         out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_text(json.dumps(self.to_json(), indent=2) + "\n", encoding="utf-8")
+        atomic_write(out, json.dumps(self.to_json(), indent=2) + "\n")
         return out
 
     @classmethod
@@ -319,10 +323,7 @@ def fit_two_model(
     planner_records: list[EpisodeRecord],
     y_policy: np.ndarray,
     *,
-    planner_features: list[str] | None = None,
     planner_candidates: list[list[str]] | None = None,
-    vla_features: list[str] | None = None,
-    vla_candidates: list[list[str]] | None = None,
     task_columns: list[str] | None = None,
     trained_on: dict[str, Any] | None = None,
 ) -> TwoModelASM:
@@ -331,19 +332,19 @@ def fit_two_model(
     tasks = np.array([r.task for r in planner_records])
     y_plan = np.array([float(r.success) for r in planner_records], dtype=np.float64)
     cols = sorted(set(tasks.tolist())) if task_columns is None else list(task_columns)
-    groups = _layout_groups(planner_records) if (planner_candidates or vla_candidates) else None
-
-    def pick(default: list[str], override: list[str] | None, cands: list[list[str]] | None, y: np.ndarray) -> list[str]:
-        if not cands:
-            return list(override or default)
-        assert groups is not None
-        return list(min(cands, key=lambda c: cv_logloss(ctrl_dicts, tasks, y, list(c), groups, task_columns=cols)))
-
-    p_feats = pick(PLANNER_FEATURES, planner_features, planner_candidates, y_plan)
-    v_feats = pick(VLA_FEATURES, vla_features, vla_candidates, y_policy)
+    p_feats = PLANNER_FEATURES
+    if planner_candidates:
+        # Zero is a valid value in one record, so extract_features cannot tell a misspelled name from a missing object.
+        known = set(FIRST_PLAN_FEATURES).union(*(data.get("features") or {} for data in ctrl_dicts))
+        if unknown := sorted(set().union(*planner_candidates) - known):
+            raise ValueError(f"No training record has the candidate feature {', '.join(unknown)}")
+        groups = _layout_groups(planner_records)
+        p_feats = min(
+            planner_candidates, key=lambda c: cv_logloss(ctrl_dicts, tasks, y_plan, c, groups, task_columns=cols)
+        )
     return TwoModelASM(
         SuccessModel(p_feats, tasks=cols).fit(ctrl_dicts, tasks, y_plan),
-        SuccessModel(v_feats, tasks=cols).fit(ctrl_dicts, tasks, y_policy),
+        SuccessModel(VLA_FEATURES, tasks=cols).fit(ctrl_dicts, tasks, y_policy),
         trained_on=trained_on,
     )
 
@@ -352,7 +353,6 @@ def train_two_model_from_runs(
     pairs: list[TrainingPair],
     *,
     planner_candidates: list[list[str]] | None = None,
-    vla_candidates: list[list[str]] | None = None,
     task_columns: list[str] | None = None,
 ) -> TwoModelASM:
     """Load unified run folders, pair on (task, episode_id), filter gated episodes, and train TwoModelASM."""
@@ -375,7 +375,6 @@ def train_two_model_from_runs(
         matched_records,
         np.array(matched_y_vla, dtype=np.float64),
         planner_candidates=planner_candidates,
-        vla_candidates=vla_candidates,
         task_columns=task_columns,
         trained_on={
             "pairs": [str(p.planner_dir) for p in pairs],
@@ -396,8 +395,8 @@ class SelectorController:
         *,
         handoff_first_look: bool = True,
         energy_lambda: float = 0.0,
-        energy_planner_kj: float = 0.58,
-        energy_vla_kj: float = 9.5,
+        energy_planner_kj: float = ENERGY_PLANNER_KJ,
+        energy_vla_kj: float = ENERGY_VLA_KJ,
         escalate_on_failure: bool = False,
         escalate_margin: float = 0.25,
         per_subtask_routing: bool = False,
@@ -420,6 +419,10 @@ class SelectorController:
         self.subtask_prompt = subtask_prompt
         self.subtask_vla_max_steps = int(subtask_vla_max_steps)
         self.vla_confidence_probe = bool(vla_confidence_probe)
+        models = (getattr(asm, "planner", None), getattr(asm, "vla", None))
+        probed = {name for m in models for name in getattr(m, "features", ()) if name.startswith("vla_")}
+        if probed and not self.vla_confidence_probe:
+            raise ValueError(f"The selector uses {', '.join(sorted(probed))}, which needs vla_confidence_probe=True")
         if self.per_subtask_routing:
             self.planner.pause_between_steps = True
         self._reset_state("", "")
@@ -427,6 +430,7 @@ class SelectorController:
     def _reset_state(self, episode_key: str, instruction: str) -> None:
         self.episode_key, self._instruction = episode_key, instruction
         self._policy_initialized = self.escalated = self._vla_grasped = self._policy_ever_used = False
+        self._vla_closed = False  # whether the last executed policy command closed the gripper
         self._step_count = self._vla_step_count = self._vla_open_streak = 0
         self.choice: str | None = None
         self.decision: dict[str, Any] = {}
@@ -441,9 +445,6 @@ class SelectorController:
         self._reset_state(episode_key, instruction)
         self.planner.reset(episode_key, instruction)
 
-    def _task_name(self) -> str:
-        return self.episode_key.split("/")[0] if "/" in self.episode_key else self.episode_key
-
     def _maybe_probe_vla(self, obs: Observation, stats: dict[str, Any]) -> None:
         if not self.vla_confidence_probe or not hasattr(self.policy, "probe_frame0_confidence"):
             return
@@ -451,8 +452,7 @@ class SelectorController:
         grasp_obj, place_tgt = (
             (steps[idx].object_name, steps[idx].target_name or None) if idx < len(steps) else ("", None)
         )
-        grasp = getattr(self.planner, "grasp", None)
-        grasp_xyz = np.array([grasp.center[0], grasp.center[1], 0.5 * (grasp.top + grasp.bottom)]) if grasp else None
+        grasp_xyz, _ = self.planner.current_targets()
         stats.setdefault("features", {}).update(
             self.policy.probe_frame0_confidence(obs, grasp_obj, place_tgt, grasp_xyz, counterfactual=True)
         )
@@ -460,7 +460,7 @@ class SelectorController:
     def _route_stats(self, stats: dict[str, Any], step_idx: int) -> dict[str, Any]:
         dec = self.asm.decide(
             stats,
-            self._task_name(),
+            task_from_episode_key(self.episode_key),
             instruction=self._instruction,
             energy_lambda=self.energy_lambda,
             energy_planner_kj=self.energy_planner_kj,
@@ -486,16 +486,21 @@ class SelectorController:
         if self.choice == "vla":
             self._activate_policy(obs, step_stats)
 
+    def _record_segment_queries(self) -> None:
+        """Copy the policy's query counts into its latest segment. The next policy reset clears them."""
+        if self.policy_segments and hasattr(self.policy, "stats"):
+            self.policy_segments[-1].update(self.policy.stats())
+
     def _activate_policy(self, obs: Observation, stats: dict[str, Any], *, holding: bool = False) -> None:
-        self._policy_ever_used, self._vla_step_count, self._vla_grasped, self._vla_open_streak = (
-            True,
-            0,
-            bool(holding),
-            0,
-        )
+        self._record_segment_queries()
+        self._policy_ever_used = True
+        self._vla_step_count = self._vla_open_streak = 0
+        self._vla_grasped = self._vla_closed = holding
         steps, idx = getattr(self.planner, "steps", None) or [], int(getattr(self.planner, "step_index", 0))
         self._policy_instruction = self._instruction
-        if (self.per_subtask_routing or holding) and idx < len(steps) and hasattr(self.policy, "reset_for_subtask"):
+        known_move = idx < len(steps) and hasattr(self.policy, "reset_for_subtask")
+        # A whole-episode policy that starts mid-plan must neither repeat finished moves nor stop after this one.
+        if known_move and (self.per_subtask_routing or holding or idx > 0):
             mv = steps[idx]
             atomic = (
                 f"put the {mv.object_name} on the {mv.target_name}"
@@ -511,6 +516,9 @@ class SelectorController:
                 mv.target_name or None,
                 obs.rgb,
                 holding=holding,
+                remaining_moves=[]
+                if self.per_subtask_routing
+                else [(m.object_name, m.target_name or None) for m in steps[idx + 1 :]],
             )
         elif self.handoff_first_look and len(steps) <= 1 and hasattr(self.policy, "reset_with_first_look"):
             self.policy.reset_with_first_look(self.episode_key, self._instruction, stats, obs.rgb)
@@ -552,13 +560,12 @@ class SelectorController:
         self._vla_step_count += 1
         steps, idx = getattr(self.planner, "steps", None) or [], int(getattr(self.planner, "step_index", 0))
         if self.per_subtask_routing and idx + 1 < len(steps):
-            if action.gripper < 0.0 and float(obs.robot.finger_mean) >= float(getattr(self.planner, "min_grip", 0.0165)):
-                self._vla_grasped, self._vla_open_streak = True, 0
-            elif self._vla_grasped and action.gripper > 0.0:
-                self._vla_open_streak += 1
-            else:
-                self._vla_open_streak = 0
-            if (self._vla_grasped and self._vla_open_streak >= 3) or self._vla_step_count >= self.subtask_vla_max_steps:
+            # `obs` shows the fingers before `action`, so it can only confirm an earlier close.
+            if self._vla_closed:
+                self._vla_grasped = float(obs.robot.finger_mean) >= getattr(self.planner, "min_grip", MIN_GRIP_M)
+            self._vla_closed = action.gripper < 0.0
+            self._vla_open_streak = self._vla_open_streak + 1 if self._vla_grasped and not self._vla_closed else 0
+            if self._vla_open_streak >= 3 or self._vla_step_count >= self.subtask_vla_max_steps:
                 # Wait for the simulator to apply this action before planning the next move.
                 self._next_subtask = idx + 1
                 self.policy_segments[-1]["end"] = "release" if self._vla_open_streak >= 3 else "step_limit"
@@ -590,6 +597,7 @@ class SelectorController:
         return action
 
     def finish_episode(self, success: bool, info: dict[str, Any]) -> dict[str, Any]:
+        self._record_segment_queries()
         return {
             **self.planner.finish_episode(success, info),
             "mode": "selector",
@@ -598,5 +606,6 @@ class SelectorController:
             "escalation_events": list(self.escalation_events),
             "subtask_decisions": list(self.subtask_decisions),
             "policy_segments": list(self.policy_segments),
+            # Only the last activation. `policy_segments` has the query counts of each one.
             "policy_data": self.policy.finish_episode(success, info) if self._policy_ever_used else {},
         }

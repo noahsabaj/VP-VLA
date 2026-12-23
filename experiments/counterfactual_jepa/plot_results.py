@@ -22,7 +22,7 @@ import matplotlib.pyplot as plt
 
 REGIME_LABELS = {
     "additive_ee_drift": "Additive EE Drift\n(expected win)",
-    "mass_friction": "Mass & Friction\n(object dynamics)",
+    "mass_friction": "Friction & Damping\n(object dynamics)",
     "discontinuous_contact": "Discont. Contact\n(grasp jump)",
     "multiplicative_gain": "Mult. Gain ($\\alpha$)\n(theorem break)",
 }
@@ -88,11 +88,13 @@ def plot_summary(summary_path: Path, out_prefix: Path) -> tuple[Path, Path]:
     b3 = ax.bar(x + width, vals_ora, width, label="Paired oracle ceiling", color=COLORS["oracle"], alpha=0.88)
 
     # Overlay state_oracle and siglip2_base residual-reuse markers for cross-backbone comparison.
+    marker_vals: list[float] = []
     markers = {"state_oracle": ("D", "#111827"), "siglip2_base": ("o", "#7C3AED")}
     for other_bb, (mk, col) in markers.items():
         if other_bb in backbones and other_bb != vis_bb:
             ores = data["results"][other_bb]["by_horizon"][ref_h]["per_regime"]
             ovals = [ores[r]["residual_reuse"]["phys_delta_r2"] for r in regimes]
+            marker_vals += ovals
             ax.scatter(
                 x,
                 ovals,
@@ -115,7 +117,7 @@ def plot_summary(summary_path: Path, out_prefix: Path) -> tuple[Path, Path]:
     ax.set_xticklabels([REGIME_LABELS.get(r, r) for r in regimes], fontsize=8.5)
     ax.set_ylabel("Physical Displacement $R^2$ ($\\Delta y = y_{t+h} - y_t$)")
     ax.set_title(f"(A) Counterfactual $\\Delta R^2$ by Regime ({BACKBONE_LABELS.get(vis_bb, vis_bb)}, $h={ref_h}$)")
-    y_min = min(-0.25, min(vals_base + vals_cf + vals_ora) - 0.25)
+    y_min = min(-0.25, min(vals_base + vals_cf + vals_ora + marker_vals) - 0.25)
     ax.set_ylim(y_min, 1.15)
     ax.legend(fontsize=7.5, loc="lower left", ncol=2, frameon=True, framealpha=0.92)
     ax.grid(axis="y", linestyle="--", alpha=0.35)
@@ -167,12 +169,14 @@ def plot_summary(summary_path: Path, out_prefix: Path) -> tuple[Path, Path]:
             ("oracle_candidate", "Oracle ceiling", COLORS["oracle"]),
         ]
         for idx_m, (mk, lbl, col) in enumerate(m_keys):
-            rates = [100.0 * hs["per_regime"][r]["methods"][mk]["recovery_rate_on_failed"] for r in regimes]
+            rates = [hs["per_regime"][r]["methods"][mk]["recovery_rate_on_failed"] for r in regimes]
+            heights = [0.0 if rate is None else 100.0 * rate for rate in rates]
             offs = (idx_m - 1.5) * w
-            bars = ax.bar(x + offs, rates, w, label=lbl, color=col, alpha=0.92)
-            for rect in bars:
+            bars = ax.bar(x + offs, heights, w, label=lbl, color=col, alpha=0.92)
+            for rect, rate in zip(bars, rates, strict=True):
                 v = rect.get_height()
-                ax.text(rect.get_x() + rect.get_width() / 2, v + 1.5, f"{v:.0f}%", ha="center", va="bottom", fontsize=7)
+                text = "n/a" if rate is None else f"{v:.0f}%"
+                ax.text(rect.get_x() + rect.get_width() / 2, v + 1.5, text, ha="center", va="bottom", fontsize=7)
         ax.set_xticks(x)
         ax.set_xticklabels([REGIME_LABELS.get(r, r) for r in regimes], fontsize=8.5)
         ax.set_ylim(0, 130)
@@ -243,8 +247,8 @@ def plot_summary(summary_path: Path, out_prefix: Path) -> tuple[Path, Path]:
 
     fig.tight_layout(rect=(0.0, 0.0, 1.0, 0.955))
     out_prefix.parent.mkdir(parents=True, exist_ok=True)
-    pdf_path = out_prefix.with_suffix(".pdf")
-    png_path = out_prefix.with_suffix(".png")
+    pdf_path = out_prefix.with_name(out_prefix.name + ".pdf")
+    png_path = out_prefix.with_name(out_prefix.name + ".png")
     fig.savefig(pdf_path, bbox_inches="tight")
     fig.savefig(png_path, dpi=220, bbox_inches="tight")
     plt.close(fig)

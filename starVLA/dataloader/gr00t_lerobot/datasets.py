@@ -97,7 +97,12 @@ class LeRobotSingleDataset(Dataset):
             stats = {name: column_statistics(np.stack(data[name]).astype(np.float32)) for name in _COLUMNS}
             (out / "stats.json").write_text(json.dumps(stats, indent=4))
 
-        inputs = {"episodes": listing(self.dataset_path, files), "numpy": np.__version__, "pandas": pd.__version__}
+        inputs = {
+            "episodes": listing(self.dataset_path, files),
+            "column_statistics": file_digest(Path(column_statistics.__code__.co_filename)),
+            "numpy": np.__version__,
+            "pandas": pd.__version__,
+        }
         return artifact(self.store, "lerobot_stats", inputs, build) / "stats.json"
 
     def _get_all_steps(self) -> list[tuple[int, int]]:

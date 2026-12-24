@@ -77,13 +77,13 @@ LAUNCH_ENV = {
 
 
 class Tokenizer:
-    """Whole words are tokens, and a space joins the brackets after it, as in the Qwen vocabulary."""
+    """Whole words are tokens, and a space or a full stop joins the brackets beside it, as in the Qwen vocabulary."""
 
     def __init__(self):
         self.pieces = [PAD, IMAGE]
 
     def encode(self, text: str) -> list[int]:
-        found = re.findall(r' \[\{"|<[^>]+>| ?\w+|.|\n', text)
+        found = re.findall(r' \[\{"|\]\.|<[^>]+>| ?\w+|.|\n', text)
         self.pieces += [p for p in dict.fromkeys(found) if p not in self.pieces]
         return [self.pieces.index(p) for p in found]
 
@@ -653,6 +653,9 @@ def _training_config(root: Path, **data):
                     "per_device_batch_size": 4,
                     "num_workers": 0,
                     "video_backend": "pyav",
+                    # Of both published checkpoints. The full stop becomes one token with the end of the answer.
+                    "CoT_prompt": "Your task is {instruction}. To identify the key objects for your task. "
+                    "Locate their bounding boxes in [x1,y1,x2,y2] format.",
                     "store": str(root / "store"),
                     **data,
                 }

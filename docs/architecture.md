@@ -113,7 +113,7 @@ The first of the two trainer processes has the extra flag `--contract`. It build
 | Samples | The second epoch draws other samples than the first, and all of them exist. The real loader and its workers list both epochs without decoding them. |
 | Statistics | With the `dataset_statistics.json` that training saves, the policy client turns training targets back into the actions recorded from the current step on. |
 | Updates | Each batch makes one optimizer update, after the last loss, and one learning-rate step. DeepSpeed's own counters are used, and a skipped update is an error. |
-| Answers | The supervised tokens decode to the declared visual-prompt answers and nothing else. |
+| Answers | The supervised tokens are the fewest that spell the declared visual-prompt answers. |
 | Losses | Each loss with a weight changes the gradient of a trainable parameter, and twice the weight gives twice the gradient. Parameters under `trainer.freeze_modules` get no gradient. |
 | Served actions | The policy returns as many actions as each training chunk holds. They are as far from the targets as the action loss says. |
 | Padding | Rows past the end of an episode hold no motion and repeat the last gripper command. |

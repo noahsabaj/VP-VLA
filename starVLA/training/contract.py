@@ -257,7 +257,12 @@ def _observe(trainer, batch) -> SimpleNamespace:
 
 
 def _check_answers(trainer, batch, supervised, failures) -> list[dict]:
-    """The supervised tokens of each row spell the answer to that row's prompt, and nothing else."""
+    """The supervised tokens of each row are the fewest that spell the answer to that row's prompt.
+
+    The tokenizer may join the answer to its neighbors: a space before it, and the full stop that the prompt of the
+    published checkpoints puts after it. So the text may be longer, but without its first or last token it must not
+    hold the answer any more.
+    """
     declared = [s for s in batch if s.get("has_vp", False)] if trainer.loss_weights["visual_prompt"] else []
     rows = [row for ids, labels in supervised for row in zip(ids, labels, strict=True)]
     expected = min(len(declared), trainer.vp_max_samples_per_batch)
@@ -268,9 +273,13 @@ def _check_answers(trainer, batch, supervised, failures) -> list[dict]:
     found = []
     for ids, labels in rows:
         kept = labels != IGNORE_INDEX
-        prompt, text = decode(ids.tolist()), decode(labels[kept].tolist())
-        # The tokenizer joins the space before an answer to its first token.
-        matches = (i for i, s in enumerate(declared) if s["vp_answer"] == text.strip() and s["vp_instruction"] in prompt)
+        tokens = labels[kept].tolist()
+        prompt, text, *shorter = map(decode, (ids.tolist(), tokens, tokens[1:], tokens[:-1]))
+        matches = (
+            i
+            for i, s in enumerate(declared)
+            if s["vp_answer"] in text and s["vp_instruction"] in prompt and not any(s["vp_answer"] in t for t in shorter)
+        )
         match = next(matches, None)
         if match is None or not torch.equal(labels[kept], ids[kept]):
             failures.append(f"The supervised tokens spell {text[:200]!r}, which is not the declared answer")

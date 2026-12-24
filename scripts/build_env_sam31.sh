@@ -53,7 +53,10 @@ PYEOF
 echo "${CHECKPOINT}"
 
 stage "5/5 smoke test: load SAM 3.1 via vpvla.services.sam31"
-PYTHONPATH="${REPO}" ${PY} - "${CHECKPOINT}" <<'PYEOF' || fail "smoke test"
+export PYTHONPATH="${REPO}" CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES="${CUDA_VISIBLE_DEVICES:-0}"
+if [ -n "${OFF_LIMITS_GPUS:-}" ]; then guard="${PY} -m vpvla.gpu_guard ${OFF_LIMITS_GPUS}"; fi
+# shellcheck disable=SC2086 # the guard is a command of several words, or nothing
+${guard:-} ${PY} - "${CHECKPOINT}" <<'PYEOF' || fail "smoke test"
 import sys, time, numpy as np, torch
 from vpvla.services.sam31 import SAM31Model
 

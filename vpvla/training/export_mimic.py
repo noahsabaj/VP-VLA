@@ -91,21 +91,22 @@ def read_video_frames(path: str | Path) -> np.ndarray:
     return np.array(frames, dtype=np.uint8)
 
 
-def t5_embeddings(store: Path, checkpoints: Path, device: str) -> Callable[[str], np.ndarray]:
-    """Embeddings from the store. The encoder loads for the first text that the store does not have."""
+def t5_embeddings(store: Path, checkpoints: Path) -> Callable[[str], np.ndarray]:
+    """Embeddings from the store. The encoder loads for the first text that the store does not have, and on the CPU,
+    because nothing guards this process against the off-limits GPUs."""
     use_checkpoints(checkpoints)
     from imaginaire.constants import T5_MODEL_DIR
 
     model = Path(T5_MODEL_DIR)
     if not (files := [f for f in model.rglob("*") if f.is_file()]):
         raise FileNotFoundError(f"No T5 encoder in {model}")
-    inputs = {"encoder": listing(model, files), "device": device}
+    inputs = {"encoder": listing(model, files)}
 
     @cache
     def encoder() -> Any:
         from imaginaire.auxiliary.text_encoder import CosmosT5TextEncoder, CosmosT5TextEncoderConfig
 
-        return CosmosT5TextEncoder(config=CosmosT5TextEncoderConfig(ckpt_path=T5_MODEL_DIR), device=device)
+        return CosmosT5TextEncoder(config=CosmosT5TextEncoderConfig(ckpt_path=T5_MODEL_DIR), device="cpu")
 
     def embed(text: str) -> np.ndarray:
         def build(out: Path) -> None:
@@ -174,8 +175,6 @@ def export_mimic_from_roots(
     out_dir: str | Path,
     store: Path,
     checkpoints: Path,
-    *,
-    t5_device: str = "cpu",
 ) -> dict[str, Any]:
-    embed = t5_embeddings(store, checkpoints, t5_device)
+    embed = t5_embeddings(store, checkpoints)
     return export_mimic(discover_demos(roots), out_dir, embed)

@@ -129,7 +129,7 @@ The command above runs in the foreground. With `--resume` the same command start
 
 ## Stop, resume and verify
 
-To stop a job, end the `vpvla` process itself, not `gpu0.sh`. Its servers, workers and MPS daemon end with it. To continue, repeat the command with `--resume`. [A run on disk](architecture.md#a-run-on-disk) says what must be the same and what each launch leaves behind. `run.json` does not identify the T5 encoder of mimic-video, the hardware or the drivers, so it cannot establish identical numerical behavior.
+To stop a job, press Ctrl-C or end the `vpvla` process, which has taken the place of `gpu0.sh`. Its servers, workers and MPS daemon end with it. To continue, repeat the command with `--resume`. [A run on disk](architecture.md#a-run-on-disk) says what must be the same and what each launch leaves behind. `run.json` does not identify the T5 encoder of mimic-video, the hardware or the drivers, so it cannot establish identical numerical behavior.
 
 Keep raw logs, videos, demonstration archives and weights on the lab. Transfer the allowlisted metadata of a completed evaluation, study or fine-tune into a new, content-addressed snapshot. Run these commands on the Mac.
 

@@ -117,7 +117,6 @@ def _cmd_demos(args: argparse.Namespace) -> None:
             args.out,
             Machine.load(args.machine_config).store,
             args.checkpoints,
-            t5_device=args.t5_device,
         )
         summary.pop("files", None)
         print(json.dumps(summary, indent=2))
@@ -227,7 +226,6 @@ def build_parser() -> argparse.ArgumentParser:
             ("--out", {"required": True}),
             ("--checkpoints", {"type": Path, "required": True, "help": "Released mimic-video models, T5 included"}),
             ("--machine-config", {"type": Path, "default": None}),
-            ("--t5-device", {"default": "cpu"}),
         ],
     )
     pdm.set_defaults(func=_cmd_demos)

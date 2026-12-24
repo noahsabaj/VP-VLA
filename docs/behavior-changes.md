@@ -15,8 +15,8 @@
 | `vpvla finetune NAME vla_p --data-root D --vp-dir V` | `vpvla finetune configs/finetune/vla_p.json --set name=NAME --set data_root=D --set vp_dir=V` |
 | `vpvla demos export-lerobot --all`, with failed episodes | Only successful ones, without `--all` |
 | `vpvla demos export-mimic --embeddings E` | `vpvla demos export-mimic ROOT --out OUT --checkpoints MODELS` |
-| `vpvla demos export-mimic --limit N --visual-prompts` | Both options are gone |
-| `vpvla serve sam31 ...` | `python -m vpvla.services.sam31 --run ATTEMPT/run.json --socket S.sock` |
+| `vpvla demos export-mimic --limit N --visual-prompts --t5-device cuda` | These options are gone, and T5 runs on the CPU |
+| `vpvla serve sam31 ...` | `python -m vpvla.services.sam31 --run ATTEMPT/run.json --socket S.sock`. When GPU 1 is off limits, put `python -m vpvla.gpu_guard 1` before it |
 | `vpvla gpu-guard --check` | `python -m vpvla.gpu_guard 1`, for GPU 1 |
 | `vpvla import-legacy` | At commit `175e6c0` only |
 | `scripts/gpu0.sh` with `sweep`, `live`, `ark` and other modes of studies | At the commit of the study only |

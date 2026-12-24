@@ -66,6 +66,21 @@ def finished_items(spec: EvalSpec, run_dir: Path) -> set[Item]:
     return {(r.task, r.episode_id) for r in records}
 
 
+def drop_cut_records(run_dir: Path) -> None:
+    """Remove what a full disk left of a record, so that its episode runs again."""
+    path = run_dir / EPISODES_FILE
+    whole = []
+    lines = path.read_bytes().splitlines(keepends=True) if path.is_file() else []
+    for line in lines:
+        try:
+            json.loads(line)
+            whole.append(line)
+        except ValueError:
+            print(f"Dropped an incomplete record from {path}: {line[:80]!r}")
+    if len(whole) < len(lines):
+        atomic_write(path, b"".join(whole))
+
+
 def recorded_run(spec: EvalSpec, run_dir: Path, *, resume: bool) -> Manifest | None:
     """The manifest of a run that this launch would continue."""
     recorded = read_manifest(run_dir)
@@ -120,6 +135,8 @@ def run_eval(
         return run_dir
     with run_lock(run_dir) as lock:
         recorded = recorded_run(spec, run_dir, resume=resume)
+        if recorded:
+            drop_cut_records(run_dir)
         items = pending_items(spec, episode_range, finished_items(spec, run_dir))
         if not items:
             print(f"{spec.name}: all episodes already completed in {run_dir}")

@@ -298,13 +298,19 @@ def test_sam_setup_uses_the_pinned_checkpoint_and_requires_a_detection(tmp_path)
         "del sys.argv[0]\n"  # as after `python -`
         "exec(sys.stdin.read())\n"
     )
-    _tool(prefix / "bin/python", f'[[ "$1" == -m ]] || exec "{sys.executable}" "{snippets}" "$@"')
+    _tool(
+        prefix / "bin/python",
+        f'[[ "$2 $3" != "vpvla.gpu_guard 1" ]] || exit 1\n[[ "$1" == -m ]] || exec "{sys.executable}" "{snippets}" "$@"',
+    )
     _tool(tools / "git", "exit 0")
     env = {**os.environ, "PATH": f"{tools}:{os.environ['PATH']}", "SAM31_ENV_PREFIX": str(prefix)}
     env |= {"HF_HOME": str(tmp_path / "hf"), "WEIGHTS": "pinned", "PINNED": sha256(b"pinned").hexdigest()}
     script = ["bash", REPO / "scripts/build_env_sam31.sh"]
     result = _command(script, tmp_path, env={**env, "DETECTIONS": "1"})
     assert "loaded pinned" in result.stdout and "SMOKE TEST: PASS" in result.stdout
+    # A guard that cannot block the other card stops the test before a model loads.
+    guarded = _command(script, tmp_path, env={**env, "DETECTIONS": "1", "OFF_LIMITS_GPUS": "1"})
+    assert guarded.returncode != 0 and "FAILED: smoke test" in guarded.stdout and "loaded" not in guarded.stdout
     folder, _ = resolve.model_folder(resolve.SAM_MODEL, Machine(hf_home=tmp_path / "hf"), resolve.SAM_REVISION)
     assert str(folder / resolve.SAM_FILE) in result.stdout.splitlines()  # where the launcher looks for it
     result = _command(script, tmp_path, env={**env, "DETECTIONS": "0"})

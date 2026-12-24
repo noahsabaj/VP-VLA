@@ -69,7 +69,7 @@ with open(args[args.index("--out") + 1] + "/episodes.jsonl", "a") as out:
 # Like the real tool: `-d` returns when a daemon in a session of its own runs, and `quit` ends the one that uses the
 # same folder.
 MPS_CONTROL = """#!/bin/sh
-pid="$CUDA_MPS_PIPE_DIRECTORY/pid"
+pid="$CUDA_MPS_PIPE_DIRECTORY/nvidia-cuda-mps-control.pid"
 if [ "$1" = -d ]; then
   echo "start $CUDA_VISIBLE_DEVICES $CUDA_MPS_PIPE_DIRECTORY" >> "$MPS_CALLS"
   sleep "${{MPS_DELAY:-0}}"
@@ -87,6 +87,7 @@ time.sleep(60)' "$pid"
 else
   read -r word
   echo "$word $CUDA_VISIBLE_DEVICES $CUDA_MPS_PIPE_DIRECTORY" >> "$MPS_CALLS"
+  [ -z "$MPS_STUCK" ] || exec sleep 30
   kill "$(cat "$pid")"
 fi
 """
@@ -309,7 +310,7 @@ def test_servers_of_vpvla_share_a_private_mps_daemon(host, tmp_path, monkeypatch
         assert {p["env"]["CUDA_VISIBLE_DEVICES"] for p in host.started("services")} == {"0"}
         assert {p["env"]["CUDA_VISIBLE_DEVICES"] for p in host.started("worker")} == {"3"}
         assert host.mps_calls() == [f"start GPU-uuid {pipe}", f"quit 3 {pipe}"]
-        assert alive(int((other / "pid").read_text()))
+        assert alive(int((other / "nvidia-cuda-mps-control.pid").read_text()))
     finally:
         subprocess.run([control], env=env, input="quit\n", text=True, check=True)
 
@@ -322,6 +323,28 @@ def test_keeper_that_is_told_to_end_still_stops_its_daemon(host, tmp_path) -> No
         os.killpg(children._children["keeper"][0].pid, signal.SIGTERM)
     assert [line.split()[0] for line in host.mps_calls()] == ["start", "quit"]
     host.assert_clean()
+
+
+def test_a_daemon_that_does_not_quit_is_killed(host, tmp_path, monkeypatch) -> None:
+    """Otherwise it stays on the GPU, and the queue waits for it for ever."""
+    monkeypatch.setenv("MPS_STUCK", "1")
+    (tmp_path / "logs").mkdir()
+    with Processes() as children:
+        run = resolve.make_manifest(host.evaluation("vla"), host.machine, 0)
+        servers.start_servers(children, run, host.machine, tmp_path / "logs")
+    host.assert_clean()
+    assert "did not quit and is killed" in (tmp_path / "logs/keeper.log").read_text()
+
+
+def test_resume_repeats_an_episode_whose_record_was_cut(host, capsys) -> None:
+    run = orchestrator.run_eval(host.evaluation(), host.machine)
+    path = run / "episodes.jsonl"
+    path.write_bytes(path.read_bytes()[:-20])
+    with pytest.raises(ValueError, match=r"episodes\.jsonl:4 is not a complete record"):
+        load_episodes(run)
+    orchestrator.run_eval(host.evaluation(), host.machine, resume=True)
+    assert "Dropped an incomplete record" in capsys.readouterr().out
+    assert len(load_episodes(run)) == 4
 
 
 def test_keeper_leaves_a_folder_alone_that_it_did_not_make(tmp_path) -> None:

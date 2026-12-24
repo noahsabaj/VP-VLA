@@ -43,7 +43,7 @@ Only a `MoveSelector` hands a move over to the policy after the planner has fail
 - A server first listens and then gives its socket its name, so the file means that the server accepts requests.
 - No server keeps anything that belongs to an episode. `MimicSession` keeps the last five pictures, the rest of the action chunk and the target of the hand, and the mimic-video server turns one request into one chunk.
 - The policy and VLM servers answer waiting requests of several workers in one batch. The others answer one at a time. The planner and VP-VLA share one SAM server.
-- A server gets `--run <attempt>/run.json` and `--socket`, a worker also its episodes and the run folder. There is no other option, so a server that is started by hand with the same two arguments is the same server.
+- A server gets `--run <attempt>/run.json` and `--socket`, a worker also its episodes and the run folder. There is no other option, so a server that is started by hand with the same two arguments is the same server. Start it through `python -m vpvla.gpu_guard OFF_LIMITS`, because only the launcher does that by itself.
 - `ModelMeter` counts the requests of each kind and their round-trip time.
 
 ## Processes

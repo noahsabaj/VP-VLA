@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import os
 import signal
+import stat
 import subprocess
 import sys
 import threading
@@ -24,7 +25,12 @@ BLAME_SECONDS = 5.0
 
 
 def exit_with_launcher() -> None:
-    """End this process when its launcher ends. Every entry point that `Processes` starts calls it first."""
+    """End this process when its launcher ends. Every entry point that `Processes` starts calls it first.
+
+    Without a pipe as its input it was started by hand, and has no launcher.
+    """
+    if not stat.S_ISFIFO(os.fstat(0).st_mode):
+        return
 
     def watch() -> None:
         os.read(0, 1)  # not sys.stdin, which a normal exit cannot close while another thread reads it

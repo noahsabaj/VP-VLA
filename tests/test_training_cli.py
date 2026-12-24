@@ -379,13 +379,13 @@ def test_prompts_are_encoded_once_for_each_encoder(tmp_path, monkeypatch) -> Non
     monkeypatch.setenv("COSMOS_PREDICT2_ARGS", "--checkpoints /elsewhere")
     models = tmp_path / "released models"
 
-    def embed(texts: list[str], device: str = "cpu") -> list[float]:
+    def embed(texts: list[str]) -> list[float]:
         encoder = SimpleNamespace(CosmosT5TextEncoder=Encoder, CosmosT5TextEncoderConfig=dict)
         monkeypatch.setitem(sys.modules, "imaginaire.auxiliary.text_encoder", encoder)
         constants = SimpleNamespace(T5_MODEL_DIR=str(models / "t5"))
         monkeypatch.setitem(sys.modules, "imaginaire.constants", constants)
         encoded.clear()
-        lookup = t5_embeddings(tmp_path / "store", models, device)
+        lookup = t5_embeddings(tmp_path / "store", models)
         assert shlex.split(os.environ["COSMOS_PREDICT2_ARGS"]) == ["--checkpoints", str(models)]
         found = [lookup(text) for text in texts]
         assert all(e.shape == (1, 512, 1024) and e.dtype == np.float32 for e in found)
@@ -398,7 +398,6 @@ def test_prompts_are_encoded_once_for_each_encoder(tmp_path, monkeypatch) -> Non
     assert embed(["a", "bb", "a"]) == [1, 2, 1] and encoded == ["load on cpu", "a", "bb"]
     assert embed(["bb", "ccc"]) == [2, 3] and encoded == ["load on cpu", "ccc"]
     assert embed(["bb"]) == [2] and encoded == []
-    assert embed(["bb"], "cuda") == [2] and encoded == ["load on cuda", "bb"]
     (models / "t5/model.bin").write_bytes(b"other weights")
     assert embed(["bb"]) == [2] and encoded == ["load on cpu", "bb"]
 
@@ -793,5 +792,5 @@ def test_cli_subcommands(tmp_path, capsys, monkeypatch) -> None:
     asked = []
     monkeypatch.setattr("vpvla.__main__.export_mimic_from_roots", lambda *args, **kw: asked.append((args, kw)) or {})
     monkeypatch.setenv("VPVLA_STORE", str(tmp_path / "store"))
-    cli_main(["demos", "export-mimic", "demos", "--out", "out", "--checkpoints", "released", "--t5-device", "cuda"])
-    assert asked == [((["demos"], "out", tmp_path / "store", Path("released")), {"t5_device": "cuda"})]
+    cli_main(["demos", "export-mimic", "demos", "--out", "out", "--checkpoints", "released"])
+    assert asked == [((["demos"], "out", tmp_path / "store", Path("released")), {})]

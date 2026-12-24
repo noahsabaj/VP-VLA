@@ -84,4 +84,6 @@ echo "$(date -u) $head $PWD"
 check_stop
 # The launchers start each child through Landlock. Around a launcher it would hide the
 # forbidden device from the guards of its children, which must find it to block it.
-"$SIMPLER_PYTHON" -m vpvla "$@" 8>&- 9>&-
+# It takes the place of this script, so it gets the signals and holds the queue locks until it ends.
+# None of its children inherits them.
+exec "$SIMPLER_PYTHON" -m vpvla "$@"

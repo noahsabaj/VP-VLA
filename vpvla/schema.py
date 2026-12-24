@@ -8,7 +8,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
-from .codec import decode, read_json
+from .codec import SpecError, decode, read_json
 from .scenes import layout_label
 from .spec import SCHEMA, Manifest
 
@@ -88,8 +88,11 @@ def append_episode(run_dir: Path, record: EpisodeRecord) -> None:
     """Append one episode record in a single write, so that parallel workers never mix their lines."""
     path = run_dir / EPISODES_FILE
     line = (json.dumps(record.to_dict(), default=float) + "\n").encode("utf-8")
-    fd = os.open(str(path), os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o644)
+    fd = os.open(str(path), os.O_RDWR | os.O_CREAT | os.O_APPEND, 0o644)
     try:
+        end = os.fstat(fd).st_size
+        if end and os.pread(fd, 1, end - 1) != b"\n":  # a full disk cut the last record
+            line = b"\n" + line
         if os.write(fd, line) != len(line):
             raise OSError(f"Incomplete episode write to {path}")
     finally:
@@ -109,7 +112,11 @@ def load_episodes(run_dir: str | Path, *, allow_missing: bool = False) -> list[E
         for lineno, raw in enumerate(fh, 1):
             if not raw.strip():
                 continue
-            rec = EpisodeRecord.from_dict(json.loads(raw))
+            try:
+                data = json.loads(raw)
+            except json.JSONDecodeError:
+                raise SpecError(f"{path}:{lineno} is not a complete record. --resume drops it") from None
+            rec = EpisodeRecord.from_dict(data)
             key = (rec.task, rec.episode_id)
             if key in seen:
                 raise ValueError(f"{path}:{lineno}: duplicate record for {rec.task} episode {rec.episode_id}")

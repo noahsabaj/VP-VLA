@@ -253,6 +253,14 @@ def test_episodes_are_written_once(tmp_path) -> None:
     append_episode(tmp_path, rec0)
     assert load_episodes(tmp_path)[0].success is True
 
+    # A record after one that a full disk cut starts on a line of its own.
+    with (tmp_path / "episodes.jsonl").open("a") as out:
+        out.write('{"episode_key": "x')
+    append_episode(tmp_path, rec0)
+    lines = (tmp_path / "episodes.jsonl").read_text().splitlines()
+    assert len(lines) == 3 and lines[0] == lines[2]
+    (tmp_path / "episodes.jsonl").write_text(lines[0] + "\n")
+
     # Duplicate episode detection
     append_episode(tmp_path, rec0)
     with pytest.raises(ValueError, match="duplicate record"):

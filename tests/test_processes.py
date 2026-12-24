@@ -8,6 +8,7 @@ from __future__ import annotations
 import ast
 import json
 import os
+import shlex
 import signal
 import subprocess
 import sys
@@ -47,6 +48,13 @@ def group_is_gone(pid: int) -> bool:
     except PermissionError:  # macOS, while a dead process waits for its parent
         return False
     return False
+
+
+def test_a_program_started_by_hand_keeps_running_and_ends_nobody(tmp_path) -> None:
+    program = shlex.join(python("time.sleep(1); open(sys.argv[1], 'w')", tmp_path / "done"))
+    script = f"{program} & wait $!; echo after"
+    out = subprocess.run(["sh", "-c", script], env=ENV, stdin=subprocess.DEVNULL, capture_output=True, text=True)
+    assert out.stdout == "after\n" and (tmp_path / "done").exists()
 
 
 def test_every_child_program_ends_with_its_launcher() -> None:

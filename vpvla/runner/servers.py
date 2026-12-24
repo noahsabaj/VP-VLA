@@ -22,7 +22,8 @@ HEADLESS = {"DISPLAY": "", "XLA_PYTHON_CLIENT_PREALLOCATE": "false"}
 
 # Two things outlive a launcher that is killed: the folder of the sockets, and the MPS daemon, which detaches itself.
 # This child makes both, so nobody else has to end them. It stops like every other one, when its input closes. The
-# daemon's own folder is what keeps it apart from the daemons of other jobs.
+# daemon's own folder is what keeps it apart from the daemons of other jobs. `quit` waits for the clients, and one that
+# is stuck would leave a daemon that blocks the GPU for every later job, so after five seconds it is killed.
 KEEPER = """
 trap : HUP INT TERM
 mkdir -m 700 "$1" || exit
@@ -32,7 +33,19 @@ if [ -n "$2" ]; then
 fi
 touch "$1/ready"
 cat
-if [ -n "$2" ]; then echo quit | nvidia-cuda-mps-control; sleep 1; fi
+if [ -n "$2" ]; then
+  daemon=$(cat "$1/mps/nvidia-cuda-mps-control.pid")
+  echo quit | nvidia-cuda-mps-control &
+  if [ -z "$daemon" ]; then wait $!; sleep 1; fi
+  for second in 1 2 3 4 5 6; do
+    [ -n "$daemon" ] && kill -0 "$daemon" || break
+    if [ $second = 6 ]; then
+      echo "The MPS daemon $daemon of $1/mps did not quit and is killed"
+      kill -KILL "-$daemon"; kill -KILL "$daemon"
+    fi
+    sleep 1
+  done
+fi
 """
 
 

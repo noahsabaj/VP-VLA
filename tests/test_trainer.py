@@ -1020,8 +1020,7 @@ def test_a_launch_stops_when_the_contract_fails(tmp_path, monkeypatch):
         (tmp_path / path).touch()
     cfg = FinetuneConfig("ft", "vla_p", str(tmp_path / "data"), str(tmp_path / "vp"), run_root=str(tmp_path / "runs"))
     cfg.ckpt, cfg.allow_busy_gpu = str(write_checkpoint(tmp_path / "run")), True
-    with pytest.raises(
-        RuntimeError, match=r"The training contract exited with code 1; see train\.log and contract\.json"
-    ):
+    with pytest.raises(RuntimeError, match=r"contract exited with code 1, see .*/ft/contract\.log$"):
         launch_finetune(cfg, MachineConfig(starvla_python=str(tmp_path / "python")))
-    assert (tmp_path / "runs/ft/train.log").read_text() == "--contract\n"
+    assert (tmp_path / "runs/ft/contract.log").read_text() == "--contract\n"
+    assert not (tmp_path / "runs/ft/train.log").exists()

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import importlib
 import json
 from dataclasses import fields
 from pathlib import Path
@@ -12,7 +11,7 @@ from typing import Any
 from vpvla.analysis import Run, compare_runs, offline_asm_eval
 from vpvla.config import EvalConfig, LayoutConfig, MachineConfig
 from vpvla.controllers.selector import TrainingPair, TwoModelASM, train_two_model_from_runs
-from vpvla.runner import run_eval
+from vpvla.runner.orchestrator import run_eval
 from vpvla.scenes import MissingDepth
 from vpvla.store import REPO_ROOT
 from vpvla.training import (
@@ -23,8 +22,6 @@ from vpvla.training import (
     launch_finetune,
     summarize_demos,
 )
-
-_SERVICE_MODULES = {"sam31": "sam31", "vlm": "vlm", "mimic": "mimic_video", "policy": "policy", "depth": "depth"}
 
 
 def _add_args(parser: argparse.ArgumentParser, specs: list[tuple[Any, ...]]) -> None:
@@ -102,10 +99,6 @@ def _cmd_energy_idle(args: argparse.Namespace) -> None:
         out_path.parent.mkdir(parents=True, exist_ok=True)
         out_path.write_text(text, encoding="utf-8")
     print(text, end="")
-
-
-def _cmd_serve(args: argparse.Namespace) -> None:
-    importlib.import_module(f"vpvla.services.{_SERVICE_MODULES[args.service]}").main(args.service_args)
 
 
 def _cmd_summarize(args: argparse.Namespace) -> None:
@@ -225,10 +218,6 @@ def build_parser() -> argparse.ArgumentParser:
     )
     pe.set_defaults(func=_cmd_eval)
 
-    ps = sub.add_parser("serve", help="Run a single model RPC server (sam31 | vlm | mimic | policy | depth)")
-    _add_args(ps, [("service", {"choices": list(_SERVICE_MODULES)}), ("service_args", {"nargs": argparse.REMAINDER})])
-    ps.set_defaults(func=_cmd_serve)
-
     psum = sub.add_parser("summarize", help="Summarize one or more v2 run directories")
     psum.add_argument("runs", nargs="+")
     psum.set_defaults(func=_cmd_summarize)
@@ -337,11 +326,6 @@ def build_parser() -> argparse.ArgumentParser:
     )
     pft.set_defaults(func=_cmd_finetune)
 
-    pgg = sub.add_parser("gpu-guard", help="Check or run a command under Landlock off-limits GPU guard")
-    pgg.add_argument("--check", action="store_true", help="Show which GPUs the guard blocks")
-    pgg.add_argument("guard_args", nargs=argparse.REMAINDER)
-    pgg.set_defaults(func=lambda a: _run_gpu_guard(["--check"] if a.check else a.guard_args))
-
     pei = sub.add_parser("energy-idle", help="Measure idle GPU power via NVML (for energy baseline subtraction)")
     _add_args(
         pei,
@@ -355,12 +339,6 @@ def build_parser() -> argparse.ArgumentParser:
     pei.set_defaults(func=_cmd_energy_idle)
 
     return p
-
-
-def _run_gpu_guard(argv: list[str]) -> None:
-    from vpvla.runner.gpu_guard import main as guard_main
-
-    guard_main(argv)
 
 
 def main(argv: list[str] | None = None) -> None:

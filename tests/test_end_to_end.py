@@ -466,7 +466,7 @@ class Lab:
         with running(self.start(name, *options), self.temporary / name) as process:
             if code := process.wait(TIMEOUT):
                 raise RuntimeError(f"{name} exited with {code}\n{self._logs(name)}")
-            self._check_cleanup(name, process)
+            self._check_cleanup(name)
         return self._collect(name)
 
     def _interrupt(self, name: str) -> None:
@@ -481,21 +481,28 @@ class Lab:
                     raise RuntimeError(f"{name} did not reach its second episode\n{self._logs(name)}")
                 time.sleep(0.05)
             process.terminate()
-            assert process.wait(TIMEOUT) == 128 + signal.SIGTERM
-            self._check_cleanup(name, process)
+            assert process.wait(TIMEOUT) == -signal.SIGTERM
+            self._check_cleanup(name)
         assert len((self.root / "runs" / name / "episodes.jsonl").read_text().splitlines()) == 1
         for path in trace.glob("*.jsonl"):
             path.unlink()
 
-    def _check_cleanup(self, name: str, process: subprocess.Popen[bytes]) -> None:
-        """An evaluation that has ended leaves no process and no temporary file."""
-        deadline = time.monotonic() + 5
-        with contextlib.suppress(ProcessLookupError):
-            while time.monotonic() < deadline:
-                with contextlib.suppress(PermissionError):  # macOS, while a dead process waits for its parent
-                    os.killpg(process.pid, 0)
-                time.sleep(0.02)
-            raise AssertionError(f"{name} left processes behind")
+    def _check_cleanup(self, name: str) -> None:
+        """An evaluation that has ended leaves no process and no temporary file.
+
+        Each child leads a process group. The trace files are named after the leaders, and the arguments of every
+        child name the socket folder or the run folder.
+        """
+        groups = {path.stem for path in (self.root / "traces" / name).glob("*.jsonl")}
+        folders = (f"{self.temporary}/{name}/", f"{self.root}/runs/{name}/")
+        deadline = time.monotonic() + 10
+        while left := [
+            line
+            for line in subprocess.check_output(["ps", "-Awwo", "pgid=,args="], text=True).splitlines()
+            if line.split()[0] in groups or any(folder in line for folder in folders)
+        ]:
+            assert time.monotonic() < deadline, f"{name} left processes behind: {left}"
+            time.sleep(0.05)
         left = [path.name for path in (self.temporary / name).glob("vpvla_*")]  # torch.compile also leaves some
         assert not left, f"{name} left temporary files behind: {left}"
 
@@ -716,8 +723,7 @@ def test_golden_runs_cover_the_situations_they_are_for() -> None:
     assert {p["status"] for c in moves for p in c["plans"]} == {"Screw", "Success", "RRT Failed. Timeout"}
     assert max(c.get("grasp_retries", 0) for c in moves) == 2  # of one that each move may have
     assert all(c["side_view"]["filled"] for run in ("second_view", "second_view_clear") for c in controllers(run))
-    for run, module in (("policy_workers", "policy"), ("mimic_workers", "mimic_video")):
-        assert load_golden(run)[0]["batched"] == [f"vpvla.services.{module}"]
+    assert load_golden("policy_workers")[0]["batched"] == ["vpvla.services.policy"]
     depth = controllers("depth_noise")
     assert {c["target_depth_missing"] for c in depth} == {True, False}
     assert any(c.get("grasp_retries") for c in depth) and any(

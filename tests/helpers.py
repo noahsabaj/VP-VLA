@@ -109,8 +109,8 @@ def write_run(folder: Path, cfg: EvalConfig, records: Iterable[EpisodeRecord], i
 
 
 @contextlib.contextmanager
-def serve_in_thread(server: RpcServer) -> Iterator[threading.Thread]:
-    """Run `server` in a thread, which ends when the server stops by itself or the block is left."""
+def serve_in_thread(server: RpcServer) -> Iterator[None]:
+    """Run `server` in a thread, from when it accepts connections until the block is left."""
     loop = asyncio.new_event_loop()
     task = loop.create_task(server.run())
 
@@ -122,7 +122,10 @@ def serve_in_thread(server: RpcServer) -> Iterator[threading.Thread]:
     thread = threading.Thread(target=serve, daemon=True)
     thread.start()
     try:
-        yield thread
+        deadline = time.monotonic() + 10.0
+        while not server._unix_socket.exists() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        yield
     finally:
         loop.call_soon_threadsafe(task.cancel)
         thread.join(timeout=5.0)
@@ -141,10 +144,6 @@ def rpc_server(handler: Callable[..., Any]) -> Iterator[Path]:
     """Serve `handler` from a thread, and yield its Unix socket once it accepts connections."""
     with (
         socket_path() as sock_path,
-        serve_in_thread(RpcServer(handler=handler, unix_socket=sock_path)),
+        serve_in_thread(RpcServer(handler, sock_path)),
     ):
-        deadline = time.monotonic() + 10.0
-        while not sock_path.exists() and time.monotonic() < deadline:
-            time.sleep(0.02)
-        assert sock_path.exists()
         yield sock_path

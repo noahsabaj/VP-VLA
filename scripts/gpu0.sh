@@ -52,9 +52,8 @@ if [[ "${1:-}" == eval && "${2:-}" == --dry-run ]]; then
 fi
 mkdir -p "$queue/paper" "$TMPDIR"
 
-# The orchestrators launch each GPU child through Landlock. Nesting Landlock around
-# the orchestrator would hide the forbidden device from its own verification.
-guard=("$SIMPLER_PYTHON" -m vpvla.runner.gpu_guard)
+# The launchers start each child through Landlock. Around a launcher it would hide the
+# forbidden device from the guards of its children, which must find it to block it.
 case "${1:-}" in
     eval) command=("$SIMPLER_PYTHON" -m vpvla eval) ;;
     finetune) command=("$SIMPLER_PYTHON" -m vpvla finetune) ;;
@@ -86,6 +85,6 @@ changes=$(git status --porcelain)
 [[ -z "$changes" ]] || { echo 'Use a clean revision for queue jobs.' >&2; exit 1; }
 head=$(git rev-parse HEAD)
 echo "$(date -u) $head $PWD"
-"${guard[@]}" --check
+"$SIMPLER_PYTHON" -m vpvla.gpu_guard "$OFF_LIMITS_GPUS"
 check_stop
 "${command[@]}" "$@" 8>&- 9>&-

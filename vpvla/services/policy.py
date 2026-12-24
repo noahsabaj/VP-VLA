@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import argparse
 import logging
 from collections.abc import Callable
 from pathlib import Path
@@ -11,8 +10,9 @@ from typing import Any
 import numpy as np
 
 from vpvla.policy_io import IMAGE_SIZE
+from vpvla.processes import exit_with_launcher
 
-from .rpc import add_rpc_args, enable_tf32, serve_rpc
+from .rpc import ServiceClient, enable_tf32, serve, service_parser
 
 _META_KEYS = frozenset({"type", "request_id"})
 
@@ -108,13 +108,19 @@ def _compile_vla(vla: Any, max_batch_size: int) -> None:
     logging.info("Compiled QwenOFT VLM layers (max_batch_size=%d)", max_batch_size)
 
 
-def main(argv: list[str] | None = None) -> None:
-    parser = add_rpc_args(
-        argparse.ArgumentParser(description="Unified dynamic-batching QwenOFT policy RPC server"), default_port=10093
-    )
+class PolicyClient(ServiceClient):
+    KIND = "vla"
+
+    def predict(self, example: dict[str, Any]) -> np.ndarray:
+        """Normalized actions (steps, 7) for what `vpvla.policy_io.policy_input` returns."""
+        return self._rpc.call({"examples": [example]})["data"]["normalized_actions"][0]
+
+
+def main() -> None:
+    parser = service_parser()
     parser.add_argument("--ckpt_path", type=Path, required=True)
-    args = parser.parse_args(argv)
-    logging.basicConfig(level=logging.INFO, force=True)
+    parser.add_argument("--max-batch-size", type=int, required=True)
+    args = parser.parse_args()
 
     import torch
 
@@ -127,16 +133,9 @@ def main(argv: list[str] | None = None) -> None:
         if cfg is not None:
             cfg._attn_implementation = "sdpa"
     _compile_vla(vla, args.max_batch_size)
-
-    handle_one, handle_batch = make_policy_handlers(vla)
-    serve_rpc(
-        args,
-        handler=handle_one,
-        batch_handler=handle_batch,
-        metadata={"service": "policy", "env": "simpler_env"},
-        idle_timeout=1800,
-    )
+    serve(args.socket, *make_policy_handlers(vla), args.max_batch_size)
 
 
 if __name__ == "__main__":
+    exit_with_launcher()
     main()

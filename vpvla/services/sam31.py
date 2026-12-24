@@ -5,7 +5,6 @@ Requests run one at a time. Concurrent workers hold different frames, so a batch
 
 from __future__ import annotations
 
-import argparse
 import logging
 from collections.abc import Callable
 from pathlib import Path
@@ -13,10 +12,11 @@ from typing import Any
 
 import numpy as np
 
+from vpvla.processes import exit_with_launcher
 from vpvla.store import file_digest
 
 from .cache import LruCache, image_digest
-from .rpc import ServiceClient, add_rpc_args, enable_tf32, serve_rpc
+from .rpc import ServiceClient, enable_tf32, serve, service_parser
 
 SAM31_HF_REPO = "facebook/sam3.1"
 SAM31_CKPT_NAME = "sam3.1_multiplex.pt"
@@ -182,14 +182,10 @@ def make_sam_handler(model: Any):
 
 
 class SAMClient(ServiceClient):
-    """Thin RPC client for SAM 3.1 segmentation (TCP or Unix domain socket + SHM)."""
+    """Thin RPC client for SAM 3.1 segmentation."""
 
-    _DEFAULT_PORT = 10094
-    _METER_KIND = "sam"
-
-    @property
-    def model_name(self) -> str | None:
-        return self.server_metadata.get("model")
+    KIND = "sam"
+    model_name = "SAM31Model"  # as in the records
 
     def segment(
         self, image: np.ndarray, text_prompt: str, threshold: float = 0.5, mask_threshold: float = 0.5
@@ -216,23 +212,14 @@ class SAMClient(ServiceClient):
         )["results"]
 
 
-def main(argv: list[str] | None = None) -> None:
-    parser = add_rpc_args(
-        argparse.ArgumentParser(description="SAM 3.1 segmentation RPC server"),
-        default_port=SAMClient._DEFAULT_PORT,
-        batch=False,
-    )
+def main() -> None:
+    parser = service_parser()
     parser.add_argument("--checkpoint", type=str, default=None, help="Path to sam3.1_multiplex.pt (default: HF cache)")
-    args = parser.parse_args(argv)
-    logging.basicConfig(level=logging.INFO, force=True)
+    args = parser.parse_args()
     enable_tf32()
-    model = SAM31Model(args.checkpoint)
-    serve_rpc(
-        args,
-        handler=make_sam_handler(model),
-        metadata={"service": "sam31", "model": "SAM31Model"},
-    )
+    serve(args.socket, make_sam_handler(SAM31Model(args.checkpoint)))
 
 
 if __name__ == "__main__":
+    exit_with_launcher()
     main()

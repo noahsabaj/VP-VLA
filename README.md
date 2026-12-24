@@ -28,12 +28,14 @@ vpvla/               First-class platform package (`python -m vpvla ...`)
   provenance.py      Code, simulator, package and input identities, resume checks and the run lock
   policy_io.py       What VP-VLA sees and what its actions mean, for training, export and serving
   store.py           Files and folders that appear only when complete, and the store of derived data
+  processes.py       Starts, watches and ends every child process of a launcher
+  gpu_guard.py       Keeps a child process away from the off-limits GPUs (Linux Landlock)
   scenes/            Single TaskSpec registry (21 tasks across 4 suites), layouts, noise, instructions
   sim/               SimplerAdapter (observation and stepping boundary), evaluator loop, ModelMeter
-  services/          Shared WebSocket/msgpack RPC base + policy, SAM 3.1, Qwen3-VL, Depth, mimic-video, visual prompts
+  services/          Model servers and their clients: policy, SAM 3.1, Qwen3-VL, depth, mimic-video. Visual prompts
   controllers/       Shared MotionExecutor + composable controllers (Planner, VP-VLA, mimic-video,
                      TwoModelASM Selector)
-  runner/            Evaluation orchestrator, model server lifecycle, worker, Landlock GPU guard
+  runner/            Evaluation launcher, the model servers of a run and its workers
   analysis/          Exact nonparametric stats, run summaries and paired comparisons
   training/          DemoRecorder (with finger joints), LeRobot & mimic-video exporters, rewordings, 1-GPU finetune
 starVLA/             VP-VLA model & training framework (QwenOFT)
@@ -76,7 +78,7 @@ Environment variables take precedence over the machine file. Its keys are the lo
 
 On the Mac, `scripts/yilab.sh eval --dry-run --name preview --episodes 1` checks the published revision and lab packages and previews the pinned run. See the [YiLab workflow](docs/yilab.md) for longer jobs.
 
-The following examples use a configured standalone host. The CLI validates the configuration, allocates free ports, starts the requested servers and saves a manifest and per-episode records.
+The following examples use a configured standalone host. The CLI validates the configuration, starts the requested servers and saves a manifest and per-episode records. All its processes end with it, also when it is killed. `--resume` then continues the run.
 
 ```bash
 # Planner-only eval (MPlib + SAM 3.1 + VLM plan) on novel scenes

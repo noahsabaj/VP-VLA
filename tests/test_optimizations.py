@@ -1,10 +1,10 @@
 """Unit tests for the full optimization stack:
 - Shared-memory (SHM) NumPy IPC encode/decode + leak-free cleanup
-- Dynamic micro-batching RpcServer (policy, VLM, mimic-video) + error isolation
+- Dynamic micro-batching RpcServer (policy, VLM) + error isolation
 - VLM deterministic `decompose_task` LRU cache & batched greedy `generate`
 - Lazy `policy.reset()`, Frame-0 VLM handoff, `action_stride`, and `sam_refresh_every`
 - Shared Pinocchio `RobotSpheres`, `MPlibPlanner` screw pre-check, fast float32 `CameraView` & `voxel_downsample`
-- `mimic-video` T5 prompt cache, `configure_action_steps`, batched `MimicSessions`, and reversible patcher
+- Reversible patcher of the mimic-video checkout
 - Automated 64-ep Pareto sweep winner selection
 """
 
@@ -37,21 +37,12 @@ from scripts.apply_mimic_video_fast_patch import (
     check_patches,
     revert_patches,
 )
-from vpvla.config import EvalConfig, MachineConfig, PlannerConfig, PolicyConfig
 from vpvla.controllers.base import CameraObservation, Observation, RobotState, StepAction
 from vpvla.controllers.geometry import CameraView, _points_in_spheres, voxel_downsample
 from vpvla.controllers.motion import MotionExecutor, MPlibPlanner, RobotSpheres, widowx_asset_dir
 from vpvla.controllers.selector import SelectorController, SuccessModel, TwoModelASM
 from vpvla.controllers.vpvla_policy import VpvlaPolicyController
 from vpvla.policy_io import ActionRange
-from vpvla.runner.servers import build_server_plan
-from vpvla.services.mimic_video import (
-    MimicSessions,
-    _finish_session_step_from_buffer,
-    _prepare_session_for_chunk,
-    configure_action_steps,
-    install_prompt_cache,
-)
 from vpvla.services.policy import make_policy_handlers
 from vpvla.services.rpc import SHM_NAME_MAX, RpcServer, ShmRecvCache, ShmSendPool, packb, unpackb
 from vpvla.services.vlm import VLMModel, make_vlm_batch_handler, make_vlm_handler
@@ -161,11 +152,7 @@ def test_rpc_server_dynamic_batching_and_error_isolation() -> None:
             raise ValueError("single bad item")
         return {"val": req["x"] * 2}
 
-    srv = RpcServer(
-        handler=single_handler,
-        batch_handler=batch_handler,
-        max_batch_size=4,
-    )
+    srv = RpcServer(single_handler, Path("unused"), batch_handler=batch_handler, max_batch_size=4)
 
     async def exercise() -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
         srv._batch_queue = asyncio.Queue()
@@ -284,7 +271,9 @@ def test_vlm_batch_failures_stay_with_their_own_request() -> None:
             return {"text": f"single:{prompt}"}
 
     model = FakeVLM()
-    server = RpcServer(handler=make_vlm_handler(model), batch_handler=make_vlm_batch_handler(model), max_batch_size=8)
+    server = RpcServer(
+        make_vlm_handler(model), Path("unused"), batch_handler=make_vlm_batch_handler(model), max_batch_size=8
+    )
     outcomes = server._dispatch_batch(
         [
             {"action": "detect_subtask", "current_image": None, "current_subtask": "pick"},
@@ -355,14 +344,14 @@ def test_lazy_selector_reset_handoff_action_stride_and_sam_cadence() -> None:
         def segment(self, image, prompt, threshold=0.5, mask_threshold=0.5):
             return self.segment_many(image, [prompt], threshold, mask_threshold)[0]
 
-    class FakePolicyRpc:
-        def call(self, payload):
+    class FakePolicyClient:
+        def predict(self, example):
             pol_calls["n"] += 1
             # Return 7-step chunk keeping gripper OPEN (>0.5) so stride executes cleanly
-            chunk = np.zeros((1, 7, 7), dtype=np.float32)
-            chunk[0, :, 0] = 0.1
-            chunk[0, :, 6] = 1.0
-            return {"data": {"normalized_actions": chunk}}
+            chunk = np.zeros((7, 7), dtype=np.float32)
+            chunk[:, 0] = 0.1
+            chunk[:, 6] = 1.0
+            return chunk
 
     norm_stats = {
         "q01": np.full(7, -1.0),
@@ -373,9 +362,9 @@ def test_lazy_selector_reset_handoff_action_stride_and_sam_cadence() -> None:
     # Test 1: action_stride=3 and sam_refresh_every=2 across 6 steps -> 2 policy calls, 1 SAM call!
     pol = VpvlaPolicyController(
         ActionRange.of(norm_stats),
-        policy_rpc=FakePolicyRpc(),  # type: ignore[arg-type]
-        sam_client=FakeSAMClient(),  # type: ignore[arg-type]
-        vlm_client=FakeVLMClient(),  # type: ignore[arg-type]
+        FakePolicyClient(),  # type: ignore[arg-type]
+        FakeSAMClient(),  # type: ignore[arg-type]
+        FakeVLMClient(),  # type: ignore[arg-type]
         action_stride=3,
         sam_refresh_every=2,
     )
@@ -562,33 +551,8 @@ def test_interrupted_robot_description_copy_is_repaired(tmp_path: Path, monkeypa
     assert widowx_asset_dir() != first and len(list(widowx_asset_dir().iterdir())) == 5
 
 
-def test_mimic_prompt_cache_action_steps_batching_and_patcher(tmp_path: Path) -> None:
-    # 1. T5 prompt cache hits on repeated prompt
-    encode_calls = {"n": 0}
-
-    class FakeV2W:
-        def encode_prompt(self, prompts, max_length=None, return_mask=False):
-            encode_calls["n"] += 1
-            return np.ones((1, 4, 8), dtype=np.float32)
-
-    class FakeW2A:
-        def __init__(self) -> None:
-            self.scheduler = SimpleNamespace(num_denoising_steps=10, dt=-0.1)
-
-    loaded = SimpleNamespace(model=SimpleNamespace(video2world_pipeline=FakeV2W(), world2action_pipeline=FakeW2A()))
-    stats = install_prompt_cache(loaded)
-    assert stats["installed"] is True
-    loaded.model.video2world_pipeline.encode_prompt("put spoon on towel")
-    loaded.model.video2world_pipeline.encode_prompt("put spoon on towel")
-    assert encode_calls["n"] == 1
-    assert stats["hits"] == 1 and stats["misses"] == 1
-
-    # 2. Action step override updates BOTH num_denoising_steps and dt
-    configure_action_steps(loaded, 5)
-    assert loaded.model.world2action_pipeline.scheduler.num_denoising_steps == 5
-    assert loaded.model.world2action_pipeline.scheduler.dt == pytest.approx(-0.2)
-
-    # 3. Reversible mimic-video patcher apply -> check -> idempotent apply -> revert
+def test_mimic_video_patcher(tmp_path: Path) -> None:
+    # apply -> check -> idempotent apply -> revert
     v2w_file = tmp_path / VIDEO2WORLD_REL
     vam_file = tmp_path / VAM_REL
     v2w_file.parent.mkdir(parents=True, exist_ok=True)
@@ -639,207 +603,6 @@ def test_mimic_prompt_cache_action_steps_batching_and_patcher(tmp_path: Path) ->
     assert scaled.dtype == original.dtype == np.float32
     assert np.abs(scaled - original).max() < 2e-7
 
-    # 4. MimicSessions handles batched requests cleanly (falls back safely on simple fakes)
-    class FakeVAM:
-        def __init__(self) -> None:
-            self.action_buffer = None
-
-        def reset(self, task):
-            self.action_buffer = None
-
-        def step(self, image, task, pose, gripper):
-            self.action_buffer = [1]
-            return {
-                "world_vector": np.zeros(3, dtype=np.float32),
-                "rot_axangle": np.zeros(3, dtype=np.float32),
-                "gripper": np.array([1.0], dtype=np.float32),
-                "terminate_episode": np.array([0.0], dtype=np.float32),
-            }
-
-    sessions = MimicSessions(FakeVAM, enable_batching=True)
-    sessions.handle({"op": "reset", "session": "a", "task": "t1"})
-    sessions.handle({"op": "reset", "session": "b", "task": "t2"})
-    img = np.zeros((16, 16, 3), dtype=np.uint8)
-    out = sessions.handle_batch(
-        [
-            {
-                "op": "step",
-                "session": "a",
-                "image": img,
-                "task": "t1",
-                "ee_p": np.zeros(3),
-                "ee_q": np.array([1, 0, 0, 0]),
-                "gripper": 1.0,
-            },
-            {
-                "op": "step",
-                "session": "b",
-                "image": img,
-                "task": "t2",
-                "ee_p": np.zeros(3),
-                "ee_q": np.array([1, 0, 0, 0]),
-                "gripper": 1.0,
-            },
-        ]
-    )
-    assert len(out) == 2 and all(r["new_chunk"] is True for r in out)
-
-
-def _mimic_chunk(images: np.ndarray, lowdims: np.ndarray) -> np.ndarray:
-    """A 16-step chunk of (position, two rotation rows, gripper) that depends on all of the history."""
-    chunk = np.tile(np.array([0, 0, 0, 1, 0, 0, 0, 1, 0, 0.5]), (16, 1))
-    chunk[:, :3] = 0.01 * np.arange(16)[:, None] + 0.1 * images.mean() + 0.01 * lowdims[-1, :3]
-    return chunk
-
-
-class _ChunkedVAM:
-    """VAMInference stand-in with bounded histories and every attribute that batching needs."""
-
-    model = object()
-    num_execute_actions = 3
-    _image_horizon = 5
-
-    def reset(self, task: str) -> None:
-        self.task_description = task
-        self.action_buffer = None
-        self.action_buffer_idx = 0
-        self._image_history = collections.deque(maxlen=self._image_horizon)
-        self._lowdim_history = collections.deque(maxlen=1)
-        self._last_target_p = None
-        self._global_step = 0
-
-    def _process_image(self, image: np.ndarray) -> np.ndarray:
-        return image.transpose(2, 0, 1)[:, None].astype(np.float32) / 255.0
-
-    def _add_image_to_history(self, image: np.ndarray) -> None:
-        self._image_history.append(image)
-
-    def _add_lowdim_to_history(self, lowdim: np.ndarray) -> None:
-        self._lowdim_history.append(lowdim)
-
-    def _pose_from_lowdim(self, lowdim: np.ndarray) -> np.ndarray:
-        pose = np.eye(4)
-        pose[:3, 3] = lowdim[:3]
-        pose[:3, :3] = np.stack([lowdim[3:6], lowdim[6:9], np.cross(lowdim[3:6], lowdim[6:9])])
-        return pose
-
-    def step(self, image, task, pose, gripper):
-        if self.action_buffer is None:
-            req = {"image": image, "task": task, "ee_p": pose.p, "ee_q": pose.q, "gripper": gripper}
-            images, lowdims = _prepare_session_for_chunk(self, req)
-            return _finish_session_step_from_buffer(self, req, _mimic_chunk(images, lowdims), lowdims)
-        target = self._plan_abs_Ts[self.action_buffer_idx]
-        self.action_buffer_idx += 1
-        self._global_step += 1
-        if self.action_buffer_idx >= self.num_execute_actions:
-            self.action_buffer = None
-        return {
-            "world_vector": target[:3, 3],
-            "rot_axangle": np.zeros(3),
-            "gripper": np.ones(1),
-            "terminate_episode": np.zeros(1),
-        }
-
-
-def _mimic_step(session: str, tick: int = 0) -> dict[str, Any]:
-    return {
-        "op": "step",
-        "session": session,
-        "image": np.full((8, 8, 3), 10 * tick + ord(session[0]), dtype=np.uint8),
-        "task": "put spoon on towel",
-        "ee_p": np.array([0.01 * tick, 0.0, 0.2]),
-        "ee_q": np.array([1.0, 0.0, 0.0, 0.0]),
-        "gripper": 1.0,
-    }
-
-
-def test_mimic_frames_go_through_the_processor_of_the_policy() -> None:
-    policy = _ChunkedVAM()
-    policy.reset("put spoon on towel")
-    frame = np.random.default_rng(0).integers(0, 256, (480, 640, 3), dtype=np.uint8)  # the camera resolution
-    images, _ = _prepare_session_for_chunk(policy, {**_mimic_step("a"), "image": frame})
-    np.testing.assert_array_equal(images[:, -1:], policy._process_image(frame))
-
-
-@pytest.mark.parametrize("failure", [None, "batch raises", "chunk missing", "chunk unusable"])
-def test_batched_mimic_sessions_match_sequential_ones(failure: str | None) -> None:
-    batch_calls = 0
-
-    def batch_chunks(pending) -> list[np.ndarray]:
-        nonlocal batch_calls
-        batch_calls += 1
-        if failure == "batch raises":
-            raise RuntimeError("CUDA out of memory")
-        chunks = [_mimic_chunk(images, lowdims) for _, _, images, lowdims in pending]
-        if failure == "chunk missing":
-            return chunks[:1]
-        if failure == "chunk unusable":
-            chunks[1][:, 3:9] = np.nan  # session b fails after session a has finished
-        return chunks
-
-    batched = MimicSessions(_ChunkedVAM, batch_chunk_fn=batch_chunks)
-    sequential = MimicSessions(_ChunkedVAM)
-    for sessions in (batched, sequential):
-        for name in "ab":
-            sessions.handle({"op": "reset", "session": name, "task": "put spoon on towel"})
-
-    for tick in range(20):  # seven chunks, which is more than the image horizon
-        reqs = [_mimic_step(name, tick) for name in "ab"]
-        for got, req in zip(batched.handle_batch(reqs), reqs, strict=True):
-            want = sequential.handle(req)
-            assert got["new_chunk"] is want["new_chunk"] is (tick % 3 == 0)
-            for key in ("world_vector", "rot_axangle", "gripper"):
-                np.testing.assert_array_equal(got[key], want[key])
-        for name in "ab":
-            got_state, want_state = (vars(s._sessions[name]) for s in (batched, sequential))
-            assert got_state["_image_history"].maxlen == 5
-            np.testing.assert_equal(
-                {k: list(v) if isinstance(v, collections.deque) else v for k, v in got_state.items()},
-                {k: list(v) if isinstance(v, collections.deque) else v for k, v in want_state.items()},
-            )
-    # One session's bad chunk does not turn batching off
-    assert batch_calls == (1 if failure in ("batch raises", "chunk missing") else 7)
-
-
-@pytest.mark.parametrize("enable_batching", [True, False])
-def test_failed_mimic_request_does_not_step_the_other_session_twice(enable_batching: bool) -> None:
-    sessions = MimicSessions(_ChunkedVAM, enable_batching=enable_batching)
-    sessions.handle({"op": "reset", "session": "a", "task": "put spoon on towel"})
-    sessions.handle(_mimic_step("a"))
-    policy = sessions._sessions["a"]
-    server = RpcServer(handler=sessions.handle, batch_handler=sessions.handle_batch, max_batch_size=4)
-
-    (ok_a, reply), (ok_b, error) = server._dispatch_batch([_mimic_step("a"), _mimic_step("evicted")])
-    assert ok_a and not ok_b
-    assert isinstance(error[0], KeyError)
-    assert policy.action_buffer_idx == policy._global_step == 2
-    np.testing.assert_array_equal(reply["world_vector"], policy._plan_abs_Ts[1][:3, 3])
-
-
-def test_server_plan_shares_one_detector_socket(tmp_path: Path) -> None:
-    ep, specs = build_server_plan(
-        EvalConfig(
-            name="socktest",
-            controller="selector",
-            selector_path="asm.json",
-            planner=PlannerConfig(task_source="vlm"),
-            policy=PolicyConfig(action_stride=2, sam_refresh_every=4),
-            workers=4,
-        ),
-        MachineConfig(
-            starvla_python="/py/s",
-            sam31_python="/py/sam",
-            vlm_python="/py/vlm",
-            simpler_python="/py/sim",
-            default_ckpt="/ckpt.pt",
-        ),
-        tmp_path,
-        ports=[20001, 20002, 20003],
-        socket_dir=tmp_path / "socks",
-    )
-    assert ep.policy_socket is not None and ep.planner_sam_socket == ep.vp_sam_socket
-    assert any("--unix-socket" in s.cmd for s in specs)
-
 
 def test_t2_order_prompt_smart_retry_and_obstacle_cloud_cache() -> None:
     from vpvla.controllers.perception import LocatedObject
@@ -880,7 +643,7 @@ def test_t2_order_prompt_smart_retry_and_obstacle_cloud_cache() -> None:
     np.testing.assert_allclose(off1, -off2, atol=1e-9)
 
 
-def test_monocular_depth_alignment_localizer_and_server_plan(tmp_path: Path) -> None:
+def test_monocular_depth_alignment_and_localizer() -> None:
     from vpvla.controllers.perception import ObjectLocalizer
     from vpvla.services.depth import align_monocular_depth
 
@@ -939,29 +702,6 @@ def test_monocular_depth_alignment_localizer_and_server_plan(tmp_path: Path) -> 
     assert feats["grasp_valid_depth_frac"] == pytest.approx(0.0)
     assert feats["grasp_depth_completed"] is True
     assert feats["grasp_completed_points"] >= 100
-
-    # Server plan launches depth server when depth_completion="monocular"
-    machine = MachineConfig(
-        starvla_python="/py/s",
-        sam31_python="/py/sam",
-        vlm_python="/py/vlm",
-        simpler_python="/py/sim",
-        mimic_python="/py/mimic",
-        mimic_checkpoints="/ckpts/mimic",
-        default_ckpt="/ckpt.pt",
-    )
-    ep, specs = build_server_plan(
-        EvalConfig(
-            name="md",
-            controller="planner",
-            planner=PlannerConfig(task_source="vlm", depth_completion="monocular"),
-        ),
-        machine,
-        tmp_path,
-        ports=[21001, 21002, 21003],
-    )
-    assert [s.name for s in specs] == ["planner_sam", "planner_vlm", "depth"]
-    assert ep.depth_port == 21003
 
 
 def test_selector_picks_the_candidate_features_that_separate_noisy_depth() -> None:
@@ -1151,20 +891,20 @@ def test_per_move_routing_hands_over_on_failure_and_goes_back_to_the_planner() -
 
 
 @pytest.mark.parametrize("mode", ["atomic", "episode"])
-def test_selector_preserves_handoff_through_real_policy_rpc(mode: str) -> None:
+def test_selector_preserves_handoff_through_the_real_policy(mode: str) -> None:
     from vpvla.controllers.task_planners import MoveStep
 
     instruction = "put the yellow cube on the plate, then stack the green cube on it"
     obs = _dummy_obs(instruction)
     messages = []
 
-    def predict(payload):
-        messages.append(payload["examples"][0]["lang"])
-        return {"data": {"normalized_actions": np.ones((1, 7, 7), dtype=np.float32)}}
+    def predict(example):
+        messages.append(example["lang"])
+        return np.ones((7, 7), dtype=np.float32)
 
     policy = VpvlaPolicyController(
         ActionRange.of({"q01": -np.ones(7), "q99": np.ones(7)}),
-        policy_rpc=SimpleNamespace(call=predict),
+        SimpleNamespace(predict=predict),  # type: ignore[arg-type]
     )
     planner = SimpleNamespace(
         steps=[MoveStep("yellow cube", "plate"), MoveStep("green cube", "yellow cube")],
@@ -1238,10 +978,10 @@ class _RecordingServers:
         self.prompts: list[list[str]] = []
         self.subtasks: list[tuple[str, str | None]] = []
 
-    def call(self, payload: dict[str, Any]) -> dict[str, Any]:
+    def predict(self, example: dict[str, Any]) -> np.ndarray:
         value = self.opens[min(self.policy_calls, len(self.opens) - 1)]
         self.policy_calls += 1
-        return {"data": {"normalized_actions": np.full((1, 7, 7), value, dtype=np.float32)}}
+        return np.full((7, 7), value, dtype=np.float32)
 
     def segment_many(self, image: np.ndarray, prompts: list[str], **_kw: Any) -> list[dict[str, Any]]:
         self.prompts.append(list(prompts))
@@ -1260,9 +1000,9 @@ class _RecordingServers:
     def policy(self) -> VpvlaPolicyController:
         return VpvlaPolicyController(
             ActionRange.of({"q01": -np.ones(7), "q99": np.ones(7)}),
-            policy_rpc=self,  # type: ignore[arg-type]
-            sam_client=self,  # type: ignore[arg-type]
-            vlm_client=self,  # type: ignore[arg-type]
+            self,  # type: ignore[arg-type]
+            self,  # type: ignore[arg-type]
+            self,  # type: ignore[arg-type]
             action_ensemble=False,
         )
 

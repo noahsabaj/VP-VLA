@@ -15,7 +15,6 @@ import subprocess
 import sys
 from collections.abc import Callable, Iterable, Sequence
 
-SETTING = "OFF_LIMITS_GPUS"
 SYS_LANDLOCK_CREATE_RULESET = 444
 SYS_LANDLOCK_ADD_RULE = 445
 SYS_LANDLOCK_RESTRICT_SELF = 446
@@ -32,9 +31,11 @@ def off_limits(setting: str) -> tuple[str, ...]:
     parts = [p.strip() for p in setting.split(",") if p.strip()]
     for p in parts:
         if not p.isdigit():
-            raise SystemExit(f"{SETTING} must be comma-separated nvidia-smi GPU indices, not {setting!r}")
+            raise SystemExit(f"Off-limits GPUs must be comma-separated nvidia-smi indices, not {setting!r}")
+    if not parts:
+        raise SystemExit("Name at least one off-limits GPU")
     if len(set(parts)) != len(parts):
-        raise SystemExit(f"{SETTING} names a GPU twice: {setting!r}")
+        raise SystemExit(f"Off-limits GPUs name a GPU twice: {setting!r}")
     return tuple(parts)
 
 
@@ -61,9 +62,9 @@ def gpu_nodes(
         (hidden if index in off else others).append(f"/dev/nvidia{minor.group(1)}")
     missing = [i for i in off if i not in seen]
     if missing:
-        raise SystemExit(f"{SETTING} names GPU {', '.join(missing)}, which nvidia-smi does not list")
+        raise SystemExit(f"Off-limits GPU {', '.join(missing)} is not in the list of nvidia-smi")
     if not others:
-        raise SystemExit(f"{SETTING} leaves no available GPU")
+        raise SystemExit("The off-limits GPUs leave no other GPU")
     return tuple(hidden), tuple(others)
 
 
@@ -190,10 +191,7 @@ def _read_gpu_info(address: str) -> str:
         raise SystemExit(f"gpu_guard: {path}: {exc.strerror} (command not started)") from None
 
 
-def nodes(setting: str | None = None) -> tuple[tuple[str, ...], tuple[str, ...]]:
-    off = off_limits(os.environ.get(SETTING, "") if setting is None else setting)
-    if not off:
-        raise SystemExit(f"gpu_guard: set {SETTING} to nvidia-smi indices of off-limits GPUs")
+def nodes(off: Sequence[str]) -> tuple[tuple[str, ...], tuple[str, ...]]:
     try:
         smi = subprocess.run(
             ["nvidia-smi", "--query-gpu=index,pci.bus_id", "--format=csv,noheader"],
@@ -206,26 +204,15 @@ def nodes(setting: str | None = None) -> tuple[tuple[str, ...], tuple[str, ...]]
     return gpu_nodes(smi, _read_gpu_info, off)
 
 
-def wrap_command(cmd: list[str], python_exe: str, off_limits_gpus: Sequence[int]) -> list[str]:
-    """Prefix `cmd` with the Landlock gpu_guard launcher when `off_limits_gpus` is non-empty."""
-    if not off_limits_gpus:
-        return list(cmd)
-    return [python_exe, "-m", "vpvla.runner.gpu_guard", *cmd]
-
-
-def main(argv: list[str] | None = None) -> None:
-    args = list(sys.argv[1:] if argv is None else argv)
-    if args and args[0] == "--":
-        args = args[1:]
-    if args == ["--check"]:
-        print("Landlock version", landlock_version())
-        hidden, others = nodes()
-        print("forbidden:", *hidden, "| stay open:", *others)
-        return
-    if not args:
-        raise SystemExit("Usage: OFF_LIMITS_GPUS=1 python -m vpvla.runner.gpu_guard [--check | COMMAND ...]")
-    restrict(*nodes())
-    os.execvp(args[0], args)
+def main() -> None:
+    """python -m vpvla.gpu_guard OFF_LIMITS [COMMAND ...]. Without a command, show what would be blocked."""
+    off, *command = sys.argv[1:] or [""]
+    hidden, others = nodes(off_limits(off))
+    if command:
+        restrict(hidden, others)
+        os.execvp(command[0], command)
+    print("Landlock version", landlock_version())
+    print("forbidden:", *hidden, "| stay open:", *others)
 
 
 if __name__ == "__main__":

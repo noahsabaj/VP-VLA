@@ -16,7 +16,9 @@ Archived results, their tables and the published numbers are unchanged, and `scr
   - `--action-instruction`. VP-VLA always gets the instruction that it was started with, and never that of a VLM subtask.
   - `--vlm-seed-offset`. The random numbers of a VLM request depend only on its content.
   - `noise.rgb="same"`. Name the level of the camera noise itself.
-  - Options of the model servers that the launcher always or never passed: `--attn`, `--use_bf16`, `--compile`, `--tf32`, `--seed-per-query`, `--seed-offset`, `--batch-wait-ms`, `--device`, `--cache-size`, `--model-path`, `--model-id`, `--video-model`, `--img-horizon`, `--lowdim-horizon`, `--stop-step`, `--host`, `--no-shm` and `--idle-timeout`. `vpvla serve` now uses the same values as an evaluation.
+  - Options of the model servers that the launcher always or never passed: `--attn`, `--use_bf16`, `--compile`, `--tf32`, `--seed-per-query`, `--seed-offset`, `--batch-wait-ms`, `--device`, `--cache-size`, `--model-path`, `--model-id`, `--video-model`, `--img-horizon`, `--lowdim-horizon`, `--stop-step`, `--host`, `--no-shm` and `--idle-timeout`.
+- `vpvla serve`, `vpvla gpu-guard`, TCP ports and the `--port` of each server. A server listens only on the Unix socket that `--socket` names. `python -m vpvla.gpu_guard 1` shows what the guard would block for GPU 1, and with a command after the number it runs that command.
+- A second SAM server. `planner.sam_extra_args` is refused in a selector with VP-VLA, where `policy.sam_extra_args` counts for both. No recorded run set either.
 - Record fields that were constant in every recorded run: `rejected` in `vlm_plan_sam`, and `visual_prompts` and `sam_queries` of mimic-video.
 
 ## Planner and controllers
@@ -63,8 +65,23 @@ Fine-tuning stops with an error where it used to continue. This covers missing v
 
 Every `vpvla finetune` launch now runs the [training contract](architecture.md#the-training-contract) before it trains, and the trainer refuses to start without it. The training steps themselves do not change.
 
+## Processes
+
+| Topic | Before | Now |
+| --- | --- | --- |
+| The launcher is killed | After SIGKILL its servers and its MPS daemon kept running, two of the servers for 30 minutes and the others without a limit. | Nothing survives, and a resume can start when the last worker has ended. |
+| SIGTERM and SIGHUP | The launcher stopped its children and exited with 128 plus the signal number. | The signal ends the launcher itself, and its children follow. A shell sees the same status. |
+| A server is lost during a run | The workers failed, and the error named them. | The run stops at once, and the error names the server and its log. |
+| `run.json` of a run | Written before the servers started, so a launch that failed to load a model needed `--resume`. | Written when all servers are ready. The same command works again. Each `logs/attempt_NNN` has the `run.json` of its launch. |
+| Loading | 15 minutes for each server, one after the other. | 30 minutes for all together. |
+| Logs | `vp_sam31.log` or `planner_sam31.log`, and `vp_vlm.log` or `planner_vlm.log`. Both stages of a fine-tune shared `train.log`. | `sam.log` and `vlm.log`. The training contract has its own `contract.log`. |
+
 ## Records and timing
 
+- `model_calls.vla` of mimic-video counts action chunks, for example 20 where it was 81. The client asks the server once for each chunk and no longer at every step. The executed actions do not change.
+- A `policy.mimic_execute` that is longer than the chunk of mimic-video stops the run with an error that says so.
+- mimic-video chunks of several workers are no longer batched. The server had switched that off on GPUs below 60 GB, such as the one of the lab.
+- `run.json` names the detector `sam` and no longer `vp_sam` and `planner_sam`.
 - `model_calls` excludes requests made after the last step. New mimic-video episodes therefore show one `vla` call fewer.
 - SAM encodes the text of a prompt once and no longer batches requests across workers. Masks should not change, but this was not checked on a GPU. Simulator workers started outside `scripts/gpu0.sh` get the same thread limits as those inside it. Do not mix timing or energy from before and after these changes.
 - An episode whose video cannot be written gets no record, and `--resume` runs it again.

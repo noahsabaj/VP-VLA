@@ -9,7 +9,6 @@ bit-for-bit from VP-VLA's SimplerEnv VLM server, accelerated with:
 
 from __future__ import annotations
 
-import argparse
 import collections
 import hashlib
 import json
@@ -19,7 +18,9 @@ from typing import Any
 
 import numpy as np
 
-from .rpc import ServiceClient, add_rpc_args, enable_tf32, serve_rpc
+from vpvla.processes import exit_with_launcher
+
+from .rpc import ServiceClient, enable_tf32, serve, service_parser
 
 DEFAULT_VLM_PATH = "./playground/Pretrained_models/Qwen3-VL-4B-Instruct"
 
@@ -402,8 +403,7 @@ def make_vlm_batch_handler(model: Any):
 class VLMClient(ServiceClient):
     """Thin RPC client for Qwen3-VL subtask detection, task decomposition, and greedy generation."""
 
-    _DEFAULT_PORT = 10095
-    _METER_KIND = "vlm"
+    KIND = "vlm"
 
     def detect_subtask(
         self,
@@ -449,21 +449,15 @@ class VLMClient(ServiceClient):
         )
 
 
-def main(argv: list[str] | None = None) -> None:
-    parser = add_rpc_args(
-        argparse.ArgumentParser(description="Qwen3-VL RPC server"), default_port=VLMClient._DEFAULT_PORT
-    )
-    args = parser.parse_args(argv)
-    logging.basicConfig(level=logging.INFO, force=True)
+def main() -> None:
+    parser = service_parser()
+    parser.add_argument("--max-batch-size", type=int, required=True)
+    args = parser.parse_args()
     enable_tf32()
     model = VLMModel(DEFAULT_VLM_PATH)
-    serve_rpc(
-        args,
-        handler=make_vlm_handler(model),
-        batch_handler=make_vlm_batch_handler(model),
-        metadata={"service": "vlm", "model": "Qwen3-VL"},
-    )
+    serve(args.socket, make_vlm_handler(model), make_vlm_batch_handler(model), args.max_batch_size)
 
 
 if __name__ == "__main__":
+    exit_with_launcher()
     main()

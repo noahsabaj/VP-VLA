@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import subprocess
+import sys
 from dataclasses import asdict
 from functools import partial
 from types import SimpleNamespace
@@ -20,7 +22,7 @@ from vpvla.controllers import (
     PlanResult,
     SimTruth,
 )
-from vpvla.runner import ServerEndpoints, build_server_plan, worker
+from vpvla.runner import worker
 from vpvla.scenes import DepthNoise, MissingDepth, RGBNoise
 from vpvla.schema import EpisodeRecord, load_episodes
 from vpvla.sim.energy import GPUEnergy, NullController, measure_idle_power
@@ -258,7 +260,7 @@ def test_worker_meters_the_configured_gpu(tmp_path, monkeypatch) -> None:
         cfg = EvalConfig(name="energy", controller="null", gpu=2, workers=1, measure_energy=measure)
         job = {
             "config": cfg.to_dict(),
-            "endpoints": ServerEndpoints().to_dict(),
+            "sockets": str(tmp_path),
             "machine": asdict(MachineConfig()),
             "run_dir": str(tmp_path),
             "items": [["PutSpoonOnTableClothInScene-v0", 0]],
@@ -267,7 +269,7 @@ def test_worker_meters_the_configured_gpu(tmp_path, monkeypatch) -> None:
     assert meters == [("meter", 2), None]
 
 
-def test_config_validation_for_missing_depth_energy_and_mimic_vlm_selector(tmp_path) -> None:
+def test_config_validation_for_missing_depth_energy_and_mimic_vlm_selector() -> None:
     cfg = EvalConfig(
         name="mimic_vlm_sel",
         controller="selector",
@@ -282,16 +284,6 @@ def test_config_validation_for_missing_depth_energy_and_mimic_vlm_selector(tmp_p
     roundtrip = EvalConfig.from_dict(json.loads(json.dumps(cfg.to_dict())))
     assert roundtrip.noise.missing_depth == "target"
     assert roundtrip.measure_energy is True
-
-    machine = MachineConfig(
-        sam31_python="/envs/sam31/bin/python",
-        vlm_python="/envs/sam3/bin/python",
-        mimic_python="/envs/mimic/bin/python",
-        mimic_checkpoints="/ckpts/mimic",
-    )
-    ep, specs = build_server_plan(cfg, machine, tmp_path, ports=[21001, 21002, 21003])
-    assert [s.name for s in specs] == ["policy", "planner_sam", "planner_vlm"]
-    assert ep.planner_vlm_port == 21003 and ep.vp_vlm_port is None
 
     with pytest.raises(ValueError, match="workers=1"):
         EvalConfig(name="bad_energy", controller="vla", measure_energy=True, workers=4).validate()
@@ -320,23 +312,10 @@ def test_config_validation_for_missing_depth_energy_and_mimic_vlm_selector(tmp_p
     assert dec["p_planner"] > 0.99 and dec["p_vla"] == pytest.approx(0.5)
 
 
-def test_services_import_without_circular_import_and_gpu_guard_strips_delimiter(monkeypatch) -> None:
-    import subprocess
-    import sys
-
+def test_services_import_without_circular_import() -> None:
     for mod in ("vpvla.services.sam31", "vpvla.services.vlm", "vpvla.services.mimic_video"):
         res = subprocess.run([sys.executable, "-c", f"import {mod}"], capture_output=True, text=True, check=False)
         assert res.returncode == 0, f"Importing {mod} failed: {res.stderr}"
-
-    from vpvla.runner import gpu_guard
-
-    called: list[tuple[str, list[str]]] = []
-    monkeypatch.setattr(gpu_guard, "nodes", lambda: (("/dev/nvidia1",), ("/dev/nvidia0",)))
-    monkeypatch.setattr(gpu_guard, "restrict", lambda *_a, **_kw: None)
-    monkeypatch.setattr(gpu_guard.os, "execvp", lambda file, args: called.append((file, list(args))))
-
-    gpu_guard.main(["--", "true"])
-    assert called == [("true", ["true"])]
 
 
 def test_simpler_adapter_apply_layout_does_not_drift_across_episodes() -> None:

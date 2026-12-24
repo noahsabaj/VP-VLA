@@ -1,4 +1,4 @@
-"""Tests for vpvla.runner: Landlock GPU guard, server planning, port allocation, and orchestrator."""
+"""Tests for vpvla.runner: the servers of each run, what its workers build, and how the episodes are shared out."""
 
 from __future__ import annotations
 
@@ -6,8 +6,8 @@ import copy
 import json
 import re
 import shlex
-from collections.abc import Callable, Iterator
-from contextlib import nullcontext
+import tempfile
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import asdict, fields, replace
 from itertools import product
 from pathlib import Path
@@ -33,151 +33,69 @@ from vpvla.controllers import (
     ObjectLocalizer,
     SelectorController,
     StepAction,
-    mimic_policy,
-    vpvla_policy,
 )
 from vpvla.controllers.geometry import CameraView
-from vpvla.runner import (
-    allocate_ports,
-    build_server_plan,
-    orchestrator,
-    plan_work_items,
-    run_eval,
-    servers,
-    shard_work_items,
-    worker,
-)
-from vpvla.runner.gpu_guard import allowed, gpu_nodes, off_limits, wrap_command
+from vpvla.runner import servers, worker
+from vpvla.runner.orchestrator import plan_work_items, run_eval, shard_work_items
+from vpvla.runner.servers import server_commands
 from vpvla.schema import EpisodeRecord, RunManifest, append_episode, write_manifest
 from vpvla.store import REPO_ROOT
 
-
-def test_gpu_guard_parsing_and_allowed_paths() -> None:
-    assert off_limits("1, 3") == ("1", "3")
-    with pytest.raises(SystemExit):
-        off_limits("1,1")
-    with pytest.raises(SystemExit):
-        off_limits("a")
-
-    smi = "0, 00000000:01:00.0\n1, 00000000:02:00.0\n"
-    info = {"0000:01:00.0": "Device Minor: \t 1\n", "0000:02:00.0": "Device Minor: \t 0\n"}
-    hidden, others = gpu_nodes(smi, info.__getitem__, ("1",))
-    assert hidden == ("/dev/nvidia0",)
-    assert others == ("/dev/nvidia1",)
-
-    tree = {"/": ["dev", "usr", "tmp"], "/dev": ["nvidia0", "nvidia1", "null"]}
-    paths = allowed(["/dev/nvidia0"], listdir=lambda d: tree[d], islink=lambda p: False)
-    assert "/dev/nvidia0" not in paths
-    assert "/dev/nvidia1" in paths and "/usr" in paths
-
-    assert wrap_command(["echo", "hi"], "/py", []) == ["echo", "hi"]
-    assert wrap_command(["echo", "hi"], "/py", [1]) == ["/py", "-m", "vpvla.runner.gpu_guard", "echo", "hi"]
-
-
-def test_allocate_ports_and_server_plans(tmp_path) -> None:
-    ports = allocate_ports(4)
-    assert len(ports) == 4 and len(set(ports)) == 4
-
-    machine = MachineConfig(
-        starvla_python="/envs/starvla/bin/python",
-        sam31_python="/envs/sam31/bin/python",
-        vlm_python="/envs/sam3/bin/python",
-        simpler_python="/envs/simpler/bin/python",
-        mimic_python="/envs/mimic/bin/python",
-        mimic_checkpoints="/ckpts/mimic",
-        simplerenv_path="/simpler",
-        runs_dir=str(tmp_path),
-        default_ckpt="/ckpts/vpvla.pt",
-    )
-
-    # Planner (rule) -> 1 server (planner_sam)
-    ep, specs = build_server_plan(EvalConfig(name="p", controller="planner"), machine, tmp_path, ports=[20001])
-    assert [s.name for s in specs] == ["planner_sam"]
-    assert ep.planner_sam_port == 20001 and ep.planner_vlm_port is None
-
-    # Planner (vlm) -> 2 servers (planner_sam + planner_vlm)
-    ep, specs = build_server_plan(
-        EvalConfig(name="pv", controller="planner", planner=PlannerConfig(task_source="vlm")),
-        machine,
-        tmp_path,
-        ports=[20001, 20002],
-    )
-    assert [s.name for s in specs] == ["planner_sam", "planner_vlm"]
-    assert specs[0].cmd[0] == "/envs/sam31/bin/python"
-    assert specs[1].cmd[0] == "/envs/sam3/bin/python"
-
-    # VLA (mimic) -> 1 server (policy only)
-    ep, specs = build_server_plan(
-        EvalConfig(name="m", controller="vla", policy=PolicyConfig(kind="mimic")),
-        machine,
-        tmp_path,
-        ports=[20001],
-    )
-    assert [s.name for s in specs] == ["policy"]
-    assert "vpvla.services.mimic_video" in specs[0].cmd
-
-    # Selector (vpvla + VLM plan) -> 3 servers (policy, vp_sam, vp_vlm; planner reuses BOTH vp_sam and vp_vlm!)
-    ep, specs = build_server_plan(
-        EvalConfig(
-            name="s",
-            controller="selector",
-            selector_path="asm.json",
-            planner=PlannerConfig(task_source="vlm"),
-        ),
-        machine,
-        tmp_path,
-        ports=[20001, 20002, 20003],
-    )
-    assert [s.name for s in specs] == ["policy", "vp_sam", "vp_vlm"]
-    assert "vpvla.services.policy" in specs[0].cmd
-    assert "--max-batch-size" in specs[0].cmd
-    assert ep.planner_sam_port == ep.vp_sam_port
-    assert ep.planner_vlm_port == ep.vp_vlm_port
-
-    # Selector with conflicting planner SAM args still spawns a dedicated planner_sam server
-    ep2, specs2 = build_server_plan(
-        EvalConfig(
-            name="s2",
-            controller="selector",
-            selector_path="asm.json",
-            planner=PlannerConfig(task_source="vlm", sam_extra_args=["--checkpoint", "b.pt"]),
-        ),
-        machine,
-        tmp_path,
-        ports=[20001, 20002, 20003, 20004],
-    )
-    assert [s.name for s in specs2] == ["policy", "vp_sam", "vp_vlm", "planner_sam"]
-    assert ep2.planner_sam_port != ep2.vp_sam_port
-
-    # Null controller -> 0 servers
-    _, null_specs = build_server_plan(EvalConfig(name="n", controller="null"), machine, tmp_path, ports=[])
-    assert null_specs == []
+MACHINE = MachineConfig(
+    starvla_python="/envs/starvla",
+    sam31_python="/envs/sam31",
+    vlm_python="/envs/vlm",
+    mimic_python="/envs/mimic",
+    mimic_checkpoints="/mimic",
+    default_ckpt="/ckpt.pt",
+)
+POLICY = ["/envs/starvla", "-m", "vpvla.services.policy", "--ckpt_path", "/ckpt.pt", "--max-batch-size", "4"]
+MIMIC = ["/envs/mimic", "-m", "vpvla.services.mimic_video", "--checkpoints", "/mimic", "--execute"]
+SAM = ["/envs/sam31", "-m", "vpvla.services.sam31"]
+VLM = ["/envs/vlm", "-m", "vpvla.services.vlm", "--max-batch-size", "4"]
+DEPTH = ["/envs/vlm", "-m", "vpvla.services.depth"]
+OTHER_SAM = ["--checkpoint", "b.pt"]
 
 
 @pytest.mark.parametrize(
-    "flags",
+    ("settings", "commands"),
     [
-        ["--controller", "vla"],
-        ["--controller", "vla", "--policy", "mimic"],
-        ["--controller", "planner", "--task-source", "vlm"],
-        ["--controller", "planner", "--task-source", "vlm", "--monocular"],
-        ["--controller", "selector", "--selector", "asm.json"],
+        ({"controller": "null"}, {}),
+        ({}, {"sam": SAM}),
+        ({"planner": {"sam_extra_args": OTHER_SAM}}, {"sam": [*SAM, *OTHER_SAM]}),
+        (
+            {"planner": {"task_source": "vlm", "depth_completion": "monocular"}},
+            {"sam": SAM, "vlm": VLM, "depth": DEPTH},
+        ),
+        ({"controller": "vla"}, {"policy": POLICY, "sam": SAM, "vlm": VLM}),
+        ({"controller": "vla", "policy": {"kind": "mimic"}}, {"policy": [*MIMIC, "5"]}),
+        (
+            {
+                "controller": "selector",
+                "planner": {"task_source": "vlm"},
+                "policy": {"kind": "mimic", "mimic_execute": 4, "mimic_action_steps": 10},
+            },
+            {"policy": [*MIMIC, "4", "--action-steps", "10"], "sam": SAM, "vlm": VLM},
+        ),
+        # The planner and the policy share one detector and one language model.
+        (
+            {"controller": "selector", "planner": {"task_source": "vlm"}, "policy": {"sam_extra_args": OTHER_SAM}},
+            {"policy": POLICY, "sam": [*SAM, *OTHER_SAM], "vlm": VLM},
+        ),
     ],
 )
-def test_every_server_gets_the_flags_of_the_recorded_runs(tmp_path, flags) -> None:
-    machine = MachineConfig(default_ckpt="/ckpt.pt", mimic_checkpoints="/mimic")
-    args = [f for f in flags if f != "--monocular"]
-    cfg = _eval_config(build_parser().parse_args(["eval", "--name", "x", *args]))
-    if "--monocular" in flags:
-        cfg.planner.depth_completion = "monocular"
+def test_each_run_starts_the_servers_it_needs(settings, commands) -> None:
+    if settings.get("controller") == "selector":
+        settings = {**settings, "selector_path": "asm.json"}
+    cfg = EvalConfig.from_dict({"name": "x", **settings})
     cfg.validate()
-    for spec in build_server_plan(cfg, machine, tmp_path)[1]:
-        name, options = spec.name, spec.cmd[5:]
-        assert spec.cmd[3:5] == ["--port", str(spec.port)]
-        # SAM and the depth model answer one frame at a time.
-        batch = [] if "sam" in name or name == "depth" else ["--max-batch-size", "4"]
-        weights = {"policy": ["--checkpoints", "/mimic"] if "mimic" in flags else ["--ckpt_path", "/ckpt.pt"]}
-        assert options == [*batch, *weights.get(name, [])]
+    assert server_commands(cfg, MACHINE) == commands
+
+
+def test_a_second_detector_is_refused() -> None:
+    planner = PlannerConfig(sam_extra_args=OTHER_SAM)
+    with pytest.raises(ValueError, match=r"ignore planner\.sam_extra_args=.*policy\.sam_extra_args count for both"):
+        EvalConfig("x", controller="selector", selector_path="asm.json", planner=planner).validate()
 
 
 @pytest.mark.parametrize("controller", ["planner", "vla", "selector", "null"])
@@ -188,7 +106,8 @@ def test_worker_builds_each_controller(monkeypatch, tmp_path, controller) -> Non
     def fake(kind):
         return lambda *args, **kwargs: SimpleNamespace(kind=kind, args=args, kwargs=kwargs)
 
-    for name in ("SAMClient", "VLMClient", "DepthClient", "MPlibPlanner", "VpvlaPolicyController"):
+    clients = ("PolicyClient", "SAMClient", "VLMClient", "DepthClient")
+    for name in (*clients, "MPlibPlanner", "VpvlaPolicyController"):
         monkeypatch.setattr(worker, name, fake(name))
     monkeypatch.setattr("vpvla.controllers.motion.RobotSpheres", fake("spheres"))
     monkeypatch.setattr(worker.TwoModelASM, "load", fake("asm"))
@@ -199,9 +118,8 @@ def test_worker_builds_each_controller(monkeypatch, tmp_path, controller) -> Non
         cfg.selector_path = "asm.json"
     cfg.validate()
     machine = MachineConfig(default_ckpt="weights/run/checkpoints/a.pt")
-    endpoints, _ = build_server_plan(cfg, machine, tmp_path, socket_dir=tmp_path)
     monkeypatch.setattr(worker.ActionRange, "load", str)
-    built = worker.build_controller(cfg, endpoints, machine)
+    built = worker.build_controller(cfg, tmp_path, machine)
 
     kinds = {
         "planner": PickAndPlaceController,
@@ -212,8 +130,12 @@ def test_worker_builds_each_controller(monkeypatch, tmp_path, controller) -> Non
         assert type(built) is kinds[controller]
     if cfg.needs_policy_server():
         policy = built if controller == "vla" else built.policy
-        assert policy.args == (str(REPO_ROOT / "weights/run/dataset_statistics.json"),)
-        assert policy.kwargs["unix_socket"] == str(tmp_path / "policy.sock")
+        statistics, *connected = policy.args
+        assert statistics == str(REPO_ROOT / "weights/run/dataset_statistics.json")
+        assert [(c.kind, c.args) for c in connected] == [
+            (kind, (tmp_path / socket,))
+            for kind, socket in zip(clients, ("policy.sock", "sam.sock", "vlm.sock"), strict=False)
+        ]
 
 
 # Changed values for settings that take only certain ones. Other settings get a value of the same type.
@@ -293,7 +215,7 @@ def _variants() -> Iterator[EvalConfig]:
 
 
 @pytest.fixture
-def launch(monkeypatch) -> Callable[[EvalConfig], str]:
+def launch(monkeypatch, tmp_path) -> Callable[[EvalConfig], str]:
     """Run the real job planning, server plan and worker, and return all that reaches a process or the simulator."""
     seen: list[Any] = []
 
@@ -320,17 +242,16 @@ def launch(monkeypatch) -> Callable[[EvalConfig], str]:
         seen.append([args, kwargs])
         return SimpleNamespace(close=lambda: None)
 
-    def running(specs: Any, machine: Any, env: dict[str, str]) -> Any:
-        seen.append([[spec.cmd for spec in specs], env["CUDA_VISIBLE_DEVICES"], env.get("MPS")])
-        return nullcontext()
+    class Children:
+        def start(self, name: str, command: Sequence[Any], log: Path, env: Mapping[str, str]) -> None:
+            mps = "CUDA_MPS_PIPE_DIRECTORY" in env
+            seen.append([name, [str(part) for part in command], env["CUDA_VISIBLE_DEVICES"], mps])
 
-    for module, names in (
-        (worker, "SAMClient VLMClient DepthClient MPlibPlanner GPUEnergy"),
-        (vpvla_policy, "RpcClient SAMClient VLMClient"),
-        (mimic_policy, "MimicRpcClient"),
-    ):
-        for name in names.split():
-            monkeypatch.setattr(module, name, record(name))
+        def wait_ready(self, files: Mapping[str, Path], seconds: float) -> None:
+            pass
+
+    for name in "PolicyClient MimicClient SAMClient VLMClient DepthClient MPlibPlanner GPUEnergy".split():
+        monkeypatch.setattr(worker, name, record(name))
     monkeypatch.setattr("vpvla.controllers.motion.RobotSpheres", record("spheres"))
     monkeypatch.setattr("vpvla.training.demos.DemoRecorder", record("demos"))
     monkeypatch.setattr(worker.TwoModelASM, "load", record("asm"))
@@ -338,28 +259,26 @@ def launch(monkeypatch) -> Callable[[EvalConfig], str]:
     monkeypatch.setattr(worker, "SimplerAdapter", adapter)
     monkeypatch.setattr(worker, "evaluate_episode", episode)
     monkeypatch.setattr(worker, "ensure_headless_env", lambda: None)
-    monkeypatch.setattr(servers, "running_servers", running)
-    monkeypatch.setattr(servers, "mps_daemon", lambda machine, gpu, logs, env: nullcontext({**env, "MPS": "on"}))
-    monkeypatch.setattr(servers, "make_socket_dir", lambda prefix: Path("/nonexistent"))
-    monkeypatch.setattr(servers, "allocate_ports", lambda count: list(range(9000, 9000 + count)))
+    monkeypatch.setattr(servers.uuid, "uuid4", lambda: SimpleNamespace(hex="same"))
+    monkeypatch.setattr(servers.subprocess, "check_output", lambda command, text: f"GPU-{command[-1]}")
     machine = MachineConfig(default_ckpt="/a.pt", mimic_checkpoints="/mimic")
 
     def run(cfg: EvalConfig) -> str:
         seen.clear()
         shards = shard_work_items(plan_work_items(cfg), cfg.workers, spread_tasks=cfg.spread_tasks)
-        seen.append([shards, orchestrator.child_env(machine, cfg.gpu, worker=True)["CUDA_VISIBLE_DEVICES"]])
-        with servers.model_servers(cfg, machine, Path("/nonexistent")) as endpoints:
-            job = {
-                "config": cfg.to_dict(),
-                "endpoints": endpoints.to_dict(),
-                "machine": asdict(machine),
-                "run_dir": "/nonexistent",
-                "items": shards[0][:1],
-            }
-            try:
-                worker.run_worker_job(json.loads(json.dumps(job)))
-            except (AssertionError, ValueError) as exc:  # the worker refuses the change, so it has read the setting
-                return repr(exc)
+        seen.append([shards, servers.child_env(machine, cfg.gpu, worker=True)["CUDA_VISIBLE_DEVICES"]])
+        sockets, _ = servers.start_servers(Children(), cfg, machine, Path(tempfile.mkdtemp(dir=tmp_path)))
+        job = {
+            "config": cfg.to_dict(),
+            "machine": asdict(machine),
+            "run_dir": "/nonexistent",
+            "sockets": str(sockets),
+            "items": shards[0][:1],
+        }
+        try:
+            worker.run_worker_job(json.loads(json.dumps(job)))
+        except (AssertionError, ValueError) as exc:  # the worker refuses the change, so it has read the setting
+            return repr(exc)
         return json.dumps(seen, default=describe)
 
     return run

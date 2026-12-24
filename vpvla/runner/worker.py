@@ -1,6 +1,6 @@
-"""Sim worker entry point launched inside `SIMPLER_PYTHON` by `EvalOrchestrator`.
+"""Sim worker entry point launched inside `SIMPLER_PYTHON` by `run_eval`.
 
-Reads a single JSON job specification (EvalConfig + ServerEndpoints + assigned (task, episode_id)
+Reads a single JSON job specification (EvalConfig + folder of the servers' sockets + assigned (task, episode_id)
 work items), builds the typed Controller, and evaluates each episode through `SimplerAdapter`.
 """
 
@@ -28,34 +28,29 @@ from vpvla.controllers import (
     VpvlaPolicyController,
 )
 from vpvla.policy_io import STATISTICS_FILE, ActionRange, run_file
+from vpvla.processes import exit_with_launcher
 from vpvla.scenes import NOISE_SEED, DepthNoise, MissingDepth, RGBNoise
 from vpvla.services.depth import DepthClient
+from vpvla.services.mimic_video import MimicClient
+from vpvla.services.policy import PolicyClient
 from vpvla.services.sam31 import SAMClient
 from vpvla.services.vlm import VLMClient
 from vpvla.sim.adapter import SimplerAdapter, ensure_headless_env
 from vpvla.sim.energy import GPUEnergy, NullController
 from vpvla.sim.evaluator import evaluate_episode
 
-from .servers import ServerEndpoints
 
-
-def build_controller(cfg: EvalConfig, endpoints: ServerEndpoints, machine: MachineConfig) -> Controller:
-    """Instantiate the configured Controller wired to `endpoints`."""
-    host = endpoints.host
+def build_controller(cfg: EvalConfig, sockets: Path, machine: MachineConfig) -> Controller:
+    """Connect to the model servers in the folder `sockets` and build the configured Controller."""
 
     def make_policy() -> Controller:
-        assert endpoints.policy_port is not None
         if cfg.policy.kind == "mimic":
-            return MimicPolicyController(host=host, port=endpoints.policy_port, unix_socket=endpoints.policy_socket)
+            return MimicPolicyController(MimicClient(sockets / "policy.sock"), execute=cfg.policy.mimic_execute)
         return VpvlaPolicyController(
             ActionRange.load(run_file(cfg.checkpoint(machine), STATISTICS_FILE)),
-            host=host,
-            port=endpoints.policy_port,
-            sam_port=endpoints.vp_sam_port,
-            vlm_port=endpoints.vp_vlm_port,
-            unix_socket=endpoints.policy_socket,
-            sam_unix_socket=endpoints.vp_sam_socket,
-            vlm_unix_socket=endpoints.vp_vlm_socket,
+            PolicyClient(sockets / "policy.sock"),
+            SAMClient(sockets / "sam.sock"),
+            VLMClient(sockets / "vlm.sock"),
             action_stride=cfg.policy.action_stride,
             action_aggregation=cfg.policy.action_aggregation,
             sam_refresh_every=cfg.policy.sam_refresh_every,
@@ -65,25 +60,15 @@ def build_controller(cfg: EvalConfig, endpoints: ServerEndpoints, machine: Machi
         planner = MPlibPlanner(
             planning_time=cfg.planner.planning_time, use_screw_precheck=cfg.planner.use_screw_precheck
         )
-        assert endpoints.planner_sam_port is not None
-        sam = SAMClient(host, endpoints.planner_sam_port, unix_socket=endpoints.planner_sam_socket)
-        depth_client = (
-            DepthClient(host, endpoints.depth_port, unix_socket=endpoints.depth_socket)
-            if endpoints.depth_port is not None
-            else None
-        )
         localizer = ObjectLocalizer(
-            sam_client=sam,
-            depth_client=depth_client,
+            sam_client=SAMClient(sockets / "sam.sock"),
+            depth_client=DepthClient(sockets / "depth.sock") if cfg.needs_depth_server() else None,
             target_plane=cfg.planner.depth_completion == "target_plane",
             measure_shift=cfg.noise.missing_depth == "target_mixed_80",
         )
         task_planner: TaskPlanner = RuleTaskPlanner()
         if cfg.planner.task_source == "vlm":
-            assert endpoints.planner_vlm_port is not None
-            task_planner = VlmTaskPlanner(
-                VLMClient(host, endpoints.planner_vlm_port, unix_socket=endpoints.planner_vlm_socket)
-            )
+            task_planner = VlmTaskPlanner(VLMClient(sockets / "vlm.sock"))
         return PickAndPlaceController(
             motion=MotionExecutor(planner=planner),
             localizer=localizer,
@@ -116,12 +101,11 @@ def run_worker_job(job: dict[str, Any]) -> list[bool]:
     """Run all (task, episode_id) work items in one worker job payload."""
     ensure_headless_env()
     cfg = EvalConfig.from_dict(job["config"])
-    endpoints = ServerEndpoints.from_dict(job["endpoints"])
     machine = MachineConfig(**job["machine"])
     run_dir = Path(job["run_dir"])
     items: list[list[Any]] = job["items"]
 
-    controller = build_controller(cfg, endpoints, machine)
+    controller = build_controller(cfg, Path(job["sockets"]), machine)
     rgb_noise = RGBNoise(cfg.noise.rgb, NOISE_SEED)
     demo_recorder = None
     if cfg.record_demos:
@@ -163,13 +147,14 @@ def run_worker_job(job: dict[str, Any]) -> list[bool]:
     return outcomes
 
 
-def main(argv: list[str] | None = None) -> None:
+def main() -> None:
     parser = argparse.ArgumentParser(description="vpvla simulation worker")
     parser.add_argument("--job", type=Path, required=True, help="Path to worker job JSON file")
-    args = parser.parse_args(argv)
+    args = parser.parse_args()
     job = json.loads(args.job.read_text(encoding="utf-8"))
     run_worker_job(job)
 
 
 if __name__ == "__main__":
+    exit_with_launcher()
     main()

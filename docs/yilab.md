@@ -57,7 +57,7 @@ New evaluation manifests record the versions for the services they use. A resume
 
 To review a deliberate environment change, run `scripts/gpu0.sh environment` on the lab and compare its JSON with the inventory in Git. Keep older environments available for reproducing their jobs. Record a new baseline only after running the relevant validation checks. Neither command installs or upgrades anything.
 
-Batched mimic-video inference (B > 1) needs a patch in the mimic-video checkout, which the package versions do not show. From a YiLab checkout of this repository, `python scripts/apply_mimic_video_fast_patch.py --mimic-root /data2/noah/mimic-video --check` reports whether it is there. `--apply` adds it and `--revert` removes it.
+A patch in the mimic-video checkout makes each action chunk faster, and the package versions do not show whether it is there. From a YiLab checkout of this repository, `python scripts/apply_mimic_video_fast_patch.py --mimic-root /data2/noah/mimic-video --check` reports it. `--apply` adds it and `--revert` removes it.
 
 ## Verify model inputs on disk
 
@@ -110,7 +110,7 @@ The `eval` and `finetune` modes accept the arguments of the same `vpvla` command
 
 ## Resume and verify
 
-- Keep the original worktree while a job or its retries are active. Use the same configuration and `--resume`. Ordinary evaluation writes a manifest, takes a directory lock and skips completed keys. Each launch writes its service and worker logs to a new `logs/attempt_NNN`, so `--resume` keeps the earlier ones.
+- Keep the original worktree while a job or its retries are active. Use the same configuration and `--resume`. Ordinary evaluation writes a manifest, takes a directory lock and skips completed keys. Each launch writes its service and worker logs to a new `logs/attempt_NNN`, so `--resume` keeps the earlier ones. When the launcher ends for any reason, its servers, workers and MPS daemon end too. To stop a job, end the `vpvla` process itself, not `gpu0.sh`.
 - Runtime source and local model fingerprints protect new resumes. They cover the simulator source, the configured action checkpoint and its metadata, the local Qwen directory, the pinned default SAM detector or explicit detector files, and the main mimic-video weights and statistics when applicable. A VLM or depth model that comes from the Hugging Face hub instead of a local folder has `sha256` null in the manifest, which means that its bytes are not identified. Machine-specific packages, nonlocal overrides and hardware can still differ. A single run manifest cannot establish identical numerical behavior.
 - Keep raw logs, videos, demonstration archives and weights on the lab. Transfer the allowlisted metadata of a completed evaluation, study or fine-tuning run into a new, content-addressed snapshot. Run these commands on the Mac.
 

@@ -87,10 +87,14 @@ line-length = 121
 target-version = "py310"
 
 [tool.ruff.lint]
-select = ["A", "B", "E", "F", "I", "RUF", "W"]
+select = ["A", "B", "E", "F", "I", "RUF", "TID251", "W"]
+
+[tool.ruff.lint.flake8-tidy-imports.banned-api]
+"subprocess.Popen".msg = "Use vpvla.processes.Processes, whose children end with their launcher"
 
 [tool.ruff.lint.per-file-ignores]
 "__init__.py" = ["E402", "F401"]
+"{vpvla/processes,scripts/snapshot,tests/*}.py" = ["TID251"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

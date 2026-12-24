@@ -29,8 +29,7 @@ UnitMode = Literal["episode", "index"]
 # one of these settings does, because that difference is then what the comparison is about.
 _INPUT_SETTINGS: dict[str, tuple[str, ...]] = {
     "vlm": (),
-    "vp_sam": ("policy.sam_extra_args",),
-    "planner_sam": ("planner.sam_extra_args", "policy.sam_extra_args"),
+    "sam": ("planner.sam_extra_args", "policy.sam_extra_args"),
     "depth": (),
     "depth_bank": (),
     "selector": ("selector_path",),

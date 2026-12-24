@@ -1,9 +1,9 @@
 """Idempotent, reversible performance patcher for the external `mimic-video` checkout on yilab.
 
-Applies three optimizations to `/data2/noah/mimic-video`:
+Applies three changes to `/data2/noah/mimic-video`. The second and third make each action chunk faster:
 1. `video2world.py:_get_data_batch_input`: fix hardcoded `self.batch_size = 1` -> `self.batch_size = _B`
-   and per-batch `num_conditional_frames` so `Video2World2ActionPipeline` natively supports B > 1
-   micro-batching across concurrent SimplerEnv workers.
+   and per-batch `num_conditional_frames` so `Video2World2ActionPipeline` natively supports B > 1.
+   Our server asks for one chunk at a time, so it does not use this.
 2. `video2world.py:get_x0_fn_from_batch`: when `guidance == 0.0`, skip constructing the unused
    `uncondition` branch (saves conditioner work and GPU allocations on every chunk).
 3. `video_action_model.py:_process_image`: skip PIL `Image.fromarray` + `Resize((480, 640))` when

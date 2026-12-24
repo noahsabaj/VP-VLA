@@ -1,6 +1,6 @@
 {
  "inputs": {
-  "planner_sam": "models/sam/detector.pt",
+  "sam": "models/sam/detector.pt",
   "vlm/config.json": "playground/Pretrained_models/Qwen3-VL-4B-Instruct/config.json"
  },
  "processes": [

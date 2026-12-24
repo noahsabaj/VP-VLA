@@ -4,13 +4,12 @@ from __future__ import annotations
 
 import logging
 from collections import deque
-from pathlib import Path
 from typing import Any
 
 import numpy as np
 
 from vpvla.policy_io import GRIPPER, LOOKAHEAD, ActionRange, decode_action, policy_input, resize_for_serving
-from vpvla.services.rpc import RpcClient
+from vpvla.services.policy import PolicyClient
 from vpvla.services.sam31 import SAMClient
 from vpvla.services.visual_prompts import (
     VisualPromptOverlay,
@@ -87,17 +86,10 @@ class VpvlaPolicyController:
     def __init__(
         self,
         action_range: ActionRange,
+        client: PolicyClient,
+        sam: SAMClient | None = None,
+        vlm: VLMClient | None = None,
         *,
-        policy_rpc: RpcClient | None = None,
-        sam_client: SAMClient | None = None,
-        vlm_client: VLMClient | None = None,
-        host: str = "127.0.0.1",
-        port: int = 10093,
-        sam_port: int | None = None,
-        vlm_port: int | None = None,
-        unix_socket: str | Path | None = None,
-        sam_unix_socket: str | Path | None = None,
-        vlm_unix_socket: str | Path | None = None,
         action_ensemble: bool = True,
         action_ensemble_horizon: int = LOOKAHEAD,
         adaptive_ensemble_alpha: float = 0.1,
@@ -109,17 +101,7 @@ class VpvlaPolicyController:
     ) -> None:
         if action_stride <= 0 or sam_refresh_every <= 0:
             raise ValueError("action_stride and sam_refresh_every must be positive")
-        self.policy_rpc = policy_rpc or RpcClient(host, port, unix_socket=unix_socket, meter_kind="vla")
-        self.sam = (
-            sam_client
-            if sam_client is not None
-            else (SAMClient(host, sam_port, unix_socket=sam_unix_socket) if (sam_port or sam_unix_socket) else None)
-        )
-        self.vlm = (
-            vlm_client
-            if vlm_client is not None
-            else (VLMClient(host, vlm_port, unix_socket=vlm_unix_socket) if (vlm_port or vlm_unix_socket) else None)
-        )
+        self.client, self.sam, self.vlm = client, sam, vlm
         self.action_range = action_range
         self.action_stride, self.sam_refresh_every = int(action_stride), int(sam_refresh_every)
         if action_aggregation not in ("legacy", "aligned", "direct", "gripper"):
@@ -206,8 +188,7 @@ class VpvlaPolicyController:
                 self._current_subtask_idx = 1
 
     def _call_policy(self, frame: np.ndarray, marked: np.ndarray, text: str) -> np.ndarray:
-        reply = self.policy_rpc.call({"examples": [policy_input(frame, marked, text, resize_for_serving)]})
-        return self.action_range.unnormalize(reply["data"]["normalized_actions"][0])
+        return self.action_range.unnormalize(self.client.predict(policy_input(frame, marked, text, resize_for_serving)))
 
     def _detect_overlay(self, image: np.ndarray, grasp_object: str, place_target: str | None) -> VisualPromptOverlay:
         assert self.sam is not None

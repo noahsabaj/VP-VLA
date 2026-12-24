@@ -1,24 +1,22 @@
 """Run one evaluation from its validated EvalConfig to the final episode count.
 
-Verifies Python environments & GPU guard, writes `run.json`, starts required model servers via
-`model_servers`, dispatches sharded work items across `K` `vpvla.runner.worker` subprocesses,
-and supports automatic `--resume` via `episodes.jsonl`.
+Checks the inputs, starts the model servers, writes `run.json` and then starts the workers, each with its own share of
+the episodes. `--resume` runs the episodes that `episodes.jsonl` does not have yet.
 """
 
 from __future__ import annotations
 
 import json
 import os
-import subprocess
 import time
 from dataclasses import asdict
 from pathlib import Path
-from typing import Any
 
 from vpvla.config import EvalConfig, MachineConfig, _load_structured_file
 from vpvla.policy_io import CONFIG_FILE, STATISTICS_FILE, run_file
 from vpvla.policy_io import check_config as check_policy_config
-from vpvla.provenance import check_config, check_identity, eval_models, eval_provenance, held_lock_fds, run_lock
+from vpvla.processes import Processes
+from vpvla.provenance import check_config, check_identity, eval_models, eval_provenance, run_lock
 from vpvla.scenes import get_task
 from vpvla.schema import (
     EPISODES_FILE,
@@ -31,8 +29,7 @@ from vpvla.schema import (
 )
 from vpvla.store import REPO_ROOT
 
-from .gpu_guard import wrap_command
-from .servers import ServerEndpoints, child_env, exit_on_signals, model_servers, new_log_dir, stop_processes
+from .servers import child_env, server_commands, start_servers
 
 WORKER_STAGGER_SECONDS = 1.5
 
@@ -124,13 +121,13 @@ def validate_machine_for_config(cfg: EvalConfig, machine: MachineConfig) -> None
         check_file(cfg.selector_path, "Selector model file")
 
 
-def _verify_gpu_guard(machine: MachineConfig) -> None:
-    if not machine.off_limits_gpus:
-        return
-    cmd = wrap_command(["true"], machine.simpler_python, machine.off_limits_gpus)
-    res = subprocess.run(cmd, cwd=str(REPO_ROOT), env=child_env(machine), capture_output=True, text=True)
-    if res.returncode != 0:
-        raise RuntimeError(f"OFF_LIMITS_GPUS guard failed before launch: {res.stderr.strip() or res.stdout.strip()}")
+def new_log_dir(run_dir: Path) -> Path:
+    """Create the next logs/attempt_NNN, so a resumed run keeps the logs of the attempt that failed."""
+    number = 1
+    while (path := run_dir / "logs" / f"attempt_{number:03d}").exists():
+        number += 1
+    path.mkdir(parents=True)
+    return path
 
 
 def _check_existing(cfg: EvalConfig, run_dir: Path) -> RunManifest | None:
@@ -161,25 +158,23 @@ def run_eval(cfg: EvalConfig, machine: MachineConfig, *, dry_run: bool = False) 
         if run_dir == root or not run_dir.is_relative_to(root):
             raise ValueError(f"Choose a run directory below {root}")
     if dry_run:
-        return _evaluate(cfg, machine, run_dir, dry_run=True)
-    with run_lock(run_dir), exit_on_signals():
-        return _evaluate(cfg, machine, run_dir, dry_run=False)
+        return _evaluate(cfg, machine, run_dir, None)
+    with run_lock(run_dir) as lock:
+        return _evaluate(cfg, machine, run_dir, lock)
 
 
-def _evaluate(cfg: EvalConfig, machine: MachineConfig, run_dir: Path, *, dry_run: bool) -> Path:
+def _evaluate(cfg: EvalConfig, machine: MachineConfig, run_dir: Path, lock: int | None) -> Path:
+    """Run the pending episodes, or without a `lock` only show them."""
     existing = _check_existing(cfg, run_dir)
     items = plan_work_items(cfg, run_dir if cfg.resume else None)
     shards = shard_work_items(items, cfg.workers, spread_tasks=cfg.spread_tasks)
 
-    if dry_run:
+    if lock is None:
         print(f"DRY RUN: {cfg.name} ({cfg.controller}) -> {run_dir}")
         print(f"  tasks={len(cfg.resolved_tasks())} pending_episodes={len(items)} workers={len(shards)}")
         limits = [sum(cfg.episode_steps or get_task(name).default_steps for name, _ in s) for s in shards]
         print(f"  maximum control steps per worker: {limits}")
-        print(
-            f"  servers: policy={cfg.needs_policy_server()} vp={cfg.needs_vp_servers()} "
-            f"planner_sam={cfg.needs_planner()} planner_vlm={cfg.needs_planner_vlm()}"
-        )
+        print(f"  servers: {', '.join(server_commands(cfg, machine)) or 'none'}")
         return run_dir
 
     if not items:
@@ -187,18 +182,12 @@ def _evaluate(cfg: EvalConfig, machine: MachineConfig, run_dir: Path, *, dry_run
         return run_dir
 
     validate_machine_for_config(cfg, machine)
-    _verify_gpu_guard(machine)
-    info = eval_provenance(cfg, machine)
-    if existing is None:
-        write_manifest(run_dir, RunManifest(run_name=cfg.name, config=cfg.to_dict(), provenance=info))
-    else:
-        check_identity(existing.provenance, info)
+    manifest = RunManifest(run_name=cfg.name, config=cfg.to_dict(), provenance=eval_provenance(cfg, machine))
+    if existing is not None:
+        check_identity(existing.provenance, manifest.provenance)
 
-    log_dir = new_log_dir(run_dir)
     t0 = time.perf_counter()
-    with model_servers(cfg, machine, log_dir) as endpoints:
-        _launch_workers(cfg, machine, endpoints, run_dir, shards, log_dir)
-
+    _run_attempt(cfg, machine, run_dir, shards, manifest, lock)
     elapsed = time.perf_counter() - t0
     records = load_episodes(run_dir, allow_missing=True)
     missing = set(items) - {(r.task, r.episode_id) for r in records}
@@ -209,52 +198,29 @@ def _evaluate(cfg: EvalConfig, machine: MachineConfig, run_dir: Path, *, dry_run
     return run_dir
 
 
-def _launch_workers(
+def _run_attempt(
     cfg: EvalConfig,
     machine: MachineConfig,
-    endpoints: ServerEndpoints,
     run_dir: Path,
     shards: list[list[tuple[str, int]]],
-    log_dir: Path,
+    manifest: RunManifest,
+    lock: int,
 ) -> None:
-    env = child_env(machine, cfg.gpu, worker=True)
-    jobs_dir = log_dir / "jobs"
-    jobs_dir.mkdir()
-
-    procs: list[subprocess.Popen[Any]] = []
-    try:
-        for idx, shard in enumerate(shards):
-            if idx:
+    log_dir = new_log_dir(run_dir)
+    write_manifest(log_dir, manifest)
+    with Processes(machine.off_limits_gpus) as children:
+        sockets, needed = start_servers(children, cfg, machine, log_dir)
+        if not (run_dir / MANIFEST_FILE).exists():  # a launch that never got this far leaves no run behind
+            write_manifest(run_dir, manifest)
+        env, workers = child_env(machine, cfg.gpu, worker=True), []
+        job = {"config": cfg.to_dict(), "machine": asdict(machine), "run_dir": str(run_dir), "sockets": str(sockets)}
+        for i, shard in enumerate(shards):
+            if i:
                 time.sleep(WORKER_STAGGER_SECONDS)
-            job_file = jobs_dir / f"worker_{idx}.json"
-            job_payload: dict[str, Any] = {
-                "config": cfg.to_dict(),
-                "endpoints": endpoints.to_dict(),
-                "machine": asdict(machine),
-                "run_dir": str(run_dir),
-                "items": [[t, e] for t, e in shard],
-            }
-            job_file.write_text(json.dumps(job_payload, indent=2) + "\n", encoding="utf-8")
-            cmd = wrap_command(
-                [machine.simpler_python, "-m", "vpvla.runner.worker", "--job", str(job_file)],
-                machine.simpler_python,
-                machine.off_limits_gpus,
-            )
-            with (log_dir / f"worker_{idx}.log").open("w", encoding="utf-8") as log:
-                procs.append(
-                    subprocess.Popen(
-                        cmd,
-                        cwd=str(REPO_ROOT),
-                        env=env,
-                        stdout=log,
-                        stderr=subprocess.STDOUT,
-                        pass_fds=held_lock_fds(),
-                    )
-                )
-
-        failed = [(idx, rc) for idx, proc in enumerate(procs) if (rc := proc.wait()) != 0]
-        if failed:
-            details = ", ".join(f"worker_{i} (exit {rc})" for i, rc in failed)
-            raise RuntimeError(f"Evaluation workers failed: {details}; see {log_dir}")
-    finally:
-        stop_processes(procs)
+            workers.append(name := f"worker_{i}")
+            job_file = log_dir / f"{name}.json"
+            job_file.write_text(json.dumps({**job, "items": shard}, indent=2) + "\n", encoding="utf-8")
+            command = [machine.simpler_python, "-m", "vpvla.runner.worker", "--job", job_file]
+            # A worker holds the lock of the run as well, for the moment that it may outlive a killed launcher.
+            children.start(name, command, log_dir / f"{name}.log", env, pass_fds=(lock,))
+        children.wait(workers, needs=needed)

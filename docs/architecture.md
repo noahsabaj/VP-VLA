@@ -26,15 +26,23 @@ New runs differ from the recorded studies in several ways. [Behavior changes](be
    - All 21 tasks across 4 suites (`simpler`, `harder`, `novel`, `choice`) are declared once as `TaskSpec` records owning robot setup, overlay filename, default step budget, objects, goals, logged pairs, and deterministic layout generators.
    - `vpvla.scenes.envs` registers the 17 custom tasks dynamically from `CUSTOM_TASKS`.
 
-5. **Unified RPC transport (`vpvla.services.rpc`)**
-   - QwenOFT policy (`policy.py`), SAM 3.1 (`sam31.py`), Qwen3-VL (`vlm.py`), Depth Anything V2 (`depth.py`) and `mimic-video` (`mimic_video.py`) share `RpcServer`, `RpcClient`, and `ServiceClient` (WebSocket + msgpack-numpy with optional Unix/SHM IPC), including retry-connect and automatic `ModelMeter` round-trip timing.
-   - Dynamic micro-batching applies to the policy, VLM and mimic-video servers. The other servers answer one request at a time.
-   - RPC connections bypass proxies. The policy and mimic-video servers stop after 30 minutes without a client.
+5. **Model servers that keep no state (`vpvla.services`)**
+   - QwenOFT policy (`policy.py`), SAM 3.1 (`sam31.py`), Qwen3-VL (`vlm.py`), Depth Anything V2 (`depth.py`) and mimic-video (`mimic_video.py`) share `RpcServer`, `RpcClient` and `ServiceClient` (`rpc.py`): msgpack over WebSockets on a Unix socket, with POSIX shared memory for arrays of 32 KB and more. There is no TCP and no port.
+   - A server first listens and then gives its socket the name `<folder>/<server>.sock`. The file therefore means that the server accepts requests.
+   - No server keeps anything that belongs to an episode. `MimicPolicyController` keeps the last five pictures, the rest of the action chunk and the target of the hand. The mimic-video server turns one request into one chunk.
+   - The policy and VLM servers answer waiting requests of several workers in one batch. The other servers answer one request at a time.
+   - `ModelMeter` counts the requests of each kind and their round-trip time.
    - `visual_prompts.py` finds the object and place that an instruction names and asks SAM for them. `vpvla.policy_io` draws the marks.
 
-6. **Pure-Python orchestration (`vpvla.runner`)**
-   - Replaces all 6 legacy bash runners, `common.sh`, and 30+ implicit env vars with typed `EvalConfig` validation upfront, automatic free-port allocation (`allocate_ports`), private MPS lifecycle, Linux Landlock GPU isolation (`gpu_guard.py`), and automatic `--resume` by skipping `(task, episode_id)` pairs already present in `episodes.jsonl`.
-   - Each launch writes its server and worker logs to a new `logs/attempt_NNN`. SIGTERM and SIGHUP stop the workers and servers of the run.
+6. **One owner for processes (`vpvla.processes`, `vpvla.runner`)**
+   - `Processes` starts, watches and ends every child of `vpvla eval` and `vpvla finetune`. Ruff refuses `subprocess.Popen` elsewhere in the package.
+   - Each child reads from a pipe that only the launcher can write to. The kernel closes the pipe when the launcher ends, also after SIGKILL, and `exit_with_launcher` then ends the child with everything it started. A normal end closes the same pipes. There is no idle timeout, and a server that is started by hand ends when its input closes.
+   - An evaluation starts a small `sh` child first, the keeper. It makes the socket folder and, for VP-VLA, a private MPS daemon in that folder, and removes both at the end. Then all servers load at once, and the workers start when every socket exists.
+   - A server that ends while others load or during the run stops everything at once, and the error names it and its log. A worker that fails lets the others finish.
+   - `gpu_guard.py` blocks the device files of the off-limits GPUs with Linux Landlock. `Processes` starts every child through it when `OFF_LIMITS_GPUS` is set. The launcher itself stays unrestricted, because each guard must find the forbidden card to block it. The keeper is the first guarded child, so a guard that fails stops the run before any server starts. GPU numbers always mean `nvidia-smi` indices.
+   - There is one SAM server, which the planner and VP-VLA share.
+   - Each launch writes a `run.json`, the episodes of each worker and all logs to a new `logs/attempt_NNN`. `<run_dir>/run.json` appears when all servers are ready, so a launch that fails before leaves no run behind and needs no `--resume`.
+   - `--resume` skips the `(task, episode_id)` pairs that `episodes.jsonl` already has.
 
 7. **Unified run storage & composable analysis (`vpvla.schema`, `vpvla.analysis`)**
    - Every run writes `<run_dir>/run.json` (manifest) and `<run_dir>/episodes.jsonl` (one structured `EpisodeRecord` per episode) plus optional flat `videos/<task>/ep_0000_success.mp4`.
@@ -48,7 +56,7 @@ New runs differ from the recorded studies in several ways. [Behavior changes](be
 9. **Run identity and resume (`vpvla.provenance`, `vpvla.environment`)**
    - `provenance.py` records the Git commit and state of this code and of the simulator, digests of their source files, digests of the model and selector files in use, and the package versions from `environment.py`.
    - A resume needs the same configuration, source digests, inputs and package versions as the first launch. A commit that changes neither runtime source nor inputs does not block it.
-   - `run_lock` allows one writer per run folder. The workers hold the lock as well, so a worker that outlives a killed launcher still blocks a resume.
+   - `run_lock` allows one writer per run folder. The workers hold the lock as well, so one that is inside a long library call when the launcher is killed blocks a resume until it ends.
    - `compare_runs` calls `require_clean`, which rejects a run whose code or simulator checkout was modified or could not be identified.
 
 10. **One contract for training and serving (`vpvla.policy_io`)**
@@ -113,7 +121,7 @@ process has the extra flag `--contract`. It builds everything as training does,
 runs three real training steps and the checks below, writes `contract.json` into
 the run folder and exits. The second process trains. It refuses to start without
 a passed `contract.json` for the same config and code. `launch.txt` holds both
-commands, and `train.log` the output of both.
+commands, and `contract.log` and `train.log` hold their output.
 
 | Check | What must hold |
 | --- | --- |

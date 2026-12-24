@@ -12,7 +12,7 @@ from pathlib import Path
 
 from vpvla.config import MachineConfig, _load_structured_file
 from vpvla.policy_io import CONFIG_FILE, check_config, run_file
-from vpvla.runner.gpu_guard import wrap_command
+from vpvla.processes import Processes
 from vpvla.runner.servers import child_env
 from vpvla.schema import current_git_commit
 from vpvla.store import REPO_ROOT
@@ -184,7 +184,7 @@ def build_finetune_command(cfg: FinetuneConfig, machine: MachineConfig) -> tuple
 
 def _stages(cmd: list[str]) -> dict[str, list[str]]:
     """The two trainer processes, in order. starVLA/training/contract.py says why the check is a process of its own."""
-    return {"The training contract": [*cmd, "--contract"], "Fine-tuning": cmd}
+    return {"contract": [*cmd, "--contract"], "train": cmd}
 
 
 def _command_line(cmd: list[str], gpu: int) -> str:
@@ -228,24 +228,18 @@ def launch_finetune(cfg: FinetuneConfig, machine: MachineConfig, *, dry_run: boo
         if pids:
             raise RuntimeError(f"GPU {cfg.gpu} is busy (PIDs: {pids}); pass --allow-busy-gpu to override")
 
-    stages = _stages(wrap_command(cmd, machine.starvla_python, machine.off_limits_gpus))
+    stages = _stages(cmd)
     lines = "\n".join(_command_line(stage, cfg.gpu) for stage in stages.values())
     run_dir.mkdir(parents=True, exist_ok=False)
     (run_dir / "launch.txt").write_text(
-        f"git {current_git_commit(REPO_ROOT)}\nsets: {' '.join(datasets)}\n{lines}\n",
+        f"git {current_git_commit(REPO_ROOT)}\nsets: {' '.join(datasets)}\n"
+        f"off-limits GPUs: {', '.join(map(str, machine.off_limits_gpus)) or 'none'}\n{lines}\n",
         encoding="utf-8",
     )
     env = {**child_env(machine, cfg.gpu), "WANDB_MODE": "offline"}
 
-    with (run_dir / "train.log").open("w", encoding="utf-8") as log_fh:
+    with Processes(machine.off_limits_gpus) as children:
         for name, stage in stages.items():
-            proc = subprocess.Popen(
-                stage, cwd=str(REPO_ROOT), env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True
-            )
-            assert proc.stdout is not None
-            for line in proc.stdout:
-                print(line, end="", flush=True)
-                log_fh.write(line)
-            if rc := proc.wait():
-                raise RuntimeError(f"{name} exited with code {rc}; see train.log and contract.json in {run_dir}")
+            children.start(name, stage, run_dir / f"{name}.log", env)
+            children.wait([name], echo=True)
     return run_dir

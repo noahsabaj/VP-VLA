@@ -39,9 +39,6 @@
    ]
   }
  ],
- "batched": [
-  "vpvla.services.mimic_video"
- ],
  "calls": {
   "vpvla.runner.worker": [
    {
@@ -165,7 +162,7 @@
    "gpu_energy_joules": null,
    "model_calls": {
     "vla": {
-     "calls": 81
+     "calls": 16
     }
    },
    "episode_stats": {
@@ -202,7 +199,7 @@
    "gpu_energy_joules": null,
    "model_calls": {
     "vla": {
-     "calls": 81
+     "calls": 16
     }
    },
    "episode_stats": {
@@ -239,7 +236,7 @@
    "gpu_energy_joules": null,
    "model_calls": {
     "vla": {
-     "calls": 81
+     "calls": 16
     }
    },
    "episode_stats": {
@@ -295,7 +292,7 @@
    "gpu_energy_joules": null,
    "model_calls": {
     "vla": {
-     "calls": 81
+     "calls": 16
     }
    },
    "episode_stats": {

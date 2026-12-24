@@ -5,16 +5,16 @@ The simulator worker fits the prediction to its sensor depth on the client side 
 
 from __future__ import annotations
 
-import argparse
 import logging
 from typing import Any
 
 import numpy as np
 
 from vpvla.config import DEFAULT_DEPTH_MODEL
+from vpvla.processes import exit_with_launcher
 
 from .cache import LruCache, image_digest
-from .rpc import ServiceClient, add_rpc_args, enable_tf32, serve_rpc
+from .rpc import ServiceClient, enable_tf32, serve, service_parser
 
 
 def align_monocular_depth(
@@ -126,25 +126,18 @@ def make_depth_handler(model: Any):
 class DepthClient(ServiceClient):
     """Thin RPC client for monocular depth prediction."""
 
-    _DEFAULT_PORT = 10096
-    _METER_KIND = "depth"
+    KIND = "depth"
 
     def predict(self, image: np.ndarray) -> np.ndarray:
         return np.asarray(self._rpc.call({"image": np.ascontiguousarray(image)})["depth"], dtype=np.float32)
 
 
-def main(argv: list[str] | None = None) -> None:
-    parser = add_rpc_args(
-        argparse.ArgumentParser(description="Monocular depth prediction RPC server"),
-        default_port=DepthClient._DEFAULT_PORT,
-        batch=False,
-    )
-    args = parser.parse_args(argv)
-    logging.basicConfig(level=logging.INFO, force=True)
+def main() -> None:
+    args = service_parser().parse_args()
     enable_tf32()
-    model = DepthModel(DEFAULT_DEPTH_MODEL)
-    serve_rpc(args, handler=make_depth_handler(model), metadata={"service": "depth", "model": DEFAULT_DEPTH_MODEL})
+    serve(args.socket, make_depth_handler(DepthModel(DEFAULT_DEPTH_MODEL)))
 
 
 if __name__ == "__main__":
+    exit_with_launcher()
     main()

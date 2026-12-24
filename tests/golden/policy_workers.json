@@ -3,8 +3,8 @@
   "checkpoint": "models/narrow/checkpoints/steps_1_pytorch_model.pt",
   "config.yaml": "models/narrow/config.yaml",
   "dataset_statistics.json": "models/narrow/dataset_statistics.json",
-  "vlm/config.json": "playground/Pretrained_models/Qwen3-VL-4B-Instruct/config.json",
-  "vp_sam": "models/sam/detector.pt"
+  "sam": "models/sam/detector.pt",
+  "vlm/config.json": "playground/Pretrained_models/Qwen3-VL-4B-Instruct/config.json"
  },
  "processes": [
   {

@@ -16,8 +16,6 @@ from vpvla.policy_io import CONFIG_FILE, STATISTICS_FILE, run_file
 from vpvla.schema import current_git_commit
 from vpvla.store import REPO_ROOT, file_digest
 
-_held_locks: list[int] = []
-
 
 def source_digest(root: Path, packages: Sequence[str]) -> str:
     """Hash actual source bytes, including uncommitted edits, but exclude caches and results."""
@@ -134,15 +132,9 @@ def eval_provenance(cfg: EvalConfig, machine: MachineConfig) -> dict[str, Any]:
     if cfg.noise.missing_depth in measured_depth.MODES:
         files["depth_bank"] = measured_depth.bank_path()
     args = cfg.policy.policy_extra_args
-    sam_args = {}
-    if cfg.needs_vp_servers():
-        sam_args["vp_sam"] = cfg.policy.sam_extra_args
-    if cfg.needs_planner():
-        # An empty planner override shares the VP detector when there is one.
-        sam_args["planner_sam"] = cfg.planner.sam_extra_args or sam_args.get("vp_sam", [])
-    for name, flags in sam_args.items():
-        if checkpoint := _option(flags, "--checkpoint"):
-            files[name] = REPO_ROOT / checkpoint
+    needs_sam = cfg.needs_vp_servers() or cfg.needs_planner()
+    if needs_sam and (checkpoint := _option(cfg.detector_args(), "--checkpoint")):
+        files["sam"] = REPO_ROOT / checkpoint
     if cfg.controller == "selector" and cfg.selector_path:
         files["selector"] = REPO_ROOT / cfg.selector_path
     if cfg.needs_policy_server() and cfg.policy.kind == "vpvla":
@@ -166,17 +158,16 @@ def eval_provenance(cfg: EvalConfig, machine: MachineConfig) -> dict[str, Any]:
     roles = ["simpler"]
     if cfg.needs_policy_server():
         roles.append("mimic" if cfg.policy.kind == "mimic" else "starvla")
-    if sam_args:
+    if needs_sam:
         roles.append("sam31")
     models = eval_models(cfg)
     if models:
         roles.append("vlm")
     info = provenance(machine, files=files, models=models, roles=roles)
-    if sam_args:
+    if needs_sam and "sam" not in files:
         from vpvla.services.sam31 import SAM31_REVISION, SAM31_SHA256
 
-        for name in sam_args.keys() - files.keys():
-            info["inputs"][name] = {"revision": SAM31_REVISION, "sha256": SAM31_SHA256}
+        info["inputs"]["sam"] = {"revision": SAM31_REVISION, "sha256": SAM31_SHA256}
     if cfg.needs_policy_server() and cfg.policy.kind == "mimic":
         info["mimic_checkpoints"] = str(checkpoints.resolve())
     return info
@@ -208,17 +199,12 @@ def check_config(previous: dict[str, Any], current: dict[str, Any], *, ignore: s
         raise ValueError(f"Cannot resume: changed configuration fields {', '.join(diff)}. Use a new run name.")
 
 
-def held_lock_fds() -> tuple[int, ...]:
-    """Lock descriptors to pass to processes that write episodes, so that they hold the lock as well."""
-    return tuple(_held_locks)
-
-
 @contextmanager
-def run_lock(run_dir: Path) -> Iterator[None]:
+def run_lock(run_dir: Path) -> Iterator[int]:
     """One writer per run, including simultaneous resumptions.
 
-    The lock is free once this process and every worker started with `held_lock_fds` have exited. A worker that
-    outlives a killed orchestrator therefore still blocks a resume.
+    The lock is free once this process and all that inherited the yielded descriptor have exited. A worker that
+    outlives a killed launcher for a moment therefore still blocks a resume.
     """
     import fcntl
 
@@ -229,10 +215,6 @@ def run_lock(run_dir: Path) -> Iterator[None]:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError as exc:
             raise RuntimeError(f"Another process is writing {run_dir}") from exc
-        _held_locks.append(fd)
-        try:
-            yield
-        finally:
-            _held_locks.remove(fd)
+        yield fd
     finally:
         os.close(fd)

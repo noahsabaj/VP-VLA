@@ -11,14 +11,13 @@ from typing import Any
 
 import numpy as np
 import pytest
-from helpers import make_obs
+from helpers import make_obs, rpc_server
 
 from vpvla.controllers import (
     GRIPPER_CLOSED,
     GRIPPER_OPEN,
     CameraView,
     LocatedObject,
-    MimicPolicyController,
     MotionExecutor,
     MoveStep,
     ObjectLocalizer,
@@ -50,8 +49,7 @@ from vpvla.controllers.task_planners import parse_vlm_plan
 from vpvla.controllers.vpvla_policy import AdaptiveEnsembler
 from vpvla.policy_io import ActionRange
 from vpvla.schema import EpisodeRecord, append_episode, load_episodes
-from vpvla.services.mimic_video import MimicRpcClient, MimicSessions
-from vpvla.services.rpc import RpcClient, packb, unpackb
+from vpvla.services.policy import PolicyClient
 from vpvla.sim.evaluator import evaluate_episode
 from vpvla.sim.timing import ModelMeter
 
@@ -298,66 +296,22 @@ def test_failed_video_leaves_the_episode_to_be_resumed(tmp_path) -> None:
     assert [p.name for p in videos] == ["ep_0000_failure.mp4"]
 
 
-def test_vpvla_policy_and_mimic_policy() -> None:
-    stats = {"q01": np.zeros(7), "q99": np.ones(7)}
+def test_vpvla_policy_asks_its_server() -> None:
     ens = AdaptiveEnsembler(3, 0.1)
-    a1 = ens.ensemble_action(np.ones((3, 7)))
-    assert a1.shape == (7,)
+    assert ens.ensemble_action(np.ones((3, 7))).shape == (7,)
 
-    class _FakePolicyWs:
-        def __init__(self) -> None:
-            self._reply = None
+    asked = []
 
-        def send(self, b: bytes) -> None:
-            self._reply = packb({"ok": True, "data": {"normalized_actions": np.zeros((1, 4, 7), dtype=np.float32)}})
+    def answer(req: dict[str, Any]) -> dict[str, Any]:
+        asked.append([example["lang"] for example in req["examples"]])
+        return {"ok": True, "data": {"normalized_actions": np.zeros((1, 4, 7), dtype=np.float32)}}
 
-        def recv(self) -> bytes:
-            assert self._reply is not None
-            return self._reply
-
-        def close(self) -> None:
-            pass
-
-    rpc = RpcClient("127.0.0.1", 0, meter_kind="vla", meter=ModelMeter(), _ws=_FakePolicyWs())
-    pol = VpvlaPolicyController(ActionRange.of(stats), policy_rpc=rpc)
-    pol.reset("ep/0", "put spoon on towel")
-    act = pol.step(make_obs())
+    with rpc_server(answer) as path:
+        pol = VpvlaPolicyController(ActionRange.of({"q01": np.zeros(7), "q99": np.ones(7)}), PolicyClient(path))
+        pol.reset("ep/0", "put spoon on towel")
+        act = pol.step(make_obs())
     assert act.gripper == GRIPPER_CLOSED  # normalized 0.0 < 0.5 -> 0 -> -1.0
-
-    # Mimic policy via in-memory MimicSessions
-    class _FakeVAM:
-        action_buffer = None
-
-        def reset(self, task: str) -> None:
-            pass
-
-        def step(self, image, task, pose, gripper):
-            return {
-                "world_vector": np.array([0.01, 0.0, 0.0]),
-                "rot_axangle": np.zeros(3),
-                "gripper": np.array([1.0]),
-                "terminate_episode": np.array([0.0]),
-            }
-
-    sessions = MimicSessions(_FakeVAM)
-
-    class _MimicWs:
-        def __init__(self) -> None:
-            self._reply = None
-
-        def send(self, b: bytes) -> None:
-            self._reply = packb(sessions.handle(unpackb(b)))
-
-        def recv(self) -> bytes:
-            assert self._reply is not None
-            return self._reply
-
-    m_rpc = MimicRpcClient(rpc=RpcClient("127.0.0.1", 0, meter_kind="vla", meter=ModelMeter(), _ws=_MimicWs()))
-    mpol = MimicPolicyController(rpc_client=m_rpc)
-    mpol.reset("ep/0", "put spoon on towel")
-    m_act = mpol.step(make_obs())
-    assert m_act.gripper == GRIPPER_OPEN
-    assert mpol.finish_episode(True, {})["chunks"] == 1
+    assert len(asked) == 1 and len(asked[0]) == 1
 
 
 def test_selector_training_and_meta_controller(tmp_path) -> None:

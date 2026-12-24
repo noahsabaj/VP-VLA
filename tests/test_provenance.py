@@ -95,25 +95,6 @@ def test_eval_command_line_paths_start_at_the_current_folder(tmp_path, monkeypat
     assert paths(tmp_path, "--config", str(saved)) == (None, "models/asm.json")
 
 
-@pytest.mark.parametrize(
-    ("args", "forwarded"),
-    [
-        (["--check"], ["--check"]),
-        (["--", "--check"], ["--check"]),
-        (["ls", "-l", "--check"], ["ls", "-l", "--check"]),
-        (["--", "ls", "--check"], ["ls", "--check"]),
-    ],
-)
-def test_gpu_guard_command_line(monkeypatch, args, forwarded) -> None:
-    from vpvla import __main__
-    from vpvla.runner import gpu_guard
-
-    calls = []
-    monkeypatch.setattr(gpu_guard, "main", lambda argv: calls.append(argv[1:] if argv[0] == "--" else argv))
-    __main__.main(["gpu-guard", *args])
-    assert calls == [forwarded]
-
-
 def test_manifest_commit_belongs_to_package(monkeypatch, tmp_path) -> None:
     expected = current_git_commit()
     monkeypatch.chdir(tmp_path)
@@ -170,7 +151,7 @@ def test_a_run_without_provenance_cannot_be_resumed(tmp_path, monkeypatch) -> No
     cfg = EvalConfig(name="legacy", controller="null", layouts=LayoutConfig.parse("iid22", episodes=1), resume=True)
     machine = MachineConfig(runs_dir=str(tmp_path), simpler_python=__file__, simplerenv_path=str(tmp_path))
     write_manifest(tmp_path / "legacy", RunManifest("legacy", cfg.to_dict(), git_commit="abc"))
-    monkeypatch.setattr(orchestrator, "_launch_workers", lambda *_: pytest.fail("resumed"))
+    monkeypatch.setattr(orchestrator, "_run_attempt", lambda *_: pytest.fail("resumed"))
     with pytest.raises(ValueError, match="source_sha256 changed"):
         orchestrator.run_eval(cfg, machine)
 
@@ -216,7 +197,7 @@ def test_depth_and_vlm_weights_are_inputs_even_without_local_files(tmp_path, mon
 
     machine = MachineConfig()
     cfg = EvalConfig(name="depth", controller="planner")
-    assert set(eval_provenance(cfg, machine)["inputs"]) == {"planner_sam"}
+    assert set(eval_provenance(cfg, machine)["inputs"]) == {"sam"}
     cfg.planner.task_source = "vlm"
     cfg.planner.depth_completion = "monocular"
     inputs = eval_provenance(cfg, machine)["inputs"]
@@ -232,7 +213,7 @@ def test_depth_and_vlm_weights_are_inputs_even_without_local_files(tmp_path, mon
 
 
 def test_relative_inputs_start_at_the_repository(tmp_path, monkeypatch) -> None:
-    from vpvla.runner import validate_machine_for_config
+    from vpvla.runner.orchestrator import validate_machine_for_config
 
     repo, elsewhere = tmp_path / "repo", tmp_path / "elsewhere"
     (repo / "sim").mkdir(parents=True)
@@ -288,7 +269,7 @@ def test_a_checkpoint_that_would_see_other_inputs_never_starts(wrong, tmp_path, 
     )
     cfg = EvalConfig(name="other", controller="vla", layouts=LayoutConfig.parse("iid1", episodes=1))
     cfg.policy.ckpt_path = str(ckpt)
-    monkeypatch.setattr(orchestrator, "model_servers", lambda *_: pytest.fail("started a server"))
+    monkeypatch.setattr(orchestrator, "start_servers", lambda *_: pytest.fail("started a server"))
     with pytest.raises(error, match=re.escape(message)):
         orchestrator.run_eval(cfg, machine)
     assert not (tmp_path / "runs/other/run.json").exists()
@@ -308,20 +289,21 @@ def test_an_edit_of_either_package_is_another_source(tmp_path, monkeypatch) -> N
 
 
 def test_real_launch_path_and_resume_checks(tmp_path, monkeypatch) -> None:
-    from contextlib import nullcontext
-
     cfg = EvalConfig(name="demo", controller="null", layouts=LayoutConfig.parse("iid22", episodes=2))
     machine = MachineConfig(runs_dir=str(tmp_path), simpler_python=__file__, simplerenv_path=str(tmp_path))
-    monkeypatch.setattr(orchestrator, "model_servers", lambda *_: nullcontext(None))
+    monkeypatch.setattr(orchestrator, "start_servers", lambda *_: (tmp_path, []))
+    monkeypatch.setattr(orchestrator, "WORKER_STAGGER_SECONDS", 0)
     calls = []
 
-    def launch(cfg, machine, endpoints, run_dir, shards, logs):
-        for shard in shards:
-            for task, ep in shard:
-                calls.append((task, ep))
-                append_episode(run_dir, EpisodeRecord(f"{task}/e22/{ep}", task, ep, 22, True, "move", True, 1, 0.5))
+    def work(self, name, command, log, env, pass_fds):
+        job = json.loads(Path(command[-1]).read_text())
+        for task, ep in job["items"]:
+            calls.append((task, ep))
+            record = EpisodeRecord(f"{task}/e22/{ep}", task, ep, 22, True, "move", True, 1, 0.5)
+            append_episode(Path(job["run_dir"]), record)
 
-    monkeypatch.setattr(orchestrator, "_launch_workers", launch)
+    monkeypatch.setattr(orchestrator.Processes, "start", work)
+    monkeypatch.setattr(orchestrator.Processes, "wait", lambda self, names, needs: None)
     result = orchestrator.run_eval(replace(cfg, episode_range=(0, 1)), machine)
     metadata = read_manifest(result)
     assert metadata.provenance["source_sha256"] and len(calls) == 4
@@ -342,7 +324,7 @@ def test_real_launch_path_and_resume_checks(tmp_path, monkeypatch) -> None:
     assert metadata == read_manifest(result)
     with pytest.raises(ValueError, match="off limits"):
         orchestrator.run_eval(cfg, replace(machine, off_limits_gpus=[0]), dry_run=True)
-    monkeypatch.setattr(orchestrator, "_launch_workers", lambda *_: None)
+    monkeypatch.setattr(orchestrator.Processes, "start", lambda *_, **_kw: None)
     with pytest.raises(RuntimeError, match="missing after workers"):
         orchestrator.run_eval(replace(cfg, name="incomplete"), machine)
 
@@ -379,7 +361,7 @@ def test_matching_trials_requires_same_scene(tmp_path) -> None:
     assert compare_runs(partial, base, allow_partial=True, exploratory=True).n_episodes == 1
 
 
-def test_input_digests_cover_both_detectors_and_vlm_shards(tmp_path, monkeypatch) -> None:
+def test_input_digests_cover_the_detector_and_vlm_shards(tmp_path, monkeypatch) -> None:
     from vpvla.config import PolicyConfig
     from vpvla.services.sam31 import SAM31_REVISION, SAM31_SHA256
 
@@ -396,8 +378,7 @@ def test_input_digests_cover_both_detectors_and_vlm_shards(tmp_path, monkeypatch
     monkeypatch.setattr("vpvla.services.vlm.DEFAULT_VLM_PATH", str(qwen))
     machine = MachineConfig()
     first = eval_provenance(cfg, machine)
-    for name in ("vp_sam", "planner_sam"):
-        assert first["inputs"][name] == {"revision": SAM31_REVISION, "sha256": SAM31_SHA256}
+    assert first["inputs"]["sam"] == {"revision": SAM31_REVISION, "sha256": SAM31_SHA256}
     assert {"vlm/vocab.json", "vlm/model.safetensors"} <= first["inputs"].keys()
     (qwen / "README.md").write_text("ignored notes")
     check_identity(first, eval_provenance(cfg, machine))
@@ -406,7 +387,7 @@ def test_input_digests_cover_both_detectors_and_vlm_shards(tmp_path, monkeypatch
         check_identity(first, eval_provenance(cfg, machine))
     cfg.policy.sam_extra_args = ["--checkpoint", str(ckpt)]
     shared = eval_provenance(cfg, machine)["inputs"]
-    assert shared["vp_sam"] == shared["planner_sam"] == shared["checkpoint"]
+    assert shared["sam"] == shared["checkpoint"]
 
 
 def test_mimic_inputs_include_video_decoder_and_stats(tmp_path) -> None:

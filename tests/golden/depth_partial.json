@@ -1,7 +1,7 @@
 {
  "inputs": {
   "depth": "depth-anything/Depth-Anything-V2-Small-hf",
-  "planner_sam": "models/sam/detector.pt"
+  "sam": "models/sam/detector.pt"
  },
  "processes": [
   {

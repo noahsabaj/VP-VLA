@@ -155,7 +155,7 @@
    "gpu_energy_joules": null,
    "model_calls": {
     "vla": {
-     "calls": 81
+     "calls": 20
     }
    },
    "episode_stats": {
@@ -192,7 +192,7 @@
    "gpu_energy_joules": null,
    "model_calls": {
     "vla": {
-     "calls": 81
+     "calls": 20
     }
    },
    "episode_stats": {
@@ -229,7 +229,7 @@
    "gpu_energy_joules": null,
    "model_calls": {
     "vla": {
-     "calls": 81
+     "calls": 20
     }
    },
    "episode_stats": {
@@ -285,7 +285,7 @@
    "gpu_energy_joules": null,
    "model_calls": {
     "vla": {
-     "calls": 81
+     "calls": 20
     }
    },
    "episode_stats": {

@@ -1,6 +1,6 @@
 {
  "inputs": {
-  "planner_sam": "models/sam/detector.pt"
+  "sam": "models/sam/detector.pt"
  },
  "processes": [
   {

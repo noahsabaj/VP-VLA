@@ -1,5 +1,5 @@
 #!/bin/bash
-# Build the sam31 conda env for `python -m vpvla serve sam31`.
+# Build the sam31 conda env for the SAM 3.1 server, `python -m vpvla.services.sam31`.
 #
 #   CONDA_ENVS_ROOT=/path/to/envs bash scripts/build_env_sam31.sh
 #

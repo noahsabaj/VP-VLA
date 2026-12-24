@@ -233,7 +233,7 @@ class PolicyConfig:
     action_stride: int = 1
     sam_refresh_every: int = 1
     handoff_first_look: bool = True
-    mimic_execute: int | None = None
+    mimic_execute: int = 5  # control steps for each chunk
     mimic_action_steps: int | None = None
     policy_extra_args: list[str] = field(default_factory=list)
     sam_extra_args: list[str] = field(default_factory=list)
@@ -249,6 +249,8 @@ class PolicyConfig:
         # argparse in the server also accepts abbreviations such as --ckpt.
         if self.kind == "vpvla" and any(arg.partition("=")[0].startswith("--ck") for arg in self.policy_extra_args):
             raise ValueError("Set the checkpoint with policy.ckpt_path (--ckpt), not in policy_extra_args")
+        if self.kind == "mimic" and any(arg.startswith("--exec") for arg in self.policy_extra_args):
+            raise ValueError("Set the control steps of each chunk with policy.mimic_execute, which the client reads")
         for attr in ("action_stride", "sam_refresh_every", "mimic_execute", "mimic_action_steps"):
             _check_pos(getattr(self, attr), attr)
 
@@ -294,6 +296,10 @@ class EvalConfig:
 
     def needs_vp_servers(self) -> bool:
         return self.needs_policy_server() and self.policy.kind == "vpvla"
+
+    def detector_args(self) -> list[str]:
+        """Options of the SAM server, which the planner and VP-VLA share."""
+        return self.policy.sam_extra_args if self.needs_vp_servers() else self.planner.sam_extra_args
 
     def needs_planner_vlm(self) -> bool:
         return self.needs_planner() and self.planner.task_source == "vlm"
@@ -424,7 +430,12 @@ _READERS: tuple[tuple[str, Callable[[EvalConfig], bool], str], ...] = (
         "a planner",
         EvalConfig.needs_planner,
         "planner.task_source planner.planning_time planner.use_screw_precheck planner.depth_completion "
-        "planner.sam_extra_args noise.depth noise.missing_depth",
+        "noise.depth noise.missing_depth",
+    ),
+    (
+        "a planner without VP-VLA, whose policy.sam_extra_args count for both",
+        lambda c: c.needs_planner() and not _vpvla(c),
+        "planner.sam_extra_args",
     ),
     ("controller='selector'", lambda c: c.controller == "selector", "selector_path per_subtask_routing"),
     ("a selector that can start the policy from the first look", _handoff_matters, "policy.handoff_first_look"),

@@ -6,7 +6,10 @@ import json
 import os
 import re
 import shlex
+import socket
+import subprocess
 import sys
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -466,7 +469,7 @@ def test_finetune_paths_are_relative_to_the_caller(tmp_path, monkeypatch) -> Non
     assert _argument(cmd, "--config_yaml") == str(REPO_ROOT / "weights/run/config.yaml")
 
 
-def test_finetune_launches_from_any_folder(tmp_path, monkeypatch) -> None:
+def test_finetune_launches_from_any_folder(tmp_path, monkeypatch, capsys) -> None:
     monkeypatch.chdir(tmp_path)
     accelerate = tmp_path / "accelerate"
     accelerate.write_text(
@@ -498,14 +501,112 @@ def test_finetune_launches_from_any_folder(tmp_path, monkeypatch) -> None:
     (tmp_path / "vp" / "planner_demos").mkdir(parents=True)
     run_dir = launch_finetune(cfg, machine)
     assert run_dir == Path.cwd() / "out" / "001"
-    contract, training = map(json.loads, (run_dir / "train.log").read_text().splitlines())
+    contract, training = (json.loads((run_dir / log).read_text()) for log in ("contract.log", "train.log"))
+    assert [json.loads(line) for line in capsys.readouterr().out.splitlines()] == [contract, training]
     assert contract == [*training, "--contract"]
     cwd, gpu, order, wandb, *args = training
     assert (Path(cwd), gpu, order, wandb) == (REPO_ROOT, "2", "PCI_BUS_ID", "offline")
     command = f"CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=2 {shlex.join([str(accelerate), *args])}"
-    assert (run_dir / "launch.txt").read_text().splitlines()[2:] == [f"{command} --contract", command]
+    launched = ["off-limits GPUs: none", f"{command} --contract", command]
+    assert (run_dir / "launch.txt").read_text().splitlines()[2:] == launched
     with pytest.raises(FileExistsError, match="choose a new run_id"):
         launch_finetune(cfg, machine)
+
+
+def test_both_stages_of_a_fine_tune_are_guarded(tmp_path, monkeypatch) -> None:
+    accelerate = tmp_path / "accelerate"
+    accelerate.write_text('#!/bin/sh\necho "guarded: $GUARDED"\n')
+    # Stands in for this interpreter, which starts the guard: python -m vpvla.gpu_guard LIST COMMAND ...
+    guard = tmp_path / "guard"
+    guard.write_text('#!/bin/sh\n[ "$2" = vpvla.gpu_guard ] || exit 9\nexport GUARDED="$3"\nshift 3\nexec "$@"\n')
+    for script in (accelerate, guard):
+        script.chmod(0o755)
+    cfg, machine = _finetune(tmp_path)
+    machine.off_limits_gpus = [1, 3]
+    monkeypatch.setattr(sys, "executable", str(guard))
+    run_dir = launch_finetune(cfg, machine)
+    assert [(run_dir / log).read_text() for log in ("contract.log", "train.log")] == ["guarded: 1,3\n"] * 2
+    assert "off-limits GPUs: 1, 3" in (run_dir / "launch.txt").read_text()
+
+    cfg.run_id, cfg.gpu = "forbidden", 3
+    with pytest.raises(ValueError, match="GPU 3 is invalid or off limits"):
+        launch_finetune(cfg, machine)
+
+
+def _finetune(folder: Path) -> tuple[FinetuneConfig, MachineConfig]:
+    """A fine-tune whose files exist, with the `accelerate` beside `folder`/python."""
+    for path in ("data/planner_demos/meta/info.json", "vp/planner_demos/x"):
+        (folder / path).parent.mkdir(parents=True)
+        (folder / path).touch()
+    ckpt = str(write_checkpoint(folder / "run"))
+    cfg = FinetuneConfig("ft", "vla_p", str(folder / "data"), str(folder / "vp"), ckpt, run_root=str(folder / "runs"))
+    cfg.allow_busy_gpu = True
+    return cfg, MachineConfig(starvla_python=str(folder / "python"))
+
+
+# The trainer waits here for the other ranks, with a loader worker beside it.
+WAITING_DEEPSPEED = """
+import os, time
+from pathlib import Path
+def is_initialized():
+    return False
+def init_distributed(dist_backend, auto_mpi_discovery):
+    if os.fork():
+        Path(os.environ["REACHED"]).write_text(f"{os.getsid(0) == os.getpid()}")
+    time.sleep(60)
+"""
+LAUNCH = """
+import json, sys
+from vpvla.config import MachineConfig
+from vpvla.training.finetune import FinetuneConfig, launch_finetune
+cfg, machine = json.loads(sys.argv[1])
+launch_finetune(FinetuneConfig(**cfg), MachineConfig(**machine))
+"""
+
+
+@pytest.mark.parametrize("phase", ["starting", "training"])
+def test_a_killed_launcher_leaves_no_trainer_behind(phase, tmp_path) -> None:
+    """The real accelerate, torchrun and trainer. torchrun starts the trainer in a session of its own."""
+    cfg, machine = _finetune(tmp_path)
+    (tmp_path / "accelerate").symlink_to(Path(sys.executable).parent / "accelerate")
+    packages = tmp_path / "packages"
+    for name, text in {
+        "deepspeed/__init__.py": "",
+        "deepspeed/comm.py": WAITING_DEEPSPEED,
+        "deepspeed/launcher/runner.py": "DEEPSPEED_ENVIRONMENT_NAME = '.deepspeed_env'\n",
+        "deepspeed-0.16.9.dist-info/METADATA": "Metadata-Version: 2.1\nName: deepspeed\nVersion: 0.16.9\n",
+    }.items():
+        (packages / name).parent.mkdir(parents=True, exist_ok=True)
+        (packages / name).write_text(text)
+    with socket.socket() as free:
+        free.bind(("127.0.0.1", 0))
+        cfg.port = free.getsockname()[1]
+    reached = tmp_path / "reached"
+    env = {**os.environ, "PYTHONPATH": str(packages), "REACHED": str(reached)}
+    job = json.dumps([vars(cfg), vars(machine)])
+    launcher = subprocess.Popen([sys.executable, "-c", LAUNCH, job], cwd=REPO_ROOT, env=env)
+
+    def running() -> list[str]:
+        """accelerate and the trainer get the folder of the run as an argument."""
+        listed = subprocess.check_output(["ps", "-Awwo", "pid=,stat=,args="], text=True).splitlines()
+        marked = [line for line in listed if f"--run_root_dir {tmp_path}/runs" in line]
+        return [line for line in marked if "Z" not in line.split()[1]]
+
+    def wait_until(condition) -> None:
+        deadline = time.monotonic() + 120
+        while not condition():
+            log = tmp_path / "runs/ft/contract.log"
+            assert time.monotonic() < deadline, log.read_text() if log.exists() else "not started"
+            time.sleep(0.05)
+
+    try:
+        wait_until(lambda: (running() if phase == "starting" else reached.exists()) or launcher.poll() is not None)
+        assert launcher.poll() is None, (tmp_path / "runs/ft/contract.log").read_text()
+        assert phase == "starting" or reached.read_text() == "True"
+    finally:
+        launcher.kill()
+        launcher.wait()
+    wait_until(lambda: not running())
 
 
 @pytest.mark.parametrize("run_id", ["001", "20261223", "1e3", "null", "true", "1_000", "0x10", "~", "[x]", "über"])

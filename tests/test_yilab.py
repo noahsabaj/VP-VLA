@@ -339,7 +339,11 @@ def test_queue_job_requires_an_identified_clean_checkout(tmp_path):
     launched = root / "launched"
     # The Python stand-in records each command, and the GPU looks idle.
     for name, body in (
-        ("python", f'echo "$@" >> "{launched}"\necho "$CUDA_DEVICE_ORDER $CUDA_VISIBLE_DEVICES" >> "{root}/devices"\n'),
+        (
+            "python",
+            f'echo "$@" >> "{launched}"\necho "$CUDA_DEVICE_ORDER $CUDA_VISIBLE_DEVICES" >> "{root}/devices"\n'
+            f'[[ "$*" != *gpu_guard* || ! -e "{root}/unguarded" ]]\n',
+        ),
         ("nvidia-smi", 'if [[ "$*" == *memory.used* ]]; then echo 0; fi\n'),
         ("flock", f'echo "$1" >> "{root}/locks"\n'),
         ("realpath", f'exec "{sys.executable}" -c "import os, sys; print(os.path.realpath(sys.argv[-1]))" "$@"\n'),
@@ -366,7 +370,11 @@ def test_queue_job_requires_an_identified_clean_checkout(tmp_path):
     _command(["git", *identity, "commit", "-m", "v1"], copy, env=env, check=True)
     result = _command(args, root, env=env, check=True)
     assert _command(["git", "rev-parse", "HEAD"], copy, env=env).stdout.strip() in result.stdout
-    assert launched.read_text().splitlines()[-1] == "-m vpvla eval --name demo"
+    # The other card is off limits, and a guard that cannot block it stops the job.
+    assert launched.read_text().splitlines() == ["-m vpvla.gpu_guard 1", "-m vpvla eval --name demo"]
+    (root / "unguarded").touch()
+    assert _command(args, root, env=env).returncode == 1
+    assert launched.read_text().splitlines()[2:] == ["-m vpvla.gpu_guard 1"]
 
     # CUDA must number the GPUs like nvidia-smi, which chose the idle one.
     assert set((root / "devices").read_text().splitlines()) == {"PCI_BUS_ID 0"}

@@ -261,6 +261,7 @@ def test_default_checkpoint_precedence(tmp_path) -> None:
         ({"mimic_action_steps": 4}, "mimic_action_steps"),
         ({"policy_extra_args": ["--ckpt_path=/b.pt"]}, "ckpt_path"),
         ({"policy_extra_args": ["--ckpt", "/b.pt"]}, "ckpt_path"),
+        ({"kind": "mimic", "policy_extra_args": ["--execute=4"]}, "mimic_execute"),
     ],
 )
 def test_policy_options_that_the_server_would_ignore_are_rejected(options, message) -> None:

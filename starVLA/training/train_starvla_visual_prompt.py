@@ -30,6 +30,7 @@ from starVLA.training.trainer_utils.trainer_tools import (
     is_main_process,
     normalize_dotlist_args,
 )
+from vpvla.processes import exit_with_launcher
 
 os.environ["TOKENIZERS_PARALLELISM"] = "false"
 logger = get_logger(__name__)
@@ -371,6 +372,7 @@ def main(cfg, *, contract: bool = False) -> None:
 
 
 if __name__ == "__main__":
+    exit_with_launcher()
     parser = argparse.ArgumentParser()
     parser.add_argument("--config_yaml", type=str, required=True, help="Path to YAML config")
     parser.add_argument("--contract", action="store_true", help="Check the training steps, write contract.json and stop")

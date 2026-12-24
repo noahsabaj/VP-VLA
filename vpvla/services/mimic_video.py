@@ -22,7 +22,7 @@ import numpy as np
 from vpvla.processes import exit_with_launcher
 
 from .cache import LruCache
-from .rpc import ServiceClient, enable_tf32, serve, service_parser
+from .rpc import ServiceClient, enable_tf32, serve, service_args
 
 VIDEO_MODEL = "v2w_bridge_lora_rank256_lr1.778e-04_bsz64_iter_000070043_fused"
 EXPERIMENT = f"w2a_bridge_{VIDEO_MODEL}_lr1.000e-04_layer20_bsz256"
@@ -74,23 +74,6 @@ def make_mimic_handler(loaded: Any) -> Callable[[dict[str, Any]], dict[str, Any]
     return infer
 
 
-def checkpoint_files(
-    checkpoints: Path,
-    experiment: str = EXPERIMENT,
-    action_model: str | Path | None = None,
-    stats: str | Path | None = None,
-) -> dict[str, Path]:
-    files = {
-        "video_model": checkpoints / "video_backbone" / f"{VIDEO_MODEL}.pt",
-        "action_model": Path(action_model or checkpoints / "action_decoder" / f"{experiment}_{ACTION_ITERATION}.pt"),
-        "stats": Path(stats or checkpoints / "dataset_statistics" / "bridge.json"),
-    }
-    missing = [str(f) for f in files.values() if not f.is_file()]
-    if missing:
-        raise FileNotFoundError("mimic-video missing checkpoint files: " + ", ".join(missing))
-    return files
-
-
 class MimicClient(ServiceClient):
     KIND = "vla"
 
@@ -105,38 +88,31 @@ class MimicClient(ServiceClient):
 
 
 def main() -> None:
-    parser = service_parser()
-    parser.add_argument("--checkpoints", type=Path, required=True)
-    parser.add_argument("--experiment", default=EXPERIMENT)
-    parser.add_argument("--action-model", default=None)
-    parser.add_argument("--stats", default=None)
-    parser.add_argument("--execute", type=int, required=True)
-    parser.add_argument("--action-steps", type=int, default=None, help="Override action decoder denoising steps")
-    args = parser.parse_args()
+    run, socket = service_args()
+    policy, video = run.spec.policy, run.inputs["policy_video"].path
     enable_tf32()
-
-    files = checkpoint_files(args.checkpoints, args.experiment, args.action_model, args.stats)
-    use_checkpoints(args.checkpoints)
+    use_checkpoints(video.parents[1])  # the released models are in one folder
 
     from simpler_env.policies.vam.video_action_model import VAMInference
 
     t0 = time.perf_counter()
+    experiment = policy.weights.experiment if policy.weights else EXPERIMENT
     loaded = VAMInference(
-        args.experiment,
-        str(files["video_model"]),
-        str(files["action_model"]),
-        files["stats"],
+        experiment,
+        str(video),
+        str(run.inputs["policy"].path),
+        run.inputs["policy_stats"].path,
         IMAGE_HORIZON,
         1,  # hand poses in the history
         0,  # the video model stops before its first denoising step
-        args.execute,
+        policy.execute,
         is_hil=False,
     )
     cache_prompts(loaded.model.video2world_pipeline)
-    if args.action_steps is not None:
-        configure_action_steps(loaded, args.action_steps)
-    logging.info("mimic-video %s loaded in %.0f s", args.experiment, time.perf_counter() - t0)
-    serve(args.socket, make_mimic_handler(loaded))
+    if policy.denoising_steps is not None:
+        configure_action_steps(loaded, policy.denoising_steps)
+    logging.info("mimic-video %s loaded in %.0f s", experiment, time.perf_counter() - t0)
+    serve(socket, make_mimic_handler(loaded))
 
 
 if __name__ == "__main__":

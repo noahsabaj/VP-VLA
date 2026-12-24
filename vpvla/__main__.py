@@ -9,11 +9,11 @@ from pathlib import Path
 from typing import Any
 
 from vpvla.analysis import Run, compare_runs, offline_asm_eval
-from vpvla.config import EvalConfig, LayoutConfig, MachineConfig
+from vpvla.codec import SpecError
 from vpvla.controllers.selector import TrainingPair, TwoModelASM, train_two_model_from_runs
+from vpvla.machine import Machine
+from vpvla.resolve import read_spec
 from vpvla.runner.orchestrator import run_eval
-from vpvla.scenes import MissingDepth
-from vpvla.store import REPO_ROOT
 from vpvla.training.demos import discover_demos, summarize_demos
 from vpvla.training.export_lerobot import export_lerobot_from_roots
 from vpvla.training.export_mimic import export_mimic_from_roots
@@ -26,64 +26,18 @@ def _add_args(parser: argparse.ArgumentParser, specs: list[tuple[Any, ...]]) -> 
         parser.add_argument(*(flags if isinstance(flags, tuple) else (flags,)), **kw)
 
 
-def _repo_path(path: str | None) -> str | None:
-    """Read a command-line path from the current folder. A file in this checkout stays relative to its root."""
-    if not path:
-        return path
-    full = Path(path).absolute()
-    return str(full.relative_to(REPO_ROOT) if full.is_relative_to(REPO_ROOT) else full)
-
-
-def _eval_config(args: argparse.Namespace) -> EvalConfig:
-    """Apply only explicitly supplied CLI options to the file or dataclass defaults."""
-    if args.config:
-        cfg = EvalConfig.load(args.config)
-    elif args.name:
-        cfg = EvalConfig(name=args.name)
-    else:
-        raise SystemExit("Pass either --config FILE or --name RUN_NAME")
-    for obj, options in (
-        (
-            cfg,
-            "name controller suite tasks instruction_set gpu workers episode_steps",
-        ),
-        (cfg, "record_demos measure_energy resume spread_tasks"),
-        (cfg.planner, "task_source"),
-        (cfg.policy, "action_stride sam_refresh_every action_aggregation"),
-        (cfg.noise, "missing_depth"),
-    ):
-        for field in options.split():
-            if (value := getattr(args, field)) is not None:
-                setattr(obj, field, value)
-    # Tasks and a suite are alternatives, so a new one replaces the other from the file.
-    if args.suite is not None and args.tasks is None:
-        cfg.tasks = None
-    elif args.tasks is not None and args.suite is None:
-        cfg.suite = EvalConfig.suite
-    if args.layouts is not None:
-        episodes = args.episodes if args.episodes is not None else cfg.layouts.episodes
-        cfg.layouts = LayoutConfig.parse(args.layouts, episodes=episodes)
-    elif args.episodes is not None:
-        cfg.layouts.episodes = args.episodes
-    if args.episode_range is not None:
-        cfg.episode_range = tuple(args.episode_range)
-    for obj, field, value in (
-        (cfg.noise, "depth", args.depth_noise),
-        (cfg.noise, "rgb", args.rgb_noise),
-        (cfg.policy, "kind", args.policy),
-        (cfg.policy, "ckpt_path", _repo_path(args.ckpt)),
-        (cfg, "selector_path", _repo_path(args.selector)),
-    ):
-        if value is not None:
-            setattr(obj, field, value)
-    if args.no_videos:
-        cfg.save_videos = False
-    return cfg
-
-
 def _cmd_eval(args: argparse.Namespace) -> None:
-    cfg = _eval_config(args)
-    run_eval(cfg, MachineConfig.resolve(args.machine_config), dry_run=args.dry_run)
+    try:
+        run_eval(
+            read_spec(args.run, args.set),
+            Machine.load(args.machine_config),
+            gpu=args.gpu,
+            resume=args.resume,
+            episode_range=tuple(args.episode_range) if args.episode_range else None,
+            dry_run=args.dry_run,
+        )
+    except SpecError as exc:
+        raise SystemExit(f"vpvla eval: {exc}") from None
 
 
 def _cmd_energy_idle(args: argparse.Namespace) -> None:
@@ -154,7 +108,7 @@ def _cmd_demos(args: argparse.Namespace) -> None:
         summary = export_mimic_from_roots(
             args.roots,
             args.out,
-            REPO_ROOT / MachineConfig.resolve(args.machine_config).store,
+            Machine.load(args.machine_config).store,
             args.checkpoints,
             t5_device=args.t5_device,
         )
@@ -164,57 +118,40 @@ def _cmd_demos(args: argparse.Namespace) -> None:
 
 def _cmd_finetune(args: argparse.Namespace) -> None:
     kw = {
-        f.name: (getattr(args, f.name) or "") if f.name in ("ckpt", "config_yaml", "run_root") else getattr(args, f.name)
+        f.name: (getattr(args, f.name) or "") if f.name in ("config_yaml", "run_root") else getattr(args, f.name)
         for f in fields(FinetuneConfig)
     }
-    launch_finetune(FinetuneConfig(**kw), MachineConfig.resolve(args.machine_config), dry_run=args.dry_run)
+    launch_finetune(FinetuneConfig(**kw), Machine.load(args.machine_config), dry_run=args.dry_run)
 
 
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="vpvla", description="VP-VLA unified evaluation, analysis, and training CLI")
     sub = p.add_subparsers(dest="command", required=True)
 
-    pe = sub.add_parser("eval", help="Run an evaluation from YAML/TOML/JSON config or CLI flags")
+    pe = sub.add_parser("eval", help="Run an evaluation from its run file", allow_abbrev=False)
     _add_args(
         pe,
         [
-            ("--config", {"type": Path, "default": None}),
-            ("--machine-config", {"type": Path, "default": None}),
-            ("--name", {"type": str, "default": None}),
-            ("--controller", {"default": None, "choices": ["vla", "planner", "selector", "null"]}),
-            ("--suite", {"default": None, "choices": ["simpler", "harder", "novel", "choice"]}),
-            ("--tasks", {"nargs": "+", "default": None}),
-            ("--layouts", {"default": None}),
-            ("--episodes", {"type": int, "default": None}),
-            ("--episode-range", {"type": int, "nargs": 2, "default": None, "metavar": ("START", "END")}),
-            ("--action-stride", {"type": int, "default": None}),
-            ("--sam-refresh-every", {"type": int, "default": None}),
-            ("--action-aggregation", {"choices": ["legacy", "direct", "aligned", "gripper"], "default": None}),
-            ("--instruction-set", {"default": None}),
-            ("--depth-noise", {"default": None}),
-            ("--rgb-noise", {"default": None}),
-            ("--missing-depth", {"default": None, "choices": MissingDepth.MODES}),
-            ("--task-source", {"default": None, "choices": ["rule", "vlm"]}),
-            ("--policy", {"default": None, "choices": ["vpvla", "mimic"]}),
-            ("--ckpt", {"default": None}),
-            ("--selector", {"default": None}),
-            ("--gpu", {"type": int, "default": None}),
-            ("--workers", {"type": int, "default": None}),
+            ("run", {"type": Path, "metavar": "RUN.json", "help": "Run file, such as the ones in configs/"}),
             (
-                "--spread-tasks",
-                {"action": "store_true", "default": None, "help": "Share long tasks across evaluation workers"},
+                "--set",
+                {
+                    "action": "append",
+                    "default": [],
+                    "metavar": "PATH=VALUE",
+                    "help": "Change one setting of the run file, for example layouts.seed=31. Can be repeated",
+                },
             ),
-            ("--episode-steps", {"type": int, "default": None}),
-            ("--no-videos", {"action": "store_true", "default": None}),
-            ("--record-demos", {"action": "store_true", "default": None}),
-            ("--measure-energy", {"action": "store_true", "default": None}),
-            ("--resume", {"action": "store_true", "default": None}),
-            ("--dry-run", {"action": "store_true"}),
+            ("--machine-config", {"type": Path, "default": None, "metavar": "FILE"}),
+            ("--gpu", {"type": int, "default": 0, "metavar": "N", "help": "nvidia-smi index (default 0)"}),
+            ("--resume", {"action": "store_true", "help": "Run the episodes that this run does not have yet"}),
+            ("--episode-range", {"type": int, "nargs": 2, "default": None, "metavar": ("START", "END")}),
+            ("--dry-run", {"action": "store_true", "help": "Check the settings, show the work and start nothing"}),
         ],
     )
     pe.set_defaults(func=_cmd_eval)
 
-    psum = sub.add_parser("summarize", help="Summarize one or more v2 run directories")
+    psum = sub.add_parser("summarize", help="Summarize one or more run folders")
     psum.add_argument("runs", nargs="+")
     psum.set_defaults(func=_cmd_summarize)
 
@@ -299,7 +236,7 @@ def build_parser() -> argparse.ArgumentParser:
             ("--data-root", {"required": True}),
             ("--vp-dir", {"required": True}),
             ("--machine-config", {"type": Path, "default": None}),
-            ("--ckpt", {"default": None}),
+            ("--ckpt", {"required": True, "help": "VP-VLA checkpoint that the training starts from"}),
             ("--config-yaml", {"default": None}),
             ("--run-root", {"default": None}),
             ("--base-vlm", {"default": None, "help": "Hub id or absolute path of the Qwen3-VL base model"}),

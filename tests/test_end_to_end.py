@@ -50,212 +50,182 @@ TIMING_FIELDS = {"time", "seconds", "cpu_seconds", "wall_seconds", "controller_s
 
 PLANNER_EXPERIMENT = "w2a_bridge_planner"
 TWO_MOVES, CARROT, REASONING = "TwoStepSpoonAndCarrot-v0", "PutCarrotOnPlateInScene-v0", "NovelNotOrangeOnTowel-v0"
-SAM = {"sam_extra_args": ["--checkpoint", "models/sam/detector.pt"]}
-SELECTOR = {"controller": "selector", "selector_path": "models/selector.json", "episode_steps": 115}
+
+
+def planner(plan: str = "rule", **settings: Any) -> dict[str, Any]:
+    return {"kind": "Planner", "plan": plan, **settings}
+
+
+def vpvla(folder: str = "policy", **settings: Any) -> dict[str, Any]:
+    return {"kind": "VpVla", "ckpt": f"models/{folder}/checkpoints/steps_1_pytorch_model.pt", **settings}
+
+
+def selector(kind: str, model: str, policy: dict[str, Any], **settings: Any) -> dict[str, Any]:
+    """A selector with a VLM plan. `settings` other than `prompt` and `share_first_look` are those of its planner."""
+    own = {key: settings.pop(key) for key in ("prompt", "share_first_look") if key in settings}
+    planned = {"plan": "vlm", **settings}
+    return {"kind": kind, "planner": planned, "policy": policy, "model": f"models/{model}.json", **own}
 
 
 def layouts(seed: int, episodes: int = 2) -> dict[str, Any]:
-    return {"mode": "iid", "seed": seed, "episodes": episodes}
+    return {"kind": "IidLayouts", "seed": seed, "episodes": episodes}
 
 
-# Settings away from their defaults are ones that recorded studies used.
+def workers(count: int) -> dict[str, Any]:
+    return {"kind": "Parallel", "workers": count}
+
+
+PAPER = {"kind": "PaperLayouts"}
+QUERIES = {"action_stride": 3, "sam_refresh_every": 2, "aggregation": "aligned"}
+# Run files. Settings away from their defaults are ones that recorded studies used.
 RUNS: dict[str, dict[str, Any]] = {
     "planner_rule": {
-        "controller": "planner",
+        "controller": planner(planning_time=0.75, screw_precheck=False),
         "tasks": ["NovelEggplantOnPlate-v0", TWO_MOVES],
         "layouts": layouts(5),
-        "planner": {"planning_time": 0.75, "use_screw_precheck": False, **SAM},
-        "workers": 2,
-        "gpu": 1,
+        "execution": workers(2),
     },
     "planner_vlm": {
-        "controller": "planner",
+        "controller": planner("vlm"),
         "tasks": ["CarrotOnNearPlate-v0", TWO_MOVES, REASONING],
         "layouts": layouts(5, 1),
-        "planner": {"task_source": "vlm", **SAM},
-        "workers": 1,
     },
     # The detector is unsure about cubes, the second move puts a cube on the one that was moved, and the farther of the
     # two plates scores lower.
     "planner_stack": {
-        "controller": "planner",
+        "controller": planner("vlm"),
         "tasks": ["NovelStackOnPlate-v0", "CarrotOnFarPlate-v0"],
         "layouts": layouts(16, 3),
-        "episode_range": [1, 3],
-        "planner": {"task_source": "vlm", **SAM},
-        "workers": 1,
     },
     # Grasps that need another try in several moves, some of them where the missed cube went, and moves without a
     # straight path or without any path.
     "planner_three_moves": {
-        "controller": "planner",
+        "controller": planner("vlm", depth_noise="harsh"),
         "tasks": ["NovelThreeStep-v0", "NovelStackOnPlate-v0"],
         "layouts": layouts(17, 9),
-        "episode_range": [6, 9],
-        "noise": {"depth": "harsh"},
-        "planner": {"task_source": "vlm", **SAM},
-        "workers": 1,
     },
     "vpvla": {
-        "controller": "vla",
+        "controller": vpvla(),
         "tasks": [CARROT, TWO_MOVES],
-        "layouts": {"mode": "paper", "episodes": 2},
-        "policy": {**SAM},
+        "layouts": PAPER,
         "episode_steps": 80,
-        "workers": 1,
-        "gpu": 2,
     },
     "mimic": {
-        "controller": "vla",
+        "controller": {"kind": "MimicVideo", "denoising_steps": 10, "execute": 4},
         "tasks": [CARROT, TWO_MOVES],
-        "layouts": {"mode": "paper", "episodes": 2},
-        "policy": {"kind": "mimic", "mimic_action_steps": 10, "mimic_execute": 4},
+        "layouts": PAPER,
         "episode_steps": 80,
-        "workers": 1,
     },
     "selector_episode": {
-        **SELECTOR,
+        "controller": selector("EpisodeSelector", "selector", vpvla("tuned", action_stride=2), share_first_look=True),
         "tasks": [CARROT, TWO_MOVES, REASONING],
         "layouts": layouts(28),
-        "planner": {"task_source": "vlm"},
-        "policy": {"ckpt_path": "models/tuned/checkpoints/steps_1_pytorch_model.pt", "action_stride": 2, **SAM},
-        "workers": 1,
+        "episode_steps": 115,
     },
     "selector_moves": {
-        **SELECTOR,
-        "selector_path": "models/per_move.json",
+        "controller": selector("MoveSelector", "per_move", vpvla(**QUERIES)),
         "tasks": ["ClutteredSpoonOnTowel-v0", TWO_MOVES],
         "layouts": layouts(22),
-        "planner": {"task_source": "vlm"},
-        "policy": {"action_stride": 3, "sam_refresh_every": 2, "action_aggregation": "aligned", **SAM},
-        "per_subtask_routing": True,
-        "workers": 1,
+        "episode_steps": 115,
     },
     # The policy makes both moves. In one episode it misses the first object until its steps run out, and the planner
     # finds no path for the second.
     "selector_moves_noise": {
-        **SELECTOR,
-        "selector_path": "models/trusting.json",
+        "controller": selector("MoveSelector", "trusting", vpvla(**QUERIES), depth_noise="harsh"),
         "tasks": [TWO_MOVES],
         "layouts": layouts(22, 72),
-        "episode_range": [70, 72],
-        "noise": {"depth": "harsh"},
-        "planner": {"task_source": "vlm"},
-        "policy": {"action_stride": 3, "sam_refresh_every": 2, "action_aggregation": "aligned", **SAM},
-        "per_subtask_routing": True,
-        "workers": 1,
+        "episode_steps": 115,
     },
     # The planner fails after a missed grasp or without a path, and the policy finishes the move with an empty gripper.
     "selector_handover": {
-        **SELECTOR,
+        "controller": selector("MoveSelector", "selector", vpvla(**QUERIES), depth_noise="harsh"),
         "tasks": ["ClutteredSpoonOnTowel-v0", TWO_MOVES],
         "layouts": layouts(22, 4),
-        "noise": {"depth": "harsh"},
-        "planner": {"task_source": "vlm"},
-        "policy": {"action_stride": 3, "sam_refresh_every": 2, "action_aggregation": "aligned", **SAM},
-        "per_subtask_routing": True,
-        "workers": 1,
+        "episode_steps": 115,
     },
     # The planner cannot find the target with the object in its gripper, and the policy places it.
     "selector_handover_holding": {
-        **SELECTOR,
+        "controller": selector("MoveSelector", "selector", vpvla(**QUERIES), missing_depth="target"),
         "tasks": ["ClutteredSpoonOnTowel-v0", TWO_MOVES],
         "layouts": layouts(22, 4),
-        "noise": {"missing_depth": "target"},
-        "planner": {"task_source": "vlm"},
-        "policy": {"action_stride": 3, "sam_refresh_every": 2, "action_aggregation": "aligned", **SAM},
-        "per_subtask_routing": True,
-        "workers": 1,
+        "episode_steps": 115,
     },
     "depth_noise": {
-        "controller": "planner",
+        "controller": planner(depth_noise="harsh", missing_depth="target", completion="monocular"),
         "tasks": ["NovelEggplantOnPlate-v0", TWO_MOVES],
         "layouts": layouts(7, 10),
-        "episode_range": [7, 9],
-        "noise": {"depth": "harsh", "missing_depth": "target"},
-        "planner": {"depth_completion": "monocular", **SAM},
-        "workers": 1,
     },
     "depth_partial": {
-        "controller": "planner",
+        "controller": planner(missing_depth="target_mixed_80", completion="monocular"),
         "tasks": ["NovelEggplantOnPlate-v0"],
         "layouts": layouts(5),
-        "noise": {"missing_depth": "target_mixed_80"},
-        "planner": {"depth_completion": "monocular", **SAM},
-        "workers": 1,
     },
     "second_view": {
-        "controller": "planner",
+        "controller": planner("vlm", missing_depth="target_mixed_80", completion="second_shared"),
         "tasks": ["NovelEggplantOnPlate-v0", TWO_MOVES],
         "layouts": layouts(5),
-        "noise": {"missing_depth": "target_mixed_80"},
-        "planner": {"task_source": "vlm", "depth_completion": "second_shared", **SAM},
-        "workers": 1,
     },
     "second_view_clear": {
-        "controller": "planner",
+        "controller": planner(missing_depth="target_mixed_80", completion="second_view"),
         "tasks": ["NovelEggplantOnPlate-v0"],
         "layouts": layouts(5),
-        "noise": {"missing_depth": "target_mixed_80"},
-        "planner": {"depth_completion": "second_view", **SAM},
-        "workers": 1,
     },
     # The stand-in simulator lets both workers of these two runs step together, so their requests overlap.
     "policy_workers": {
-        "controller": "vla",
+        "controller": vpvla("narrow", action_stride=2, aggregation="gripper"),
         "tasks": [CARROT],
         "layouts": layouts(28, 4),
-        "instruction_set": "synonyms",
-        "policy": {
-            "ckpt_path": "models/narrow/checkpoints/steps_1_pytorch_model.pt",
-            "action_stride": 2,
-            "action_aggregation": "gripper",
-            **SAM,
-        },
+        "instructions": "synonyms",
         "episode_steps": 60,
         "save_videos": False,
-        "workers": 2,
+        "execution": workers(2),
     },
     "mimic_workers": {
-        "controller": "vla",
+        "controller": {
+            "kind": "MimicVideo",
+            "weights": {
+                "experiment": PLANNER_EXPERIMENT,
+                "action_model": f"models/mimic/action_decoder/{PLANNER_EXPERIMENT}_{ACTION_ITERATION}.pt",
+                "stats": "models/mimic/dataset_statistics/bridge.json",
+            },
+        },
         "tasks": [CARROT, TWO_MOVES],
-        "layouts": {"mode": "paper", "episodes": 2},
-        "policy": {"kind": "mimic", "policy_extra_args": ["--experiment", PLANNER_EXPERIMENT]},
+        "layouts": PAPER,
         "episode_steps": 80,
-        "workers": 2,
+        "execution": workers(2),
     },
     # The policy starts without the plan, and earlier outcomes of a request replace the model of the policy.
     "selector_calibrated": {
-        **SELECTOR,
-        "selector_path": "models/calibrated.json",
+        "controller": selector(
+            "EpisodeSelector", "calibrated", vpvla(action_stride=4, aggregation="direct"), missing_depth="target"
+        ),
         "tasks": [CARROT, "ClutteredSpoonOnTowel-v0", TWO_MOVES],
         "layouts": layouts(28),
-        "noise": {"missing_depth": "target"},
-        "planner": {"task_source": "vlm"},
-        "policy": {"action_stride": 4, "action_aggregation": "direct", "handoff_first_look": False, **SAM},
-        "workers": 1,
+        "episode_steps": 115,
     },
     "selector_whole_prompt": {
-        **SELECTOR,
-        "selector_path": "models/per_task.json",
+        "controller": selector("MoveSelector", "per_task", vpvla(action_stride=2), prompt="episode"),
         "tasks": ["ClutteredSpoonOnTowel-v0", TWO_MOVES],
         "layouts": layouts(22),
-        "planner": {"task_source": "vlm"},
-        "policy": {"action_stride": 2, **SAM},
-        "per_subtask_routing": True,
-        "subtask_prompt": "episode",
-        "workers": 1,
+        "episode_steps": 115,
     },
     # The test stops this run in its second episode and finishes it with --resume. Its golden files are written
     # without the interruption, and hold only what both ways have in common.
     "interrupted": {
-        "controller": "planner",
+        "controller": planner(missing_depth="target_mixed_80", completion="target_plane"),
         "tasks": ["ClutteredCarrotOnPlate-v0", TWO_MOVES],
         "layouts": layouts(5),
-        "noise": {"missing_depth": "target_mixed_80"},
-        "planner": {"depth_completion": "target_plane", **SAM},
-        "workers": 1,
     },
+}
+OPTIONS: dict[str, list[str]] = {
+    "planner_rule": ["--gpu", "1"],
+    "planner_stack": ["--episode-range", "1", "3"],
+    "planner_three_moves": ["--episode-range", "6", "9"],
+    "vpvla": ["--episode-range", "0", "2", "--gpu", "2"],
+    "mimic": ["--episode-range", "0", "2"],
+    "selector_moves_noise": ["--episode-range", "70", "72"],
+    "depth_noise": ["--episode-range", "7", "9"],
+    "mimic_workers": ["--episode-range", "0", "2"],
 }
 INTERRUPTED_SECTIONS = ("inputs", "processes", "episodes", "gripper")
 
@@ -279,7 +249,7 @@ def label(text: str) -> Any:
     return torch.tensor([*text.encode().ljust(32, b"\0")], dtype=torch.uint8)
 
 
-def write_policy(folder: Path, name: str, low: float, high: float, base_vlm: Path, *, turn: float = 0.05) -> Path:
+def write_policy(folder: Path, name: str, low: float, high: float, base_vlm: Path, *, turn: float = 0.05) -> None:
     """A QwenOFT checkpoint whose real action head passes on the actions that the stand-in backbone encodes.
 
     `low` and `high` are the meters that a normalized motion of -1 and 1 stands for, and `turn` the radians for 1.
@@ -329,7 +299,6 @@ def write_policy(folder: Path, name: str, low: float, high: float, base_vlm: Pat
     # Another dataset comes first, as in a checkpoint that was trained on a mixture.
     datasets = {"oxe_rt1": statistics(-0.1, 0.1), "oxe_bridge": statistics(low, high)}
     write_json(folder / "dataset_statistics.json", datasets)
-    return checkpoint
 
 
 class Lab:
@@ -369,10 +338,16 @@ class Lab:
 
         vlm = self.repo / "playground" / "Pretrained_models" / "Qwen3-VL-4B-Instruct"
         write_json(vlm / "config.json", {"_name_or_path": "Qwen3-VL-4B-Instruct"})
+        # A hub model, whose main branch has moved on since the first download
+        hub = self.root / ".cache/huggingface/hub/models--depth-anything--Depth-Anything-V2-Small-hf"
+        for revision in ("1111aaaa", "2222bbbb"):
+            write_json(hub / "snapshots" / revision / "config.json", {"revision": revision})
+        (hub / "refs").mkdir()
+        (hub / "refs" / "main").write_text("2222bbbb")
         models = self.repo / "models"
         base = models / "Qwen3-VL-policy-base"
         write_json(base / "config.json", {"_name_or_path": base.name})
-        checkpoint = write_policy(models / "policy", "VP-VLA", -0.03, 0.036, base)
+        write_policy(models / "policy", "VP-VLA", -0.03, 0.036, base)
         write_policy(models / "tuned", "VP-VLA tuned", -0.06, 0.05, base)
         # The client must clip these motions, and the turns are large enough to tell Euler angles from an axis angle.
         write_policy(models / "narrow", "VP-VLA narrow", -0.028, 0.026, base, turn=0.5)
@@ -419,7 +394,7 @@ class Lab:
             "simplerenv_path": str(self.root / "SimplerEnv"),
             "mimic_checkpoints": str(mimic),
             "runs_dir": str(self.root / "runs"),
-            "default_ckpt": str(checkpoint),
+            "sam31_checkpoint": str(models / "sam" / "detector.pt"),
         }
         self.machine = write_json(self.root / "machine.json", machine)
 
@@ -430,23 +405,29 @@ class Lab:
         for key, actions in load_golden(name)[1].items() if self.follow_golden else ():
             task, _, episode = key.split("/")
             actions.tofile(trace / f"{task.split('-')[0]}.{episode}.golden")
-        config = write_json(self.root / "configs" / f"{name}.json", {"name": name, **RUNS[name]})
+        run = {"name": name, "execution": workers(1), **RUNS[name]}
+        file = write_json(self.root / "configs" / f"{name}.json", run)
         env = {key: os.environ[key] for key in ("LANG", "LC_ALL", "LD_LIBRARY_PATH") if key in os.environ}
         env |= {
             "PATH": f"{self.root / 'bin'}:/usr/bin:/bin",
             "HOME": str(self.root),
             "TMPDIR": str(self.temporary / name),
             "E2E_TRACE": str(trace),
-            "E2E_WORKERS": str(RUNS[name]["workers"]),
+            "E2E_WORKERS": str(run["execution"]["workers"]),
+            "E2E_SIMULATOR": str(self.root / "SimplerEnv"),
             "E2E_ACTION_TOLERANCE": str(ACTION_TOLERANCE),
-            "HF_HUB_OFFLINE": "1",  # a missing model must fail here and never be downloaded
             "TORCHDYNAMO_DISABLE": "1",  # torch.compile would need a C compiler
             **dict.fromkeys(("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS"), "1"),
         }
-        command = [sys.executable, "-m", "vpvla", "eval", "--config", config, "--machine-config", self.machine]
+        command = [sys.executable, "-m", "vpvla", "eval", file, "--machine-config", self.machine]
         with (trace / "eval.log").open("a") as log:
             return subprocess.Popen(
-                [*command, *options], cwd=self.repo, env=env, stdout=log, stderr=log, start_new_session=True
+                [*command, *OPTIONS.get(name, []), *options],
+                cwd=self.repo,
+                env=env,
+                stdout=log,
+                stderr=log,
+                start_new_session=True,
             )
 
     def evaluate(self, name: str, *, interrupt: bool = False) -> tuple[dict[str, Any], dict[str, np.ndarray]]:
@@ -522,14 +503,13 @@ class Lab:
             batches = [event for event in rest if event["event"] == "batch"]
             batched |= {start["module"]} if batches else set()
             calls.setdefault(start["module"], []).extend(e for e in rest if e not in loaded and e not in batches)
-        inputs = json.loads((run_dir / "run.json").read_text())["provenance"]["inputs"]
         records = [json.loads(line) for line in (run_dir / "episodes.jsonl").read_text().splitlines()]
         actions = {}
         for record in records:
             file = self.root / "traces" / name / f"{record['task'].split('-')[0]}.{record['episode_id']}.f32"
             actions[record["episode_key"]] = np.fromfile(file, dtype=np.float32).reshape(-1, 7)
         found = {
-            "inputs": {key: self._relative(value) for key, value in sorted(inputs.items())},
+            "inputs": self._inputs(run_dir / "run.json"),
             "processes": sorted(processes, key=json.dumps),
             **self._mps_daemon(name, pipes),
             **({"batched": sorted(batched)} if batched else {}),
@@ -548,12 +528,18 @@ class Lab:
         assert clients == {folder for folder, _ in commands}
         return {"mps_daemon": [command for _, command in commands]} if commands else {}
 
-    def _relative(self, value: dict[str, Any]) -> str:
-        if "path" not in value:
-            return value["model_id"]
-        path = Path(value["path"])
-        assert value["sha256"] == hashlib.sha256(path.read_bytes()).hexdigest(), path
-        return str(path.relative_to(self.repo))
+    def _inputs(self, manifest: Path) -> dict[str, str]:
+        """Every recorded model file, in the repository or in the hub cache."""
+        found, hub = {}, self.root / ".cache/huggingface/hub"
+        for role, entry in sorted(json.loads(manifest.read_text())["inputs"].items()):
+            path = Path(entry["path"])
+            assert entry["revision"] == (path.name if path.is_relative_to(hub) else None)
+            for name, digest in entry["sha256"].items():
+                file = path / name if path.is_dir() else path
+                assert digest == hashlib.sha256(file.read_bytes()).hexdigest(), file
+                key = f"{role}/{name}" if path.is_dir() else role
+                found[key] = str(file.relative_to(hub if path.is_relative_to(hub) else self.repo))
+        return found
 
 
 def counted(events: list[dict[str, Any]]) -> list[dict[str, Any]]:

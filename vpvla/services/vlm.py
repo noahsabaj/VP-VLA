@@ -20,9 +20,7 @@ import numpy as np
 
 from vpvla.processes import exit_with_launcher
 
-from .rpc import ServiceClient, enable_tf32, serve, service_parser
-
-DEFAULT_VLM_PATH = "./playground/Pretrained_models/Qwen3-VL-4B-Instruct"
+from .rpc import ServiceClient, enable_tf32, serve, service_args
 
 VLM_SYSTEM_MESSAGE = (
     "You are a robotic manipulation reasoning assistant. Follow all rules strictly. Output VALID JSON ONLY."
@@ -450,12 +448,10 @@ class VLMClient(ServiceClient):
 
 
 def main() -> None:
-    parser = service_parser()
-    parser.add_argument("--max-batch-size", type=int, required=True)
-    args = parser.parse_args()
+    run, socket = service_args()
     enable_tf32()
-    model = VLMModel(DEFAULT_VLM_PATH)
-    serve(args.socket, make_vlm_handler(model), make_vlm_batch_handler(model), args.max_batch_size)
+    model = VLMModel(str(run.inputs["vlm"].path))
+    serve(socket, make_vlm_handler(model), make_vlm_batch_handler(model), run.spec.execution.workers)
 
 
 if __name__ == "__main__":

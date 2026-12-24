@@ -10,11 +10,10 @@ from typing import Any
 
 import numpy as np
 
-from vpvla.config import DEFAULT_DEPTH_MODEL
 from vpvla.processes import exit_with_launcher
 
 from .cache import LruCache, image_digest
-from .rpc import ServiceClient, enable_tf32, serve, service_parser
+from .rpc import ServiceClient, enable_tf32, serve, service_args
 
 
 def align_monocular_depth(
@@ -79,14 +78,14 @@ def align_monocular_depth(
 class DepthModel:
     """HuggingFace monocular depth estimator with LRU frame cache and bf16 inference."""
 
-    def __init__(self, model_id: str, cache_size: int = 16) -> None:
+    def __init__(self, folder: str, cache_size: int = 16) -> None:
         import torch
         from transformers import AutoImageProcessor, AutoModelForDepthEstimation
 
         self._cache = LruCache(cache_size)
-        logging.info("Loading monocular depth model %s", model_id)
-        self.processor = AutoImageProcessor.from_pretrained(model_id)
-        self.model = AutoModelForDepthEstimation.from_pretrained(model_id).to("cuda").eval()
+        logging.info("Loading monocular depth model %s", folder)
+        self.processor = AutoImageProcessor.from_pretrained(folder)
+        self.model = AutoModelForDepthEstimation.from_pretrained(folder).to("cuda").eval()
         self._use_bf16 = torch.cuda.is_available()
 
     def predict(self, image: np.ndarray) -> np.ndarray:
@@ -133,9 +132,9 @@ class DepthClient(ServiceClient):
 
 
 def main() -> None:
-    args = service_parser().parse_args()
+    run, socket = service_args()
     enable_tf32()
-    serve(args.socket, make_depth_handler(DepthModel(DEFAULT_DEPTH_MODEL)))
+    serve(socket, make_depth_handler(DepthModel(str(run.inputs["depth"].path))))
 
 
 if __name__ == "__main__":

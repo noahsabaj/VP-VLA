@@ -7,8 +7,8 @@ case "$mode" in
     status|sync|inputs) if (( $# )); then echo "Unexpected arguments for $mode." >&2; exit 2; fi ;;
     pin) if [[ $# -gt 1 || ( $# -eq 1 && ! $1 =~ ^[a-f0-9]{7,40}$ ) ]]; then echo 'Expected pin [COMMIT].' >&2; exit 2; fi ;;
     env) if [[ $# -gt 1 || ( $# -eq 1 && $1 != --core ) ]]; then echo 'Expected env [--core].' >&2; exit 2; fi ;;
-    eval) if [[ $# -eq 0 || ( $# -eq 1 && $1 == --core ) ]]; then echo 'Pass evaluation arguments after eval.' >&2; exit 2; fi ;;
-    *) echo 'Usage: scripts/yilab.sh [status|sync|inputs|pin [COMMIT]|env [--core]|eval [--core] ARGS...]' >&2; exit 2 ;;
+    eval) if [[ $# -eq 0 || ( $# -eq 1 && $1 == --core ) ]]; then echo 'Pass a run file after eval.' >&2; exit 2; fi ;;
+    *) echo 'Usage: scripts/yilab.sh [status|sync|inputs|pin [COMMIT]|env [--core]|eval [--core] RUN.json [OPTIONS...]]' >&2; exit 2 ;;
 esac
 cd "$(dirname "$0")/.."
 host="${YILAB_HOST:-yilab}"

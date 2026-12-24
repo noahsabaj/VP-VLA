@@ -10,8 +10,8 @@ import subprocess
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from vpvla.config import MachineConfig
-from vpvla.store import REPO_ROOT, file_digest
+from vpvla.machine import Machine
+from vpvla.store import file_digest
 
 ROLES = ("simpler", "starvla", "sam31", "vlm", "mimic")
 PACKAGES = (
@@ -63,11 +63,9 @@ print(json.dumps(result,sort_keys=True))
 """
 
 
-def inspect_python(executable: str):
-    if os.sep in executable:
-        executable = str(REPO_ROOT / executable)
-    if not executable or not shutil.which(executable):
-        return {"available": False}
+def inspect_python(executable: Path) -> dict[str, str]:
+    if not shutil.which(executable):
+        return {}
     env = dict(os.environ, CUDA_VISIBLE_DEVICES="")
     process = subprocess.run(
         [executable, "-B", "-c", INSPECT, *PACKAGES], text=True, capture_output=True, env=env, check=True, timeout=45
@@ -75,10 +73,11 @@ def inspect_python(executable: str):
     return json.loads(process.stdout)
 
 
-def inventory(machine: MachineConfig, roles=ROLES):
+def inventory(machine: Machine, roles=ROLES) -> dict[str, dict[str, str]]:
+    """Package versions of each interpreter. The entry of one that does not exist is empty."""
     if not set(roles) <= set(ROLES):
         raise ValueError("Unknown interpreter role")
-    commands = {name: getattr(machine, name + "_python") for name in sorted(set(roles))}
+    commands = {name: machine.python(name) for name in sorted(set(roles))}
     # Do not resolve interpreter symlinks: two venvs may use the same Python binary.
     with ThreadPoolExecutor(max_workers=len(ROLES)) as pool:
         pending = {cmd: pool.submit(inspect_python, cmd) for cmd in set(commands.values())}
@@ -127,8 +126,8 @@ def main():
             parser.error("Check model files and software versions separately")
         verify_inputs(*args.verify_inputs)
         return
-    machine = MachineConfig.resolve()
-    if args.core_versions and machine.simpler_python != machine.starvla_python:
+    machine = Machine.load()
+    if args.core_versions and machine.python("simpler") != machine.python("starvla"):
         parser.error("The combined profile needs one shared simulator and policy interpreter")
     observed = inventory(machine)
     if not args.check:

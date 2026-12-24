@@ -9,9 +9,9 @@ from typing import Any
 
 import numpy as np
 
-from vpvla.config import EvalConfig
 from vpvla.scenes import fixed_layout_group, get_task, suite_tasks
 from vpvla.schema import EpisodeRecord, load_episodes, matched_keys, task_from_episode_key
+from vpvla.spec import EpisodeSelector, MoveSelector
 from vpvla.store import atomic_write
 
 from .base import GRIPPER_OPEN, Episode, Frame, Move, Session, StepAction
@@ -367,15 +367,10 @@ class SelectorController:
     planner: PickAndPlaceController
     policy: VpvlaPolicyController | MimicPolicyController
     asm: TwoModelASM
-    settings: EvalConfig
-
-    def __post_init__(self) -> None:
-        settings = self.settings
-        if self.asm.calibration is not None and (settings.policy.handoff_first_look or settings.per_subtask_routing):
-            raise ValueError("Calibrated full-request routing needs independent controllers and one initial decision")
+    settings: EpisodeSelector | MoveSelector
 
     def start(self, episode: Episode) -> Session:
-        return (PerMoveRouting if self.settings.per_subtask_routing else WholeEpisodeChoice)(self, episode)
+        return (PerMoveRouting if isinstance(self.settings, MoveSelector) else WholeEpisodeChoice)(self, episode)
 
     def route(self, episode: Episode, evidence: dict[str, Any], moves: tuple[Move, ...]) -> dict[str, Any]:
         route = self.asm.decide(evidence, task_from_episode_key(episode.key), episode.instruction)
@@ -392,9 +387,7 @@ class WholeEpisodeChoice:
         self.driver: Session = self.planned
         if self.route["choice"] == "vla":
             # The policy's own VLM plans again, unless VP-VLA may start from the only move that the planner's VLM found.
-            settings = selector.settings
-            shared = settings.policy.handoff_first_look and settings.planner.task_source == "vlm"
-            if shared and settings.policy.kind == "vpvla" and len(moves) == 1:
+            if selector.settings.share_first_look and len(moves) == 1:
                 self.driver = selector.policy.start_move(episode.first, moves[0], episode.instruction, holding=False)
             else:
                 self.driver = selector.policy.start(episode)
@@ -436,7 +429,7 @@ class PerMoveRouting:
     def _start_policy(self, frame: Frame, *, holding: bool) -> None:
         policy = self.selector.policy
         if self.moves:
-            atomic = self.selector.settings.subtask_prompt == "atomic"
+            atomic = self.selector.settings.prompt == "atomic"
             instruction = self.moves[0].instruction if atomic else self.episode.instruction
             self.sessions.append(policy.start_move(frame, self.moves[0], instruction, holding=holding))
         else:

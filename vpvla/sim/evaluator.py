@@ -8,7 +8,6 @@ from typing import Any
 
 import numpy as np
 
-from vpvla.config import EvalConfig
 from vpvla.controllers.base import Controller
 from vpvla.policy_io import FPS
 from vpvla.scenes import instruction_for
@@ -16,6 +15,7 @@ from vpvla.schema import EpisodeRecord, append_episode, make_episode_key
 from vpvla.sim.adapter import EpisodeCameras, SimplerAdapter
 from vpvla.sim.energy import GPUEnergy
 from vpvla.sim.timing import METER
+from vpvla.spec import EvalSpec, IidLayouts
 from vpvla.training.demos import DemoRecorder
 
 
@@ -29,7 +29,7 @@ def _write_video(path: Path, frames: list[np.ndarray]) -> None:
 def evaluate_episode(
     adapter: SimplerAdapter,
     controller: Controller,
-    spec: EvalConfig,
+    spec: EvalSpec,
     episode_id: int,
     out: Path,
     *,
@@ -39,11 +39,12 @@ def evaluate_episode(
 ) -> EpisodeRecord:
     """Run one episode of the adapter's task, append its record to `out`, and return it."""
     task = adapter.spec.name
-    layout = {"layout_seed": spec.layouts.seed, "layout_per_episode": spec.layouts.per_episode}
+    seed = spec.layouts.seed if isinstance(spec.layouts, IidLayouts) else None
+    layout = {"layout_seed": seed, "layout_per_episode": seed is not None}
     key = make_episode_key(task, **layout, episode_id=episode_id)
-    cameras = EpisodeCameras(spec.noise, bank, key)
-    instruction = instruction_for(spec.instruction_set, task)
-    episode = adapter.reset(episode_id, key, spec.layouts.seed, instruction, cameras)
+    cameras = EpisodeCameras(spec, bank, key)
+    instruction = instruction_for(spec.instructions, task)
+    episode = adapter.reset(episode_id, key, seed, instruction, cameras)
     frame = episode.first
     pictures = [frame.rgb]
 

@@ -231,7 +231,8 @@ class _Pixels(torch.Tensor):
 
 class AutoImageProcessor:
     @classmethod
-    def from_pretrained(cls, model_id):
+    def from_pretrained(cls, folder):
+        assert (Path(folder) / "config.json").is_file()
         return cls()
 
     def __call__(self, images, return_tensors):
@@ -241,8 +242,8 @@ class AutoImageProcessor:
 
 class AutoModelForDepthEstimation(PreTrainedModel):
     @classmethod
-    def from_pretrained(cls, model_id):
-        trace.record_load(model=model_id)
+    def from_pretrained(cls, folder):
+        trace.record_load(model="/".join(Path(folder).parts[-3:]))
         return cls(PretrainedConfig())
 
     def forward(self, pixel_values):

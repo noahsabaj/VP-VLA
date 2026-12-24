@@ -1,0 +1,28 @@
+{
+  "name": "sweep_handoff_on",
+  "controller": {
+    "kind": "EpisodeSelector",
+    "planner": {
+      "kind": "Planner",
+      "plan": "vlm",
+      "planning_time": 0.75,
+      "depth_noise": "harsh"
+    },
+    "policy": {
+      "kind": "VpVla",
+      "ckpt": "/data2/noah/marriage/runs/vlapl/checkpoints/steps_20000_pytorch_model.pt",
+      "sam_refresh_every": 2
+    },
+    "model": "/data2/noah/paper_runs/models/asm_unified_seen.json",
+    "share_first_look": true
+  },
+  "tasks": [
+    "simpler"
+  ],
+  "layouts": {
+    "kind": "IidLayouts",
+    "seed": 16,
+    "episodes": 100
+  },
+  "save_videos": false
+}

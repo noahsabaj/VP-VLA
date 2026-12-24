@@ -7,10 +7,10 @@ from typing import Any
 
 import numpy as np
 
-from vpvla.config import EvalConfig
 from vpvla.policy_io import FINGER_CLOSED, FINGER_OPEN
 from vpvla.services.depth import DepthClient, align_monocular_depth
 from vpvla.services.sam31 import SAMClient
+from vpvla.spec import Planner
 
 from .base import Frame, Ref
 from .geometry import CameraView, depth_roughness, short_width
@@ -62,7 +62,7 @@ class ObjectLocalizer:
 
     sam: SAMClient
     depth: DepthClient | None
-    settings: EvalConfig
+    settings: Planner
 
     def locate(
         self,
@@ -126,8 +126,8 @@ class ObjectLocalizer:
             return None
 
         center = np.median(pts[:, :2], axis=0)
-        target_plane = self.settings.planner.depth_completion == "target_plane"
-        measure_shift = self.settings.noise.missing_depth == "target_mixed_80"
+        target_plane = self.settings.completion == "target_plane"
+        measure_shift = self.settings.missing_depth == "target_mixed_80"
         if which == "place" and (target_plane or (measure_shift and features is not None)):
             corrected = view.horizontal_center(mask, pts)
             if features is not None:

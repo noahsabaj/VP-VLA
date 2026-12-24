@@ -1,0 +1,19 @@
+{
+  "name": "target_side_80_plane",
+  "controller": {
+    "kind": "Planner",
+    "plan": "vlm",
+    "planning_time": 0.75,
+    "missing_depth": "target_side_80",
+    "completion": "target_plane"
+  },
+  "tasks": [
+    "novel"
+  ],
+  "layouts": {
+    "kind": "IidLayouts",
+    "seed": 27,
+    "episodes": 32
+  },
+  "save_videos": false
+}

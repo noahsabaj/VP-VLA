@@ -1,0 +1,19 @@
+{
+  "name": "ablation_t1_miss_monodepth",
+  "controller": {
+    "kind": "Planner",
+    "plan": "vlm",
+    "planning_time": 0.75,
+    "missing_depth": "target",
+    "completion": "monocular"
+  },
+  "tasks": [
+    "simpler"
+  ],
+  "layouts": {
+    "kind": "IidLayouts",
+    "seed": 16,
+    "episodes": 100
+  },
+  "save_videos": false
+}

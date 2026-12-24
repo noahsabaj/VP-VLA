@@ -8,7 +8,6 @@ from typing import Any
 
 import numpy as np
 
-from vpvla.config import PolicyConfig
 from vpvla.policy_io import LOOKAHEAD, MOTION, ActionRange, decode_action, policy_input, resize_for_serving
 from vpvla.services.policy import PolicyClient
 from vpvla.services.sam31 import SAMClient
@@ -20,6 +19,7 @@ from vpvla.services.visual_prompts import (
     split_subtasks,
 )
 from vpvla.services.vlm import VLMClient, clean_mark
+from vpvla.spec import VpVla
 
 from .base import Episode, Frame, Move, StepAction
 
@@ -41,12 +41,12 @@ class VpvlaPolicyController:
     sam: SAMClient
     vlm: VLMClient
     actions: ActionRange
-    settings: PolicyConfig
+    settings: VpVla
 
     @property
     def averages(self) -> bool:
         """Whether forecasts are averaged. The original way needs a query at every step, and equals the aligned one."""
-        mode = self.settings.action_aggregation
+        mode = self.settings.aggregation
         return mode in ("aligned", "gripper") or (mode == "legacy" and self.settings.action_stride == 1)
 
     def start(self, episode: Episode) -> VpvlaSession:
@@ -148,7 +148,7 @@ class VpvlaSession:
         commands = []
         for t in range(step, step + min(stride, len(chunk))):
             mixed = mix_forecasts(np.stack([c[t - origin] for origin, c in self.chunks if t - origin < len(c)]))
-            if self.settings.action_aggregation == "gripper":
+            if self.settings.aggregation == "gripper":
                 mixed[: len(MOTION)] = chunk[t - step, : len(MOTION)]
             commands.append(mixed)
         return np.stack(commands)

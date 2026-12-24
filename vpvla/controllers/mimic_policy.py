@@ -8,9 +8,9 @@ from typing import Any
 
 import numpy as np
 
-from vpvla.config import PolicyConfig
 from vpvla.policy_io import finger_opening
 from vpvla.services.mimic_video import CONTROL_MODE, IMAGE_HORIZON, MimicClient
+from vpvla.spec import MimicVideo
 
 from .base import Episode, Frame, StepAction
 
@@ -18,7 +18,7 @@ from .base import Episode, Frame, StepAction
 @dataclass(frozen=True)
 class MimicPolicyController:
     client: MimicClient
-    settings: PolicyConfig
+    settings: MimicVideo
 
     def start(self, episode: Episode) -> MimicSession:
         """Drive the whole episode. The policy has no way to start in the middle of one."""
@@ -42,7 +42,7 @@ class MimicSession:
         self.pictures.append(frame.rgb)
         position, quaternion = frame.robot.ee_pose[:3], frame.robot.ee_pose[3:]
         if not self.chunk:
-            opening, execute = finger_opening(frame.robot.finger_mean), self.policy.settings.mimic_execute
+            opening, execute = finger_opening(frame.robot.finger_mean), self.policy.settings.execute
             pictures = np.stack(self.pictures)
             targets, grips = self.policy.client.infer(pictures, position, quaternion, opening, self.instruction)
             if len(targets) < execute:

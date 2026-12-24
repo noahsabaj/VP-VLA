@@ -21,7 +21,6 @@ dependencies = [
     "msgpack",
     "numpy",
     "pyyaml",
-    "tomli; python_version < '3.11'",
     "websockets>=15",
 ]
 

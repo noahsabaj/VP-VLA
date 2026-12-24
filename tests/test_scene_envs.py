@@ -10,9 +10,9 @@ from typing import Any
 
 import numpy as np
 import pytest
+from helpers import make_cameras
 
 import vpvla.scenes
-from vpvla.config import NoiseConfig
 from vpvla.controllers.base import Episode, Executed, Frame, StepAction
 from vpvla.controllers.geometry import mat_to_pose, pose_to_mat
 from vpvla.scenes import CUSTOM_TASKS, DepthNoise, RGBNoise, fixed_layouts, get_task, random_layout
@@ -324,7 +324,7 @@ def raw_scene(monkeypatch):
 
 
 def _frame(scene: SimpleNamespace, step: int = 0, last: Executed | None = None, **noise: str) -> Frame:
-    return extract_frame(scene.env, scene.raw, step, last, EpisodeCameras(NoiseConfig(**noise), None, "task/e1/0"))
+    return extract_frame(scene.env, scene.raw, step, last, make_cameras("task/e1/0", **noise))
 
 
 def test_a_frame_is_expressed_in_the_robot_base_frame(raw_scene) -> None:
@@ -360,7 +360,7 @@ def test_the_simulator_changes_no_earlier_frame(raw_scene) -> None:
 def test_camera_noise_reaches_every_picture_of_the_episode(raw_scene) -> None:
     clean = raw_scene.raw["image"][CAMERA_NAME]["rgb"]
     assert _frame(raw_scene).rgb is clean
-    cameras = EpisodeCameras(NoiseConfig(rgb="harsh", depth="harsh"), None, "task/e1/0")
+    cameras = make_cameras("task/e1/0", rgb_noise="harsh", depth_noise="harsh")
     colors, depth = RGBNoise("harsh", "task/e1/0"), DepthNoise("harsh", "task/e1/0")
     raw_depth = np.full((4, 6), 0.5)
     for step in range(2):
@@ -399,7 +399,7 @@ def test_the_adapter_says_what_was_executed(raw_scene) -> None:
     adapter._orig_xy_configs = adapter._orig_quat_configs = []
 
     def cameras() -> EpisodeCameras:
-        return EpisodeCameras(NoiseConfig(), None, "k/e1/0")
+        return make_cameras("k/e1/0")
 
     episode = adapter.reset(3, "k/e1/0", None, None, cameras())
     assert (episode.key, episode.instruction) == ("k/e1/0", "put the spoon on the towel")

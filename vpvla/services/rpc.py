@@ -27,7 +27,9 @@ from typing import Any
 
 import numpy as np
 
+from vpvla.codec import load
 from vpvla.sim.timing import METER
+from vpvla.spec import Manifest
 
 SHM_THRESHOLD_BYTES = 32_768
 # A POSIX shared-memory name: macOS permits 31 characters with the leading slash (PSHMNAMLEN), Linux 255.
@@ -426,12 +428,14 @@ class ServiceClient:
         self._rpc = RpcClient(socket, self.KIND)
 
 
-def service_parser() -> argparse.ArgumentParser:
-    """What every model server is told."""
+def service_args() -> tuple[Manifest, Path]:
+    """What every model server is told: the resolved run, and where to listen."""
     logging.basicConfig(level=logging.INFO, force=True)
     parser = argparse.ArgumentParser()
+    parser.add_argument("--run", type=Path, required=True, help="run.json of this launch")
     parser.add_argument("--socket", type=Path, required=True, help="Where to listen")
-    return parser
+    args = parser.parse_args()
+    return load(Manifest, args.run), args.socket
 
 
 def enable_tf32() -> None:

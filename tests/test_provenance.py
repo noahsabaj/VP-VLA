@@ -1,159 +1,109 @@
-"""Regression tests for cross-host drift, replay alignment, and safe resumption."""
+"""Tests for cross-host drift, the identity of a run, and safe resumption."""
 
 from __future__ import annotations
 
 import json
-import os
 import re
-from dataclasses import replace
+import subprocess
+import sys
+from collections.abc import Iterator
+from dataclasses import fields, is_dataclass, replace
 from pathlib import Path
+from typing import Any
 
 import pytest
-from helpers import policy_config, write_checkpoint
+from helpers import (
+    SPOON_TASK,
+    make_host,
+    make_manifest,
+    make_spec,
+    make_trial,
+    policy_config,
+    write_checkpoint,
+    write_run,
+)
 
-from vpvla.__main__ import _eval_config, build_parser
+from vpvla import resolve
 from vpvla.analysis import Run, compare_runs
-from vpvla.config import EvalConfig, LayoutConfig, MachineConfig, NoiseConfig
-from vpvla.provenance import (
-    check_identity,
-    checkout,
-    eval_provenance,
-    provenance,
-    require_clean,
-    run_lock,
-    source_digest,
-)
+from vpvla.codec import SpecError, differences, dump, load
+from vpvla.environment import difference, inventory
+from vpvla.machine import Machine
+from vpvla.policy_io import CONFIG_FILE, STATISTICS_FILE
+from vpvla.provenance import file_digest, read_source, run_lock
+from vpvla.resolve import find_inputs, read_inputs
 from vpvla.runner import orchestrator
-from vpvla.schema import (
-    EpisodeRecord,
-    RunManifest,
-    append_episode,
-    current_git_commit,
-    matched_keys,
-    read_manifest,
-    write_manifest,
+from vpvla.schema import EpisodeRecord, append_episode, matched_keys, read_manifest
+from vpvla.services.mimic_video import ACTION_ITERATION, EXPERIMENT, VIDEO_MODEL
+from vpvla.spec import (
+    EpisodeSelector,
+    Idle,
+    IidLayouts,
+    Manifest,
+    MeasureEnergy,
+    MimicVideo,
+    MimicWeights,
+    MoveSelector,
+    Parallel,
+    Planner,
+    Source,
+    VpVla,
 )
-from vpvla.store import REPO_ROOT
+
+RULE, VLM = Planner(plan="rule"), Planner(plan="vlm")
 
 
-def test_scoped_eval_does_not_escape_output_root(monkeypatch, tmp_path):
-    root = tmp_path / "personal"
+@pytest.fixture
+def host(tmp_path, monkeypatch) -> Machine:
+    return make_host(tmp_path, monkeypatch)
+
+
+def test_every_run_stays_below_the_output_root(tmp_path) -> None:
+    root, other = tmp_path / "personal", tmp_path / "other"
     root.mkdir()
-    other = tmp_path / "other"
     other.mkdir()
     (root / "outside").symlink_to(other, target_is_directory=True)
-    machine = MachineConfig(runs_dir=str(root))
-    monkeypatch.setenv("VPVLA_OUTPUT_ROOT", str(root))
+    machine = Machine(runs_dir=root, output_root=root)
     for name in (".", "../other/test", str(other / "absolute"), "outside/through-link"):
         with pytest.raises(ValueError, match="below"):
-            orchestrator.run_eval(EvalConfig(name=name), machine)
+            orchestrator.run_eval(make_spec(name=name), machine)
     assert not list(other.iterdir())
-    assert orchestrator.run_eval(EvalConfig(name="study/run"), machine, dry_run=True) == root / "study/run"
+    assert orchestrator.run_eval(make_spec(name="study/run"), machine, dry_run=True) == root / "study/run"
     assert not (root / "study").exists()
 
 
-def test_config_overrides_and_typo(tmp_path) -> None:
-    cfg = EvalConfig(name="x", suite="novel", layouts=LayoutConfig.parse("iid18", episodes=48))
-    cfg.planner.task_source = "vlm"
-    cfg.planner.planning_time = 0.75
-    cfg.noise.rgb = "realistic"
-    path = tmp_path / "run.json"
-    path.write_text(json.dumps(cfg.to_dict()))
-    args = build_parser().parse_args(
-        ["eval", "--config", str(path), "--episode-range", "0", "4", "--depth-noise", "harsh", "--no-videos"]
-    )
-    actual = _eval_config(args)
-    noise = NoiseConfig(rgb="realistic", depth="harsh")
-    assert actual == replace(cfg, episode_range=(0, 4), noise=noise, save_videos=False)
-    assert len(orchestrator.plan_work_items(actual)) == 32
-    assert _eval_config(build_parser().parse_args(["eval", "--name", "x"])) == EvalConfig(name="x")
-    with pytest.raises(ValueError, match="depht_noise"):
-        EvalConfig.from_dict({"name": "x", "depht_noise": "harsh"})
-    with pytest.raises(ValueError, match="duplicates"):
-        replace(cfg, tasks=[cfg.resolved_tasks()[0]] * 2).validate()
-    for flags, expected in ((["iid19"], ("iid", 19, 48)), (["iid19", "--episodes", "5"], ("iid", 19, 5))):
-        layouts = _eval_config(build_parser().parse_args(["eval", "--config", str(path), "--layouts", *flags])).layouts
-        assert (layouts.mode, layouts.seed, layouts.episodes) == expected
+# ---- Source -----------------------------------------------------------------
 
 
-def test_eval_command_line_paths_start_at_the_current_folder(tmp_path, monkeypatch) -> None:
-    def paths(folder: Path, *flags: str) -> tuple[str | None, str | None]:
-        monkeypatch.chdir(folder)
-        cfg = _eval_config(build_parser().parse_args(["eval", *flags]))
-        return cfg.policy.ckpt_path, cfg.selector_path
-
-    flags = ("--name", "x", "--ckpt", "a.pt", "--selector", "models/asm.json")
-    here = Path(os.path.realpath(tmp_path))
-    assert paths(tmp_path, *flags) == (str(here / "a.pt"), str(here / "models/asm.json"))
-    # Inside the checkout the manifest does not depend on where the checkout is.
-    assert paths(REPO_ROOT, *flags) == ("a.pt", "models/asm.json")
-    assert paths(REPO_ROOT / "docs", *flags) == ("docs/a.pt", "docs/models/asm.json")
-    assert paths(tmp_path, "--name", "x", "--ckpt", str(REPO_ROOT / "a.pt")) == ("a.pt", None)
-
-    saved = tmp_path / "run.json"
-    saved.write_text(json.dumps(EvalConfig(name="x", selector_path="models/asm.json").to_dict()))
-    assert paths(tmp_path, "--config", str(saved)) == (None, "models/asm.json")
-
-
-def test_manifest_commit_belongs_to_package(monkeypatch, tmp_path) -> None:
-    expected = current_git_commit()
-    monkeypatch.chdir(tmp_path)
-    assert current_git_commit() == expected
-
-
-def test_runtime_and_model_identity(tmp_path) -> None:
-    (tmp_path / "pkg").mkdir()
-    source = tmp_path / "pkg/helper.py"
-    source.write_text("x = 1")
-    old = source_digest(tmp_path, ["pkg"])
-    (tmp_path / "pkg/helper.pyc").write_bytes(b"cache")
-    assert source_digest(tmp_path, ["pkg"]) == old
-    source.write_text("x = 2")
-    assert source_digest(tmp_path, ["pkg"]) != old
-
-    model = write_checkpoint(tmp_path / "run", b"weights-A")
-    machine = MachineConfig(default_ckpt=str(model))
-    cfg = EvalConfig(name="v", controller="vla")
-    before = eval_provenance(cfg, machine)
-    check_identity(before, {**before, "commit": "docs-only"})
-    model.write_bytes(b"weights-B")
-    with pytest.raises(ValueError, match="inputs"):
-        check_identity(before, eval_provenance(cfg, machine))
-    with pytest.raises(ValueError, match="source_sha256"):
-        check_identity(before, {**before, "source_sha256": "other-source"})
-
-
-def test_only_identified_unmodified_checkouts_are_clean(tmp_path, monkeypatch) -> None:
+def test_a_source_is_the_bytes_of_its_packages(tmp_path, monkeypatch) -> None:
     monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path.parent))
-    unknown = checkout(tmp_path)
-    assert unknown == {"commit": "unknown", "dirty": None}
-    clean = {"commit": "abc", "dirty": False, "simulator": {"commit": "def", "dirty": False}}
-    require_clean(clean)
-    require_clean(clean, "abc", "run")
-    for bad in (
-        {**clean, "dirty": None},
-        {**clean, "dirty": True},
-        {**clean, "commit": "unknown"},
-        {**clean, "simulator": unknown},
-        {**clean, "simulator": {"commit": "def", "dirty": True}},
-        {**clean, "simulator": {"commit": "unknown", "dirty": False}},
-        {k: v for k, v in clean.items() if k != "simulator"},
-        {**unknown, "simulator": unknown},
-        {},
-    ):
-        with pytest.raises(ValueError, match="source revision in demo"):
-            require_clean(bad, bad.get("commit"), "demo")
-    with pytest.raises(ValueError, match="source revision"):
-        require_clean(clean, "other")
+    found = []
+    for edited in ("vpvla/a.py", "starVLA/b.py", "vpvla/a.py"):
+        (tmp_path / edited).parent.mkdir(exist_ok=True)
+        with (tmp_path / edited).open("a") as code:
+            code.write("x = 1\n")
+        (tmp_path / "vpvla" / "a.pyc").write_text(edited)
+        (tmp_path / "vpvla" / "notes.md").write_text(edited)
+        found.append(read_source(tmp_path, ["vpvla", "starVLA"]))
+        assert read_source(tmp_path, ["vpvla", "starVLA"]) == found[-1]
+    assert len({source.sha256 for source in found}) == 3
+    assert {(source.commit, source.dirty) for source in found} == {("unknown", None)}  # not a git checkout
 
 
-def test_a_run_without_provenance_cannot_be_resumed(tmp_path, monkeypatch) -> None:
-    cfg = EvalConfig(name="legacy", controller="null", layouts=LayoutConfig.parse("iid22", episodes=1), resume=True)
-    machine = MachineConfig(runs_dir=str(tmp_path), simpler_python=__file__, simplerenv_path=str(tmp_path))
-    write_manifest(tmp_path / "legacy", RunManifest("legacy", cfg.to_dict(), git_commit="abc"))
-    monkeypatch.setattr(orchestrator, "_run_attempt", lambda *_: pytest.fail("resumed"))
-    with pytest.raises(ValueError, match="source_sha256 changed"):
-        orchestrator.run_eval(cfg, machine)
+def test_only_identified_unmodified_checkouts_are_clean(tmp_path) -> None:
+    def git(*command: str) -> str:
+        options = ["-c", "user.name=Tester", "-c", "user.email=test@example.invalid", "-c", "commit.gpgSign=false"]
+        return subprocess.check_output(["git", *options, *command], cwd=tmp_path, text=True)
+
+    git("init")
+    (tmp_path / "a.py").touch()
+    git("add", ".")
+    git("commit", "-m", "v1")
+    source = read_source(tmp_path, ["."])
+    assert source.clean and source.commit == git("rev-parse", "HEAD").strip()
+    (tmp_path / "new.txt").touch()
+    changed = read_source(tmp_path, ["."])
+    assert changed == replace(source, dirty=True) and not changed.clean
+    assert not replace(source, dirty=None).clean and not replace(source, commit="unknown").clean
 
 
 def test_run_lock_is_exclusive_and_recovers(tmp_path) -> None:
@@ -163,186 +113,307 @@ def test_run_lock_is_exclusive_and_recovers(tmp_path) -> None:
         assert tmp_path.is_dir()
 
 
-def test_machine_versions_are_role_specific_and_keep_private_settings_out(monkeypatch):
-    import sys
-
-    from vpvla.environment import difference, inventory
-
+def test_machine_versions_are_role_specific_and_keep_private_settings_out(monkeypatch) -> None:
     monkeypatch.setenv("PIP_EXTRA_INDEX_URL", "https://private.example.invalid/index")
-    machine = MachineConfig(simpler_python=sys.executable, starvla_python=sys.executable)
+    python = Path(sys.executable)
+    machine = Machine(simpler_python=python, starvla_python=python, conda_envs_root=Path("/none"))
     found = inventory(machine, ("simpler", "starvla"))
     assert found["simpler"]["numpy"] == found["starvla"]["numpy"]
     assert found["simpler"]["python"].startswith(f"{sys.version_info.major}.{sys.version_info.minor}.")
     assert "private" not in json.dumps(found) and sys.executable not in json.dumps(found)
-    assert inventory(machine, ("sam31",)) == {"sam31": {"available": False}}
+    assert inventory(machine, ("sam31",)) == {"sam31": {}}
     with pytest.raises(ValueError, match="role"):
         inventory(machine, ("unknown",))
     changed = {"simpler": found["simpler"], "starvla": {**found["starvla"], "torch": "other"}}
     assert len(list(difference(found, changed))) == 1
-    with pytest.raises(ValueError, match=r"starvla\.torch"):
-        check_identity({"environment": found}, {"environment": changed})
 
 
-def test_record_only_needed_services_for_evaluation():
-    machine = MachineConfig()
-    manifest = eval_provenance(EvalConfig(name="cost", controller="null"), machine)
-    assert set(manifest["environment"]) == {"simpler"}
-    cfg = EvalConfig(name="test_depth", controller="planner")
-    cfg.planner.task_source = "vlm"
-    assert set(eval_provenance(cfg, machine)["environment"]) == {"simpler", "sam31", "vlm"}
+# ---- Model files ------------------------------------------------------------
 
 
-def test_depth_and_vlm_weights_are_inputs_even_without_local_files(tmp_path, monkeypatch) -> None:
-    from vpvla.config import DEFAULT_DEPTH_MODEL
-
-    machine = MachineConfig()
-    cfg = EvalConfig(name="depth", controller="planner")
-    assert set(eval_provenance(cfg, machine)["inputs"]) == {"sam"}
-    cfg.planner.task_source = "vlm"
-    cfg.planner.depth_completion = "monocular"
-    inputs = eval_provenance(cfg, machine)["inputs"]
-    assert inputs["depth"] == {"model_id": DEFAULT_DEPTH_MODEL, "sha256": None}
-    (tmp_path / "model.safetensors").write_bytes(b"depth weights")
-    monkeypatch.setattr("vpvla.provenance.DEFAULT_DEPTH_MODEL", str(tmp_path))
-    local = eval_provenance(cfg, machine)["inputs"]
-    assert local["depth/model.safetensors"]["sha256"] and "depth" not in local
-    cfg = EvalConfig(name="hub", controller="vla")
-    cfg.policy.ckpt_path = str(write_checkpoint(tmp_path / "run"))
-    monkeypatch.setattr("vpvla.services.vlm.DEFAULT_VLM_PATH", "Qwen/other")
-    assert eval_provenance(cfg, machine)["inputs"]["vlm"] == {"model_id": "Qwen/other", "sha256": None}
-
-
-def test_relative_inputs_start_at_the_repository(tmp_path, monkeypatch) -> None:
-    from vpvla.runner.orchestrator import validate_machine_for_config
-
-    repo, elsewhere = tmp_path / "repo", tmp_path / "elsewhere"
-    (repo / "sim").mkdir(parents=True)
-    elsewhere.mkdir()
-    (repo / "sim/python").write_text("")
-    (elsewhere / "asm.json").write_text("caller")
-    write_checkpoint(elsewhere / "run", b"caller")
-    for module in ("vpvla.config", "vpvla.provenance", "vpvla.runner.orchestrator"):
-        monkeypatch.setattr(f"{module}.REPO_ROOT", repo)
-    monkeypatch.setattr("vpvla.provenance.source_digest", lambda *_: "source")
-    monkeypatch.chdir(elsewhere)
-    python = "sim/python"
-    machine = MachineConfig(
-        simpler_python=python, starvla_python=python, sam31_python=python, vlm_python=python, simplerenv_path="sim"
-    )
-    monkeypatch.setattr("vpvla.environment.inventory", lambda *_: {})
-    cfg = EvalConfig(name="s", controller="selector", selector_path="asm.json")
-    cfg.policy.ckpt_path = "run/checkpoints/steps_1_pytorch_model.pt"
-    with pytest.raises(FileNotFoundError, match=f"checkpoint not found: {repo / cfg.policy.ckpt_path}"):
-        validate_machine_for_config(cfg, machine)
-    ckpt = write_checkpoint(repo / "run", b"repo")
-    with pytest.raises(FileNotFoundError, match="vlm model directory not found"):
-        validate_machine_for_config(cfg, machine)
-    monkeypatch.setattr("vpvla.services.vlm.DEFAULT_VLM_PATH", "Qwen/hub-id")
-    with pytest.raises(FileNotFoundError, match="Selector"):
-        validate_machine_for_config(cfg, machine)
-    (repo / "asm.json").write_text("repo")
-    validate_machine_for_config(cfg, machine)
-    recorded = eval_provenance(cfg, machine)
-    inputs = recorded["inputs"]
-    assert "simulator" in recorded
-    assert inputs["selector"]["path"] == str((repo / "asm.json").resolve())
-    found = {name: inputs[name]["path"] for name in ("checkpoint", "config.yaml", "dataset_statistics.json")}
-    run = ckpt.parent.parent.resolve()
-    assert found == {
-        "checkpoint": str(ckpt.resolve()),
-        "config.yaml": str(run / "config.yaml"),
-        "dataset_statistics.json": str(run / "dataset_statistics.json"),
-    }
-
-
-@pytest.mark.parametrize("wrong", ["datasets.vla_data.feed_both_images", "config.yaml", "dataset_statistics.json"])
-def test_a_checkpoint_that_would_see_other_inputs_never_starts(wrong, tmp_path, monkeypatch) -> None:
+def test_a_manifest_names_every_model_file_with_its_revision_and_bytes(host, tmp_path) -> None:
     ckpt = write_checkpoint(tmp_path / "run")
-    if wrong.endswith(("yaml", "json")):
-        (tmp_path / "run" / wrong).unlink()
-        error, message = FileNotFoundError, f"{wrong} of the VP-VLA checkpoint not found"
+    (tmp_path / "vlm/model.safetensors").write_bytes(b"frozen weights")
+    (tmp_path / "vlm/README.md").write_text("ignored notes")
+    (tmp_path / "run/Qwen3-VL-base/model.safetensors").write_bytes(b"replaced by the checkpoint")
+    (tmp_path / "asm.json").write_text("{}")
+    planner = Planner(plan="vlm", completion="monocular", missing_depth="paired_gaps")
+    selector = EpisodeSelector(planner=planner, policy=VpVla(ckpt=ckpt), model=tmp_path / "asm.json")
+    run = resolve.make_manifest(make_spec(selector), host, gpu=3)
+    hub, revision = tmp_path / "hf/hub", resolve.SAM_REVISION
+    places = {
+        "policy": (ckpt, None),
+        "policy_config": (tmp_path / "run" / CONFIG_FILE, None),
+        "policy_stats": (tmp_path / "run" / STATISTICS_FILE, None),
+        "policy_base": (tmp_path / "run/Qwen3-VL-base", None),
+        "sam": (hub / f"models--facebook--sam3.1/snapshots/{revision}/sam3.1_multiplex.pt", revision),
+        "vlm": (tmp_path / "vlm", None),
+        # What refs/main names, and not the older snapshot
+        "depth": (hub / "models--depth-anything--Depth-Anything-V2-Small-hf/snapshots/2222", "2222"),
+        "depth_bank": (tmp_path / "bank.npz", None),
+        "selector": (tmp_path / "asm.json", None),
+    }
+    assert {role: (entry.path, entry.revision) for role, entry in run.inputs.items()} == places
+    files = {role: sorted(entry.sha256) for role, entry in run.inputs.items()}
+    assert files["vlm"] == ["config.json", "model.safetensors"] and files["policy_base"] == ["config.json"]
+    for role, (path, _) in places.items():
+        for name, digest in run.inputs[role].sha256.items():
+            assert digest == file_digest(path / name if path.is_dir() else path)
+    assert (run.gpu, run.simulator, run.store) == (3, tmp_path / "simulator", tmp_path / "store")
+    assert set(run.environment) == {"simpler", "starvla", "sam31", "vlm"}
+    (tmp_path / "run.json").write_text(dump(Manifest, run))
+    assert load(Manifest, tmp_path / "run.json") == run
+
+
+def test_a_run_records_only_what_it_uses(host) -> None:
+    found = {
+        name: set(read_inputs(make_spec(controller), host))
+        for name, controller in {"idle": Idle(), "rule": RULE, "vlm": VLM, "mimic": MimicVideo()}.items()
+    }
+    mimic = {"policy", "policy_stats", "policy_video"}
+    assert found == {"idle": set(), "rule": {"sam"}, "vlm": {"sam", "vlm"}, "mimic": mimic}
+    assert set(resolve.make_manifest(make_spec(Idle()), host, 0).environment) == {"simpler"}
+
+
+def test_mimic_video_loads_the_released_or_its_own_decoder(host, tmp_path) -> None:
+    released = tmp_path / "mimic"
+    video = released / f"video_backbone/{VIDEO_MODEL}.pt"
+    decoder, stats = f"action_decoder/{EXPERIMENT}_{ACTION_ITERATION}.pt", "dataset_statistics/bridge.json"
+    own = MimicWeights(experiment="e", action_model=tmp_path / "bank.npz", stats=tmp_path / "vlm/config.json")
+    for controller, *files in (
+        (MimicVideo(), released / decoder, released / stats),
+        (MimicVideo(weights=own), own.action_model, own.stats),
+    ):
+        found = {role: path for role, (path, _) in find_inputs(make_spec(controller), host).items()}
+        assert found == dict(zip(("policy", "policy_stats", "policy_video"), (*files, video), strict=True))
+    video.unlink()
+    with pytest.raises(SpecError, match=rf"do not exist: policy_video \({re.escape(str(video))}\)$"):
+        find_inputs(make_spec(MimicVideo()), host)
+    with pytest.raises(SpecError, match="needs mimic_checkpoints in the machine file, or MIMIC_CHECKPOINTS"):
+        find_inputs(make_spec(MimicVideo()), replace(host, mimic_checkpoints=None))
+
+
+def test_a_missing_model_is_named_with_the_command_that_fetches_it(host, tmp_path, monkeypatch) -> None:
+    hub, monocular = tmp_path / "hf/hub", make_spec(Planner(plan="rule", completion="monocular"))
+    depth = hub / "models--depth-anything--Depth-Anything-V2-Small-hf"
+
+    def refused(spec: Any, message: str) -> None:
+        with pytest.raises(SpecError, match=re.escape(message)):
+            find_inputs(spec, host)
+
+    fetch = "Fetch it with: hf download depth-anything/Depth-Anything-V2-Small-hf --revision"
+    (depth / "snapshots/2222/config.json").unlink()
+    (depth / "snapshots/2222").rmdir()
+    refused(monocular, f"at revision 2222 is not in {hub}. {fetch} 2222 --cache-dir {hub}")
+    (depth / "refs/main").unlink()
+    refused(monocular, f"at revision main is not in {hub}. {fetch} main --cache-dir {hub}")
+    pinned = resolve.SAM_REVISION
+    (hub / f"models--facebook--sam3.1/snapshots/{pinned}/{resolve.SAM_FILE}").unlink()
+    fetch = f"Fetch it with: hf download facebook/sam3.1 --revision {pinned} --cache-dir {hub}"
+    refused(make_spec(RULE), f"facebook/sam3.1 at revision {pinned} is not in {hub}. {fetch}")
+    monkeypatch.undo()
+    if not (folder := resolve.REPO_ROOT / resolve.VLM_MODEL).exists():
+        host = replace(host, sam31_checkpoint=tmp_path / "bank.npz")
+        fetch = f"hf download Qwen/Qwen3-VL-4B-Instruct --local-dir {folder}"
+        refused(make_spec(VLM), f"{folder} does not exist. Fetch it with: {fetch}")
+
+
+def test_the_pinned_detector_has_the_pinned_bytes(host, tmp_path) -> None:
+    sam = tmp_path / f"hf/hub/models--facebook--sam3.1/snapshots/{resolve.SAM_REVISION}/{resolve.SAM_FILE}"
+    assert read_inputs(make_spec(RULE), host)["sam"].revision == resolve.SAM_REVISION
+    sam.write_bytes(b"different")
+    with pytest.raises(SpecError, match=f"is not the file of revision {resolve.SAM_REVISION}"):
+        read_inputs(make_spec(RULE), host)
+    own = read_inputs(make_spec(RULE), replace(host, sam31_checkpoint=sam))["sam"]  # a detector that the machine names
+    assert (own.path, own.revision) == (sam, None)
+
+
+@pytest.mark.parametrize("wrong", ["feed_both_images", CONFIG_FILE, STATISTICS_FILE, "checkpoint", "base", "stride"])
+def test_a_checkpoint_that_cannot_be_served_never_starts(wrong, host, tmp_path, monkeypatch) -> None:
+    ckpt, run = write_checkpoint(tmp_path / "run"), tmp_path / "run"
+    policy, message = VpVla(ckpt=ckpt, action_stride=17 if wrong == "stride" else 1), str(run / wrong)
+    if wrong == "feed_both_images":
+        (run / CONFIG_FILE).write_text(json.dumps(policy_config({"datasets.vla_data.feed_both_images": False})))
+        message = f"{run / CONFIG_FILE}: config.yaml must set datasets.vla_data.feed_both_images to True, not False"
+    elif wrong == "checkpoint":
+        ckpt.unlink()
+        message = f"VP-VLA needs files that do not exist: {ckpt}"
+    elif wrong == "base":
+        (run / "Qwen3-VL-base/config.json").unlink()
+        (run / "Qwen3-VL-base").rmdir()
+        message = f"{run / CONFIG_FILE}: The model folder {run / 'Qwen3-VL-base'} does not exist"
+    elif wrong == "stride":
+        message = "action_stride is 17, but the policy predicts 16 actions"
     else:
-        (tmp_path / "run/config.yaml").write_text(json.dumps(policy_config({wrong: False})))
-        error, message = ValueError, "feed_both_images to True, not False"
-    machine = MachineConfig(
-        simpler_python=__file__, starvla_python=__file__, simplerenv_path=str(tmp_path), runs_dir=str(tmp_path / "runs")
-    )
-    cfg = EvalConfig(name="other", controller="vla", layouts=LayoutConfig.parse("iid1", episodes=1))
-    cfg.policy.ckpt_path = str(ckpt)
+        (run / wrong).unlink()
     monkeypatch.setattr(orchestrator, "start_servers", lambda *_: pytest.fail("started a server"))
-    with pytest.raises(error, match=re.escape(message)):
-        orchestrator.run_eval(cfg, machine)
+    with pytest.raises(SpecError, match=re.escape(message)):
+        orchestrator.run_eval(make_spec(policy, name="other"), host)
     assert not (tmp_path / "runs/other/run.json").exists()
 
 
-def test_an_edit_of_either_package_is_another_source(tmp_path, monkeypatch) -> None:
-    monkeypatch.setattr("vpvla.provenance.REPO_ROOT", tmp_path)
-    monkeypatch.setattr("vpvla.environment.inventory", lambda *_: {})
-    found = []
-    for edited in ("vpvla/a.py", "starVLA/b.py", "vpvla/a.py"):
-        (tmp_path / edited).parent.mkdir(exist_ok=True)
-        with (tmp_path / edited).open("a") as code:
-            code.write("x = 1\n")
-        found.append(provenance(MachineConfig()))
-    assert len({info["source_sha256"] for info in found}) == 3
-    assert {(info["commit"], info["dirty"]) for info in found} == {("unknown", None)}  # not a git checkout
+def test_a_missing_interpreter_simulator_or_depth_bank_is_named(host, tmp_path) -> None:
+    for change, message in (
+        ({"sam31_python": tmp_path / "none"}, f"Interpreters that do not exist: sam31_python ({tmp_path / 'none'})"),
+        ({"simplerenv_path": tmp_path / "none"}, f"simplerenv_path does not exist: {tmp_path / 'none'}"),
+        ({"depth_bank": None}, "missing_depth='paired_gaps' needs depth_bank in the machine file, or VPVLA_DEPTH_BANK"),
+        ({"depth_bank": tmp_path / "none"}, f"depth_bank ({tmp_path / 'none'})"),
+    ):
+        with pytest.raises(SpecError, match=re.escape(message)):
+            resolve.make_manifest(make_spec(replace(RULE, missing_depth="paired_gaps")), replace(host, **change), 0)
 
 
-def test_real_launch_path_and_resume_checks(tmp_path, monkeypatch) -> None:
-    cfg = EvalConfig(name="demo", controller="null", layouts=LayoutConfig.parse("iid22", episodes=2))
-    machine = MachineConfig(runs_dir=str(tmp_path), simpler_python=__file__, simplerenv_path=str(tmp_path))
+def test_a_calibrated_selector_needs_independent_controllers(host, tmp_path) -> None:
+    model = tmp_path / "asm.json"
+    model.write_text(json.dumps({"rule": "calibrated-two-model", "calibration": {}}))
+    parts = {"planner": VLM, "policy": VpVla(ckpt=write_checkpoint(tmp_path / "run")), "model": model}
+    assert "selector" in read_inputs(make_spec(EpisodeSelector(**parts)), host)
+    for controller in (EpisodeSelector(**parts, share_first_look=True), MoveSelector(**parts)):
+        with pytest.raises(SpecError, match="calibrated selector needs independent controllers"):
+            read_inputs(make_spec(controller), host)
+
+
+# ---- The same run -----------------------------------------------------------
+
+
+OTHER = {bool: lambda value: not value, int: lambda value: value + 1, float: lambda value: value + 1}
+OTHER |= {str: lambda value: value + "_x", tuple: lambda value: value[::-1], type(None): lambda _: 7}
+
+
+def _changes(part: Any) -> Iterator[tuple[str, Any]]:
+    """Every setting of a spec except the paths, and the spec with only that one changed."""
+    for f in fields(part):
+        value = getattr(part, f.name)
+        if is_dataclass(value):
+            yield from ((f"{f.name}.{path}", replace(part, **{f.name: new})) for path, new in _changes(value))
+        elif type(value) in OTHER:
+            yield f.name, replace(part, **{f.name: OTHER[type(value)](value)})
+
+
+def test_a_resume_refuses_every_changed_setting_and_names_it(tmp_path) -> None:
+    policy = VpVla(ckpt=Path("/a.pt"), aggregation="direct")
+    weights = MimicWeights(experiment="e", action_model=Path("/a.pt"), stats=Path("/s.json"))
+    checked = set()
+    for controller in (
+        EpisodeSelector(planner=VLM, policy=policy, model=Path("/asm.json")),
+        MoveSelector(planner=VLM, policy=policy, model=Path("/asm.json")),
+        MimicVideo(weights=weights),
+    ):
+        spec = make_spec(controller, tasks=(SPOON_TASK, "PutCarrotOnPlateInScene-v0"))
+        folder = write_run(tmp_path / type(controller).__name__, make_manifest(spec), [])
+        assert orchestrator.recorded_run(spec, folder, resume=True)
+        for path, other in _changes(spec):
+            if path == "execution.workers":  # they do not change the trials
+                assert orchestrator.recorded_run(other, folder, resume=True)
+                continue
+            with pytest.raises(SpecError, match=rf"^Cannot resume with changes: {re.escape(path)} \S.* -> "):
+                orchestrator.recorded_run(other, folder, resume=True)
+            checked.add(path)
+    assert {"layouts.seed", "tasks", "controller.planner.completion", "controller.weights.experiment"} <= checked
+    measured = write_run(tmp_path / "e", make_manifest(make_spec(execution=MeasureEnergy())), [])
+    with pytest.raises(SpecError, match=r"execution\.kind MeasureEnergy -> Parallel"):
+        orchestrator.recorded_run(make_spec(), measured, resume=True)
+    planned = write_run(tmp_path / "p", make_manifest(make_spec()), [])
+    with pytest.raises(SpecError, match=r"controller\.kind Planner -> VpVla"):
+        orchestrator.recorded_run(make_spec(policy), planned, resume=True)
+
+
+def test_the_identity_of_a_run_is_its_settings_code_inputs_and_packages() -> None:
+    policy = VpVla(ckpt=Path("/a.pt"))
+    old = make_manifest(make_spec(policy), {"policy": "1", "vlm": "2"}, environment={"vlm": {"torch": "2.6"}})
+
+    def changed(new: Manifest) -> list[str]:
+        return differences(old.identity(), new.identity())
+
+    moved = replace(old, inputs={role: replace(entry, path=Path("/moved", role)) for role, entry in old.inputs.items()})
+    for same in (
+        moved,
+        replace(moved, spec=replace(old.spec, controller=VpVla(ckpt=Path("/moved/policy")))),
+        replace(old, created="later", gpu=3, store=Path("/s"), simulator=Path("/t")),
+        replace(old, code=replace(old.code, commit="docs only", dirty=True)),
+        replace(old, spec=replace(old.spec, execution=Parallel(workers=1))),
+    ):
+        assert changed(same) == []
+    assert changed(replace(old, code=Source(commit="c" * 40, dirty=False, sha256="n"))) == ["code.sha256 c -> n"]
+    simulator = replace(old.simulator_code, sha256="n")
+    assert changed(replace(old, simulator_code=simulator)) == ["simulator_code.sha256 d -> n"]
+    assert changed(replace(old, environment={"vlm": {"torch": "2.7"}})) == ["environment.vlm.torch 2.6 -> 2.7"]
+    for role, digest in (("policy", "1"), ("vlm", "2")):
+        inputs = {**old.inputs, role: replace(old.inputs[role], sha256={role: "n"})}
+        assert changed(replace(old, inputs=inputs)) == [f"inputs.{role}.sha256.{role} {digest} -> n"]
+    measured = replace(old, spec=replace(old.spec, execution=MeasureEnergy()))
+    assert differences(measured.identity(), replace(measured, gpu=3).identity()) == ["gpu 0 -> 3"]
+
+
+def test_real_launch_path_and_resume_checks(host, tmp_path, monkeypatch) -> None:
+    tasks = resolve.suite_tasks("simpler")
+    spec = make_spec(Idle(), name="demo", tasks=tasks, layouts=IidLayouts(seed=22, episodes=2))
     monkeypatch.setattr(orchestrator, "start_servers", lambda *_: (tmp_path, []))
     monkeypatch.setattr(orchestrator, "WORKER_STAGGER_SECONDS", 0)
     calls = []
 
     def work(self, name, command, log, env, pass_fds):
-        job = json.loads(Path(command[-1]).read_text())
-        for task, ep in job["items"]:
-            calls.append((task, ep))
-            record = EpisodeRecord(f"{task}/e22/{ep}", task, ep, 22, True, "move", True, 1, 0.5)
-            append_episode(Path(job["run_dir"]), record)
+        for task, i in json.loads(Path(command[command.index("--items") + 1]).read_text()):
+            calls.append((task, i))
+            append_episode(command[command.index("--out") + 1], make_trial(task, i, 22))
 
     monkeypatch.setattr(orchestrator.Processes, "start", work)
     monkeypatch.setattr(orchestrator.Processes, "wait", lambda self, names, needs: None)
-    result = orchestrator.run_eval(replace(cfg, episode_range=(0, 1)), machine)
-    metadata = read_manifest(result)
-    assert metadata.provenance["source_sha256"] and len(calls) == 4
-    with pytest.raises(FileExistsError):
-        orchestrator.run_eval(cfg, machine)
-    resume = replace(cfg, resume=True, workers=1)
-    with pytest.raises(ValueError, match="noise"):
-        orchestrator.run_eval(replace(resume, noise=NoiseConfig(depth="harsh")), machine, dry_run=True)
-    with pytest.raises(ValueError, match="layouts"):
-        orchestrator.run_eval(replace(resume, layouts=LayoutConfig.parse("iid23")), machine)
-    with monkeypatch.context() as patch:
-        patch.setattr("vpvla.provenance.source_digest", lambda *_: "edited")
-        with pytest.raises(ValueError, match="Cannot resume: source_sha256 changed"):
-            orchestrator.run_eval(resume, machine)
-    assert orchestrator.run_eval(resume, machine) == result
-    assert orchestrator.run_eval(resume, machine) == result
+    result = orchestrator.run_eval(spec, host, episode_range=(0, 1))
+    recorded = read_manifest(result)
+    assert recorded.spec == spec and len(calls) == 4
+    with pytest.raises(SpecError, match=r"already exists\. Pass --resume to continue it, or choose a new name"):
+        orchestrator.run_eval(spec, host)
+    other = replace(spec, layouts=IidLayouts(seed=23, episodes=2))
+    for dry_run in (True, False):
+        with monkeypatch.context() as patch, pytest.raises(SpecError, match=r"layouts\.seed 22 -> 23\. Undo them"):
+            patch.setattr(orchestrator, "make_manifest", lambda *_: pytest.fail("read the model files first"))
+            orchestrator.run_eval(other, host, resume=True, dry_run=dry_run)
+    fewer = replace(spec, execution=Parallel(workers=1))
+    with monkeypatch.context() as patch, pytest.raises(SpecError, match=r"Cannot resume with changes: code\.sha256"):
+        patch.setattr(resolve, "read_source", lambda *_: Source(commit="c", dirty=False, sha256="edited"))
+        orchestrator.run_eval(fewer, host, resume=True)
+    assert orchestrator.run_eval(fewer, host, resume=True) == result
+    assert orchestrator.run_eval(fewer, host, resume=True) == result
     assert len(calls) == len(set(calls)) == 8
-    assert metadata == read_manifest(result)
-    with pytest.raises(ValueError, match="off limits"):
-        orchestrator.run_eval(cfg, replace(machine, off_limits_gpus=[0]), dry_run=True)
+    assert recorded == read_manifest(result)
+    with pytest.raises(SpecError, match="off limits"):
+        orchestrator.run_eval(spec, replace(host, off_limits_gpus=(0,)), dry_run=True)
     monkeypatch.setattr(orchestrator.Processes, "start", lambda *_, **_kw: None)
     with pytest.raises(RuntimeError, match="missing after workers"):
-        orchestrator.run_eval(replace(cfg, name="incomplete"), machine)
+        orchestrator.run_eval(replace(spec, name="incomplete"), host)
 
 
-def test_orphan_and_stale_episodes(tmp_path) -> None:
-    machine = MachineConfig(runs_dir=str(tmp_path))
-    cfg = EvalConfig(name="stale", resume=True)
-    task = cfg.resolved_tasks()[0]
-    run_dir = machine.run_dir(cfg.name)
-    rec = EpisodeRecord(f"{task}/e16/0", task, 0, 16, True, "place", False, 1, 0.01)
-    append_episode(run_dir, rec)
-    with pytest.raises(ValueError, match="without a manifest"):
-        orchestrator.run_eval(cfg, machine, dry_run=True)
-    write_manifest(run_dir, RunManifest(cfg.name, cfg.to_dict()))
-    with pytest.raises(ValueError, match="Unexpected episode"):
-        orchestrator.run_eval(cfg, machine, dry_run=True)
+def test_a_resume_reads_the_model_files_again(host, tmp_path, monkeypatch) -> None:
+    spec = make_spec(VpVla(ckpt=write_checkpoint(tmp_path / "run")), name="demo")
+    monkeypatch.setattr(orchestrator, "_run_attempt", lambda *_: pytest.fail("resumed"))
+    write_run(tmp_path / "runs/demo", resolve.make_manifest(spec, host, 0), [])
+    for path, name in (
+        ("run/checkpoints/steps_1_pytorch_model.pt", "policy.sha256.steps_1_pytorch_model.pt"),
+        ("run/dataset_statistics.json", "policy_stats.sha256.dataset_statistics.json"),
+        ("run/Qwen3-VL-base/config.json", "policy_base.sha256.config.json"),
+        ("vlm/config.json", "vlm.sha256.config.json"),
+    ):
+        old = (tmp_path / path).read_bytes()
+        (tmp_path / path).write_bytes(b"{ }")
+        with pytest.raises(SpecError, match=rf"^Cannot resume with changes: inputs\.{re.escape(name)} \S+ -> "):
+            orchestrator.run_eval(spec, host, resume=True)
+        (tmp_path / path).write_bytes(old)
+
+
+def test_orphan_stale_and_older_episodes_are_not_resumed(tmp_path) -> None:
+    machine, spec = Machine(runs_dir=tmp_path), make_spec(name="stale")
+    folder = write_run(tmp_path / "stale", None, [make_trial(SPOON_TASK, 0, 17)])
+    for text in ("", json.dumps({"run_name": "stale", "config": {}, "schema_version": 3})):
+        if text:
+            (folder / "run.json").write_text(text)
+        with pytest.raises(SpecError, match=r"has no run\.json that this version reads"):
+            orchestrator.run_eval(spec, machine, resume=True, dry_run=True)
+    (folder / "run.json").write_text(dump(Manifest, make_manifest(spec)))
+    with pytest.raises(SpecError, match="Unexpected episode or layout"):
+        orchestrator.run_eval(spec, machine, resume=True, dry_run=True)
     with pytest.raises(ValueError, match="boolean success"):
-        EpisodeRecord.from_dict({**rec.to_dict(), "success": "false"})
+        EpisodeRecord.from_dict({**make_trial(SPOON_TASK, 0, 17).to_dict(), "success": "false"})
 
 
 def test_matching_trials_requires_same_scene(tmp_path) -> None:
@@ -359,79 +430,3 @@ def test_matching_trials_requires_same_scene(tmp_path) -> None:
     with pytest.raises(ValueError, match="Unpaired"):
         compare_runs(partial, base)
     assert compare_runs(partial, base, allow_partial=True, exploratory=True).n_episodes == 1
-
-
-def test_input_digests_cover_the_detector_and_vlm_shards(tmp_path, monkeypatch) -> None:
-    from vpvla.config import PolicyConfig
-    from vpvla.services.sam31 import SAM31_REVISION, SAM31_SHA256
-
-    qwen = tmp_path / "qwen"
-    qwen.mkdir()
-    (qwen / "model.safetensors").write_bytes(b"frozen weights")
-    (qwen / "vocab.json").write_bytes(b"{}")
-    ckpt = write_checkpoint(tmp_path / "run")
-    cfg = EvalConfig(
-        name="trial",
-        controller="selector",
-        policy=PolicyConfig(kind="vpvla", ckpt_path=str(ckpt)),
-    )
-    monkeypatch.setattr("vpvla.services.vlm.DEFAULT_VLM_PATH", str(qwen))
-    machine = MachineConfig()
-    first = eval_provenance(cfg, machine)
-    assert first["inputs"]["sam"] == {"revision": SAM31_REVISION, "sha256": SAM31_SHA256}
-    assert {"vlm/vocab.json", "vlm/model.safetensors"} <= first["inputs"].keys()
-    (qwen / "README.md").write_text("ignored notes")
-    check_identity(first, eval_provenance(cfg, machine))
-    (qwen / "vocab.json").write_bytes(b'{"added":1}')
-    with pytest.raises(ValueError, match="inputs changed"):
-        check_identity(first, eval_provenance(cfg, machine))
-    cfg.policy.sam_extra_args = ["--checkpoint", str(ckpt)]
-    shared = eval_provenance(cfg, machine)["inputs"]
-    assert shared["sam"] == shared["checkpoint"]
-
-
-def test_mimic_inputs_include_video_decoder_and_stats(tmp_path) -> None:
-    from vpvla.config import PolicyConfig
-    from vpvla.services.mimic_video import ACTION_ITERATION, EXPERIMENT, VIDEO_MODEL
-
-    for rel in (
-        f"video_backbone/{VIDEO_MODEL}.pt",
-        f"action_decoder/{EXPERIMENT}_{ACTION_ITERATION}.pt",
-        "dataset_statistics/bridge.json",
-    ):
-        p = tmp_path / rel
-        p.parent.mkdir()
-        p.write_text("default")
-    cfg = EvalConfig(name="m", controller="vla", policy=PolicyConfig(kind="mimic"))
-    machine = MachineConfig(mimic_checkpoints=str(tmp_path))
-    first = eval_provenance(cfg, machine)
-    assert set(first["inputs"]) == {"stats", "video_model", "action_model"}
-    override = tmp_path / "replacement.pt"
-    override.write_text("new")
-    cfg.policy.policy_extra_args = [f"--action-model={override}"]
-    second = eval_provenance(cfg, machine)
-    assert second["inputs"]["action_model"]["path"] == str(override.resolve())
-    with pytest.raises(ValueError, match="inputs changed"):
-        check_identity(first, second)
-
-
-def test_default_sam_checkpoint_is_revision_and_content_pinned(monkeypatch, tmp_path) -> None:
-    import hashlib
-
-    import huggingface_hub
-
-    from vpvla.services import sam31
-
-    p = tmp_path / "sam.pt"
-    p.write_bytes(b"test data")
-
-    def download(*, repo_id, revision, filename):
-        assert (repo_id, revision, filename) == (sam31.SAM31_HF_REPO, sam31.SAM31_REVISION, sam31.SAM31_CKPT_NAME)
-        return str(p)
-
-    monkeypatch.setattr(huggingface_hub, "hf_hub_download", download)
-    monkeypatch.setattr(sam31, "SAM31_SHA256", hashlib.sha256(p.read_bytes()).hexdigest())
-    assert sam31.default_checkpoint() == str(p)
-    p.write_bytes(b"different")
-    with pytest.raises(ValueError, match="checkpoint does not match"):
-        sam31.default_checkpoint()

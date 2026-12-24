@@ -10,8 +10,8 @@ from typing import Any
 
 import numpy as np
 
-from vpvla.config import PlannerConfig
 from vpvla.sim.timing import METER
+from vpvla.spec import Planner
 
 from .base import GRIPPER_CLOSED, GRIPPER_OPEN, Episode, Frame, Move, Ref, StepAction
 from .geometry import (
@@ -53,7 +53,7 @@ class PickAndPlaceController:
     spheres: RobotSpheres
     localizer: ObjectLocalizer
     task_planner: TaskPlanner
-    settings: PlannerConfig
+    settings: Planner
 
     def start(self, episode: Episode) -> PlannerEpisode:
         return PlannerEpisode(self, episode)
@@ -254,7 +254,7 @@ class PlannerMove:
         """Find the target again with the object in the hand, and plan the way above it."""
         view = self._view(frame, ignore_carried=True)
         target_view = view
-        completion = self.planner.settings.depth_completion
+        completion = self.planner.settings.completion or ""
         if completion.startswith("second_") and self.move.index == 0:
             t0 = time.perf_counter()
             aside = CameraView(frame.look_aside(completion == "second_shared"))

@@ -13,25 +13,9 @@ from typing import Any
 import numpy as np
 
 from vpvla.processes import exit_with_launcher
-from vpvla.store import file_digest
 
 from .cache import LruCache, image_digest
-from .rpc import ServiceClient, enable_tf32, serve, service_parser
-
-SAM31_HF_REPO = "facebook/sam3.1"
-SAM31_CKPT_NAME = "sam3.1_multiplex.pt"
-# The cached detector used for the YiLab replication. Never advance to a new main mid-study.
-SAM31_REVISION = "daa63191845a41281374e725f4c9e51c7a824460"
-SAM31_SHA256 = "0567debeec80ba4ac6369540c6c248025283cb3ff2b92827509e57e2b3541cb6"
-
-
-def default_checkpoint() -> str:
-    from huggingface_hub import hf_hub_download
-
-    path = hf_hub_download(repo_id=SAM31_HF_REPO, revision=SAM31_REVISION, filename=SAM31_CKPT_NAME)
-    if file_digest(Path(path)) != SAM31_SHA256:
-        raise ValueError(f"Cached SAM checkpoint does not match revision {SAM31_REVISION}")
-    return path
+from .rpc import ServiceClient, enable_tf32, serve, service_args
 
 
 def state_to_result(state: dict[str, Any], mask_threshold: float) -> dict[str, Any]:
@@ -80,17 +64,17 @@ def _build_sam31_detector():
     )
 
 
-def _load_detector_weights(detector: Any, checkpoint_path: str) -> None:
+def _load_detector_weights(detector: Any, checkpoint: Path) -> None:
     import torch
 
-    ckpt = torch.load(checkpoint_path, map_location="cpu", weights_only=True)
+    ckpt = torch.load(checkpoint, map_location="cpu", weights_only=True)
     if "model" in ckpt and isinstance(ckpt["model"], dict):
         ckpt = ckpt["model"]
     det_ckpt = {k.split(".", 1)[1]: v for k, v in ckpt.items() if k.startswith(("detector.", "sam3_model."))}
     if not det_ckpt:
-        raise RuntimeError(f"No detector weights found in {checkpoint_path}")
+        raise RuntimeError(f"No detector weights found in {checkpoint}")
     missing, unexpected = detector.load_state_dict(det_ckpt, strict=False)
-    logging.info("Loaded %d SAM 3.1 detector tensors from %s", len(det_ckpt), checkpoint_path)
+    logging.info("Loaded %d SAM 3.1 detector tensors from %s", len(det_ckpt), checkpoint)
     if missing:
         logging.warning("SAM 3.1 detector: %d missing keys, e.g. %s", len(missing), missing[:5])
     if unexpected:
@@ -112,15 +96,12 @@ def _cache_text_features(forward_text: Callable[..., Any], max_entries: int = 25
 class SAM31Model:
     """SAM 3.1 detector with LRU image and text encoder caches and multi-prompt segmentation."""
 
-    def __init__(self, checkpoint_path: str | None = None, device: str = "cuda") -> None:
+    def __init__(self, checkpoint: Path, device: str = "cuda") -> None:
         from sam3.model.sam3_image_processor import Sam3Processor
-
-        if checkpoint_path is None:
-            checkpoint_path = default_checkpoint()
 
         self.device = device
         detector = _build_sam31_detector()
-        _load_detector_weights(detector, checkpoint_path)
+        _load_detector_weights(detector, checkpoint)
         detector = detector.to(device).eval()
 
         forward_image = detector.backbone.forward_image
@@ -213,11 +194,9 @@ class SAMClient(ServiceClient):
 
 
 def main() -> None:
-    parser = service_parser()
-    parser.add_argument("--checkpoint", type=str, default=None, help="Path to sam3.1_multiplex.pt (default: HF cache)")
-    args = parser.parse_args()
+    run, socket = service_args()
     enable_tf32()
-    serve(args.socket, make_sam_handler(SAM31Model(args.checkpoint)))
+    serve(socket, make_sam_handler(SAM31Model(run.inputs["sam"].path)))
 
 
 if __name__ == "__main__":

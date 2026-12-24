@@ -10,6 +10,7 @@ import socket
 import subprocess
 import sys
 import time
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -18,18 +19,20 @@ import pytest
 import torch
 import yaml
 from accelerate.utils.deepspeed import HfDeepSpeedConfig
-from helpers import make_frame, policy_config, write_checkpoint
+from helpers import make_frame, make_spec, make_trial, policy_config, write_checkpoint, write_run
 from omegaconf import OmegaConf
 
 from starVLA.training.trainer_utils.trainer_tools import normalize_dotlist_args
 from vpvla.__main__ import main as cli_main
-from vpvla.config import EvalConfig, LayoutConfig, MachineConfig
+from vpvla.codec import encode
 from vpvla.controllers.base import GRIPPER_CLOSED, GRIPPER_OPEN, Episode, Frame, StepAction
+from vpvla.machine import Machine
 from vpvla.scenes import get_task
-from vpvla.schema import EpisodeRecord, RunManifest, append_episode, load_episodes, write_manifest
+from vpvla.schema import load_episodes
 from vpvla.services.visual_prompts import split_subtasks
 from vpvla.sim.adapter import CAMERA_NAME
 from vpvla.sim.evaluator import evaluate_episode
+from vpvla.spec import IidLayouts
 from vpvla.store import REPO_ROOT
 from vpvla.training.demos import DemoRecorder, discover_demos, filter_demos, summarize_demos
 from vpvla.training.export_lerobot import CLAUSE_SPLIT, _prompt_masks, episode_visual_prompts, export_lerobot
@@ -133,11 +136,11 @@ def test_evaluated_episode_is_recorded_as_a_whole_demonstration(tmp_path) -> Non
 
     filmed: list[int] = []
     recorder = DemoRecorder(tmp_path / "demos", write_video=lambda path, frames, fps: filmed.append(len(frames)))
-    spec = EvalConfig("x", layouts=LayoutConfig.parse("iid11"), save_videos=False, record_demos=True)
+    spec = make_spec(layouts=IidLayouts(seed=11, episodes=1), save_videos=False, record_demos=True)
     record = evaluate_episode(
-        _TabletopAdapter(), Controller(), spec, 0, tmp_path / "run", bank=None, recorder=recorder, energy=None
+        _TabletopAdapter(), Controller(), spec, 0, tmp_path, bank=None, recorder=recorder, energy=None
     )
-    assert record.success and [e.episode_key for e in load_episodes(tmp_path / "run")] == [record.episode_key]
+    assert record.success and [e.episode_key for e in load_episodes(tmp_path)] == [record.episode_key]
     (demo,) = discover_demos([tmp_path / "demos"])
     assert filmed == [4] and demo.steps == demo.meta["episode_steps"] == 4 and demo.is_whole
     assert demo.episode_key == record.episode_key == "PutSpoonOnTableClothInScene-v0/e11/0"
@@ -409,8 +412,8 @@ def _argument(cmd: list[str], name: str) -> str:
 
 
 def test_finetune_command_names_files_that_exist(tmp_path, monkeypatch) -> None:
-    machine = MachineConfig(starvla_python=str(tmp_path / "python"))
-    cfg = FinetuneConfig("run", "vla_p", "data", "vp", run_root=str(tmp_path / "runs"))
+    machine = Machine(starvla_python=tmp_path / "python")
+    cfg = FinetuneConfig("run", "vla_p", "data", "vp", "run/checkpoints/a.pt", run_root=str(tmp_path / "runs"))
     cmd, run_dir, _ = build_finetune_command(cfg, machine)
     assert (REPO_ROOT / "starVLA/training/train_starvla_visual_prompt.py").is_file()
     assert "starVLA/training/train_starvla_visual_prompt.py" in cmd
@@ -449,8 +452,8 @@ def test_finetune_paths_are_relative_to_the_caller(tmp_path, monkeypatch) -> Non
         validation_root="val",
         validation_vp_dir="val_vp",
     )
-    cmd, run_dir, _ = build_finetune_command(cfg, MachineConfig(store="derived"))
-    assert _argument(cmd, "--datasets.vla_data.store") == str(REPO_ROOT / "derived")  # a path of the machine
+    cmd, run_dir, _ = build_finetune_command(cfg, Machine(store=Path("/derived")))
+    assert _argument(cmd, "--datasets.vla_data.store") == "/derived"
     here = Path.cwd()
     assert run_dir == here / "out" / "ft"
     for name, expected in {
@@ -467,7 +470,7 @@ def test_finetune_paths_are_relative_to_the_caller(tmp_path, monkeypatch) -> Non
 
     cfg.max_steps, cfg.warmup_steps, cfg.save_interval, cfg.eval_interval = 400, 30, 200, 50
     cfg.batch_size, cfg.workers, cfg.frozen_layers, cfg.lr_action, cfg.lr_vlm = 3, 5, 2, 2e-5, 3e-6
-    cmd, _, _ = build_finetune_command(cfg, MachineConfig())
+    cmd, _, _ = build_finetune_command(cfg, Machine())
     model = "qwen_vl_interface.model.model"
     frozen = ["visual", "language_model.embed_tokens", "language_model.layers.0", "language_model.layers.1"]
     for name, expected in {
@@ -484,12 +487,6 @@ def test_finetune_paths_are_relative_to_the_caller(tmp_path, monkeypatch) -> Non
     }.items():
         assert _argument(cmd, name) == expected
 
-    # The machine's own checkpoint starts at the repository, as in an evaluation.
-    cfg.ckpt = ""
-    cmd, _, _ = build_finetune_command(cfg, MachineConfig(default_ckpt="weights/run/checkpoints/a.pt"))
-    assert _argument(cmd, "--trainer.pretrained_checkpoint") == str(REPO_ROOT / "weights/run/checkpoints/a.pt")
-    assert _argument(cmd, "--config_yaml") == str(REPO_ROOT / "weights/run/config.yaml")
-
 
 def test_finetune_launches_from_any_folder(tmp_path, monkeypatch, capsys) -> None:
     monkeypatch.chdir(tmp_path)
@@ -504,7 +501,7 @@ def test_finetune_launches_from_any_folder(tmp_path, monkeypatch, capsys) -> Non
     info = tmp_path / "data/planner_demos/meta/info.json"
     info.parent.mkdir(parents=True)
     info.touch()
-    machine = MachineConfig(starvla_python=str(tmp_path / "python"))
+    machine = Machine(starvla_python=tmp_path / "python")
     cfg = FinetuneConfig("001", "vla_p", "data", "vp", ckpt=str(ckpt), run_root="out", gpu=2)
     cfg.allow_busy_gpu = True
     settings = Path("run/config.yaml")
@@ -544,18 +541,18 @@ def test_both_stages_of_a_fine_tune_are_guarded(tmp_path, monkeypatch) -> None:
     for script in (accelerate, guard):
         script.chmod(0o755)
     cfg, machine = _finetune(tmp_path)
-    machine.off_limits_gpus = [1, 3]
+    machine = replace(machine, off_limits_gpus=(1, 3))
     monkeypatch.setattr(sys, "executable", str(guard))
     run_dir = launch_finetune(cfg, machine)
     assert [(run_dir / log).read_text() for log in ("contract.log", "train.log")] == ["guarded: 1,3\n"] * 2
     assert "off-limits GPUs: 1, 3" in (run_dir / "launch.txt").read_text()
 
     cfg.run_id, cfg.gpu = "forbidden", 3
-    with pytest.raises(ValueError, match="GPU 3 is invalid or off limits"):
+    with pytest.raises(ValueError, match="GPU 3 is unavailable or off limits"):
         launch_finetune(cfg, machine)
 
 
-def _finetune(folder: Path) -> tuple[FinetuneConfig, MachineConfig]:
+def _finetune(folder: Path) -> tuple[FinetuneConfig, Machine]:
     """A fine-tune whose files exist, with the `accelerate` beside `folder`/python."""
     for path in ("data/planner_demos/meta/info.json", "vp/planner_demos/x"):
         (folder / path).parent.mkdir(parents=True)
@@ -563,7 +560,7 @@ def _finetune(folder: Path) -> tuple[FinetuneConfig, MachineConfig]:
     ckpt = str(write_checkpoint(folder / "run"))
     cfg = FinetuneConfig("ft", "vla_p", str(folder / "data"), str(folder / "vp"), ckpt, run_root=str(folder / "runs"))
     cfg.allow_busy_gpu = True
-    return cfg, MachineConfig(starvla_python=str(folder / "python"))
+    return cfg, Machine(starvla_python=folder / "python")
 
 
 # The trainer waits here for the other ranks, with a loader worker beside it.
@@ -579,10 +576,11 @@ def init_distributed(dist_backend, auto_mpi_discovery):
 """
 LAUNCH = """
 import json, sys
-from vpvla.config import MachineConfig
+from vpvla.codec import decode
+from vpvla.machine import Machine
 from vpvla.training.finetune import FinetuneConfig, launch_finetune
 cfg, machine = json.loads(sys.argv[1])
-launch_finetune(FinetuneConfig(**cfg), MachineConfig(**machine))
+launch_finetune(FinetuneConfig(**cfg), decode(Machine, machine))
 """
 
 
@@ -605,7 +603,7 @@ def test_a_killed_launcher_leaves_no_trainer_behind(phase, tmp_path) -> None:
         cfg.port = free.getsockname()[1]
     reached = tmp_path / "reached"
     env = {**os.environ, "PYTHONPATH": str(packages), "REACHED": str(reached)}
-    job = json.dumps([vars(cfg), vars(machine)])
+    job = json.dumps([vars(cfg), encode(Machine, machine)])
     launcher = subprocess.Popen([sys.executable, "-c", LAUNCH, job], cwd=REPO_ROOT, env=env)
 
     def running() -> list[str]:
@@ -633,8 +631,8 @@ def test_a_killed_launcher_leaves_no_trainer_behind(phase, tmp_path) -> None:
 
 @pytest.mark.parametrize("run_id", ["001", "20261223", "1e3", "null", "true", "1_000", "0x10", "~", "[x]", "über"])
 def test_finetune_run_id_reaches_the_trainer_unchanged(run_id: str, tmp_path) -> None:
-    cfg = FinetuneConfig(run_id, "vla_p", "data", "vp", run_root=str(tmp_path))
-    cmd, run_dir, _ = build_finetune_command(cfg, MachineConfig())
+    cfg = FinetuneConfig(run_id, "vla_p", "data", "vp", "run/checkpoints/a.pt", run_root=str(tmp_path))
+    cmd, run_dir, _ = build_finetune_command(cfg, Machine())
     trainer_args = cmd[cmd.index("--config_yaml") :]
     assert OmegaConf.from_dotlist(normalize_dotlist_args(trainer_args)).run_id == run_id == run_dir.name
 
@@ -642,11 +640,11 @@ def test_finetune_run_id_reaches_the_trainer_unchanged(run_id: str, tmp_path) ->
 @pytest.mark.parametrize("run_id", ["", ".", "..", "a/b", "/abs", "${seed}"])
 def test_finetune_rejects_a_run_id_that_is_not_a_folder_name(run_id: str, tmp_path) -> None:
     with pytest.raises(ValueError, match="plain folder name"):
-        build_finetune_command(FinetuneConfig(run_id, "vla_p", "d", "v", run_root=str(tmp_path)), MachineConfig())
+        build_finetune_command(FinetuneConfig(run_id, "vla_p", "d", "v", "c", run_root=str(tmp_path)), Machine())
 
 
 def test_finetune_command_and_cli_subcommands(tmp_path, capsys, monkeypatch) -> None:
-    machine = MachineConfig(starvla_python="/envs/starVLA/bin/python", runs_dir=str(tmp_path))
+    machine = Machine(starvla_python=Path("/envs/starVLA/bin/python"))
     ft_cfg = FinetuneConfig(
         run_id="ft_test",
         data_mix="vla_p",
@@ -664,32 +662,22 @@ def test_finetune_command_and_cli_subcommands(tmp_path, capsys, monkeypatch) -> 
     assert launch_finetune(ft_cfg, machine, dry_run=True) == run_dir
 
     with pytest.raises(ValueError, match="multiple of save_interval"):
-        build_finetune_command(FinetuneConfig("x", "vla_p", "/d", "/v", max_steps=100, save_interval=30), machine)
+        build_finetune_command(FinetuneConfig("x", "vla_p", "/d", "/v", "/c", max_steps=100, save_interval=30), machine)
 
-    # CLI smoke tests: eval --dry-run, summarize, compare
-    cli_main(
-        ["eval", "--name", "smoke", "--controller", "planner", "--layouts", "iid16", "--episodes", "2", "--dry-run"]
+    # A checkpoint is always named. CKPT once chose one without a word.
+    monkeypatch.setenv("CKPT", "/other.pt")
+    launch = ["finetune", "x", "vla_p", "--data-root", "d", "--vp-dir", "v", "--dry-run"]
+    with pytest.raises(SystemExit):
+        cli_main(launch)
+    assert "the following arguments are required: --ckpt" in capsys.readouterr().err
+    cli_main([*launch, "--ckpt", str(tmp_path / "run/checkpoints/a.pt"), "--run-root", str(tmp_path)])
+    assert f"--trainer.pretrained_checkpoint {tmp_path}/run/checkpoints/a.pt" in capsys.readouterr().out
+
+    task = "PutSpoonOnTableClothInScene-v0"
+    r1, r2 = (
+        write_run(tmp_path / name, None, [make_trial(task, i, 16, success=ok) for i in range(4)])
+        for name, ok in (("r1", True), ("r2", False))
     )
-    assert "DRY RUN: smoke" in capsys.readouterr().out
-
-    r1, r2 = tmp_path / "r1", tmp_path / "r2"
-    for rdir, ok in ((r1, True), (r2, False)):
-        write_manifest(rdir, RunManifest(run_name=rdir.name, config={"controller": "planner"}))
-        for i in range(4):
-            append_episode(
-                rdir,
-                EpisodeRecord(
-                    episode_key=f"PutSpoonOnTableClothInScene-v0/e16/{i}",
-                    task="PutSpoonOnTableClothInScene-v0",
-                    episode_id=i,
-                    layout_seed=16,
-                    layout_per_episode=True,
-                    instruction="put spoon on towel",
-                    success=ok,
-                    steps=10,
-                    wall_seconds=1.0,
-                ),
-            )
     cli_main(["summarize", str(r1)])
     assert "4/4 (100.0%)" in capsys.readouterr().out
     cli_main(["compare", str(r1), str(r2), "--exploratory"])

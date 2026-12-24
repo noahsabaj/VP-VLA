@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import hashlib
 import json
+import sys
 import tempfile
 import threading
 import time
@@ -16,7 +18,8 @@ from typing import Any
 
 import numpy as np
 
-from vpvla.config import EvalConfig, NoiseConfig, PlannerConfig, PolicyConfig
+from vpvla import resolve
+from vpvla.codec import dump
 from vpvla.controllers.base import (
     Controller,
     DepthImage,
@@ -36,13 +39,16 @@ from vpvla.controllers.planner import PickAndPlaceController
 from vpvla.controllers.selector import SelectorController
 from vpvla.controllers.task_planners import RuleTaskPlanner, TaskPlan
 from vpvla.controllers.vpvla_policy import VpvlaPolicyController
+from vpvla.machine import Machine
 from vpvla.policy_io import CONFIG, CONFIG_FILE, STATISTICS_FILE, ActionRange, run_file
-from vpvla.schema import EpisodeRecord, RunManifest, make_episode_key, write_manifest
-from vpvla.services.mimic_video import CONTROL_MODE
+from vpvla.schema import EpisodeRecord, make_episode_key
+from vpvla.services.mimic_video import ACTION_ITERATION, CONTROL_MODE, EXPERIMENT, VIDEO_MODEL
 from vpvla.services.rpc import RpcServer
 from vpvla.sim.adapter import EpisodeCameras
+from vpvla.spec import EpisodeSelector, EvalSpec, IidLayouts, Input, Manifest, MoveSelector, Planner, Source, VpVla
 
 KEY = "TwoStepSpoonAndCarrot-v0/e11/0"
+SPOON_TASK = "PutSpoonOnTableClothInScene-v0"
 NO_TRUTH = SimTruth(None, None, lambda carrying: False)
 
 
@@ -158,20 +164,30 @@ class FixedObjects:
         return self.objects.get(ref.phrase) if ref else None
 
 
-def make_planner(
-    *moves: Move, mplib: Any = None, localizer: Any = None, noise: NoiseConfig | None = None, **settings: Any
-) -> PickAndPlaceController:
+def make_spec(controller: Any = None, **settings: Any) -> EvalSpec:
+    """An evaluation of `controller`, or of the planner, on a few random layouts of one task."""
+    controller = controller or Planner(plan="rule")
+    trials = {"tasks": (SPOON_TASK,), "layouts": IidLayouts(seed=16, episodes=2)}
+    return EvalSpec(**{"name": "x", "controller": controller, **trials, **settings})
+
+
+def make_cameras(key: str, bank: Path | None = None, rgb_noise: str = "none", **errors: str) -> EpisodeCameras:
+    """The cameras of an episode with these errors of the planner's depth camera."""
+    return EpisodeCameras(make_spec(Planner(plan="rule", **errors), rgb_noise=rgb_noise), bank, key)
+
+
+def make_planner(*moves: Move, mplib: Any = None, localizer: Any = None, **options: Any) -> PickAndPlaceController:
     """The planner with `moves` as the VLM's plan, or with the rule planner. SAM finds a block for every phrase."""
-    spec = EvalConfig("x", planner=PlannerConfig(**settings), noise=noise or NoiseConfig())
+    settings = Planner(plan="vlm" if moves else "rule", **options)
     if localizer is None or hasattr(localizer, "segment"):
-        localizer = ObjectLocalizer(localizer or FixedSam(), None, spec)
+        localizer = ObjectLocalizer(localizer or FixedSam(), None, settings)
     vlm = SimpleNamespace(source="vlm", plan=lambda episode: TaskPlan("vlm", moves))
     return PickAndPlaceController(
         mplib or StraightMplib(),
         lambda qpos: np.zeros((0, 4)),
         localizer,
         vlm if moves else RuleTaskPlanner(),
-        spec.planner,
+        settings,
     )
 
 
@@ -207,29 +223,34 @@ class PolicyServers:
 
     def policy(self, **settings: Any) -> VpvlaPolicyController:
         """The policy controller that asks these servers, without averaging unless `settings` say so."""
-        settings = {"action_aggregation": "direct", **settings}
+        chosen = VpVla(**{"ckpt": Path("/a.pt"), "aggregation": "direct", **settings})
         actions = ActionRange.of({"q01": -np.ones(7), "q99": np.ones(7)})
-        return VpvlaPolicyController(self, self, self, actions, PolicyConfig(**settings))  # type: ignore[arg-type]
+        return VpvlaPolicyController(self, self, self, actions, chosen)  # type: ignore[arg-type]
 
 
 def make_selector(
     planner: PickAndPlaceController, policy: Any, *choices: str, per_move: bool = True, **settings: Any
 ) -> SelectorController:
-    """A selector whose model chooses `choices`, one for each move or for the whole episode."""
-    policy_settings = getattr(policy, "settings", PolicyConfig())
-    spec = EvalConfig("x", controller="selector", per_subtask_routing=per_move, policy=policy_settings, **settings)
-    spec.planner.task_source = planner.task_planner.source
+    """A selector whose model chooses `choices`, one for each move or for the whole episode.
+
+    A choice for the whole episode shares the first look wherever that is allowed.
+    """
+    if not per_move:
+        planned = planner.task_planner.source == "vlm" and isinstance(policy.settings, VpVla)
+        settings = {"share_first_look": planned, **settings}
+    kind = MoveSelector if per_move else EpisodeSelector
+    chosen = kind(planner=planner.settings, policy=policy.settings, model=Path("/asm.json"), **settings)
 
     def decide(evidence: dict[str, Any], task: str, instruction: str) -> dict[str, Any]:
         return {"choice": choices[evidence.get("move", 0)], "p_planner": 0.0, "p_vla": 1.0}
 
-    return SelectorController(planner, policy, SimpleNamespace(calibration=None, decide=decide), spec)  # type: ignore[arg-type]
+    return SelectorController(planner, policy, SimpleNamespace(calibration=None, decide=decide), chosen)  # type: ignore[arg-type]
 
 
 def policy_config(changes: dict[str, Any] | None = None) -> dict[str, Any]:
-    """A config.yaml that agrees with `vpvla.policy_io`, except for `changes` by dotted name."""
+    """A config.yaml that agrees with `vpvla.policy_io`, except for `changes` by dotted name. Its chunk has 16 steps."""
     config: dict[str, Any] = {}
-    for path, value in {**CONFIG, **(changes or {})}.items():
+    for path, value in {**CONFIG, "framework.action_model.future_action_window_size": 15, **(changes or {})}.items():
         *sections, key = path.split(".")
         section = config
         for name in sections:
@@ -243,9 +264,42 @@ def write_checkpoint(run: Path, weights: bytes = b"weights") -> Path:
     checkpoint = run / "checkpoints/steps_1_pytorch_model.pt"
     checkpoint.parent.mkdir(parents=True)
     checkpoint.write_bytes(weights)
-    run_file(checkpoint, CONFIG_FILE).write_text(json.dumps(policy_config()))  # JSON is YAML
+    (base := run / "Qwen3-VL-base").mkdir()
+    (base / "config.json").write_text("{}")
+    config = policy_config({"framework.qwenvl.base_vlm": str(base)})
+    run_file(checkpoint, CONFIG_FILE).write_text(json.dumps(config))  # JSON is YAML
     run_file(checkpoint, STATISTICS_FILE).write_text("{}")
     return checkpoint
+
+
+def make_host(root: Path, monkeypatch: Any) -> Machine:
+    """A machine that has the simulator, an interpreter for each role and every model file, all of them tiny."""
+    hub = root / "hf" / "hub"
+    for folder, name, text in (
+        (root / "vlm", "config.json", "vlm"),
+        (root / "simulator", "code.py", ""),
+        (root / "mimic" / "video_backbone", f"{VIDEO_MODEL}.pt", "video"),
+        (root / "mimic" / "action_decoder", f"{EXPERIMENT}_{ACTION_ITERATION}.pt", "decoder"),
+        (root / "mimic" / "dataset_statistics", "bridge.json", "{}"),
+        (hub / "models--facebook--sam3.1" / "snapshots" / resolve.SAM_REVISION, resolve.SAM_FILE, "sam"),
+        (hub / "models--depth-anything--Depth-Anything-V2-Small-hf" / "snapshots" / "1111", "config.json", "old"),
+        (hub / "models--depth-anything--Depth-Anything-V2-Small-hf" / "snapshots" / "2222", "config.json", "new"),
+        (hub / "models--depth-anything--Depth-Anything-V2-Small-hf" / "refs", "main", "2222\n"),
+        (root, "bank.npz", "bank"),
+    ):
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / name).write_text(text)
+    monkeypatch.setattr(resolve, "VLM_MODEL", str(root / "vlm"))
+    monkeypatch.setattr(resolve, "SAM_SHA256", hashlib.sha256(b"sam").hexdigest())
+    return Machine(
+        **{f"{role}_python": Path(sys.executable) for role in ("simpler", "starvla", "sam31", "vlm", "mimic")},
+        simplerenv_path=root / "simulator",
+        mimic_checkpoints=root / "mimic",
+        depth_bank=root / "bank.npz",
+        hf_home=root / "hf",
+        store=root / "store",
+        runs_dir=root / "runs",
+    )
 
 
 def make_trial(task: str, index: int, seed: int, **values: Any) -> EpisodeRecord:
@@ -260,17 +314,21 @@ def make_trial(task: str, index: int, seed: int, **values: Any) -> EpisodeRecord
     return EpisodeRecord(make_episode_key(task, seed, True, index), task, index, seed, True, **{**defaults, **values})
 
 
-def write_run(folder: Path, cfg: EvalConfig, records: Iterable[EpisodeRecord], inputs: dict[str, str]) -> None:
-    """Write the run folder of a clean checkout. `inputs` maps each recorded input to its digest."""
-    provenance = {
-        "commit": "abc",
-        "dirty": False,
-        "source_sha256": "runtime",
-        "simulator": {"commit": "def", "dirty": False, "source_sha256": "sim"},
-        "inputs": {name: {"sha256": digest} for name, digest in inputs.items()},
-    }
-    write_manifest(folder, RunManifest(cfg.name, cfg.to_dict(), git_commit="abc", provenance=provenance))
+def make_manifest(spec: EvalSpec, inputs: dict[str, str] | None = None, **changes: Any) -> Manifest:
+    """The run.json of clean checkouts. `inputs` has a digest for each input."""
+    code, simulator = (Source(commit=letter * 40, dirty=False, sha256=letter) for letter in "cd")
+    found = {role: Input(path=Path("/models", role), sha256={role: digest}) for role, digest in (inputs or {}).items()}
+    values = {"created": "now", "gpu": 0, "simulator": Path("/sim"), "store": Path("/store"), "environment": {}}
+    return Manifest(**{**values, "spec": spec, "inputs": found, "code": code, "simulator_code": simulator, **changes})
+
+
+def write_run(folder: Path, run: Manifest | None, records: Iterable[EpisodeRecord]) -> Path:
+    """A run folder, without a run.json if `run` is None."""
+    folder.mkdir(parents=True, exist_ok=True)
+    if run:
+        (folder / "run.json").write_text(dump(Manifest, run))
     (folder / "episodes.jsonl").write_text("".join(json.dumps(r.to_dict()) + "\n" for r in records))
+    return folder
 
 
 @contextlib.contextmanager

@@ -24,7 +24,7 @@ New runs differ from the recorded studies in several ways. [Behavior changes](be
 3. **Planner, policies and selector**
    - `PickAndPlaceController` combines `MPlibPlanner`, `RobotSpheres` (joint-angle sphere masking with `widowx_spheres.json`), `ObjectLocalizer` and a `TaskPlanner` (`RuleTaskPlanner`, `VlmTaskPlanner`). `PlannerEpisode` is the first look and then one `PlannerMove` for each move. `PlannerMove._run` is the whole move in order: approach, grasp, lift, place, let go. Each `yield` gives a command and gets the next frame.
    - `VpvlaPolicyController` and `MimicPolicyController` drive whole episodes. VP-VLA can also start in the middle of one with `start_move`.
-   - `SelectorController(planner, policy, asm, settings)` chooses after the planner's first look. `WholeEpisodeChoice` chooses once. `PerMoveRouting` (`per_subtask_routing`) chooses before every move: the planner gets all remaining moves and the policy only its own. `Release` ends a policy's move after three commands to open a hand that held something, or after 55 steps.
+   - `SelectorController(planner, policy, asm, settings)` chooses after the planner's first look. `WholeEpisodeChoice` (`EpisodeSelector` in a run file) chooses once. `PerMoveRouting` (`MoveSelector`) chooses before every move: the planner gets all remaining moves and the policy only its own. `Release` ends a policy's move after three commands to open a hand that held something, or after 55 steps.
    - Only per-move routing hands a move over to the policy after the planner has failed, on the frame on which the planner knows it. It tries the planner first unless the policy looks better by more than 0.25.
 
 4. **Single task registry (`vpvla.scenes.specs`)**
@@ -46,7 +46,8 @@ New runs differ from the recorded studies in several ways. [Behavior changes](be
    - A server that ends while others load or during the run stops everything at once, and the error names it and its log. A worker that fails lets the others finish.
    - `gpu_guard.py` blocks the device files of the off-limits GPUs with Linux Landlock. `Processes` starts every child through it when `OFF_LIMITS_GPUS` is set. The launcher itself stays unrestricted, because each guard must find the forbidden card to block it. The keeper is the first guarded child, so a guard that fails stops the run before any server starts. GPU numbers always mean `nvidia-smi` indices.
    - There is one SAM server, which the planner and VP-VLA share.
-   - Each launch writes a `run.json`, the episodes of each worker and all logs to a new `logs/attempt_NNN`. `<run_dir>/run.json` appears when all servers are ready, so a launch that fails before leaves no run behind and needs no `--resume`.
+   - Each launch writes a `run.json`, the episodes of each worker and all logs to a new `logs/attempt_NNN`. `<run_dir>/run.json` appears when all servers are ready, so a launch that fails before leaves no run behind and needs no `--resume`. It is the `run.json` of that first launch and never changes.
+   - A server gets `--run <attempt>/run.json` and `--socket`, and a worker also its episodes and the run folder. No other option exists, so a server started by hand with the same two arguments is the same server.
    - `--resume` skips the `(task, episode_id)` pairs that `episodes.jsonl` already has.
 
 7. **Unified run storage & composable analysis (`vpvla.schema`, `vpvla.analysis`)**
@@ -60,11 +61,16 @@ New runs differ from the recorded studies in several ways. [Behavior changes](be
    - `discover_demos` + `filter_demos` feed both `export_lerobot` (VP-VLA LeRobot v2.0 + visual prompt `.npz` + `rewordings.py`) and `export_mimic` (mimic-video `.safetensors` + T5 embeddings from the store). An export gets its name only when it is complete, and a dataset only after its visual prompts.
    - `vpvla finetune` replaces `run_finetune_1gpu.sh` with validated 1-GPU DeepSpeed launching. It starts from a checkpoint and cannot continue a stopped run. Before it trains, it checks a few real steps against the [training contract](#the-training-contract).
 
-9. **Run identity and resume (`vpvla.provenance`, `vpvla.environment`)**
-   - `provenance.py` records the Git commit and state of this code and of the simulator, digests of their source files, digests of the model and selector files in use, and the package versions from `environment.py`.
-   - A resume needs the same configuration, source digests, inputs and package versions as the first launch. A commit that changes neither runtime source nor inputs does not block it.
+9. **Run files, identity and resume (`vpvla.spec`, `vpvla.codec`, `vpvla.machine`, `vpvla.resolve`)**
+   - A run file is JSON for the frozen dataclass `EvalSpec`. Where a field can hold several classes, `kind` names one, and only the settings of that class can be written: mimic-video has no checkpoint of VP-VLA, and the planner has no action stride. So no setting is accepted and then ignored. An unknown or missing key and a wrong type are errors that name their place, with the closest valid setting for an unknown one.
+   - `--set` changes the JSON before it is decoded, so the order of several does not matter. `broken_rules` holds the few rules that types cannot say.
+   - The run file says what is evaluated and the machine file (`Machine`) where this host keeps it. Only the launcher reads the machine file and the environment. The exceptions are listed in `tests/test_spec.py`.
+   - `resolve.make_manifest` turns both into `Manifest`, which is `run.json`: the settings with absolute paths, task names and defaults written out, and the path, SHA-256 and Hugging Face revision of every model file that a process loads. A hub model is the snapshot that `refs/main` names in the local cache, and SAM 3.1 a pinned one. Nothing is downloaded.
+   - `Manifest` also has the commit and state of this code and of the simulator, digests of their source files, and the package versions of each interpreter.
+   - `Manifest.identity()` says what the launches of one run share, and `--resume` refuses any difference by name. It leaves out all paths, because inputs count by their bytes, and the commit, because only the source files matter. GPU and number of workers may change unless the run measures energy.
    - `run_lock` allows one writer per run folder. The workers hold the lock as well, so one that is inside a long library call when the launcher is killed blocks a resume until it ends.
-   - `compare_runs` calls `require_clean`, which rejects a run whose code or simulator checkout was modified or could not be identified.
+   - `compare_runs` rejects a run whose code or simulator checkout was modified or could not be identified. Model files may differ only where the settings name other ones.
+   - Two tests keep the settings few. One changes each setting alone and fails when nothing that a process or the simulator gets changes. The other fails for an option that no file in `configs/` uses.
 
 10. **One contract for training and serving (`vpvla.policy_io`)**
    - One module holds the prompt text, the marks, the view size, the action columns and which of them are relative, padding, normalization and the names of the files saved with a checkpoint. Training, both exporters, the policy client and both launchers import it, and it has no second copy. The chunk length comes from the model.

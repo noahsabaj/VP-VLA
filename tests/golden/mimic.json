@@ -1,8 +1,8 @@
 {
  "inputs": {
-  "action_model": "models/mimic/action_decoder/w2a_bridge_v2w_bridge_lora_rank256_lr1.778e-04_bsz64_iter_000070043_fused_lr1.000e-04_layer20_bsz256_iter_000014112.pt",
-  "stats": "models/mimic/dataset_statistics/bridge.json",
-  "video_model": "models/mimic/video_backbone/v2w_bridge_lora_rank256_lr1.778e-04_bsz64_iter_000070043_fused.pt"
+  "policy": "models/mimic/action_decoder/w2a_bridge_v2w_bridge_lora_rank256_lr1.778e-04_bsz64_iter_000070043_fused_lr1.000e-04_layer20_bsz256_iter_000014112.pt",
+  "policy_stats": "models/mimic/dataset_statistics/bridge.json",
+  "policy_video": "models/mimic/video_backbone/v2w_bridge_lora_rank256_lr1.778e-04_bsz64_iter_000070043_fused.pt"
  },
  "processes": [
   {

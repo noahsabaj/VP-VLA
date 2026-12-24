@@ -15,17 +15,16 @@ import numpy as np
 import pytest
 from helpers import make_frame, rpc_server
 
-from vpvla.config import PolicyConfig
 from vpvla.controllers.base import Episode, Frame
 from vpvla.controllers.mimic_policy import MimicPolicyController
 from vpvla.services.mimic_video import (
     MimicClient,
     cache_prompts,
-    checkpoint_files,
     configure_action_steps,
     make_mimic_handler,
 )
 from vpvla.sim.timing import METER
+from vpvla.spec import MimicVideo
 
 CHUNK = 16
 WORKERS, EPISODES, STEPS = 3, 2, 23
@@ -163,7 +162,7 @@ def play(policy: MimicPolicyController, worker: int, meet: Callable[[], Any]) ->
 
 
 def controller(client: Any, execute: int) -> MimicPolicyController:
-    return MimicPolicyController(client, PolicyConfig(kind="mimic", mimic_execute=execute))
+    return MimicPolicyController(client, MimicVideo(execute=execute))
 
 
 @pytest.mark.parametrize("execute", [1, 5, CHUNK])
@@ -233,8 +232,3 @@ def test_action_steps_change_the_number_and_the_size_of_the_steps() -> None:
         SimpleNamespace(model=SimpleNamespace(world2action_pipeline=SimpleNamespace(scheduler=scheduler))), 5
     )
     assert (scheduler.num_denoising_steps, scheduler.dt) == (5, -0.2)
-
-
-def test_missing_model_files_are_named(tmp_path) -> None:
-    with pytest.raises(FileNotFoundError, match=r"missing checkpoint files: .*video_backbone.*action_decoder.*bridge"):
-        checkpoint_files(tmp_path)

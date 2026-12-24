@@ -1,6 +1,6 @@
 {
  "inputs": {
-  "depth": "depth-anything/Depth-Anything-V2-Small-hf",
+  "depth/config.json": "models--depth-anything--Depth-Anything-V2-Small-hf/snapshots/2222bbbb/config.json",
   "sam": "models/sam/detector.pt"
  },
  "processes": [
@@ -20,7 +20,7 @@
    "loaded": [
     {
      "event": "load",
-     "model": "depth-anything/Depth-Anything-V2-Small-hf",
+     "model": "models--depth-anything--Depth-Anything-V2-Small-hf/snapshots/2222bbbb",
      "tf32": true
     },
     {

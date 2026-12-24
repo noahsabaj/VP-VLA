@@ -2,15 +2,15 @@
 
 from __future__ import annotations
 
-import copy
 import json
 import re
 from dataclasses import replace
-from functools import reduce
+from pathlib import Path
 from typing import Any
 
 import numpy as np
 import pytest
+from helpers import make_manifest, make_spec, make_trial, write_run
 
 from vpvla.__main__ import main
 from vpvla.analysis import (
@@ -19,44 +19,30 @@ from vpvla.analysis import (
     offline_asm_eval,
     sign_flip,
 )
-from vpvla.config import EvalConfig
+from vpvla.analysis.compare import confounds
 from vpvla.controllers.selector import fit_two_model
-from vpvla.schema import EpisodeRecord, RunManifest, append_episode, write_manifest
+from vpvla.spec import (
+    EpisodeSelector,
+    Manifest,
+    MeasureEnergy,
+    MimicVideo,
+    MimicWeights,
+    Parallel,
+    Planner,
+    VpVla,
+)
 
-CLEAN = {
-    "commit": "abc",
-    "dirty": False,
-    "source_sha256": "code",
-    "simulator": {"commit": "def", "dirty": False, "source_sha256": "sim"},
-    "environment": {"simpler": {"numpy": "1.26"}},
-    "inputs": {
-        "checkpoint": {"path": "/a.pt", "sha256": "weights"},
-        "vlm/vocab": {"path": "/q", "sha256": "qwen"},
-    },
-}
+SPOON, CARROT = "PutSpoonOnTableClothInScene-v0", "PutCarrotOnPlateInScene-v0"
+Outcomes = list[tuple[str, int, bool]]
 
 
-def _write_run(root, name: str, outcomes: list[tuple[str, int, bool]], controller_fn=None) -> Run:
-    d = root / name
-    write_manifest(d, RunManifest(name, {"controller": "planner"}, git_commit="abc", provenance=CLEAN))
-    for task, ep_id, ok in outcomes:
-        ctrl = controller_fn(task, ep_id, ok) if controller_fn else {"sessions": []}
-        append_episode(
-            d,
-            EpisodeRecord(
-                episode_key=f"{task}/e16/{ep_id}",
-                task=task,
-                episode_id=ep_id,
-                layout_seed=16,
-                layout_per_episode=True,
-                instruction="put spoon on towel",
-                success=ok,
-                steps=25,
-                wall_seconds=2.0,
-                controller=ctrl,
-            ),
-        )
-    return Run.load(d)
+def _write_run(root: Path, name: str, outcomes: Outcomes, controller_fn: Any = None, run: Manifest | None = None) -> Run:
+    """A finished run of clean checkouts, or with the provenance of `run`."""
+    records = [
+        make_trial(task, i, 16, success=ok, controller=controller_fn(task, i, ok) if controller_fn else {"sessions": []})
+        for task, i, ok in outcomes
+    ]
+    return Run.load(write_run(root / name, run or make_manifest(make_spec(name=name)), records))
 
 
 def test_stats_core() -> None:
@@ -66,11 +52,9 @@ def test_stats_core() -> None:
 
 
 def test_run_summary_compare_and_offline_asm(tmp_path) -> None:
-    t1 = "PutSpoonOnTableClothInScene-v0"
-    t2 = "PutCarrotOnPlateInScene-v0"
-    p_outcomes = [(t1, i, i % 2 == 0) for i in range(16)] + [(t2, i, i % 2 == 0) for i in range(16)]
-    v_outcomes = [(t1, i, i % 2 == 1) for i in range(16)] + [(t2, i, i % 2 == 1) for i in range(16)]
-    strong_outcomes = [(t1, i, True) for i in range(16)] + [(t2, i, True) for i in range(16)]
+    p_outcomes = [(SPOON, i, i % 2 == 0) for i in range(16)] + [(CARROT, i, i % 2 == 0) for i in range(16)]
+    v_outcomes = [(SPOON, i, i % 2 == 1) for i in range(16)] + [(CARROT, i, i % 2 == 1) for i in range(16)]
+    strong_outcomes = [(SPOON, i, True) for i in range(16)] + [(CARROT, i, True) for i in range(16)]
 
     p_run = _write_run(
         tmp_path,
@@ -92,7 +76,7 @@ def test_run_summary_compare_and_offline_asm(tmp_path) -> None:
     s_run = _write_run(tmp_path, "strong", strong_outcomes)
 
     summary = "\n".join(p_run.summary_lines())
-    assert "16/32 (50.0%)" in summary
+    assert summary.startswith("Run: planner (Planner) — 16/32 (50.0%), mean 0.3s/ep\n")
     assert "pregrasp plan failed: 16" in summary
 
     cmp_ep = compare_runs(s_run, p_run, unit_mode="episode", draws=200)
@@ -109,26 +93,28 @@ def test_run_summary_compare_and_offline_asm(tmp_path) -> None:
     assert off["oracle_rate"] == pytest.approx(1.0)
 
 
-def test_runs_with_older_records_summarize_and_compare_but_train_no_selector(tmp_path, capsys) -> None:
-    task = "PutSpoonOnTableClothInScene-v0"
-    old = {
-        "mode": "planner",
-        "task_source": "rule",
-        "plans": [{"success": True}],
-        "features": {},
-        "failure": "grasp missed",
-    }
+def test_older_runs_summarize_and_compare_but_train_no_selector(tmp_path, capsys) -> None:
+    """The run.json and the records of the published runs."""
+    controller = {"mode": "planner", "plans": [{"success": True}], "features": {}, "failure": "grasp missed"}
     for name, success in (("old", False), ("older", True)):
-        run = _write_run(tmp_path, name, [(task, i, success) for i in range(12)], controller_fn=lambda *_: old)
+        run = _write_run(tmp_path, name, [(SPOON, i, success) for i in range(12)], lambda *_: controller)
+        config = {"name": name, "controller": "planner", "policy": {"kind": "vpvla"}}
+        manifest = {"run_name": name, "config": config, "git_commit": "abc", "schema_version": 2, "provenance": {}}
+        (run.path / "run.json").write_text(json.dumps(manifest))
         lines = [json.loads(line) for line in (run.path / "episodes.jsonl").read_text().splitlines()]
         for line in lines:
             line["schema_version"] = 2
             del line["depth_faults"]
         (run.path / "episodes.jsonl").write_text("".join(json.dumps(line) + "\n" for line in lines))
     main(["summarize", str(tmp_path / "old")])
-    assert "Failures: grasp missed: 12" in capsys.readouterr().out
-    main(["compare", str(tmp_path / "older"), str(tmp_path / "old")])
-    assert "+100.0 pp" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "Run: old (unknown) — 0/12" in out and "Failures: grasp missed: 12" in out
+    command = ["compare", str(tmp_path / "older"), str(tmp_path / "old")]
+    with pytest.raises(ValueError, match="older has no provenance that this version reads; old has no provenance"):
+        main(command)
+    main([*command, "--exploratory"])
+    out = capsys.readouterr().out
+    assert "+100.0 pp" in out and "no significance claim: older has no provenance" in out
     out = tmp_path / "selector.json"
     with pytest.raises(ValueError, match="older record format"):
         main(["selector", "train", "--pair", f"{tmp_path / 'old'}:{tmp_path / 'older'}", "--out", str(out)])
@@ -157,47 +143,58 @@ def test_index_comparison_refuses_to_drop_matched_episodes(tmp_path) -> None:
     )
 
 
-def _with(base: dict[str, Any], path: str, value: Any) -> dict[str, Any]:
-    """A copy of nested settings with one of them changed. A dot separates the levels."""
-    out = copy.deepcopy(base)
-    *parents, last = path.split(".")
-    reduce(dict.__getitem__, parents, out)[last] = value
-    return out
+POLICY = VpVla(ckpt=Path("/a.pt"))
+DIGESTS = {"policy": "weights", "policy_config": "config", "vlm": "qwen"}
+RUN = make_manifest(make_spec(POLICY, name="base"), DIGESTS)
 
 
-WEIGHTS = {"checkpoint": {"path": "/b.pt", "sha256": "other"}, "vlm/vocab": CLEAN["inputs"]["vlm/vocab"]}
-CONFIG = EvalConfig(name="x", controller="vla").to_dict()
+def _run(controller: Any = POLICY, inputs: dict[str, str] | None = None, **changes: Any) -> Manifest:
+    """`RUN` with another name, and with other settings, digests and provenance."""
+    settings = {name: changes.pop(name) for name in ("instructions", "execution", "save_videos") if name in changes}
+    spec = replace(RUN.spec, name="new", controller=controller, **settings)
+    return replace(make_manifest(spec, {**DIGESTS, **(inputs or {})}), **changes)
+
+
+UNKNOWN = "Modified or unknown source revision in new"
+SOFTWARE = {"simpler": {"numpy": "1.26"}}
+OTHER = VpVla(ckpt=Path("/b.pt"))
+MIMIC = [MimicVideo(weights=MimicWeights(experiment=e, action_model=Path("/m.pt"), stats=Path("/s"))) for e in "ab"]
 
 
 @pytest.mark.parametrize(
-    ("provenance", "config", "reason"),
+    ("new", "base", "reason"),
     [
-        (CLEAN, CONFIG, None),
-        ({}, CONFIG, "new has no provenance"),
-        (_with(CLEAN, "source_sha256", "newer"), CONFIG, "source digests"),
-        (_with(CLEAN, "dirty", True), CONFIG, "Modified or unknown source revision in new"),
-        (_with(CLEAN, "dirty", None), CONFIG, "Modified or unknown source revision in new"),
-        (_with(CLEAN, "commit", "unknown"), CONFIG, "Modified or unknown source revision in new"),
-        (_with(CLEAN, "simulator.dirty", True), CONFIG, "Modified or unknown source revision in new"),
-        (_with(CLEAN, "simulator.source_sha256", "newer"), CONFIG, "different simulators"),
-        (_with(CLEAN, "environment.simpler.numpy", "2.0"), CONFIG, "simpler.numpy  1.26 -> 2.0"),
-        (_with(CLEAN, "environment.mimic", {"numpy": "2.0"}), CONFIG, None),  # only the new run uses this service
+        (_run(), RUN, None),
+        (None, RUN, "new has no provenance that this version reads"),
+        (_run(code=replace(RUN.code, sha256="newer")), RUN, "different source digests"),
+        (_run(code=replace(RUN.code, commit="e" * 40)), RUN, None),  # only the documentation changed
+        (_run(code=replace(RUN.code, dirty=True)), RUN, UNKNOWN),
+        (_run(code=replace(RUN.code, dirty=None)), RUN, UNKNOWN),
+        (_run(code=replace(RUN.code, commit="unknown")), RUN, UNKNOWN),
+        (_run(simulator_code=replace(RUN.simulator_code, dirty=True)), RUN, UNKNOWN),
+        (_run(simulator_code=replace(RUN.simulator_code, sha256="newer")), RUN, "different simulators"),
+        (
+            _run(environment={"simpler": {"numpy": "2.0"}}),
+            replace(RUN, environment=SOFTWARE),
+            "different software (simpler.numpy 1.26 -> 2.0)",
+        ),
+        # Only the new run uses this service.
+        (_run(environment={**SOFTWARE, "mimic": {"numpy": "2.0"}}), replace(RUN, environment=SOFTWARE), None),
+        (_run(simulator=Path("/other"), store=Path("/other"), gpu=3, created="later"), RUN, None),
         # Other weights are fine when they are what the runs compare, and a defect under one name.
-        (_with(CLEAN, "inputs", WEIGHTS), CONFIG, "different policy files under the same settings"),
-        (_with(CLEAN, "inputs", WEIGHTS), _with(CONFIG, "policy.ckpt_path", "/b.pt"), None),
-        (_with(CLEAN, "inputs.vlm/vocab.sha256", "other"), _with(CONFIG, "policy.ckpt_path", "/b.pt"), "vlm"),
-        (_with(CLEAN, "inputs.vlm/tokens", {"sha256": "added"}), CONFIG, "different vlm files"),
-        (_with(CLEAN, "inputs.checkpoint.path", "/moved.pt"), CONFIG, None),
-        (_with(CLEAN, "inputs", {}), _with(CONFIG, "controller", "planner"), None),
+        (_run(inputs={"policy": "other"}), RUN, "different policy files under the same settings"),
+        (_run(inputs={"policy_config": "other"}), RUN, "different policy_config files under the same settings"),
+        (_run(OTHER, {"policy": "other", "policy_config": "other"}), RUN, None),
+        (_run(OTHER, {"vlm": "other"}), RUN, "different vlm files under the same settings"),
+        (_run(replace(POLICY, action_stride=2), {"policy": "other"}), RUN, "different policy files"),
+        (_run(MIMIC[0], {"policy": "other"}), RUN, None),
+        (_run(MIMIC[0], {"policy": "other"}), _run(MIMIC[1]), "different policy files"),
+        (_run(Planner(plan="rule")), RUN, None),
     ],
 )
-def test_comparison_needs_the_same_code_simulator_and_inputs(tmp_path, capsys, provenance, config, reason) -> None:
-    keys = [("PutSpoonOnTableClothInScene-v0", i) for i in range(12)]
-    for name, success in (("new", True), ("base", False)):
-        _write_run(tmp_path, name, [(t, i, success) for t, i in keys])
-    write_manifest(tmp_path / "base", RunManifest("base", CONFIG, git_commit="abc", provenance=CLEAN))
-    commit = provenance.get("commit", "unknown")
-    write_manifest(tmp_path / "new", RunManifest("new", config, git_commit=commit, provenance=provenance))
+def test_comparison_needs_the_same_code_simulator_and_inputs(tmp_path, capsys, new, base, reason) -> None:
+    for name, success, run in (("new", True, new), ("base", False, base)):
+        write_run(tmp_path / name, run, [make_trial(SPOON, i, 16, success=success) for i in range(12)])
     command = ["compare", str(tmp_path / "new"), str(tmp_path / "base")]
     if reason is None:
         main(command)
@@ -212,31 +209,43 @@ def test_comparison_needs_the_same_code_simulator_and_inputs(tmp_path, capsys, p
     assert "exploratory, no significance claim: " in out and reason in out and "SIGNIFICANT" not in out
 
 
+@pytest.mark.parametrize("role", ["vlm", "sam", "depth", "depth_bank", "policy_base", "policy_stats", "selector"])
+def test_no_changed_input_of_a_comparison_is_missed(role) -> None:
+    policy = VpVla(ckpt=Path("/a.pt"))
+    spec = make_spec(EpisodeSelector(planner=Planner(plan="vlm"), policy=policy, model=Path("/asm.json")))
+    other = replace(spec, controller=replace(spec.controller, planner=Planner(plan="vlm", planning_time=1.0)))
+    old, new = make_manifest(spec, {role: "1"}), make_manifest(other, {role: "2"})
+    assert list(confounds(new, old)) == [f"different {role} files under the same settings"]
+    if role in ("policy_base", "policy_stats", "selector"):
+        chosen = replace(spec.controller, policy=OTHER, model=Path("/other.json"))
+        assert not list(confounds(make_manifest(replace(spec, controller=chosen), {role: "2"}), old))
+
+
 @pytest.mark.parametrize(
-    ("changes", "allowed"),
+    ("new", "allowed"),
     [
-        ({}, False),
-        ({"instruction_set": "synonyms"}, True),
-        ({"instruction_set": "synonyms", "workers": 1, "name": "y"}, True),
-        ({"instruction_set": "synonyms", "controller": "planner"}, False),
+        (_run(), False),
+        (_run(instructions="synonyms"), True),
+        (_run(instructions="synonyms", execution=Parallel(workers=1), save_videos=False), True),
+        (_run(instructions="synonyms", execution=MeasureEnergy()), True),
+        (_run(Planner(plan="rule"), instructions="synonyms"), False),
+        (_run(replace(POLICY, action_stride=2), instructions="synonyms"), False),
     ],
 )
-def test_other_instructions_must_be_the_only_change(tmp_path, changes, allowed) -> None:
-    record = EpisodeRecord("t/iid1/0", "t", 0, 1, True, "put the spoon on the towel", True, 5, 1.0)
-    base = Run(tmp_path, RunManifest("base", CONFIG, git_commit="abc", provenance=CLEAN), [record])
-    manifest = RunManifest("new", {**CONFIG, **changes}, git_commit="abc", provenance=CLEAN)
-    new = Run(tmp_path, manifest, [replace(record, instruction="set the spoon down on the towel")])
+def test_other_instructions_must_be_the_only_change(tmp_path, new, allowed) -> None:
+    trials = [make_trial(SPOON, 0, 16), make_trial(SPOON, 0, 16, instruction="set the spoon down on the towel")]
+    base, reworded = Run(tmp_path, RUN, trials[:1]), Run(tmp_path, new, trials[1:])
     if allowed:
-        assert compare_runs(new, base, draws=50).exploratory is None
+        assert compare_runs(reworded, base, draws=50).exploratory is None
         return
-    with pytest.raises(ValueError, match="different instructions in 1 of 1 trials"):
-        compare_runs(new, base, draws=50)
-    (reason,) = compare_runs(new, base, draws=50, exploratory=True).exploratory
+    with pytest.raises(ValueError, match="different instructions in 1 trials, and not as the only change"):
+        compare_runs(reworded, base, draws=50)
+    (reason,) = compare_runs(reworded, base, draws=50, exploratory=True).exploratory
     assert "different instructions" in reason
 
 
 def test_exploratory_option_never_pairs_different_layouts(tmp_path) -> None:
-    record = EpisodeRecord("t/iid1/0", "t", 0, 1, True, "put the spoon on the towel", True, 5, 1.0)
+    record = make_trial(SPOON, 0, 1)
     base, other = Run(tmp_path, None, [record]), Run(tmp_path, None, [replace(record, layout_seed=2)])
     with pytest.raises(ValueError, match="Layout seed or mode mismatch"):
         compare_runs(other, base, exploratory=True)

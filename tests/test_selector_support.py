@@ -6,8 +6,7 @@ import numpy as np
 import pytest
 
 from vpvla.analysis import Run, offline_asm_eval
-from vpvla.config import EvalConfig, PolicyConfig
-from vpvla.controllers.selector import SelectorController, SuccessModel, TwoModelASM
+from vpvla.controllers.selector import SuccessModel, TwoModelASM
 from vpvla.controllers.support import PolicyCalibration, TrainingSupport, geometric_choice
 from vpvla.schema import EpisodeRecord
 
@@ -87,12 +86,6 @@ def test_calibration_replaces_the_policy_model_for_recorded_requests(tmp_path, m
     assert router.decide(unknown, "other", "place spoon on towel")["choice"] == "vla"
     no_depth = {**LOOK, "features": {"place_valid_depth_frac": 0.1}}
     assert router.decide(no_depth, "other", "command 2")["choice"] == "vla"
-    # It needs a policy of its own and one choice for each episode.
-    alone = EvalConfig("x", policy=PolicyConfig(handoff_first_look=False))
-    assert SelectorController(None, None, router, alone).asm is router  # type: ignore[arg-type]
-    for settings in (EvalConfig("x"), replace(alone, per_subtask_routing=True)):
-        with pytest.raises(ValueError, match="independent"):
-            SelectorController(None, None, router, settings)  # type: ignore[arg-type]
 
 
 @pytest.mark.parametrize("samples", [{"a": ()}, {"a": (0,), "b": (1, 1)}, {"a": (2,)}, {"A!": (0,)}])

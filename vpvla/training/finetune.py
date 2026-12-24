@@ -10,11 +10,13 @@ import subprocess
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from vpvla.config import MachineConfig, _load_structured_file
+import yaml
+
+from vpvla.machine import Machine
 from vpvla.policy_io import CONFIG_FILE, check_config, run_file
 from vpvla.processes import Processes
+from vpvla.provenance import read_source
 from vpvla.runner.servers import child_env
-from vpvla.schema import current_git_commit
 from vpvla.store import REPO_ROOT
 
 ACCELERATE_CONFIG = "starVLA/config/deepseeds/deepspeed_zero2.yaml"
@@ -26,7 +28,7 @@ class FinetuneConfig:
     data_mix: str
     data_root: str
     vp_dir: str
-    ckpt: str = ""
+    ckpt: str
     config_yaml: str = ""
     run_root: str = ""
     base_vlm: str | None = None
@@ -59,7 +61,7 @@ def lookup_mixture_datasets(data_mix: str) -> list[str]:
     return [str(name) for name, _ in mix]
 
 
-def with_absolute_paths(cfg: FinetuneConfig, machine: MachineConfig) -> FinetuneConfig:
+def with_absolute_paths(cfg: FinetuneConfig) -> FinetuneConfig:
     """Fill in the default paths and make every path absolute, because the trainer runs from the repository root.
 
     Symlinks are kept: a checkpoint linked into a run folder must still find the config.yaml of that folder.
@@ -68,7 +70,7 @@ def with_absolute_paths(cfg: FinetuneConfig, machine: MachineConfig) -> Finetune
     def absolute(path: str | Path) -> str:
         return str(Path(path).expanduser().absolute())
 
-    ckpt = absolute(cfg.ckpt or REPO_ROOT / machine.default_ckpt)
+    ckpt = absolute(cfg.ckpt)
     return replace(
         cfg,
         ckpt=ckpt,
@@ -85,20 +87,19 @@ def check_accelerate_config(path: Path) -> None:
     """The accelerate config names its DeepSpeed config relative to the repository root."""
     if not path.is_file():
         raise FileNotFoundError(f"Accelerate config not found: {path}")
-    deepspeed = REPO_ROOT / _load_structured_file(path)["deepspeed_config"]["deepspeed_config_file"]
+    deepspeed = REPO_ROOT / yaml.safe_load(path.read_text(encoding="utf-8"))["deepspeed_config"]["deepspeed_config_file"]
     if not deepspeed.is_file():
         raise FileNotFoundError(f"DeepSpeed config not found: {deepspeed}")
 
 
-def build_finetune_command(cfg: FinetuneConfig, machine: MachineConfig) -> tuple[list[str], Path, list[str]]:
+def build_finetune_command(cfg: FinetuneConfig, machine: Machine) -> tuple[list[str], Path, list[str]]:
     """Validate settings and assemble the `accelerate launch` command without side effects."""
     save_interval = cfg.save_interval if cfg.save_interval is not None else cfg.max_steps
     if cfg.max_steps <= 0 or save_interval <= 0 or cfg.max_steps % save_interval != 0:
         raise ValueError(f"max_steps ({cfg.max_steps}) must be a positive multiple of save_interval ({save_interval})")
     if not 0 <= cfg.frozen_layers <= 36:
         raise ValueError(f"frozen_layers must be 0..36 (Qwen3-VL-4B has 36), got {cfg.frozen_layers}")
-    if cfg.gpu < 0 or cfg.gpu in machine.off_limits_gpus:
-        raise ValueError(f"GPU {cfg.gpu} is invalid or off limits")
+    machine.check_gpu(cfg.gpu)
     if bool(cfg.validation_root) != bool(cfg.validation_vp_dir):
         raise ValueError("Supply --validation-root and --validation-vp-dir together")
     if cfg.eval_interval is not None and cfg.eval_interval <= 0:
@@ -106,7 +107,7 @@ def build_finetune_command(cfg: FinetuneConfig, machine: MachineConfig) -> tuple
     if cfg.run_id in ("", ".", "..") or "/" in cfg.run_id or "\\" in cfg.run_id or "${" in cfg.run_id:
         raise ValueError(f"run_id must be a plain folder name, got {cfg.run_id!r}")
 
-    cfg = with_absolute_paths(cfg, machine)
+    cfg = with_absolute_paths(cfg)
     run_dir = Path(cfg.run_root) / cfg.run_id
     if run_dir.exists():
         raise FileExistsError(f"Fine-tune output {run_dir} already exists; choose a new run_id")
@@ -117,7 +118,7 @@ def build_finetune_command(cfg: FinetuneConfig, machine: MachineConfig) -> tuple
         f"{lm}.layers.{i}" for i in range(cfg.frozen_layers)
     ]
 
-    accelerate = str(Path(machine.starvla_python).parent / "accelerate")
+    accelerate = str(machine.python("starvla").parent / "accelerate")
     cmd = [
         accelerate,
         "launch",
@@ -147,7 +148,7 @@ def build_finetune_command(cfg: FinetuneConfig, machine: MachineConfig) -> tuple
         "--datasets.vla_data.visual_prompt_dir",
         cfg.vp_dir,
         "--datasets.vla_data.store",
-        str(REPO_ROOT / machine.store),
+        str(machine.store),
         "--datasets.vla_data.data_mix",
         cfg.data_mix,
         "--datasets.vla_data.per_device_batch_size",
@@ -191,7 +192,7 @@ def _command_line(cmd: list[str], gpu: int) -> str:
     return f"CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES={gpu} {shlex.join(cmd)}"
 
 
-def launch_finetune(cfg: FinetuneConfig, machine: MachineConfig, *, dry_run: bool = False) -> Path:
+def launch_finetune(cfg: FinetuneConfig, machine: Machine, *, dry_run: bool = False) -> Path:
     """Validate inputs, check GPU availability and the training contract, and run 1-GPU VP-VLA fine-tuning."""
     cmd, run_dir, datasets = build_finetune_command(cfg, machine)
     if dry_run:
@@ -203,12 +204,12 @@ def launch_finetune(cfg: FinetuneConfig, machine: MachineConfig, *, dry_run: boo
     if not os.path.isfile(cmd[0]):
         raise FileNotFoundError(f"accelerate executable not found next to STARVLA_PYTHON: {cmd[0]}")
     check_accelerate_config(REPO_ROOT / ACCELERATE_CONFIG)
-    cfg = with_absolute_paths(cfg, machine)
+    cfg = with_absolute_paths(cfg)
     if not os.path.isfile(cfg.ckpt):
         raise FileNotFoundError(f"Checkpoint not found: {cfg.ckpt}")
     if not os.path.isfile(cfg.config_yaml):
         raise FileNotFoundError(f"Training config.yaml not found: {cfg.config_yaml}")
-    check_config(_load_structured_file(Path(cfg.config_yaml)))
+    check_config(yaml.safe_load(Path(cfg.config_yaml).read_text(encoding="utf-8")))
     data_root, vp_dir = Path(cfg.data_root), Path(cfg.vp_dir)
     for ds in datasets:
         if not (data_root / ds / "meta" / "info.json").is_file():
@@ -232,11 +233,11 @@ def launch_finetune(cfg: FinetuneConfig, machine: MachineConfig, *, dry_run: boo
     lines = "\n".join(_command_line(stage, cfg.gpu) for stage in stages.values())
     run_dir.mkdir(parents=True, exist_ok=False)
     (run_dir / "launch.txt").write_text(
-        f"git {current_git_commit(REPO_ROOT)}\nsets: {' '.join(datasets)}\n"
+        f"git {read_source(REPO_ROOT, []).commit}\nsets: {' '.join(datasets)}\n"
         f"off-limits GPUs: {', '.join(map(str, machine.off_limits_gpus)) or 'none'}\n{lines}\n",
         encoding="utf-8",
     )
-    env = {**child_env(machine, cfg.gpu), "WANDB_MODE": "offline"}
+    env = {**child_env(cfg.gpu), "WANDB_MODE": "offline"}
 
     with Processes(machine.off_limits_gpus) as children:
         for name, stage in stages.items():

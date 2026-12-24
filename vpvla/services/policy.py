@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable
-from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -12,7 +11,7 @@ import numpy as np
 from vpvla.policy_io import IMAGE_SIZE
 from vpvla.processes import exit_with_launcher
 
-from .rpc import ServiceClient, enable_tf32, serve, service_parser
+from .rpc import ServiceClient, enable_tf32, serve, service_args
 
 _META_KEYS = frozenset({"type", "request_id"})
 
@@ -117,23 +116,22 @@ class PolicyClient(ServiceClient):
 
 
 def main() -> None:
-    parser = service_parser()
-    parser.add_argument("--ckpt_path", type=Path, required=True)
-    parser.add_argument("--max-batch-size", type=int, required=True)
-    args = parser.parse_args()
+    run, socket = service_args()
+    batch = run.spec.execution.workers  # each worker has one request at a time
 
     import torch
 
     from starVLA.model.framework.base_framework import baseframework
 
     enable_tf32()
-    vla = baseframework.from_pretrained(args.ckpt_path).to(torch.bfloat16).to("cuda").eval()
+    weights, config, base = (run.inputs[role].path for role in ("policy", "policy_config", "policy_base"))
+    vla = baseframework.from_pretrained(weights, config, base).to(torch.bfloat16).to("cuda").eval()
     hf_config = vla.qwen_vl_interface.model.config
     for cfg in (hf_config, getattr(hf_config, "text_config", None), getattr(hf_config, "vision_config", None)):
         if cfg is not None:
             cfg._attn_implementation = "sdpa"
-    _compile_vla(vla, args.max_batch_size)
-    serve(args.socket, *make_policy_handlers(vla), args.max_batch_size)
+    _compile_vla(vla, batch)
+    serve(socket, *make_policy_handlers(vla), batch)
 
 
 if __name__ == "__main__":

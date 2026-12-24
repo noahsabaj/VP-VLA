@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
@@ -11,13 +10,6 @@ import numpy as np
 
 MODES = ("paired_gaps", "paired_signed")
 MISSING, UNRESOLVED, MEASURED = range(3)
-
-
-def bank_path() -> Path:
-    value = os.environ.get("VPVLA_DEPTH_BANK")
-    if not value or not Path(value).is_file():
-        raise FileNotFoundError("Set VPVLA_DEPTH_BANK to the prepared paired-camera archive")
-    return Path(value).resolve()
 
 
 def rank_map(source_rows: np.ndarray, target_rows: np.ndarray) -> np.ndarray:

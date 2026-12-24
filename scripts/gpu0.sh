@@ -45,10 +45,13 @@ if [[ "${1:-}" == environment ]]; then
     export CUDA_VISIBLE_DEVICES=""
     exec "$SIMPLER_PYTHON" -m vpvla.environment "$@"
 fi
-if [[ "${1:-}" == eval && "${2:-}" == --dry-run ]]; then
-    shift
-    export CUDA_VISIBLE_DEVICES=""
-    exec "$SIMPLER_PYTHON" -m vpvla eval "$@"
+if [[ "${1:-}" == eval ]]; then
+    for option in "$@"; do
+        if [[ "$option" == --dry-run ]]; then  # a preview needs no GPU and no lock
+            export CUDA_VISIBLE_DEVICES=""
+            exec "$SIMPLER_PYTHON" -m vpvla "$@"
+        fi
+    done
 fi
 mkdir -p "$queue/paper" "$TMPDIR"
 

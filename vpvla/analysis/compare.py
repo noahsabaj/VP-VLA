@@ -8,44 +8,31 @@ top of `Run`, `compare_runs` and `offline_asm_eval`.
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Iterator
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Literal
 
 import numpy as np
 
+from vpvla.codec import differences, flat
 from vpvla.controllers.selector import TwoModelASM, first_look
-from vpvla.environment import difference
-from vpvla.provenance import require_clean
 from vpvla.scenes import TASKS
-from vpvla.schema import EpisodeRecord, RunManifest, load_episodes, matched_keys, read_manifest
+from vpvla.schema import EpisodeRecord, load_episodes, matched_keys, read_manifest
+from vpvla.spec import Manifest
 
 from .stats import bootstrap_interval, cluster_bootstrap_interval, sign_flip, unit_sums
 
 UnitMode = Literal["episode", "index"]
 
-# The settings that choose each recorded model input. When two runs both load an input, its bytes may differ only if
-# one of these settings does, because that difference is then what the comparison is about.
-_INPUT_SETTINGS: dict[str, tuple[str, ...]] = {
-    "vlm": (),
-    "sam": ("planner.sam_extra_args", "policy.sam_extra_args"),
-    "depth": (),
-    "depth_bank": (),
-    "selector": ("selector_path",),
-    "policy": ("policy.kind", "policy.ckpt_path", "policy.policy_extra_args"),
-}
 # Settings that choose the trials, which are matched one by one, or only how they are executed and recorded.
-_EXECUTION_SETTINGS = set(
-    "name suite tasks layouts episode_range resume gpu workers spread_tasks save_videos record_demos "
-    "measure_energy".split()
-)
+_TRIALS = ("name", "tasks", "layouts", "execution", "save_videos", "record_demos")
 
 
 class Run:
     """In-memory view of one unified run directory (`run.json` + `episodes.jsonl`)."""
 
-    def __init__(self, path: str | Path, manifest: RunManifest | None, records: list[EpisodeRecord]) -> None:
+    def __init__(self, path: str | Path, manifest: Manifest | None, records: list[EpisodeRecord]) -> None:
         self.path = Path(path)
         self.manifest = manifest
         self.records = list(records)
@@ -54,13 +41,11 @@ class Run:
     @classmethod
     def load(cls, path: str | Path) -> Run:
         root = Path(path)
-        manifest = read_manifest(root) if (root / "run.json").is_file() else None
-        records = load_episodes(root)
-        return cls(root, manifest, records)
+        return cls(root, read_manifest(root), load_episodes(root))
 
     @property
     def name(self) -> str:
-        return self.manifest.run_name if self.manifest is not None else self.path.name
+        return self.manifest.spec.name if self.manifest else self.path.name
 
     @property
     def tasks(self) -> list[str]:
@@ -86,7 +71,7 @@ class Run:
         return dict(counts.most_common())
 
     def summary_lines(self) -> list[str]:
-        ctrl = (self.manifest.config.get("controller") if self.manifest else None) or "unknown"
+        ctrl = type(self.manifest.spec.controller).__name__ if self.manifest else "unknown"
         ok = sum(1 for r in self.records if r.success)
         n = len(self.records)
         mean_wall = float(np.mean([r.wall_seconds for r in self.records])) if n else 0.0
@@ -206,56 +191,36 @@ def compare_arms(
     )
 
 
-def _setting(config: dict[str, Any], name: str) -> Any:
-    value: Any = config
-    for part in name.split("."):
-        value = (value or {}).get(part)
-    return value
+def _choice(run: Manifest, role: str) -> Any:
+    """The settings that name an input. The lab names all others, whose bytes must therefore be the same in both runs."""
+    if role.startswith("policy"):
+        settings = flat(run.spec.policy)
+        return {name: value for name, value in settings.items() if name == "kind" or isinstance(value, Path)}
+    return run.spec.controller.model if role == "selector" else None
 
 
-def _model_inputs(provenance: dict[str, Any]) -> dict[str, dict[str, Any]]:
-    """Recorded identities of the files of each model. Their location is not part of the identity."""
-    models: dict[str, dict[str, Any]] = {}
-    for name, entry in (provenance.get("inputs") or {}).items():
-        model = name.partition("/")[0]
-        identity = {key: value for key, value in entry.items() if key != "path"}
-        models.setdefault(model if model in _INPUT_SETTINGS else "policy", {})[name] = identity
-    return models
+def confounds(new: Manifest, base: Manifest, reworded: int = 0) -> Iterator[str]:
+    """Reasons why a difference in success may not come from the settings in which two runs differ.
 
-
-def _confounds(new_run: Run, base_run: Run, keys: Sequence[tuple[str, int]]) -> list[str]:
-    """Reasons why a difference in success may not come from the settings in which the two runs differ."""
-    found = []
-    for run in (new_run, base_run):
-        if run.manifest is None or not run.manifest.provenance:
-            found.append(f"{run.name} has no provenance")
-            continue
-        try:
-            require_clean(run.manifest.provenance, run.manifest.git_commit, run.name)
-        except ValueError as exc:
-            found.append(str(exc))
-    new_config, base_config = (run.manifest.config if run.manifest else {} for run in (new_run, base_run))
-    new, base = (run.manifest.provenance if run.manifest else {} for run in (new_run, base_run))
-    if new and base:
-        if not new.get("source_sha256") or new.get("source_sha256") != base.get("source_sha256"):
-            found.append("different or unrecorded source digests")
-        if new.get("simulator") != base.get("simulator"):
-            found.append("different simulators")
-        packages, others = new.get("environment") or {}, base.get("environment") or {}
-        roles = packages.keys() & others.keys()
-        if changes := list(difference({r: others[r] for r in roles}, {r: packages[r] for r in roles})):
-            found.append(f"different software ({', '.join(changes)})")
-        new_models, base_models = _model_inputs(new), _model_inputs(base)
-        for model in sorted(new_models.keys() & base_models.keys()):
-            chosen = any(_setting(new_config, s) != _setting(base_config, s) for s in _INPUT_SETTINGS[model])
-            if new_models[model] != base_models[model] and not chosen:
-                found.append(f"different {model} files under the same settings")
-    reworded = sum(new_run.by_key[k].instruction != base_run.by_key[k].instruction for k in keys)
+    `reworded` is the number of trials with another instruction.
+    """
+    for run in (new, base):
+        if not (run.code.clean and run.simulator_code.clean):
+            yield f"Modified or unknown source revision in {run.spec.name}"
+    if new.code.sha256 != base.code.sha256:
+        yield "different source digests"
+    if new.simulator_code != base.simulator_code:
+        yield "different simulators"
+    shared = new.environment.keys() & base.environment.keys()
+    if changed := differences(*(flat({role: run.environment[role] for role in shared}) for run in (base, new))):
+        yield f"different software ({', '.join(changed)})"
+    for role in sorted(new.inputs.keys() & base.inputs.keys()):
+        if new.inputs[role].sha256 != base.inputs[role].sha256 and _choice(new, role) == _choice(base, role):
+            yield f"different {role} files under the same settings"
     if reworded:
-        changed = {s for s in new_config.keys() | base_config.keys() if new_config.get(s) != base_config.get(s)}
-        if changed - _EXECUTION_SETTINGS != {"instruction_set"}:
-            found.append(f"different instructions in {reworded} of {len(keys)} trials, and not as the only change")
-    return found
+        same = {name: getattr(base.spec, name) for name in (*_TRIALS, "instructions")}
+        if new.spec.instructions == base.spec.instructions or replace(new.spec, **same) != base.spec:
+            yield f"different instructions in {reworded} trials, and not as the only change"
 
 
 def compare_runs(
@@ -279,10 +244,15 @@ def compare_runs(
     that way is an error unless `allow_partial` is set, and the result then reports how many were lost.
     """
     matched = matched_keys(new_run.by_key, base_run.by_key, allow_partial=allow_partial)
-    confounds = _confounds(new_run, base_run, matched)
-    if confounds and not exploratory:
+    if new_run.manifest and base_run.manifest:
+        reworded = sum(new_run.by_key[k].instruction != base_run.by_key[k].instruction for k in matched)
+        found = list(confounds(new_run.manifest, base_run.manifest, reworded))
+    else:
+        unread = [run.name for run in (new_run, base_run) if not run.manifest]
+        found = [f"{name} has no provenance that this version reads" for name in unread]
+    if found and not exploratory:
         raise ValueError(
-            f"{new_run.name} and {base_run.name} are not comparable: {'; '.join(confounds)}. "
+            f"{new_run.name} and {base_run.name} are not comparable: {'; '.join(found)}. "
             "Use --exploratory (exploratory=True) to compare them without a significance claim"
         )
     new_map = {k: float(r.success) for k, r in new_run.by_key.items()}
@@ -303,7 +273,7 @@ def compare_runs(
         draws=draws,
         seed=seed,
     )
-    return replace(comparison, n_dropped=dropped, exploratory=tuple(confounds) if exploratory else None)
+    return replace(comparison, n_dropped=dropped, exploratory=tuple(found) if exploratory else None)
 
 
 def offline_asm_eval(

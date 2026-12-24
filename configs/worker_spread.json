@@ -1,0 +1,20 @@
+{
+  "name": "worker_spread",
+  "controller": {
+    "kind": "Planner",
+    "plan": "vlm"
+  },
+  "tasks": [
+    "novel"
+  ],
+  "layouts": {
+    "kind": "IidLayouts",
+    "seed": 36,
+    "episodes": 8
+  },
+  "execution": {
+    "kind": "Parallel",
+    "spread_tasks": true
+  },
+  "save_videos": false
+}

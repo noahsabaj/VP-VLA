@@ -52,7 +52,7 @@ from starVLA.training.train_starvla_visual_prompt import (
     setup_optimizer_and_scheduler,
 )
 from starVLA.training.trainer_utils.trainer_tools import TrainerUtils, build_param_lr_groups
-from vpvla.config import MachineConfig
+from vpvla.machine import Machine
 from vpvla.store import REPO_ROOT
 from vpvla.training.finetune import FinetuneConfig, launch_finetune
 
@@ -586,12 +586,17 @@ def test_policy_server_copies_the_weights_and_rejects_other_ones(tmp_path, monke
     torch.nn.init.constant_(source.action_model.weight, 7.0)
     path.parent.mkdir(parents=True)
     torch.save(source.state_dict(), path)
-    (tmp_path / "run/config.yaml").write_text("framework: {}")
-    monkeypatch.setattr("starVLA.model.framework.base_framework.build_framework", lambda cfg: Policy())
-    model = baseframework.from_pretrained(path)
+    config, built = tmp_path / "config.yaml", []
+    config.write_text("framework: {name: QwenOFT, qwenvl: {base_vlm: Qwen/Qwen3-VL-4B-Instruct}}")
+    monkeypatch.setattr(
+        "starVLA.model.framework.base_framework.build_framework", lambda cfg: built.append(cfg) or Policy()
+    )
+    base = tmp_path / "Qwen3-VL-base"
+    model = baseframework.from_pretrained(path, config, base)
+    assert built[0].framework == {"name": "QwenOFT", "qwenvl": {"base_vlm": str(base)}}
     torch.save({"other": torch.zeros(1)}, path)
     with pytest.raises(RuntimeError, match="Missing key"):
-        baseframework.from_pretrained(path)
+        baseframework.from_pretrained(path, config, base)
     path.unlink()
     for name, value in source.state_dict().items():
         assert torch.equal(model.state_dict()[name], value)
@@ -986,7 +991,7 @@ def _launch(root: Path, monkeypatch, *, contract_runs: bool) -> Path:
             workers=1,
             allow_busy_gpu=True,
         ),
-        MachineConfig(starvla_python=str(root / "python"), store=str(root / "store")),
+        Machine(starvla_python=root / "python", store=root / "store"),
     )
 
 
@@ -1018,9 +1023,11 @@ def test_a_launch_stops_when_the_contract_fails(tmp_path, monkeypatch):
     for path in ("data/planner_demos/meta/info.json", "vp/planner_demos/x"):
         (tmp_path / path).parent.mkdir(parents=True)
         (tmp_path / path).touch()
-    cfg = FinetuneConfig("ft", "vla_p", str(tmp_path / "data"), str(tmp_path / "vp"), run_root=str(tmp_path / "runs"))
-    cfg.ckpt, cfg.allow_busy_gpu = str(write_checkpoint(tmp_path / "run")), True
+    data, prompts, ckpt = (
+        str(path) for path in (tmp_path / "data", tmp_path / "vp", write_checkpoint(tmp_path / "run"))
+    )
+    cfg = FinetuneConfig("ft", "vla_p", data, prompts, ckpt, run_root=str(tmp_path / "runs"), allow_busy_gpu=True)
     with pytest.raises(RuntimeError, match=r"contract exited with code 1, see .*/ft/contract\.log$"):
-        launch_finetune(cfg, MachineConfig(starvla_python=str(tmp_path / "python")))
+        launch_finetune(cfg, Machine(starvla_python=tmp_path / "python"))
     assert (tmp_path / "runs/ft/contract.log").read_text() == "--contract\n"
     assert not (tmp_path / "runs/ft/train.log").exists()

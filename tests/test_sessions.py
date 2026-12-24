@@ -24,7 +24,6 @@ from helpers import (
     play,
 )
 
-from vpvla.config import PolicyConfig
 from vpvla.controllers.base import MIN_GRIP_M, Episode, Executed, Frame, Move, Ref, StepAction
 from vpvla.controllers.mimic_policy import MimicPolicyController
 from vpvla.controllers.perception import ObjectLocalizer
@@ -33,6 +32,7 @@ from vpvla.controllers.selector import OPTIMISTIC_MARGIN, SUBTASK_POLICY_STEPS, 
 from vpvla.controllers.task_planners import VlmTaskPlanner
 from vpvla.controllers.vpvla_policy import VpvlaPolicyController
 from vpvla.sim.energy import NullController
+from vpvla.spec import MimicVideo
 
 SOURCE = Path(__file__).resolve().parents[1] / "vpvla"
 OPEN, CLOSE = StepAction.hold(1.0), StepAction.hold(-1.0)
@@ -137,9 +137,9 @@ def _planner(echo: _Echo, *fail: int) -> PickAndPlaceController:
 
 MAKERS: dict[str, Callable[[_Echo], Any]] = {
     "planner": _planner,
-    "policy": lambda echo: _policy(echo, action_aggregation="legacy"),
-    "policy_aligned": lambda echo: _policy(echo, action_aggregation="aligned", action_stride=3, sam_refresh_every=2),
-    "mimic": lambda echo: MimicPolicyController(echo, PolicyConfig(kind="mimic")),
+    "policy": lambda echo: _policy(echo, aggregation="legacy"),
+    "policy_aligned": lambda echo: _policy(echo, aggregation="aligned", action_stride=3, sam_refresh_every=2),
+    "mimic": lambda echo: MimicPolicyController(echo, MimicVideo()),
     "selector_episode": lambda echo: make_selector(_planner(echo), _policy(echo), "vla", per_move=False),
     "selector_moves": lambda echo: make_selector(_planner(echo), _policy(echo), "planner", "vla"),
     "selector_moves_back": lambda echo: make_selector(_planner(echo), _policy(echo), "vla", "planner"),
@@ -289,13 +289,12 @@ def test_the_policy_is_asked_nothing_while_the_planner_drives() -> None:
         (_vlm_planner(), True, True),
         (_vlm_planner(), False, False),
         (_vlm_planner(target="null"), True, False),  # no plan
-        (make_planner(mplib=StraightMplib(0)), True, False),  # a rule instead of a plan
         (make_planner(*MOVES, mplib=StraightMplib(0)), True, False),  # not only the first of two moves
     ],
 )
 def test_the_policy_starts_from_the_only_move_of_the_first_look(planner, share, shared) -> None:
     servers = PolicyServers(1.0, target_object="own", target_location="own place")
-    selector = make_selector(planner, servers.policy(handoff_first_look=share), "vla", per_move=False)
+    selector = make_selector(planner, servers.policy(), "vla", per_move=False, share_first_look=share)
     _, record = play(selector, Robot(), "put a on b", steps=3)
     session = record["sessions"][-1]
     assert session["driver"] == "vpvla" and session["steps"] == 3 and session["instruction"] == "put a on b"
@@ -310,7 +309,7 @@ def test_the_policy_starts_from_the_only_move_of_the_first_look(planner, share, 
 def test_mimic_video_always_starts_from_the_beginning() -> None:
     targets = np.tile(np.eye(4), (5, 1, 1))
     client = SimpleNamespace(infer=lambda *_: (targets, np.ones(5)))
-    policy = MimicPolicyController(client, PolicyConfig(kind="mimic"))  # type: ignore[arg-type]
+    policy = MimicPolicyController(client, MimicVideo())  # type: ignore[arg-type]
     _, record = play(make_selector(_vlm_planner(), policy, "vla", per_move=False), Robot(), "put a on b", steps=6)
     mimic = {"driver": "mimic", "move": None, "first_step": 0, "steps": 6, "chunks": 2}
     assert record["sessions"][1] == mimic
@@ -331,7 +330,7 @@ def test_absent_names_never_reach_sam(absent: str | None, missing: str) -> None:
 @pytest.mark.parametrize("mode", ["atomic", "episode"])
 def test_the_policy_gets_the_prompt_of_its_move_or_of_the_episode(mode: str) -> None:
     servers = PolicyServers(1.0)
-    selector = make_selector(make_planner(*MOVES), servers.policy(), "vla", subtask_prompt=mode)
+    selector = make_selector(make_planner(*MOVES), servers.policy(), "vla", prompt=mode)
     _, record = play(selector, Robot(), TEXT, steps=3)
     expected = "put the a on the b" if mode == "atomic" else TEXT
     assert len(servers.examples) == 3 and all(e["lang"].endswith(f" {expected}") for e in servers.examples)

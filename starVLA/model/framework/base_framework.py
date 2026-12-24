@@ -10,7 +10,6 @@ from omegaconf import OmegaConf
 from transformers import PretrainedConfig, PreTrainedModel
 
 from starVLA.model.framework import build_framework
-from vpvla.policy_io import CONFIG_FILE, run_file
 
 logger = logging.getLogger(__name__)
 
@@ -20,9 +19,11 @@ class baseframework(PreTrainedModel):
         super().__init__(PretrainedConfig())
 
     @classmethod
-    def from_pretrained(cls, checkpoint: Path):
-        """The model of the config.yaml in the folder of a training run, with the weights of its checkpoint."""
-        model = build_framework(cfg=OmegaConf.load(run_file(checkpoint, CONFIG_FILE)))
+    def from_pretrained(cls, checkpoint: Path, config: Path, base_vlm: Path):
+        """The model of a config.yaml with the weights of a checkpoint. `base_vlm` gives the tokenizer and settings."""
+        cfg = OmegaConf.load(config)
+        cfg.framework.qwenvl.base_vlm = str(base_vlm)
+        model = build_framework(cfg=cfg)
 
         state = torch.load(checkpoint, map_location="cpu", mmap=True)
         try:

@@ -17,21 +17,40 @@ The status command compares the checked-out branch, HEAD and uncommitted state w
 From a clean, pushed branch, preview the exact lab launch on the Mac.
 
 ```bash
-scripts/yilab.sh eval --dry-run --name planner_preview --controller planner \
-  --task-source vlm --suite simpler --layouts iid30 --episodes 8 --workers 4
+scripts/yilab.sh eval configs/t5_plan_clean.json --dry-run
 ```
 
-This checks the Mac against GitHub, fast-forwards a clean lab main when launching from main, pins the published revision and compares its recorded Python versions with the installed ones. On a feature branch the lab main checkout stays in place. Keep `--dry-run` first to preview pending episodes without waiting for the GPU. The preview can update the checkout and create the worktree. It writes no trials.
+This checks the Mac against GitHub, fast-forwards a clean lab main when launching from main, pins the published revision and compares its recorded Python versions with the installed ones. On a feature branch the lab main checkout stays in place. With `--dry-run` it shows the pending episodes and does not wait for the GPU. The preview can update the checkout and create the worktree. It writes no trials.
 
-Remove `--dry-run` to run in the foreground through the same GPU guard. Paths in `--config` and other arguments refer to files on the lab, relative to the pin. The launcher resolves output paths, including symlinks, and requires each evaluation to have its own folder under the personal runs directory. Use the persistent terminal workflow below for jobs that must survive a laptop disconnect.
+Remove `--dry-run` to run in the foreground through the same GPU guard. The [run files](../README.md#2-run-evaluations) in `configs/` cover the usual runs, and `--set` changes one setting:
+
+```bash
+# The planner, VP-VLA and mimic-video
+scripts/yilab.sh eval configs/t5_plan_clean.json --set name=planner_iid30 --set layouts.seed=30 --set layouts.episodes=8
+scripts/yilab.sh eval configs/t5_vla.json --set name=vla_iid30 --set layouts.seed=30 --set layouts.episodes=8
+scripts/yilab.sh eval configs/sweep_mimic_e8_st10.json --set name=mimic_iid30 --set layouts.seed=30
+
+# A selector with one choice for each episode, and one with a choice before every move
+scripts/yilab.sh eval configs/sweep_handoff_on.json --set name=episode_iid30 --set layouts.seed=30
+scripts/yilab.sh eval configs/route_moves_atomic.json --set name=moves_iid30 --set layouts.seed=30
+
+# Depth noise, and a value in JSON
+scripts/yilab.sh eval configs/t5_plan_clean.json --set name=planner_harsh --set controller.depth_noise=harsh
+scripts/yilab.sh eval configs/t5_plan_clean.json --set name=energy --set 'execution={"kind": "MeasureEnergy"}'
+
+# Continue a run that was stopped. The settings must be the same.
+scripts/yilab.sh eval configs/t5_plan_clean.json --set name=planner_harsh --set controller.depth_noise=harsh --resume
+```
+
+The run file and all paths are on the lab. A path like `configs/t5_vla.json` is in the pinned commit, so commit and push a new run file first. An absolute path, such as `/data2/noah/my_run.json`, can be any file on the lab. The launcher resolves output paths, including symlinks, and requires each evaluation to have its own folder under the personal runs directory. Use the persistent terminal workflow below for jobs that must survive a laptop disconnect.
 
 ### Mixed episode lengths
 
-The preview reports the total step limit for each worker. The default order keeps the original assignment for reproducing earlier runs. For new mixed-length runs, `--spread-tasks` distributes each task's pending layouts evenly. Both total count and per-task counts differ by at most one between workers. The setting is recorded in the run configuration. Keep the same assignment when comparing alternatives on the same trials.
+The preview reports the total step limit for each worker. The default order keeps the original assignment for reproducing earlier runs. For new mixed-length runs, `execution.spread_tasks` distributes each task's pending layouts evenly. Both total count and per-task counts differ by at most one between workers. The setting is recorded in the run configuration. Keep the same assignment when comparing alternatives on the same trials.
 
 ```bash
-scripts/yilab.sh eval --dry-run --name preview_mixed --controller vla \
-  --suite novel --layouts iid36 --episodes 16 --workers 4 --spread-tasks
+scripts/yilab.sh eval configs/t5_vla.json --dry-run --set name=preview_mixed \
+  --set layouts.seed=36 --set layouts.episodes=16 --set execution.spread_tasks=true
 ```
 
 In this example the four worker budgets change from 3,840, 3,840, 5,760 and 7,680 to 5,280 steps each. With the archived [iid27 timings](../experiments/transfer/diagnostics/execution/calls.csv) held fixed, the largest sum of episode times across workers would fall from 9,794 to 7,867 seconds for VP-VLA. Actual elapsed time depends on service contention, early termination and the cost of creating more simulator environments. This calculation does not measure a speedup. The number of worker-task combinations rises from 8 to 32.
@@ -71,8 +90,8 @@ Use `--core` immediately after `env` or `eval` to select the personal Python 3.1
 
 ```bash
 scripts/yilab.sh env --core
-scripts/yilab.sh eval --core --dry-run --name core_preview --controller vla \
-  --policy vpvla --suite simpler --layouts iid30 --episodes 1
+scripts/yilab.sh eval --core configs/t5_vla.json --dry-run --set name=core_preview \
+  --set tasks=simpler --set layouts.seed=30 --set layouts.episodes=1
 ```
 
 The profile lives at `/data2/noah/iros27/runtime/core-310`. The launcher checks ownership and resolves its interpreter inside the account. It sets both Python variables, disables user site packages, and checks [the shared versions](yilab-core.json) together with the unchanged roles. For a pinned terminal use `scripts/gpu0.sh environment --core --check docs/yilab-stack.json`, then `scripts/gpu0.sh eval --core ...`. Choose a fresh run name. Omitting `--core` leaves all original paths intact. The combined environment is for evaluations only. It still uses the original base Python executable.
@@ -97,21 +116,21 @@ Pin creates or reuses a clean detached worktree at the complete commit ID. It li
 
 To recover a finished experiment's code after retiring its pin, use `scripts/yilab.sh pin COMMIT` with the commits that `scripts/evidence.py --show STUDY` prints. Both machines verify that the requested revision belongs to the current published branch. Use a full commit ID when an abbreviation is ambiguous. This command leaves the editing checkouts at their current revisions. It recovers source code only, so also check the matching environment, inputs and recorded run configuration.
 
+On the lab, in that directory:
+
 ```bash
-# On the Mac, after the pin command above
-ssh -t yilab "cd '$revision' && RUNS_DIR=/data2/noah/runs scripts/gpu0.sh eval \
-  --name planner_iid30 --controller planner --task-source vlm \
-  --suite simpler --layouts iid30 --episodes 8 --workers 4 --resume"
+RUNS_DIR=/data2/noah/runs scripts/gpu0.sh eval configs/t5_plan_clean.json --set name=planner_iid30 \
+  --set layouts.seed=30 --set layouts.episodes=8 --resume
 ```
 
-The command above runs in the foreground. For long jobs, enter a persistent terminal session on the lab host and run the same command there. Start a job in its pinned directory. Use a distinct run name for every changed scientific condition. The guard uses both lab queue locks, observes stop flags before launch, waits for a free GPU 0 and starts model processes with the off-limits GPU blocked. The lock only coordinates cooperating jobs. Energy experiments also need a separate log of GPU utilization. The guard resolves NVIDIA indices to device nodes, which can have different numbers.
+The command above runs in the foreground. With `--resume` the same command starts the run and continues it. For long jobs, run it in a persistent terminal session. Start a job in its pinned directory. Use a distinct run name for every changed scientific condition. The guard uses both lab queue locks, observes stop flags before launch, waits for a free GPU 0 and starts model processes with the off-limits GPU blocked. The lock only coordinates cooperating jobs. Energy experiments also need a separate log of GPU utilization. The guard resolves NVIDIA indices to device nodes, which can have different numbers.
 
 The `eval` and `finetune` modes accept the arguments of the same `vpvla` command. The modes of finished studies are in the `scripts/gpu0.sh` of their pinned commit. Default lab paths expect a preconfigured environment file at `/data2/noah/vpvla-env.sh`. Run `scripts/gpu0.sh` directly from the selected worktree. Keep GPUs and credentials out of Git configuration.
 
 ## Resume and verify
 
-- Keep the original worktree while a job or its retries are active. Use the same configuration and `--resume`. Ordinary evaluation writes a manifest, takes a directory lock and skips completed keys. Each launch writes its service and worker logs to a new `logs/attempt_NNN`, so `--resume` keeps the earlier ones. When the launcher ends for any reason, its servers, workers and MPS daemon end too. To stop a job, end the `vpvla` process itself, not `gpu0.sh`.
-- Runtime source and local model fingerprints protect new resumes. They cover the simulator source, the configured action checkpoint and its metadata, the local Qwen directory, the pinned default SAM detector or explicit detector files, and the main mimic-video weights and statistics when applicable. A VLM or depth model that comes from the Hugging Face hub instead of a local folder has `sha256` null in the manifest, which means that its bytes are not identified. Machine-specific packages, nonlocal overrides and hardware can still differ. A single run manifest cannot establish identical numerical behavior.
+- Keep the original worktree while a job or its retries are active. Use the same run file, the same `--set` and `--resume`. A setting that differs stops the launch and is named. Ordinary evaluation writes a manifest, takes a directory lock and skips completed keys. Each launch writes its service and worker logs to a new `logs/attempt_NNN`, so `--resume` keeps the earlier ones. When the launcher ends for any reason, its servers, workers and MPS daemon end too. To stop a job, end the `vpvla` process itself, not `gpu0.sh`.
+- Fingerprints of the runtime source, the simulator, the packages and every model file protect a resume. `run.json` has the place, the SHA-256 and the Hugging Face revision of each: the checkpoint of VP-VLA with its `config.yaml`, statistics and base model, the main mimic-video weights and statistics, the SAM detector, Qwen3-VL, the depth model, the camera archive and the selector. The T5 encoder of mimic-video is not identified. Hardware and drivers can still differ, so a single run manifest cannot establish identical numerical behavior.
 - Keep raw logs, videos, demonstration archives and weights on the lab. Transfer the allowlisted metadata of a completed evaluation, study or fine-tuning run into a new, content-addressed snapshot. Run these commands on the Mac.
 
 ```bash

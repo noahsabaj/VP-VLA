@@ -9,31 +9,16 @@ from __future__ import annotations
 
 import json
 import os
-import subprocess
 from dataclasses import asdict, dataclass, field
-from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from .codec import decode, read_json
 from .scenes import layout_label
-from .store import atomic_write
+from .spec import SCHEMA, Manifest
 
-SCHEMA_VERSION = 3  # one entry for each controller session of an episode
 MANIFEST_FILE = "run.json"
 EPISODES_FILE = "episodes.jsonl"
-
-
-def current_git_commit(repo_root: Path | None = None) -> str:
-    try:
-        out = subprocess.check_output(
-            ["git", "rev-parse", "--verify", "HEAD"],
-            cwd=repo_root or Path(__file__).resolve().parents[1],
-            stderr=subprocess.DEVNULL,
-            text=True,
-        )
-        return out.strip()
-    except (OSError, subprocess.CalledProcessError):
-        return "unknown"
 
 
 def make_episode_key(task: str, layout_seed: int | None, layout_per_episode: bool, episode_id: int) -> str:
@@ -42,38 +27,6 @@ def make_episode_key(task: str, layout_seed: int | None, layout_per_episode: boo
 
 def task_from_episode_key(key: str) -> str:
     return key.split("/", 1)[0]
-
-
-@dataclass
-class RunManifest:
-    """Immutable metadata written to `<run_dir>/run.json` when an evaluation starts."""
-
-    run_name: str
-    config: dict[str, Any]
-    git_commit: str = ""
-    created_at: str = ""
-    schema_version: int = SCHEMA_VERSION
-    provenance: dict[str, Any] = field(default_factory=dict)
-
-    def __post_init__(self) -> None:
-        if not self.created_at:
-            self.created_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
-        if not self.git_commit:
-            self.git_commit = current_git_commit()
-
-    def to_dict(self) -> dict[str, Any]:
-        return asdict(self)
-
-    @classmethod
-    def from_dict(cls, data: dict[str, Any]) -> RunManifest:
-        return cls(
-            run_name=data["run_name"],
-            config=dict(data["config"]),
-            git_commit=data.get("git_commit", "unknown"),
-            created_at=data.get("created_at", ""),
-            schema_version=int(data.get("schema_version", SCHEMA_VERSION)),
-            provenance=dict(data.get("provenance") or {}),
-        )
 
 
 @dataclass
@@ -97,7 +50,7 @@ class EpisodeRecord:
     layout_truth: dict[str, Any] | None = None
     depth_faults: dict[str, Any] = field(default_factory=dict)
     controller: dict[str, Any] = field(default_factory=dict)
-    schema_version: int = SCHEMA_VERSION
+    schema_version: int = SCHEMA
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -125,30 +78,20 @@ class EpisodeRecord:
             layout_truth=data.get("layout_truth"),
             depth_faults=dict(data.get("depth_faults") or {}),
             controller=dict(data.get("controller") or {}),
-            schema_version=int(data.get("schema_version", SCHEMA_VERSION)),
+            schema_version=int(data.get("schema_version", SCHEMA)),
         )
 
 
-def write_manifest(run_dir: str | Path, manifest: RunManifest) -> Path:
-    root = Path(run_dir)
-    root.mkdir(parents=True, exist_ok=True)
-    path = root / MANIFEST_FILE
-    atomic_write(path, json.dumps(manifest.to_dict(), indent=2, default=float) + "\n")
-    return path
+def read_manifest(run_dir: Path) -> Manifest | None:
+    """run.json, or None for a run without one or with an older format, which only its pinned commit can read."""
+    path = run_dir / MANIFEST_FILE
+    data = read_json(path) if path.is_file() else {}
+    return decode(Manifest, data, at=str(path)) if data.get("schema") == SCHEMA else None
 
 
-def read_manifest(run_dir: str | Path) -> RunManifest:
-    path = Path(run_dir) / MANIFEST_FILE
-    if not path.is_file():
-        raise FileNotFoundError(f"No {MANIFEST_FILE} in {run_dir}")
-    return RunManifest.from_dict(json.loads(path.read_text(encoding="utf-8")))
-
-
-def append_episode(run_dir: str | Path, record: EpisodeRecord, filename: str = EPISODES_FILE) -> Path:
-    """Append one episode record atomically (single line write) to `run_dir/filename`."""
-    root = Path(run_dir)
-    root.mkdir(parents=True, exist_ok=True)
-    path = root / filename
+def append_episode(run_dir: Path, record: EpisodeRecord) -> None:
+    """Append one episode record in a single write, so that parallel workers never mix their lines."""
+    path = run_dir / EPISODES_FILE
     line = (json.dumps(record.to_dict(), default=float) + "\n").encode("utf-8")
     fd = os.open(str(path), os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o644)
     try:
@@ -156,7 +99,6 @@ def append_episode(run_dir: str | Path, record: EpisodeRecord, filename: str = E
             raise OSError(f"Incomplete episode write to {path}")
     finally:
         os.close(fd)
-    return path
 
 
 def load_episodes(run_dir: str | Path, *, allow_missing: bool = False) -> list[EpisodeRecord]:

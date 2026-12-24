@@ -15,6 +15,7 @@ import numpy as np
 import pytest
 from helpers import (
     KEY,
+    SPOON_TASK,
     FixedObjects,
     FixedSam,
     PolicyServers,
@@ -23,11 +24,12 @@ from helpers import (
     make_frame,
     make_planner,
     make_selector,
+    make_spec,
     play,
     rpc_server,
+    write_run,
 )
 
-from vpvla.config import EvalConfig, LayoutConfig, NoiseConfig
 from vpvla.controllers.base import (
     GRIPPER_CLOSED,
     Episode,
@@ -65,8 +67,8 @@ from vpvla.services.policy import PolicyClient
 from vpvla.sim import evaluator
 from vpvla.sim.evaluator import evaluate_episode
 from vpvla.sim.timing import METER
+from vpvla.spec import Planner
 
-SPOON_TASK = "PutSpoonOnTableClothInScene-v0"
 SPOON = Move(0, Ref("spoon"), Ref("towel"))
 CARROT = Move(1, Ref("carrot"), Ref("plate"))
 # (x, y, bottom, top) of the objects in meters
@@ -165,8 +167,7 @@ class _Table:
 
 
 def _evaluate(table: _Table, controller: Any, out: Path, **settings: Any) -> EpisodeRecord:
-    spec = EvalConfig("x", layouts=LayoutConfig.parse("iid16"), **settings)
-    return evaluate_episode(table, controller, spec, 0, out, bank=None, recorder=None, energy=None)
+    return evaluate_episode(table, controller, make_spec(**settings), 0, out, bank=None, recorder=None, energy=None)
 
 
 def test_pick_and_place_end_to_end_via_evaluator(tmp_path, monkeypatch) -> None:
@@ -227,8 +228,8 @@ def test_failed_video_leaves_the_episode_to_be_resumed(tmp_path, monkeypatch) ->
 
 
 def test_each_episode_has_cameras_of_its_own(tmp_path) -> None:
-    table, noise = _Table(), NoiseConfig(depth="harsh", rgb="harsh")
-    spec = EvalConfig("x", layouts=LayoutConfig.parse("iid16"), noise=noise, save_videos=False)
+    noisy = Planner(plan="rule", depth_noise="harsh")
+    table, spec = _Table(), make_spec(noisy, rgb_noise="harsh", save_videos=False)
     for episode_id in (0, 1):
         evaluate_episode(table, _Metered(), spec, episode_id, tmp_path, bank=None, recorder=None, energy=None)
         key = f"{SPOON_TASK}/e16/{episode_id}"
@@ -260,8 +261,9 @@ def test_vpvla_policy_asks_its_server() -> None:
 
 
 def test_selector_training_and_meta_controller(tmp_path) -> None:
-    p_dir = tmp_path / "planner_run"
-    v_dir = tmp_path / "vla_run"
+    p_dir, v_dir = tmp_path / "planner_run", tmp_path / "vla_run"
+    p_dir.mkdir()
+    v_dir.mkdir()
     task = SPOON_TASK
 
     def look(ok: bool, turn: float) -> dict[str, Any]:
@@ -306,7 +308,7 @@ def test_selector_training_refuses_records_of_an_older_format(tmp_path) -> None:
     old = {"mode": "planner", "task_source": "rule", "plans": [{"success": True}], "features": {}}
     record = EpisodeRecord(KEY, SPOON_TASK, 0, 11, True, "put spoon on towel", True, 20, 1.0, controller=old)
     for folder in ("planner", "vla"):
-        append_episode(tmp_path / folder, record)
+        write_run(tmp_path / folder, None, [record])
     with pytest.raises(ValueError, match="older record format"):
         train_two_model_from_runs([TrainingPair(tmp_path / "planner", (tmp_path / "vla",))])
 
@@ -402,7 +404,8 @@ def test_point_from_an_earlier_frame_only_breaks_ties() -> None:
             table[0, 14:18, 24:32] = 1
             return {"masks": np.concatenate([found["masks"], table]), "scores": np.append(found["scores"], 0.04)}
 
-    localizer, frame, cube = ObjectLocalizer(Sam(), None, EvalConfig("x")), make_frame(5), Ref("cube", Point(27, 16, 0))
+    localizer = ObjectLocalizer(Sam(), None, Planner(plan="vlm"))
+    frame, cube = make_frame(5), Ref("cube", Point(27, 16, 0))
     options: dict[str, Any] = {"truth": None, "features": None, "sam_log": []}
     moved = localizer.locate(frame, CameraView(frame.look()), cube, "grasp", **options)
     assert moved is not None and moved.sam_score == pytest.approx(0.90) and thresholds == [0.5]

@@ -8,8 +8,6 @@ import numpy as np
 import pytest
 from helpers import PolicyServers, make_frame
 
-from vpvla.__main__ import _eval_config, build_parser
-from vpvla.config import EvalConfig, PolicyConfig
 from vpvla.controllers import vpvla_policy
 from vpvla.controllers.base import Episode
 
@@ -55,7 +53,7 @@ def test_averaging_at_every_step_is_numerically_identical_to_the_original(mode, 
     original = _Original()
     expected = np.array([original.average(chunk) for chunk in chunks])
     for _ in range(2):  # a second episode starts without the forecasts of the first
-        rows, _ = _play(list(chunks), len(chunks), action_aggregation=mode)
+        rows, _ = _play(list(chunks), len(chunks), aggregation=mode)
         np.testing.assert_array_equal(rows[:, :3], expected[:, :3])
         np.testing.assert_array_equal(rows[:, 3], np.where(expected[:, 6] > 0.5, 1.0, -1.0))
 
@@ -70,7 +68,7 @@ def test_clock_alignment_survives_early_replans_and_skips_old_rows(monkeypatch):
     monkeypatch.setattr(vpvla_policy, "ALPHA", 0.0)  # every forecast weighs the same
     # The gripper closes at step 1, so step 2 asks again although one command of the first chunk is left.
     chunks = [_chunk(0, 1, 0, 0, 0, 0, 0, 0), _chunk(10, 0), _chunk(20, 0)]
-    rows, report = _play(chunks, 8, action_aggregation="aligned", action_stride=3)
+    rows, report = _play(chunks, 8, aggregation="aligned", action_stride=3)
     assert report["policy_queries"] == 3 and report["gripper_changes"] == 1
     # Step 5 averages offsets 5, 3 and 0 of the three chunks. At step 7 the first one no longer predicts an action.
     np.testing.assert_allclose(rows[:2, 0], [0, 1])
@@ -81,40 +79,13 @@ def test_clock_alignment_survives_early_replans_and_skips_old_rows(monkeypatch):
 def test_gripper_mode_averages_only_the_gripper(monkeypatch):
     monkeypatch.setattr(vpvla_policy, "ALPHA", 0.0)
     chunks = [_chunk(0, 1, 1, 1, 0, 0, 0, 0), _chunk(10, 0.2, 0.8, 1, 1, 1, 1, 1)]
-    rows, _ = _play(chunks, 4, action_aggregation="gripper", action_stride=2)
+    rows, _ = _play(chunks, 4, aggregation="gripper", action_stride=2)
     np.testing.assert_array_equal(rows[:, 0], [0, 1, 10, 11])
     np.testing.assert_array_equal(rows[:, 3], [1, 1, 1, -1])  # means of 1 and 0.2, and of 0 and 0.8
 
 
 @pytest.mark.parametrize("mode", ["legacy", "direct"])
 def test_a_change_of_the_gripper_drops_the_queue_once(mode):
-    rows, report = _play([_chunk(0, 0, 0, 1, 1, 1, 1, 1)] * 3, 5, action_aggregation=mode, action_stride=2)
+    rows, report = _play([_chunk(0, 0, 0, 1, 1, 1, 1, 1)] * 3, 5, aggregation=mode, action_stride=2)
     np.testing.assert_array_equal(rows[:, 0], [0, 0, 1, 0, 1])
     assert (report["policy_queries"], report["gripper_changes"]) == (3, 1)
-
-
-def test_explicit_aggregation_survives_the_configuration_file():
-    cfg = _eval_config(
-        build_parser().parse_args(
-            [
-                "eval",
-                "--name",
-                "new",
-                "--controller",
-                "vla",
-                "--action-stride",
-                "2",
-                "--sam-refresh-every",
-                "1",
-                "--action-aggregation",
-                "aligned",
-            ]
-        )
-    )
-    cfg.validate()
-    assert cfg.policy.action_stride == 2 and cfg.policy.action_aggregation == "aligned"
-    assert EvalConfig.from_dict(cfg.to_dict()) == cfg
-    with pytest.raises(ValueError):
-        PolicyConfig(action_aggregation="gripper", action_stride=9).validate()
-    with pytest.raises(ValueError):
-        PolicyConfig(action_aggregation="gripper", kind="mimic").validate()

@@ -1,0 +1,17 @@
+{
+  "name": "t5_plan_clean",
+  "controller": {
+    "kind": "Planner",
+    "plan": "vlm",
+    "planning_time": 0.75
+  },
+  "tasks": [
+    "novel"
+  ],
+  "layouts": {
+    "kind": "IidLayouts",
+    "seed": 27,
+    "episodes": 32
+  },
+  "save_videos": false
+}

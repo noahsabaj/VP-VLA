@@ -38,7 +38,6 @@ from scripts.apply_mimic_video_fast_patch import (
     check_patches,
     revert_patches,
 )
-from vpvla.config import EvalConfig, PlannerConfig
 from vpvla.controllers.base import DepthImage, Frame, Ref
 from vpvla.controllers.geometry import CameraView, _points_in_spheres, voxel_downsample
 from vpvla.controllers.motion import SPHERES_JSON, MPlibPlanner, RobotSpheres, widowx_asset_dir
@@ -50,6 +49,7 @@ from vpvla.services.depth import align_monocular_depth
 from vpvla.services.policy import make_policy_handlers
 from vpvla.services.rpc import SHM_NAME_MAX, RpcServer, ShmRecvCache, ShmSendPool, packb, unpackb
 from vpvla.services.vlm import VLMModel, make_vlm_batch_handler, make_vlm_handler
+from vpvla.spec import Planner as PlannerSettings
 
 
 def test_shm_pool_roundtrip_resize_and_cleanup() -> None:
@@ -359,9 +359,9 @@ def test_mplib_searches_for_a_way_only_without_a_straight_one(tmp_path, monkeypa
     q3, q4 = np.array([0.1, 0.0, 0.2]), np.array([1.0, 0.0, 0.0, 0.0])
     mplib = SimpleNamespace(Planner=Planner, Pose=lambda p, q: (p, q), set_global_seed=lambda seed: None)
     monkeypatch.setitem(sys.modules, "mplib", mplib)
-    monkeypatch.setenv("SIMPLERENV_PATH", str(_fake_simulator(tmp_path / "sim", 1)))
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
-    planner = MPlibPlanner(PlannerConfig(planning_time=0.5, use_screw_precheck=precheck))
+    settings = PlannerSettings(plan="rule", planning_time=0.5, screw_precheck=precheck)
+    planner = MPlibPlanner(settings, _fake_simulator(tmp_path / "sim", 1))
     found = planner.plan(np.zeros(8), np.r_[0.2, 0.0, 0.2, q4], _center_view())
     assert found.success and (found.status, len(found.path)) == (
         ("Screw", 3) if precheck and straight else ("Success", 5)
@@ -402,21 +402,17 @@ def _fake_simulator(root: Path, files: int) -> Path:
 
 
 def test_parallel_workers_share_one_complete_robot_description(tmp_path: Path) -> None:
-    env = {
-        **os.environ,
-        "SIMPLERENV_PATH": str(_fake_simulator(tmp_path / "sim", 300)),
-        "XDG_CACHE_HOME": str(tmp_path / "cache"),
-    }
+    simulator, env = _fake_simulator(tmp_path / "sim", 300), {**os.environ, "XDG_CACHE_HOME": str(tmp_path / "cache")}
     code = (
         "import sys, time\nfrom pathlib import Path\nfrom vpvla.controllers.motion import widowx_asset_dir\n"
         "Path(sys.argv[1], f'ready{sys.argv[2]}').touch()\n"
         "while not Path(sys.argv[1], 'go').exists(): time.sleep(0.001)\n"
-        "print(len(list(widowx_asset_dir().iterdir())))"
+        "print(len(list(widowx_asset_dir(Path(sys.argv[3])).iterdir())))"
     )
     root = Path(__file__).resolve().parents[1]
     workers = [
         subprocess.Popen(
-            [sys.executable, "-c", code, str(tmp_path), str(i)],
+            [sys.executable, "-c", code, str(tmp_path), str(i), str(simulator)],
             cwd=root,
             env=env,
             text=True,
@@ -438,7 +434,7 @@ def test_parallel_workers_share_one_complete_robot_description(tmp_path: Path) -
 
 
 def test_interrupted_robot_description_copy_is_repaired(tmp_path: Path, monkeypatch) -> None:
-    monkeypatch.setenv("SIMPLERENV_PATH", str(_fake_simulator(tmp_path / "a", 3)))
+    simulator, other = _fake_simulator(tmp_path / "a", 3), _fake_simulator(tmp_path / "b", 5)
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
     copytree = shutil.copytree
 
@@ -448,13 +444,12 @@ def test_interrupted_robot_description_copy_is_repaired(tmp_path: Path, monkeypa
 
     monkeypatch.setattr(shutil, "copytree", interrupted)
     with pytest.raises(OSError, match="disk full"):
-        widowx_asset_dir()
+        widowx_asset_dir(simulator)
     assert not list((tmp_path / "cache" / "vpvla_planner").iterdir())
     monkeypatch.setattr(shutil, "copytree", copytree)
-    first = widowx_asset_dir()
+    first = widowx_asset_dir(simulator)
     assert len(list(first.iterdir())) == 3
-    monkeypatch.setenv("SIMPLERENV_PATH", str(_fake_simulator(tmp_path / "b", 5)))
-    assert widowx_asset_dir() != first and len(list(widowx_asset_dir().iterdir())) == 5
+    assert widowx_asset_dir(other) != first and len(list(widowx_asset_dir(other).iterdir())) == 5
 
 
 def test_mimic_video_patcher(tmp_path: Path) -> None:
@@ -564,7 +559,7 @@ def test_monocular_depth_alignment_and_localizer() -> None:
     intrinsic = np.array([[200.0, 0.0, w / 2.0], [0.0, 200.0, h / 2.0], [0.0, 0.0, 1.0]])
     picture = DepthImage(sensor, intrinsic, np.eye(4))
     frame: Frame = replace(make_frame(), rgb=np.zeros((h, w, 3), dtype=np.uint8), look=lambda: picture)
-    localizer = ObjectLocalizer(FakeSAM(), FakeDepthClient(), EvalConfig("x"))  # type: ignore[arg-type]
+    localizer = ObjectLocalizer(FakeSAM(), FakeDepthClient(), PlannerSettings(plan="rule"))  # type: ignore[arg-type]
     feats: dict[str, Any] = {}
     found = localizer.locate(
         frame, CameraView(frame.look()), Ref("spoon"), "grasp", truth=None, features=feats, sam_log=[]

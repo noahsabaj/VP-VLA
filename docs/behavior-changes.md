@@ -9,7 +9,7 @@ Archived results, their tables and the published numbers are unchanged, and `scr
 `97007ad` still has what the code after it no longer has. The [index of studies](../evidence/INDEX.toml) names the commit of each study. `175e6c0` has the final live-imitation and Ark code, with the defects of the audit fixed.
 
 - Study code, live imitation and Ark memory, the DAgger takeover, the planner with VP-VLA marks, the confidence probe of the policy, energy weights in the selector, mimic-video with visual prompts and `vpvla import-legacy`. The published VP-marks and takeover results are older than the v2 refactor and were made with `2cfc3a9f47e6`.
-- A handover to the policy in a run that chooses once per episode. Per-move routing keeps it. All recorded per-move runs had `escalate_on_failure=true` and a margin of 0.25, so both are now a fixed part of `per_subtask_routing`.
+- A handover to the policy in a run that chooses once per episode. Per-move routing keeps it. All recorded per-move runs had `escalate_on_failure=true` and a margin of 0.25, so both are now a fixed part of `MoveSelector`.
 - Settings that had the same value in every recorded v2 run. Their values are now constants, so old `run.json` configurations no longer load. A recorded run resumes only at its own commit.
   - `seedN` layouts, which drew 48 layouts once for the whole run. `iidN` draws one for each episode.
   - `--mps` and `--no-mps`. MPS is on in every run with VP-VLA and off in all others, as it was without the option.
@@ -18,7 +18,8 @@ Archived results, their tables and the published numbers are unchanged, and `scr
   - `noise.rgb="same"`. Name the level of the camera noise itself.
   - Options of the model servers that the launcher always or never passed: `--attn`, `--use_bf16`, `--compile`, `--tf32`, `--seed-per-query`, `--seed-offset`, `--batch-wait-ms`, `--device`, `--cache-size`, `--model-path`, `--model-id`, `--video-model`, `--img-horizon`, `--lowdim-horizon`, `--stop-step`, `--host`, `--no-shm` and `--idle-timeout`.
 - `vpvla serve`, `vpvla gpu-guard`, TCP ports and the `--port` of each server. A server listens only on the Unix socket that `--socket` names. `python -m vpvla.gpu_guard 1` shows what the guard would block for GPU 1, and with a command after the number it runs that command.
-- A second SAM server. `planner.sam_extra_args` is refused in a selector with VP-VLA, where `policy.sam_extra_args` counts for both. No recorded run set either.
+- A second SAM server. The planner and VP-VLA share one.
+- One option for each setting of `vpvla eval`, YAML and TOML files, and `policy_extra_args` and `sam_extra_args`. See [run files](#run-files).
 - Record fields that were constant in every recorded run: `rejected` in `vlm_plan_sam`, and `visual_prompts` and `sam_queries` of mimic-video.
 
 ## Planner and controllers
@@ -26,7 +27,7 @@ Archived results, their tables and the published numbers are unchanged, and `scr
 | Topic | Recorded runs | New runs |
 | --- | --- | --- |
 | Points from the VLM plan | The first look and the placement after the lift used them. All other searches took the mask with the highest score. | Retries and later steps use them too. An object may have moved since the plan, so after the first look its point only chooses between similar objects and never lowers the SAM threshold. Plain rule plans have no points and do not change. |
-| Missed grasp with `per_subtask_routing` | An empty close followed by a reopening counted as a finished move. | A grasp counts only from finger readings taken after an executed close. The policy keeps its move until a real release or 55 steps. The archived per-move T5 runs used the old rule and must not be rescored. |
+| Missed grasp with a choice before every move | An empty close followed by a reopening counted as a finished move. | A grasp counts only from finger readings taken after an executed close. The policy keeps its move until a real release or 55 steps. The archived per-move T5 runs used the old rule and must not be rescored. |
 | `"null"` and `"none"` from the VLM | They went to SAM as object names. | They count as absent. How often this happened to the policy was not recorded. A VLM plan with such an object or target is not feasible, like one without a name. None of the 24,668 moves in the recorded episodes that were checked has one. |
 | Instruction of an episode | Read again at every step. A change would have restarted the policy in the middle of the episode. | Fixed when the simulator resets. No scene ever changed it. |
 
@@ -66,6 +67,29 @@ Fine-tuning stops with an error where it used to continue. This covers missing v
 
 Every `vpvla finetune` launch now runs the [training contract](architecture.md#the-training-contract) before it trains, and the trainer refuses to start without it. The training steps themselves do not change.
 
+## Run files
+
+`vpvla eval RUN.json` with `--set PATH=VALUE` replaces the options and the old configuration files. A [run file](../README.md#2-run-evaluations) holds only settings that its controller reads. All 95 distinct configurations of recorded runs on the Mac were converted, and every process then gets the same models and options as before. The exceptions are two runs with a handover inside a whole-episode choice, which is gone.
+
+| Topic | Before | Now |
+| --- | --- | --- |
+| Settings | `--name x --controller vla --action-stride 2`, or `--config FILE` in YAML, TOML or JSON. | `RUN.json --set controller.action_stride=2`. JSON only. |
+| GPU, resume, range of episodes | Settings of the configuration file or options. | Only options of one launch: `--gpu` (0 without it), `--resume` and `--episode-range`. |
+| Checkpoint of VP-VLA | `CKPT` or `default_ckpt` chose one for every run without its own. | A run file always names it, and `vpvla finetune` needs `--ckpt`. `CKPT` is not read. |
+| Start of VP-VLA from the plan of the first look | On unless `handoff_first_look` was false, also where it had no effect. | Only with `share_first_look: true`. |
+| Number of `iid` layouts | 100 without `--episodes`. | Always stated. For a part of the fixed layouts use `--episode-range`. |
+| `action_stride` | A stride longer than the chunk quietly meant the whole chunk. | Refused before anything starts. |
+| Missing models | The SAM and depth servers downloaded them. | An error with the command that fetches them. The servers run with `HF_HUB_OFFLINE=1`. |
+| Hugging Face cache | `HF_HUB_CACHE` or `HF_HOME`. | `HF_HOME` or `hf_home`. |
+| Machine file | JSON, YAML or TOML. | JSON, with a list of numbers for `off_limits_gpus`. `SAM3_PYTHON` and `sam3_python` are gone, use `VLM_PYTHON`. |
+| Resume | Refused other paths of the same model files. | Compares the bytes, so files and checkouts may move. |
+
+`run.json` holds the resolved run file under `spec`, the revision and SHA-256 of every model file under `inputs`, also of hub models and of the base model of VP-VLA, and `schema: 3`. Older ones are not read:
+
+- `vpvla summarize` works for older runs. It prints the name of the folder and `unknown` for the controller.
+- `vpvla compare` works for older runs with `--exploratory`, which claims no significance. For a significance test of two older runs use their commit.
+- `vpvla selector train`, `vpvla selector eval` and `--resume` refuse them.
+
 ## Processes
 
 | Topic | Before | Now |
@@ -85,20 +109,17 @@ Every `vpvla finetune` launch now runs the [training contract](architecture.md#t
   - `first_look` holds the seconds and model calls of the first look. `depth_faults`, next to `controller`, holds what the simulated camera lost.
   - Settings that every record repeated are only in `run.json`: `planner`, `sam_model`, `depth_noise`, `missing_depth`, `action_stride`, `sam_refresh_every` and `action_aggregation`. `command_changes`, `closed_queries` and `later_open` are gone.
 - `ee_path_length` is the planner's path in one session. The old `ee_path_length_planner` joined all moves of an episode, so it also counted the way from one move to the next, even when the policy drove it.
-- `vpvla summarize` and `vpvla compare` still read older `episodes.jsonl` files. A comparison of an older run with a new one needs `--exploratory`, because their code differs. `vpvla selector train` and `vpvla selector eval` refuse planner runs with older records, and `--resume` refuses older runs. Use the commit in the `run.json` of such a run.
 - `model_calls.vla` of mimic-video counts action chunks, for example 20 where it was 81. The client asks the server once for each chunk and no longer at every step. The executed actions do not change.
-- A `policy.mimic_execute` that is longer than the chunk of mimic-video stops the run with an error that says so.
+- An `execute` that is longer than the chunk of mimic-video stops the run with an error that says so.
 - mimic-video chunks of several workers are no longer batched. The server had switched that off on GPUs below 60 GB, such as the one of the lab.
 - `run.json` names the detector `sam` and no longer `vp_sam` and `planner_sam`.
 - `model_calls` excludes requests made after the last step. New mimic-video episodes therefore show one `vla` call fewer.
 - SAM encodes the text of a prompt once and no longer batches requests across workers. Masks should not change, but this was not checked on a GPU. Simulator workers started outside `scripts/gpu0.sh` get the same thread limits as those inside it. Do not mix timing or energy from before and after these changes.
 - An episode whose video cannot be written gets no record, and `--resume` runs it again.
 - GPU numbers always mean the `nvidia-smi` index.
-- `run.json` lists hub models without local files with `sha256` null.
 
 ## Stricter checks
 
 - `vpvla compare --unit index` stops when tasks have different episode counts, unless `--allow-partial` is given.
-- `vpvla compare` and `compare_runs` reject two runs unless both record the same source digest, simulator and package versions from unmodified checkouts. Model files may differ only when a setting such as `--ckpt` names other ones, and instructions only when `--instruction-set` is the only change to the experiment. Runs without provenance are rejected too. `--exploratory` compares such runs anyway. The result then gives the reasons instead of a significance. Runs on different layouts are never paired.
-- `vpvla eval` rejects unknown keys in the machine file, and more `paper` episodes than there are distinct layouts.
-- `vpvla eval` rejects every changed setting that the run would not read, such as `--action-stride` without a VP-VLA policy, `--depth-noise` for a policy that sees only RGB, or `--suite` together with `--tasks`. The error names what each setting needs. `--tasks` replaces the suite of a `--config` file.
+- `vpvla compare` and `compare_runs` reject two runs unless both record the same source digest, simulator and package versions from unmodified checkouts. Model files may differ only when a setting such as `controller.ckpt` names other ones, and instructions only when `instructions` is the only change to the experiment. Runs without provenance are rejected too. `--exploratory` compares such runs anyway. The result then gives the reasons instead of a significance. Runs on different layouts are never paired.
+- `vpvla eval` rejects unknown keys in the machine file and in run files, and every setting that the run would not read, such as an action stride without VP-VLA or depth noise for a policy that sees only RGB.

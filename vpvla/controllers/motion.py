@@ -14,8 +14,8 @@ from typing import Any
 
 import numpy as np
 
-from vpvla.config import PlannerConfig
 from vpvla.policy_io import FINGER_OPEN
+from vpvla.spec import Planner
 
 from .base import Frame
 from .geometry import CameraView, path_length, pose_to_mat, resample_poses
@@ -29,20 +29,13 @@ MAX_STEP_POS, MAX_STEP_ROT = 0.02, 0.15  # meters and radians of one control ste
 SPHERES_JSON = Path(__file__).with_name("widowx_spheres.json")
 
 
-def widowx_asset_dir() -> Path:
+def widowx_asset_dir(simulator: Path) -> Path:
     """Writable cached copy of SimplerEnv's WidowX URDF directory (MPlib writes an SRDF beside it).
 
     Each simulator checkout has its own copy. The copy is renamed into place when it is complete,
     so parallel workers and interrupted runs never leave a partial one.
     """
-    src = (
-        Path(os.environ["SIMPLERENV_PATH"])
-        / "ManiSkill2_real2sim"
-        / "mani_skill2_real2sim"
-        / "assets"
-        / "descriptions"
-        / "widowx_description"
-    )
+    src = simulator / "ManiSkill2_real2sim/mani_skill2_real2sim/assets/descriptions/widowx_description"
     cache = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "vpvla_planner"
     dst = cache / f"widowx_description_{hashlib.sha256(str(src.resolve()).encode()).hexdigest()[:12]}"
     if not dst.exists():
@@ -94,11 +87,11 @@ class PlanResult:
 class MPlibPlanner:
     """MPlib collision-free motion planner for the 6-DOF WidowX arm."""
 
-    def __init__(self, settings: PlannerConfig) -> None:
+    def __init__(self, settings: Planner, simulator: Path) -> None:
         import mplib
 
         self._mplib = mplib
-        urdf = widowx_asset_dir() / "wx250s.urdf"
+        urdf = widowx_asset_dir(simulator) / "wx250s.urdf"
         self.planner = mplib.Planner(urdf=str(urdf), move_group=EE_LINK)
         self._ee_idx = self.planner.user_link_names.index(EE_LINK)
         self.settings = settings
@@ -118,7 +111,7 @@ class MPlibPlanner:
         self.planner.update_point_cloud(cloud, resolution=CLOUD_VOXEL_M)
         q = np.concatenate([qpos[:ARM_DOF], [FINGER_OPEN, FINGER_OPEN]])
         goal = self._mplib.Pose(goal_pose[:3], goal_pose[3:])
-        if self.settings.use_screw_precheck:
+        if self.settings.screw_precheck:
             screw = self.planner.plan_screw(goal, q, time_step=0.1)
             if screw.get("status") == "Success":
                 elapsed = time.perf_counter() - t0

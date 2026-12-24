@@ -1,8 +1,9 @@
 {
  "inputs": {
-  "checkpoint": "models/tuned/checkpoints/steps_1_pytorch_model.pt",
-  "config.yaml": "models/tuned/config.yaml",
-  "dataset_statistics.json": "models/tuned/dataset_statistics.json",
+  "policy": "models/tuned/checkpoints/steps_1_pytorch_model.pt",
+  "policy_base/config.json": "models/Qwen3-VL-policy-base/config.json",
+  "policy_config": "models/tuned/config.yaml",
+  "policy_stats": "models/tuned/dataset_statistics.json",
   "sam": "models/sam/detector.pt",
   "selector": "models/selector.json",
   "vlm/config.json": "playground/Pretrained_models/Qwen3-VL-4B-Instruct/config.json"

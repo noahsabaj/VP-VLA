@@ -7,17 +7,16 @@ ground-truth metric computation happen here.
 
 from __future__ import annotations
 
-import os
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 
-from vpvla.config import NoiseConfig
 from vpvla.controllers.base import DepthImage, Episode, Executed, Frame, RobotState, SimTruth, StepAction
 from vpvla.controllers.geometry import mat_to_pose, pose_to_mat
 from vpvla.policy_io import FPS
 from vpvla.scenes import DepthNoise, MissingDepth, RGBNoise, draw_bridge_layouts, get_task, random_layout
+from vpvla.spec import EvalSpec
 
 CAMERA_NAME = "3rd_view_camera"
 
@@ -31,10 +30,11 @@ def _quat_yaw(q: np.ndarray) -> float:
 class EpisodeCameras:
     """The simulated errors of one episode's color and depth cameras."""
 
-    def __init__(self, noise: NoiseConfig, bank: Path | None, key: str) -> None:
-        self.rgb = RGBNoise(noise.rgb, key)
-        self.depth = DepthNoise(noise.depth, key)
-        self.missing = MissingDepth(noise.missing_depth, key, bank)
+    def __init__(self, spec: EvalSpec, bank: Path | None, key: str) -> None:
+        planner = spec.planner  # nothing else reads depth
+        self.rgb = RGBNoise(spec.rgb_noise, key)
+        self.depth = DepthNoise(planner.depth_noise if planner else "none", key)
+        self.missing = MissingDepth(planner.missing_depth if planner else "none", key, bank)
         self.record: dict[str, Any] = {"target_depth_missing": self.missing.missing}
 
     def look(self, image: DepthImage, on_target: np.ndarray) -> DepthImage:
@@ -262,8 +262,3 @@ class SimplerAdapter:
     def close(self) -> None:
         if hasattr(self.env, "close"):
             self.env.close()
-
-
-def ensure_headless_env() -> None:
-    os.environ["DISPLAY"] = ""
-    os.environ["XLA_PYTHON_CLIENT_PREALLOCATE"] = "false"

@@ -2,18 +2,26 @@
 
 from __future__ import annotations
 
-import json
 import subprocess
 import sys
-from dataclasses import asdict
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
 import numpy as np
 import pytest
-from helpers import FixedSam, Robot, make_frame, make_planner, play
+from helpers import (
+    SPOON_TASK,
+    FixedSam,
+    Robot,
+    make_cameras,
+    make_frame,
+    make_manifest,
+    make_planner,
+    make_spec,
+    play,
+)
 
-from vpvla.config import EvalConfig, MachineConfig, NoiseConfig, PlannerConfig, PolicyConfig
 from vpvla.controllers.base import DepthImage, Episode, Frame, Move, Ref, SimTruth, StepAction
 from vpvla.controllers.geometry import CameraView, pose_to_mat
 from vpvla.controllers.perception import ObjectLocalizer
@@ -24,8 +32,8 @@ from vpvla.schema import EpisodeRecord, load_episodes
 from vpvla.sim.adapter import EpisodeCameras, SimplerAdapter, side_pose
 from vpvla.sim.energy import GPUEnergy, NullController, measure_idle_power
 from vpvla.sim.evaluator import evaluate_episode
+from vpvla.spec import Idle, MeasureEnergy, Planner
 
-SPOON_TASK = "PutSpoonOnTableClothInScene-v0"
 MOVES = (Move(0, Ref("spoon"), Ref("towel")), Move(1, Ref("carrot"), Ref("plate")))
 TARGET = np.zeros((32, 32), dtype=bool)  # where the simulator sees the place target
 TARGET[16:28, 16:28] = True
@@ -68,7 +76,7 @@ def test_missing_depth_determinism_and_stream_isolation() -> None:
     key = "PutCarrotOnPlateInScene-v0/e16/3"
     rgb, depth = np.full((32, 32, 3), 120, dtype=np.uint8), DepthImage(np.full((32, 32), 0.5), np.eye(3), np.eye(4))
     for mode in ("none", "target", "target_scatter_50"):
-        cameras = EpisodeCameras(NoiseConfig(depth="harsh", rgb="harsh", missing_depth=mode), None, key)
+        cameras = make_cameras(key, rgb_noise="harsh", depth_noise="harsh", missing_depth=mode)
         expected, colors = DepthNoise("harsh", key), RGBNoise("harsh", key)
         for _ in range(2):  # every look draws new pixel noise from the same stream
             seen = cameras.look(depth, TARGET)
@@ -87,8 +95,8 @@ def _first_look(cameras: EpisodeCameras, truth: SimTruth | None = None, **settin
 
 
 def test_the_planner_loses_the_depth_of_the_target() -> None:
-    dropped = EpisodeCameras(NoiseConfig(depth="harsh", missing_depth="target"), None, f"{SPOON_TASK}/e16/1")
-    kept = EpisodeCameras(NoiseConfig(depth="harsh"), None, f"{SPOON_TASK}/e16/1")
+    dropped = make_cameras(f"{SPOON_TASK}/e16/1", depth_noise="harsh", missing_depth="target")
+    kept = make_cameras(f"{SPOON_TASK}/e16/1", depth_noise="harsh")
     assert dropped.record == {"target_depth_missing": True} and kept.record == {"target_depth_missing": False}
     without, whole = _first_look(dropped)["features"], _first_look(kept)["features"]
     assert without["place_valid_depth_frac"] == 0.0 and whole["place_valid_depth_frac"] > 0.8
@@ -111,7 +119,7 @@ def test_paired_depth_perturbs_destination_without_changing_source_or_original_f
     key, bank = "NovelEggplantOnPlate-v0/e34/0", tmp_path / "patterns.npz"
     np.savez(bank, episodes=[key], frames=["left"], rows0=[2], state0=[0, 2], error0=[0, 0.12])
     for mode, returned in (("paired_gaps", 0.5), ("paired_signed", 0.62)):
-        cameras, original = EpisodeCameras(NoiseConfig(missing_depth=mode), bank, key), make_frame().look()
+        cameras, original = make_cameras(key, bank, missing_depth=mode), make_frame().look()
         observed = cameras.look(original, TARGET)
         assert np.all(observed.depth[~TARGET] == 0.5)
         assert np.all(observed.depth[16:28, 16:22] == 0.0)
@@ -149,13 +157,12 @@ def test_gpu_energy_null_controller_and_evaluator_recording(tmp_path) -> None:
         def layout_truth(self, episode_id: int) -> None:
             return None
 
-    spec = EvalConfig("x", controller="null", save_videos=False)
+    spec = make_spec(Idle(), save_videos=False)
     eval_meter = GPUEnergy(0, lib=_FakeNvmlLib([50_000, 53_250]))
-    run_dir = tmp_path / "energy_run"
-    rec = evaluate_episode(Adapter(), NullController(), spec, 0, run_dir, bank=None, recorder=None, energy=eval_meter)
+    rec = evaluate_episode(Adapter(), NullController(), spec, 0, tmp_path, bank=None, recorder=None, energy=eval_meter)
     assert rec.gpu_energy_joules == pytest.approx(3.25)
     assert rec.controller == {"sessions": []}
-    reloaded = load_episodes(run_dir)
+    reloaded = load_episodes(tmp_path)
     assert reloaded[0].gpu_energy_joules == pytest.approx(3.25)
 
     # Backward compatibility when gpu_energy_joules is absent in legacy JSON
@@ -175,54 +182,26 @@ def test_gpu_energy_null_controller_and_evaluator_recording(tmp_path) -> None:
     assert legacy_rec.gpu_energy_joules is None and legacy_rec.depth_faults == {}
 
 
-def test_worker_meters_the_configured_gpu(tmp_path, monkeypatch) -> None:
-    meters = []
-    monkeypatch.delenv("ENERGY_GPU", raising=False)
+def test_an_episode_gets_the_gpu_and_the_camera_archive_of_its_run(tmp_path, monkeypatch) -> None:
+    given = []
     monkeypatch.setattr(worker, "GPUEnergy", lambda index: ("meter", index))
     monkeypatch.setattr(worker, "SimplerAdapter", lambda *args, **kwargs: SimpleNamespace(close=lambda: None))
     monkeypatch.setattr(worker, "build_controller", lambda *args: NullController())
 
-    def episode(*args, energy, **kwargs):
-        meters.append(energy)
+    def episode(*args, energy, bank, recorder):
+        given.append((energy, bank))
         return SimpleNamespace(success=True, steps=1, wall_seconds=0.0)
 
     monkeypatch.setattr(worker, "evaluate_episode", episode)
-    for measure in (True, False):
-        cfg = EvalConfig(name="energy", controller="null", gpu=2, workers=1, measure_energy=measure)
-        job = {
-            "config": cfg.to_dict(),
-            "sockets": str(tmp_path),
-            "machine": asdict(MachineConfig()),
-            "run_dir": str(tmp_path),
-            "items": [["PutSpoonOnTableClothInScene-v0", 0]],
-        }
-        assert worker.run_worker_job(json.loads(json.dumps(job))) == [True]
-    assert meters == [("meter", 2), None]
+    for spec, inputs in (
+        (make_spec(Idle(), execution=MeasureEnergy()), {}),
+        (make_spec(Planner(plan="rule", missing_depth="paired_gaps")), {"depth_bank": "1"}),
+    ):
+        worker.run_episodes(make_manifest(spec, inputs, gpu=2), tmp_path, [(SPOON_TASK, 0)], tmp_path)
+    assert given == [(("meter", 2), None), (None, Path("/models/depth_bank"))]
 
 
-def test_config_validation_for_missing_depth_energy_and_mimic_vlm_selector() -> None:
-    cfg = EvalConfig(
-        name="mimic_vlm_sel",
-        controller="selector",
-        selector_path="asm.json",
-        noise=NoiseConfig(depth="harsh", missing_depth="target"),
-        planner=PlannerConfig(task_source="vlm"),
-        policy=PolicyConfig(kind="mimic"),
-        measure_energy=True,
-        workers=1,
-    )
-    cfg.validate()
-    roundtrip = EvalConfig.from_dict(json.loads(json.dumps(cfg.to_dict())))
-    assert roundtrip.noise.missing_depth == "target"
-    assert roundtrip.measure_energy is True
-
-    with pytest.raises(ValueError, match="workers=1"):
-        EvalConfig(name="bad_energy", controller="vla", measure_energy=True, workers=4).validate()
-
-    with pytest.raises(ValueError, match="missing_depth"):
-        NoiseConfig(missing_depth="bogus").validate()
-
-    # Task-agnostic ASM (--no-task-columns -> task_columns=[]) scores unseen novel tasks
+def test_a_selector_without_task_columns_scores_unseen_tasks() -> None:
     look = {"plans": [{"success": True, "ee_path_length": 0.2, "ee_straight_length": 0.2}], "features": {}}
     rec_train = EpisodeRecord(
         episode_key="PutSpoonOnTableClothInScene-v0/e11/0",
@@ -303,8 +282,8 @@ def test_fixed_count_partial_depth_and_exempt_static_basket():
 def test_destination_plane_preserves_obstacles_and_partial_pixels():
     # Deliberately wrong truth verifies that the correction only uses the detected mask and calibration.
     far = {"center": np.array([8.0, 9.0]), "center3": np.array([8.0, 9.0, 10.0])}
-    cameras = EpisodeCameras(NoiseConfig(missing_depth="target_side_50"), None, f"{SPOON_TASK}/e27/7")
-    look = _first_look(cameras, SimTruth(None, far, lambda carrying: False), depth_completion="target_plane")
+    cameras = make_cameras(f"{SPOON_TASK}/e27/7", missing_depth="target_side_50")
+    look = _first_look(cameras, SimTruth(None, far, lambda carrying: False), completion="target_plane")
     assert cameras.record["first_target_dropout"]["removed"] == 72 and look["initial_place_error_xy"] > 1
     assert look["features"]["place_plane_used"] and look["features"]["place_valid_depth_frac"] == 0.5
     assert look["features"]["place_plane_shift_m"] == pytest.approx(0.02, abs=1e-6)
@@ -315,12 +294,11 @@ def test_destination_plane_preserves_obstacles_and_partial_pixels():
     assert (view.depth == 0).sum() == 72
     before = view.obstacle_cloud().copy()
 
-    def locate(completion: str) -> Any:
-        settings = EvalConfig("x", planner=PlannerConfig(depth_completion=completion))
-        localizer = ObjectLocalizer(SAM, None, settings)
+    def locate(completion: str | None) -> Any:
+        localizer = ObjectLocalizer(SAM, None, Planner(plan="rule", completion=completion))
         return localizer.locate(frame, view, Ref("towel"), "place", truth=None, features=None, sam_log=[])
 
-    original, corrected = locate("none"), locate("target_plane")
+    original, corrected = locate(None), locate("target_plane")
     np.testing.assert_allclose(corrected.center, [0.255, 0.055], atol=1e-6)
     assert abs(original.center[0] - 0.255) == pytest.approx(0.02, abs=1e-6)
     np.testing.assert_array_equal(view.obstacle_cloud(), before)
@@ -378,11 +356,11 @@ def test_one_extra_view_is_calibrated_and_depth_only():
 
 
 @pytest.mark.parametrize("episode_id", [0, 1])
-@pytest.mark.parametrize("completion", ["none", "second_view", "second_shared"])
+@pytest.mark.parametrize("completion", [None, "second_view", "second_shared"])
 def test_spend_one_observation_only_during_the_first_move(completion, episode_id):
-    key, noise = f"{SPOON_TASK}/e27/{episode_id}", NoiseConfig(missing_depth="target_mixed_80")
-    cameras, aside = EpisodeCameras(noise, None, key), []
-    planner = make_planner(*MOVES, localizer=SAM, noise=noise, depth_completion=completion)
+    key, lost = f"{SPOON_TASK}/e27/{episode_id}", {"missing_depth": "target_mixed_80"}
+    cameras, aside = make_cameras(key, **lost), []
+    planner = make_planner(*MOVES, localizer=SAM, completion=completion, **lost)
     robot = Robot(0.002, 0.025, cameras=cameras, target=TARGET)  # the first grasp misses and is repeated
     look_aside = cameras.look_aside
     cameras.look_aside = lambda *args, **kw: aside.append(robot.frame) or look_aside(*args, **kw)
@@ -392,7 +370,7 @@ def test_spend_one_observation_only_during_the_first_move(completion, episode_id
     # Every other episode loses one side of the target, and then only a view of its own finds the target.
     assert (cameras.record["first_target_dropout"]["pattern"] == "scatter") == (episode_id == 0)
     assert first["placed"] == (episode_id == 0 or completion == "second_view") == (len(record["sessions"]) == 2)
-    if completion == "none":
+    if completion is None:
         assert not aside and "side_view" not in first and "side_view_dropout" not in cameras.record
         return
     (frame,) = aside

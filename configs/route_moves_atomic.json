@@ -1,0 +1,26 @@
+{
+  "name": "route_moves_atomic",
+  "controller": {
+    "kind": "MoveSelector",
+    "planner": {
+      "kind": "Planner",
+      "plan": "vlm",
+      "planning_time": 0.75,
+      "depth_noise": "harsh"
+    },
+    "policy": {
+      "kind": "VpVla",
+      "ckpt": "/data2/noah/marriage/runs/vlapl/checkpoints/steps_20000_pytorch_model.pt"
+    },
+    "model": "/data2/noah/paper_runs_final/models/asm_rich_t5.json"
+  },
+  "tasks": [
+    "novel"
+  ],
+  "layouts": {
+    "kind": "IidLayouts",
+    "seed": 27,
+    "episodes": 16
+  },
+  "save_videos": false
+}

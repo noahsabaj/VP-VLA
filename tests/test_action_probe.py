@@ -1,6 +1,7 @@
 """Regression tests for fine-tuning diagnostics, independent of the actual VLA weights."""
 
 import json
+from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
@@ -10,7 +11,7 @@ from omegaconf import OmegaConf
 
 from starVLA.training.action_probe import action_errors, probe_digest, validate_split
 from starVLA.training.train_starvla_visual_prompt import VisualPromptTrainer
-from vpvla.config import MachineConfig
+from vpvla.machine import Machine
 from vpvla.training.finetune import FinetuneConfig, build_finetune_command
 
 
@@ -92,8 +93,9 @@ def test_fixed_probe_leaves_stream_and_model_mode_unchanged(tmp_path):
 
 
 def test_guard_applies_to_training_with_validation(tmp_path):
-    machine = MachineConfig(starvla_python="/env/python", off_limits_gpus=[1])
-    cfg = FinetuneConfig("demo", "vla_p", "/data", "/vp", run_root=str(tmp_path), validation_root="/other")
+    machine = Machine(starvla_python=Path("/env/python"), off_limits_gpus=(1,))
+    cfg = FinetuneConfig("demo", "vla_p", "/data", "/vp", "/run/checkpoints/a.pt", run_root=str(tmp_path))
+    cfg.validation_root = "/other"
     with pytest.raises(ValueError, match="together"):
         build_finetune_command(cfg, machine)
     cfg.validation_vp_dir = "/other_vp"

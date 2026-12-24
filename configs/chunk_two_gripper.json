@@ -1,0 +1,18 @@
+{
+  "name": "chunk_two_gripper",
+  "controller": {
+    "kind": "VpVla",
+    "ckpt": "/data2/noah/marriage/runs/vlapl/checkpoints/steps_20000_pytorch_model.pt",
+    "action_stride": 2,
+    "aggregation": "gripper"
+  },
+  "tasks": [
+    "simpler"
+  ],
+  "layouts": {
+    "kind": "IidLayouts",
+    "seed": 35,
+    "episodes": 8
+  },
+  "save_videos": false
+}

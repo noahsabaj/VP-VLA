@@ -43,6 +43,7 @@ from vpvla.controllers.geometry import CameraView, _points_in_spheres, voxel_dow
 from vpvla.controllers.motion import MotionExecutor, MPlibPlanner, RobotSpheres, widowx_asset_dir
 from vpvla.controllers.selector import SelectorController, SuccessModel, TwoModelASM
 from vpvla.controllers.vpvla_policy import VpvlaPolicyController
+from vpvla.policy_io import ActionRange
 from vpvla.runner.servers import build_server_plan
 from vpvla.services.mimic_video import (
     MimicSessions,
@@ -371,11 +372,10 @@ def test_lazy_selector_reset_handoff_action_stride_and_sam_cadence() -> None:
 
     # Test 1: action_stride=3 and sam_refresh_every=2 across 6 steps -> 2 policy calls, 1 SAM call!
     pol = VpvlaPolicyController(
-        "unused.pt",
+        ActionRange.of(norm_stats),
         policy_rpc=FakePolicyRpc(),  # type: ignore[arg-type]
         sam_client=FakeSAMClient(),  # type: ignore[arg-type]
         vlm_client=FakeVLMClient(),  # type: ignore[arg-type]
-        action_norm_stats=norm_stats,
         action_stride=3,
         sam_refresh_every=2,
     )
@@ -1163,9 +1163,8 @@ def test_selector_preserves_handoff_through_real_policy_rpc(mode: str) -> None:
         return {"data": {"normalized_actions": np.ones((1, 7, 7), dtype=np.float32)}}
 
     policy = VpvlaPolicyController(
-        "unused.pt",
+        ActionRange.of({"q01": -np.ones(7), "q99": np.ones(7)}),
         policy_rpc=SimpleNamespace(call=predict),
-        action_norm_stats={"q01": -np.ones(7), "q99": np.ones(7)},
     )
     planner = SimpleNamespace(
         steps=[MoveStep("yellow cube", "plate"), MoveStep("green cube", "yellow cube")],
@@ -1260,11 +1259,10 @@ class _RecordingServers:
 
     def policy(self) -> VpvlaPolicyController:
         return VpvlaPolicyController(
-            "unused.pt",
+            ActionRange.of({"q01": -np.ones(7), "q99": np.ones(7)}),
             policy_rpc=self,  # type: ignore[arg-type]
             sam_client=self,  # type: ignore[arg-type]
             vlm_client=self,  # type: ignore[arg-type]
-            action_norm_stats={"q01": -np.ones(7), "q99": np.ones(7)},
             action_ensemble=False,
         )
 

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import subprocess
 import sys
 from collections.abc import Callable
@@ -48,12 +47,8 @@ from vpvla.controllers.geometry import (
 )
 from vpvla.controllers.selector import TrainingPair, fit_two_model, train_two_model_from_runs
 from vpvla.controllers.task_planners import parse_vlm_plan
-from vpvla.controllers.vpvla_policy import (
-    AdaptiveEnsembler,
-    euler_xyz_to_axangle,
-    load_action_norm_stats,
-    unnormalize_actions,
-)
+from vpvla.controllers.vpvla_policy import AdaptiveEnsembler
+from vpvla.policy_io import ActionRange
 from vpvla.schema import EpisodeRecord, append_episode, load_episodes
 from vpvla.services.mimic_video import MimicRpcClient, MimicSessions
 from vpvla.services.rpc import RpcClient, packb, unpackb
@@ -305,11 +300,6 @@ def test_failed_video_leaves_the_episode_to_be_resumed(tmp_path) -> None:
 
 def test_vpvla_policy_and_mimic_policy() -> None:
     stats = {"q01": np.zeros(7), "q99": np.ones(7)}
-    norm = np.array([[0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.8]])
-    unnorm = unnormalize_actions(norm, stats)
-    assert unnorm[0, 6] == pytest.approx(1.0)
-    np.testing.assert_allclose(euler_xyz_to_axangle(0.0, 0.0, 0.5), [0.0, 0.0, 0.5], atol=1e-12)
-
     ens = AdaptiveEnsembler(3, 0.1)
     a1 = ens.ensemble_action(np.ones((3, 7)))
     assert a1.shape == (7,)
@@ -329,7 +319,7 @@ def test_vpvla_policy_and_mimic_policy() -> None:
             pass
 
     rpc = RpcClient("127.0.0.1", 0, meter_kind="vla", meter=ModelMeter(), _ws=_FakePolicyWs())
-    pol = VpvlaPolicyController("unused.pt", policy_rpc=rpc, action_norm_stats=stats)
+    pol = VpvlaPolicyController(ActionRange.of(stats), policy_rpc=rpc)
     pol.reset("ep/0", "put spoon on towel")
     act = pol.step(make_obs())
     assert act.gripper == GRIPPER_CLOSED  # normalized 0.0 < 0.5 -> 0 -> -1.0
@@ -461,17 +451,6 @@ def test_selector_training_and_meta_controller(tmp_path) -> None:
     assert found.planner.features == ["plan_time", "grasp_valid_depth_frac"]
     with pytest.raises(ValueError, match=r"candidate feature grasp_valid_dept_frac$"):
         fit_two_model(records, np.zeros(12), planner_candidates=[["plan_ok"], ["plan_ok", "grasp_valid_dept_frac"]])
-
-
-def test_action_statistics_are_read_beside_the_checkpoint(tmp_path: Path) -> None:
-    ckpt = tmp_path / "run" / "checkpoints" / "steps_1.pt"
-    ckpt.parent.mkdir(parents=True)
-    with pytest.raises(FileNotFoundError) as missing:
-        load_action_norm_stats(ckpt)
-    assert str(ckpt.parent) in str(missing.value) and f"{ckpt.parent.parent} or" in str(missing.value)
-    for folder, value in ((ckpt.parent, 1), (ckpt.parent.parent, 2)):  # the run folder comes first
-        (folder / "dataset_statistics.json").write_text(json.dumps({"oxe_bridge": {"action": {"q01": value}}}))
-        assert load_action_norm_stats(ckpt) == {"q01": value}
 
 
 class _RecordingPlanner(_FakePlanner):

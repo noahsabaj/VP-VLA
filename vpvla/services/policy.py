@@ -5,9 +5,12 @@ from __future__ import annotations
 import argparse
 import logging
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
 import numpy as np
+
+from vpvla.policy_io import IMAGE_SIZE
 
 from .rpc import add_rpc_args, enable_tf32, serve_rpc
 
@@ -92,7 +95,7 @@ def _compile_vla(vla: Any, max_batch_size: int) -> None:
             for layer in layers:
                 layer.forward = torch.compile(layer.forward, dynamic=dynamic)
 
-    image = np.zeros((224, 224, 3), dtype=np.uint8)
+    image = np.zeros((*IMAGE_SIZE[::-1], 3), dtype=np.uint8)
     for lang in ("warm up", "warm up the compiled layers with a longer prompt"):
         vla.predict_action(examples=[{"image": [image, image], "lang": lang}])
     if max_batch_size > 1:
@@ -109,7 +112,7 @@ def main(argv: list[str] | None = None) -> None:
     parser = add_rpc_args(
         argparse.ArgumentParser(description="Unified dynamic-batching QwenOFT policy RPC server"), default_port=10093
     )
-    parser.add_argument("--ckpt_path", type=str, required=True)
+    parser.add_argument("--ckpt_path", type=Path, required=True)
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, force=True)
 

@@ -20,6 +20,7 @@ from typing import Any
 
 import numpy as np
 
+from vpvla.policy_io import FINGER_OPEN
 from vpvla.scenes.noise import DepthNoise
 
 from .base import GRIPPER_OPEN, Observation, StepAction
@@ -34,8 +35,6 @@ from .geometry import (
 
 EE_LINK = "ee_gripper_link"
 ARM_DOF = 6
-FINGER_OPEN = 0.037
-FINGER_CLOSED = 0.015
 CLOUD_VOXEL_M = 0.01
 PLANNER_SEED = 0
 WORKSPACE = ((-0.15, -0.45, -0.05), (0.75, 0.45, 0.55))

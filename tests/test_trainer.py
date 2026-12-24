@@ -32,6 +32,7 @@ from accelerate.data_loader import prepare_data_loader
 from accelerate.state import AcceleratorState
 from accelerate.utils import deepspeed as accelerate_deepspeed
 from accelerate.utils.deepspeed import DeepSpeedEngineWrapper
+from helpers import write_checkpoint
 from omegaconf import OmegaConf
 from test_starvla_data import _edit_prompts, _export, _prompt_file, _require
 from torch.utils.data import DataLoader, Dataset
@@ -51,7 +52,8 @@ from starVLA.training.train_starvla_visual_prompt import (
     setup_optimizer_and_scheduler,
 )
 from starVLA.training.trainer_utils.trainer_tools import TrainerUtils, build_param_lr_groups
-from vpvla.config import REPO_ROOT, MachineConfig
+from vpvla.config import MachineConfig
+from vpvla.store import REPO_ROOT
 from vpvla.training.finetune import FinetuneConfig, launch_finetune
 
 ANSWERS = ('[{"point_2d": [12, 7], "label": "target_object"}]', '[{"bbox_2d": [3, 4, 50, 60], "label": "x"}]')
@@ -584,13 +586,12 @@ def test_policy_server_copies_the_weights_and_rejects_other_ones(tmp_path, monke
     torch.nn.init.constant_(source.action_model.weight, 7.0)
     path.parent.mkdir(parents=True)
     torch.save(source.state_dict(), path)
-    (tmp_path / "run/config.yaml").write_text("trainer: {pretrained_checkpoint: base.pt}")
-    (tmp_path / "run/dataset_statistics.json").write_text("{}")
+    (tmp_path / "run/config.yaml").write_text("framework: {}")
     monkeypatch.setattr("starVLA.model.framework.base_framework.build_framework", lambda cfg: Policy())
-    model = baseframework.from_pretrained(str(path))
+    model = baseframework.from_pretrained(path)
     torch.save({"other": torch.zeros(1)}, path)
     with pytest.raises(RuntimeError, match="Missing key"):
-        baseframework.from_pretrained(str(path))
+        baseframework.from_pretrained(path)
     path.unlink()
     for name, value in source.state_dict().items():
         assert torch.equal(model.state_dict()[name], value)
@@ -621,7 +622,7 @@ def _export_demonstrations(root: Path) -> None:
 
 @pytest.fixture(scope="module")
 def demonstrations(tmp_path_factory):
-    _require("av", "numpydantic", "pandas", "pyarrow", "pydantic")
+    _require("av", "pandas", "pyarrow")
     root = tmp_path_factory.mktemp("demonstrations")
     _export_demonstrations(root)
     return root
@@ -655,6 +656,7 @@ def _training_config(root: Path, **data):
                     "per_device_batch_size": 4,
                     "num_workers": 0,
                     "video_backend": "pyav",
+                    "store": str(root / "store"),
                     **data,
                 }
             },
@@ -765,12 +767,19 @@ def _supervise_the_padding(monkeypatch):
 
 
 def _repeat_the_last_motion(monkeypatch):
-    from starVLA.dataloader.gr00t_lerobot.datasets import LeRobotSingleDataset
+    from starVLA.dataloader import visual_prompt_datasets as data
 
-    pad = LeRobotSingleDataset.retrieve_data_and_pad
-    monkeypatch.setattr(
-        LeRobotSingleDataset, "retrieve_data_and_pad", lambda self, *args, padding_strategy: pad(self, *args)
-    )
+    def chunk(actions, step, length):
+        return actions[np.minimum(np.arange(step, step + length), len(actions) - 1)]
+
+    monkeypatch.setattr(data, "action_chunk", chunk)
+
+
+def _start_the_chunk_one_step_late(monkeypatch):
+    from starVLA.dataloader import visual_prompt_datasets as data
+
+    chunk = data.action_chunk
+    monkeypatch.setattr(data, "action_chunk", lambda actions, step, length: chunk(actions, step + 1, length))
 
 
 def _change_the_prompt_loss(monkeypatch, change):
@@ -830,12 +839,18 @@ def _train_on_reversed_actions(monkeypatch):
 
 
 def _save_other_statistics(monkeypatch):
-    from starVLA.dataloader.gr00t_lerobot import datasets
+    from starVLA.dataloader.gr00t_lerobot.datasets import LeRobotMixtureDataset
 
-    combine = datasets.combine_modality_stats
-    monkeypatch.setattr(
-        datasets, "combine_modality_stats", lambda used: {k: [2 * x for x in v] for k, v in combine(used).items()}
-    )
+    save = LeRobotMixtureDataset.save_dataset_statistics
+
+    def doubled(self, path):
+        save(self, path)
+        statistics = json.loads(path.read_text())
+        action = statistics["oxe_bridge"]["action"]
+        action.update({key: [2 * value for value in action[key]] for key in ("q01", "q99")})
+        path.write_text(json.dumps(statistics))
+
+    monkeypatch.setattr(LeRobotMixtureDataset, "save_dataset_statistics", doubled)
 
 
 @pytest.mark.parametrize(
@@ -849,7 +864,8 @@ def _save_other_statistics(monkeypatch):
         (_leave_the_dataset, 0, "240 samples lie outside the dataset"),
         (_supervise_the_whole_prompt, 0, r"The supervised tokens spell '.*Your task is.*, which is not the declared"),
         (_supervise_the_padding, 0, r"The supervised tokens spell '<pad>.*, which is not the declared answer"),
-        (_repeat_the_last_motion, 0, r"action\.x is relative, so rows outside the episode need"),
+        (_repeat_the_last_motion, 0, r"rows past its end need \[-1\.0.*, but they hold \[1\.0"),
+        (_start_the_chunk_one_step_late, 0, r"value 0 of the action was recorded as .*, but the policy client makes"),
         (_drop_the_prompt_weight, 0, "Twice the weight of the visual_prompt loss gives 1 times its gradient"),
         (_detach_the_prompt_loss, 0, "The visual_prompt loss has weight 0.1 but changes no gradient"),
         (
@@ -877,20 +893,19 @@ def test_the_contract_stops_a_defective_trainer(check, monkeypatch, tmp_path, de
 
 
 def test_the_contract_stops_an_export_without_declared_padding(check, demonstrations, tmp_path):
-    """Exports before 2026-12-23 had no flags, so the loader took their motions for absolute values."""
+    """Exports before 2026-12-23 had no flags. Their padding repeated the last motion, as with `absolute` for all."""
     shutil.copytree(demonstrations / "data", tmp_path / "data")
     shutil.copytree(demonstrations / "prompts", tmp_path / "prompts")
     path = tmp_path / "data/planner_demos/meta/modality.json"
     modality = json.loads(path.read_text())
-    for field in modality["action"].values():
-        del field["absolute"]
-    path.write_text(json.dumps(modality))
-    with pytest.raises(ContractError, match=r"does not say whether action\.x, action\.y.* is absolute"):
-        check(tmp_path)
-    for field in modality["action"].values():
-        field["absolute"] = True
-    path.write_text(json.dumps(modality))
-    assert check(tmp_path)["padding"]["deltas_where_the_last_motion_is_not_zero"] == 0
+    for flags in ({}, {"absolute": True}):
+        for field in modality["action"].values():
+            field.pop("absolute", None)
+            field.update(flags)
+        path.write_text(json.dumps(modality))
+        with pytest.raises(ValueError, match=r"describes action\.x as .*, not .*'absolute': False"):
+            check(tmp_path)
+        assert not (tmp_path / "runs/run/contract.json").exists()
 
 
 def test_the_contract_needs_the_weights_of_the_declared_checkpoint(check, demonstrations, tmp_path, monkeypatch):
@@ -911,12 +926,6 @@ def test_the_contract_needs_a_prompt_for_a_weighted_prompt_loss(check, tmp_path)
     record = check(changes=(*changes, "trainer.loss_scale.visual_prompt=0", "trainer.loss_scale.vlm=0.1"))
     assert record["passed"] and list(record["losses"]["gradient_norms"]) == ["vla"]
     assert record["losses"]["weights_without_a_loss"] == ["vlm"]
-
-
-def test_the_contract_rejects_chunks_that_start_in_the_past(check):
-    changes = ("framework.action_model.past_action_window_size=4",)
-    with pytest.raises(ContractError, match="Training chunks start at step -4"):
-        check(changes=changes)
 
 
 def test_training_needs_a_passed_contract_for_its_config_and_code(tmp_path):
@@ -977,7 +986,7 @@ def _launch(root: Path, monkeypatch, *, contract_runs: bool) -> Path:
             workers=1,
             allow_busy_gpu=True,
         ),
-        MachineConfig(starvla_python=str(root / "python")),
+        MachineConfig(starvla_python=str(root / "python"), store=str(root / "store")),
     )
 
 
@@ -1006,11 +1015,11 @@ def test_a_launch_stops_when_the_contract_fails(tmp_path, monkeypatch):
     accelerate = tmp_path / "accelerate"
     accelerate.write_text(f"#!{sys.executable}\nimport sys\nprint(sys.argv[-1])\nsys.exit('--contract' in sys.argv)\n")
     accelerate.chmod(0o755)
-    for path in ("run/checkpoints/a.pt", "run/config.yaml", "data/planner_demos/meta/info.json", "vp/planner_demos/x"):
-        (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
+    for path in ("data/planner_demos/meta/info.json", "vp/planner_demos/x"):
+        (tmp_path / path).parent.mkdir(parents=True)
         (tmp_path / path).touch()
     cfg = FinetuneConfig("ft", "vla_p", str(tmp_path / "data"), str(tmp_path / "vp"), run_root=str(tmp_path / "runs"))
-    cfg.ckpt, cfg.allow_busy_gpu = str(tmp_path / "run/checkpoints/a.pt"), True
+    cfg.ckpt, cfg.allow_busy_gpu = str(write_checkpoint(tmp_path / "run")), True
     with pytest.raises(
         RuntimeError, match=r"The training contract exited with code 1; see train\.log and contract\.json"
     ):

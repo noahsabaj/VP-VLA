@@ -4,14 +4,16 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from helpers import policy_config, write_checkpoint
 
 from vpvla.__main__ import _eval_config, build_parser
 from vpvla.analysis import Run, compare_runs
-from vpvla.config import REPO_ROOT, EvalConfig, LayoutConfig, MachineConfig, NoiseConfig
+from vpvla.config import EvalConfig, LayoutConfig, MachineConfig, NoiseConfig
 from vpvla.provenance import (
     check_identity,
     checkout,
@@ -31,6 +33,7 @@ from vpvla.schema import (
     read_manifest,
     write_manifest,
 )
+from vpvla.store import REPO_ROOT
 
 
 def test_scoped_eval_does_not_escape_output_root(monkeypatch, tmp_path):
@@ -127,8 +130,7 @@ def test_runtime_and_model_identity(tmp_path) -> None:
     source.write_text("x = 2")
     assert source_digest(tmp_path, ["pkg"]) != old
 
-    model = tmp_path / "model.pt"
-    model.write_bytes(b"weights-A")
+    model = write_checkpoint(tmp_path / "run", b"weights-A")
     machine = MachineConfig(default_ckpt=str(model))
     cfg = EvalConfig(name="v", controller="vla")
     before = eval_provenance(cfg, machine)
@@ -224,7 +226,7 @@ def test_depth_and_vlm_weights_are_inputs_even_without_local_files(tmp_path, mon
     local = eval_provenance(cfg, machine)["inputs"]
     assert local["depth/model.safetensors"]["sha256"] and "depth" not in local
     cfg = EvalConfig(name="hub", controller="vla")
-    cfg.policy.ckpt_path = str(tmp_path / "model.safetensors")
+    cfg.policy.ckpt_path = str(write_checkpoint(tmp_path / "run"))
     monkeypatch.setattr("vpvla.services.vlm.DEFAULT_VLM_PATH", "Qwen/other")
     assert eval_provenance(cfg, machine)["inputs"]["vlm"] == {"model_id": "Qwen/other", "sha256": None}
 
@@ -237,7 +239,7 @@ def test_relative_inputs_start_at_the_repository(tmp_path, monkeypatch) -> None:
     elsewhere.mkdir()
     (repo / "sim/python").write_text("")
     (elsewhere / "asm.json").write_text("caller")
-    (elsewhere / "p.pt").write_text("caller")
+    write_checkpoint(elsewhere / "run", b"caller")
     for module in ("vpvla.config", "vpvla.provenance", "vpvla.runner.orchestrator"):
         monkeypatch.setattr(f"{module}.REPO_ROOT", repo)
     monkeypatch.setattr("vpvla.provenance.source_digest", lambda *_: "source")
@@ -248,10 +250,10 @@ def test_relative_inputs_start_at_the_repository(tmp_path, monkeypatch) -> None:
     )
     monkeypatch.setattr("vpvla.environment.inventory", lambda *_: {})
     cfg = EvalConfig(name="s", controller="selector", selector_path="asm.json")
-    cfg.policy.ckpt_path = "p.pt"
-    with pytest.raises(FileNotFoundError, match=f"checkpoint not found: {repo / 'p.pt'}"):
+    cfg.policy.ckpt_path = "run/checkpoints/steps_1_pytorch_model.pt"
+    with pytest.raises(FileNotFoundError, match=f"checkpoint not found: {repo / cfg.policy.ckpt_path}"):
         validate_machine_for_config(cfg, machine)
-    (repo / "p.pt").write_text("repo")
+    ckpt = write_checkpoint(repo / "run", b"repo")
     with pytest.raises(FileNotFoundError, match="vlm model directory not found"):
         validate_machine_for_config(cfg, machine)
     monkeypatch.setattr("vpvla.services.vlm.DEFAULT_VLM_PATH", "Qwen/hub-id")
@@ -263,7 +265,33 @@ def test_relative_inputs_start_at_the_repository(tmp_path, monkeypatch) -> None:
     inputs = recorded["inputs"]
     assert "simulator" in recorded
     assert inputs["selector"]["path"] == str((repo / "asm.json").resolve())
-    assert inputs["checkpoint"]["path"] == str((repo / "p.pt").resolve())
+    found = {name: inputs[name]["path"] for name in ("checkpoint", "config.yaml", "dataset_statistics.json")}
+    run = ckpt.parent.parent.resolve()
+    assert found == {
+        "checkpoint": str(ckpt.resolve()),
+        "config.yaml": str(run / "config.yaml"),
+        "dataset_statistics.json": str(run / "dataset_statistics.json"),
+    }
+
+
+@pytest.mark.parametrize("wrong", ["datasets.vla_data.feed_both_images", "config.yaml", "dataset_statistics.json"])
+def test_a_checkpoint_that_would_see_other_inputs_never_starts(wrong, tmp_path, monkeypatch) -> None:
+    ckpt = write_checkpoint(tmp_path / "run")
+    if wrong.endswith(("yaml", "json")):
+        (tmp_path / "run" / wrong).unlink()
+        error, message = FileNotFoundError, f"{wrong} of the VP-VLA checkpoint not found"
+    else:
+        (tmp_path / "run/config.yaml").write_text(json.dumps(policy_config({wrong: False})))
+        error, message = ValueError, "feed_both_images to True, not False"
+    machine = MachineConfig(
+        simpler_python=__file__, starvla_python=__file__, simplerenv_path=str(tmp_path), runs_dir=str(tmp_path / "runs")
+    )
+    cfg = EvalConfig(name="other", controller="vla", layouts=LayoutConfig.parse("iid1", episodes=1))
+    cfg.policy.ckpt_path = str(ckpt)
+    monkeypatch.setattr(orchestrator, "model_servers", lambda *_: pytest.fail("started a server"))
+    with pytest.raises(error, match=re.escape(message)):
+        orchestrator.run_eval(cfg, machine)
+    assert not (tmp_path / "runs/other/run.json").exists()
 
 
 def test_an_edit_of_either_package_is_another_source(tmp_path, monkeypatch) -> None:
@@ -359,8 +387,7 @@ def test_input_digests_cover_both_detectors_and_vlm_shards(tmp_path, monkeypatch
     qwen.mkdir()
     (qwen / "model.safetensors").write_bytes(b"frozen weights")
     (qwen / "vocab.json").write_bytes(b"{}")
-    ckpt = tmp_path / "p.pt"
-    ckpt.write_bytes(b"model")
+    ckpt = write_checkpoint(tmp_path / "run")
     cfg = EvalConfig(
         name="trial",
         controller="selector",

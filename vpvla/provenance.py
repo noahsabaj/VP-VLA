@@ -11,22 +11,12 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
-from vpvla.config import DEFAULT_DEPTH_MODEL, REPO_ROOT, EvalConfig, MachineConfig, checkpoint_sidecar
+from vpvla.config import DEFAULT_DEPTH_MODEL, EvalConfig, MachineConfig
+from vpvla.policy_io import CONFIG_FILE, STATISTICS_FILE, run_file
 from vpvla.schema import current_git_commit
+from vpvla.store import REPO_ROOT, file_digest
 
 _held_locks: list[int] = []
-
-
-def file_digest(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as fh:
-        before = os.fstat(fh.fileno())
-        for chunk in iter(lambda: fh.read(4 * 1024 * 1024), b""):
-            digest.update(chunk)
-    after = path.stat()
-    if not os.path.samestat(before, after) or (before.st_size, before.st_mtime_ns) != (after.st_size, after.st_mtime_ns):
-        raise ValueError(f"Input changed while hashing {path}")
-    return digest.hexdigest()
 
 
 def source_digest(root: Path, packages: Sequence[str]) -> str:
@@ -157,9 +147,7 @@ def eval_provenance(cfg: EvalConfig, machine: MachineConfig) -> dict[str, Any]:
         files["selector"] = REPO_ROOT / cfg.selector_path
     if cfg.needs_policy_server() and cfg.policy.kind == "vpvla":
         files["checkpoint"] = ckpt = cfg.checkpoint(machine)
-        for name in ("config.json", "config.yaml", "dataset_statistics.json"):
-            if sidecar := checkpoint_sidecar(ckpt, name):
-                files[name] = sidecar
+        files.update({name: run_file(ckpt, name) for name in (CONFIG_FILE, STATISTICS_FILE)})
     if cfg.needs_policy_server() and cfg.policy.kind == "mimic":
         from vpvla.services.mimic_video import EXPERIMENT, checkpoint_files
 

@@ -2,20 +2,17 @@
 
 from __future__ import annotations
 
-import json
 import logging
-import math
 from collections import deque
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 
-from vpvla.config import checkpoint_sidecar
+from vpvla.policy_io import GRIPPER, LOOKAHEAD, ActionRange, decode_action, policy_input, resize_for_serving
 from vpvla.services.rpc import RpcClient
 from vpvla.services.sam31 import SAMClient
 from vpvla.services.visual_prompts import (
-    VP_INSTRUCTION_PREFIX,
     VisualPromptOverlay,
     apply_visual_prompt_overlay,
     detect_visual_prompt,
@@ -26,29 +23,11 @@ from vpvla.services.vlm import VLMClient, clean_mark
 
 from .base import Observation, StepAction
 
-GRIPPER_OPEN_THRESHOLD = 0.5
-
-
-def euler_xyz_to_axangle(roll: float, pitch: float, yaw: float) -> np.ndarray:
-    """Intrinsic/extrinsic sxyz Euler angles -> axis * angle (matches transforms3d.euler.euler2axangle)."""
-    cr, sr = math.cos(roll / 2.0), math.sin(roll / 2.0)
-    cp, sp = math.cos(pitch / 2.0), math.sin(pitch / 2.0)
-    cy, sy = math.cos(yaw / 2.0), math.sin(yaw / 2.0)
-    qw = cr * cp * cy + sr * sp * sy
-    vec = np.array(
-        [sr * cp * cy - cr * sp * sy, cr * sp * cy + sr * cp * sy, cr * cp * sy - sr * sp * cy], dtype=np.float64
-    )
-    norm = float(np.linalg.norm(vec))
-    if norm < 1e-12:
-        return np.zeros(3, dtype=np.float64)
-    angle = 2.0 * math.atan2(norm, qw)
-    return (vec / norm) * (angle - 2.0 * math.pi if angle > math.pi else angle)
-
 
 class AdaptiveEnsembler:
     """Cosine-similarity weighted temporal action ensembler from VP-VLA."""
 
-    def __init__(self, pred_action_horizon: int = 7, adaptive_ensemble_alpha: float = 0.1) -> None:
+    def __init__(self, pred_action_horizon: int = LOOKAHEAD, adaptive_ensemble_alpha: float = 0.1) -> None:
         self.pred_action_horizon = pred_action_horizon
         self.action_history: deque[np.ndarray] = deque(maxlen=pred_action_horizon)
         self.adaptive_ensemble_alpha = adaptive_ensemble_alpha
@@ -97,32 +76,9 @@ class AlignedEnsembler:
             rows = np.stack([chunk[t - origin] for origin, chunk in self.history if t - origin < len(chunk)])
             mixed = self.mixer.combine(rows)
             if self.gripper_only:
-                mixed[:6] = actions[offset, :6]
+                mixed[:GRIPPER] = actions[offset, :GRIPPER]
             commands.append(mixed)
         return np.stack(commands)
-
-
-def load_action_norm_stats(ckpt_path: str | Path, unnorm_key: str = "oxe_bridge") -> dict[str, Any]:
-    """Read VP-VLA's dataset_statistics.json next to the checkpoint directory."""
-    ckpt = Path(ckpt_path)
-    stats_path = checkpoint_sidecar(ckpt, "dataset_statistics.json")
-    if stats_path is None:
-        raise FileNotFoundError(f"No dataset_statistics.json in {ckpt.parent.parent} or {ckpt.parent}")
-    stats = json.loads(stats_path.read_text(encoding="utf-8"))
-    if unnorm_key in stats:
-        return stats[unnorm_key]["action"]
-    if len(stats) == 1:
-        return next(iter(stats.values()))["action"]
-    raise KeyError(f"unnorm_key {unnorm_key!r} not found in {stats_path}; keys: {list(stats)}")
-
-
-def unnormalize_actions(normalized_actions: np.ndarray, action_norm_stats: dict[str, Any]) -> np.ndarray:
-    mask = np.asarray(action_norm_stats.get("mask", np.ones_like(action_norm_stats["q01"], dtype=bool)), dtype=bool)
-    action_high = np.asarray(action_norm_stats["q99"], dtype=np.float64)
-    action_low = np.asarray(action_norm_stats["q01"], dtype=np.float64)
-    clipped = np.clip(np.asarray(normalized_actions, dtype=np.float64), -1.0, 1.0)
-    clipped[:, 6] = np.where(clipped[:, 6] < 0.5, 0.0, 1.0)
-    return np.where(mask, 0.5 * (clipped + 1.0) * (action_high - action_low) + action_low, clipped)
 
 
 class VpvlaPolicyController:
@@ -130,7 +86,7 @@ class VpvlaPolicyController:
 
     def __init__(
         self,
-        policy_ckpt_path: str | Path,
+        action_range: ActionRange,
         *,
         policy_rpc: RpcClient | None = None,
         sam_client: SAMClient | None = None,
@@ -142,12 +98,8 @@ class VpvlaPolicyController:
         unix_socket: str | Path | None = None,
         sam_unix_socket: str | Path | None = None,
         vlm_unix_socket: str | Path | None = None,
-        action_norm_stats: dict[str, Any] | None = None,
-        unnorm_key: str = "oxe_bridge",
-        image_size: tuple[int, int] = (224, 224),
-        action_scale: float = 1.0,
         action_ensemble: bool = True,
-        action_ensemble_horizon: int = 7,
+        action_ensemble_horizon: int = LOOKAHEAD,
         adaptive_ensemble_alpha: float = 0.1,
         action_stride: int = 1,
         action_aggregation: str = "legacy",
@@ -168,11 +120,7 @@ class VpvlaPolicyController:
             if vlm_client is not None
             else (VLMClient(host, vlm_port, unix_socket=vlm_unix_socket) if (vlm_port or vlm_unix_socket) else None)
         )
-        self.action_norm_stats = (
-            action_norm_stats if action_norm_stats is not None else load_action_norm_stats(policy_ckpt_path, unnorm_key)
-        )
-        self.image_size = tuple(image_size)
-        self.action_scale = action_scale
+        self.action_range = action_range
         self.action_stride, self.sam_refresh_every = int(action_stride), int(sam_refresh_every)
         if action_aggregation not in ("legacy", "aligned", "direct", "gripper"):
             raise ValueError("Unknown action aggregation mode")
@@ -257,9 +205,9 @@ class VpvlaPolicyController:
             if place_target:
                 self._current_subtask_idx = 1
 
-    def _call_policy(self, images: list[np.ndarray], prompt: str) -> np.ndarray:
-        reply = self.policy_rpc.call({"examples": [{"image": images, "lang": prompt}]})
-        return unnormalize_actions(reply["data"]["normalized_actions"][0], self.action_norm_stats)
+    def _call_policy(self, frame: np.ndarray, marked: np.ndarray, text: str) -> np.ndarray:
+        reply = self.policy_rpc.call({"examples": [policy_input(frame, marked, text, resize_for_serving)]})
+        return self.action_range.unnormalize(reply["data"]["normalized_actions"][0])
 
     def _detect_overlay(self, image: np.ndarray, grasp_object: str, place_target: str | None) -> VisualPromptOverlay:
         assert self.sam is not None
@@ -272,27 +220,13 @@ class VpvlaPolicyController:
             mask_threshold=self.sam_mask_threshold,
         )
 
-    def _resize(self, image: np.ndarray) -> np.ndarray:
-        # Training resizes with PIL's bicubic filter (starVLA/dataloader/visual_prompt_datasets.py).
-        # Published results used this difference, so keep both filters.
-        import cv2
-
-        return cv2.resize(image, self.image_size, interpolation=cv2.INTER_AREA)
-
     def _emit_step_action(self, action_row: np.ndarray) -> StepAction:
-        world_raw = np.asarray(action_row[:3], dtype=np.float64)
-        rot_euler = np.asarray(action_row[3:6], dtype=np.float64)
-        open_grip = float(action_row[6])
-        command = "OPEN" if open_grip > GRIPPER_OPEN_THRESHOLD else "CLOSED"
+        world_vector, rot_axangle, gripper = decode_action(action_row)
+        command = "OPEN" if gripper > 0 else "CLOSED"
         if self.action_aggregation != "legacy" and self._last_action_gripper != command:
             self._command_changes.append((self._step_count, command))
         self._last_action_gripper = command
-        return StepAction(
-            world_vector=world_raw * self.action_scale,
-            rot_axangle=euler_xyz_to_axangle(*map(float, rot_euler)) * self.action_scale,
-            gripper=1.0 if open_grip > 0.5 else -1.0,
-            terminate=False,
-        )
+        return StepAction(world_vector, rot_axangle, gripper)
 
     def step(self, obs: Observation) -> StepAction:
         if obs.instruction != self.task_description:
@@ -306,7 +240,6 @@ class VpvlaPolicyController:
 
         image = obs.rgb
         if self.sam is not None:
-            original_image = image.copy()
             current_gripper = self._last_action_gripper
             vlm_updated = False
             if self.vlm is not None and (self._is_first_frame or gripper_changed):
@@ -358,18 +291,17 @@ class VpvlaPolicyController:
                 self._cached_overlay_key = overlay_key
                 self._sam_queries += 1
 
-            overlaid = apply_visual_prompt_overlay(image, self._cached_overlay)
-            image_list = [self._resize(original_image), self._resize(overlaid)]
+            marked = apply_visual_prompt_overlay(image, self._cached_overlay)
         else:
             # Consume the gripper transition even when there is no visual prompt tracker.
             self._recorded_gripper = self._last_action_gripper
-            image_list = [self._resize(image)]
+            marked = image
 
         self._policy_queries += 1
-        raw_actions = self._call_policy(image_list, VP_INSTRUCTION_PREFIX + self.task_description)
+        raw_actions = self._call_policy(image, marked, self.task_description)
         if self.action_aggregation != "legacy" and self._last_action_gripper == "CLOSED":
             self._closed_queries += 1
-            opens = raw_actions[:7, 6] > GRIPPER_OPEN_THRESHOLD
+            opens = raw_actions[:LOOKAHEAD, GRIPPER] > 0.5
             if not opens[: self.action_stride].any() and opens[self.action_stride :].any():
                 self._later_open += 1
         if self.aligned is not None:

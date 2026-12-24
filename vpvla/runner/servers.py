@@ -17,7 +17,8 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
-from vpvla.config import REPO_ROOT, EvalConfig, MachineConfig
+from vpvla.config import EvalConfig, MachineConfig
+from vpvla.store import REPO_ROOT
 
 from .gpu_guard import SETTING as OFF_LIMITS_ENV
 from .gpu_guard import wrap_command

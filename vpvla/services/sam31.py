@@ -13,7 +13,7 @@ from typing import Any
 
 import numpy as np
 
-from vpvla.provenance import file_digest
+from vpvla.store import file_digest
 
 from .cache import LruCache, image_digest
 from .rpc import ServiceClient, add_rpc_args, enable_tf32, serve_rpc

@@ -39,11 +39,29 @@ Archived results, their tables and the published numbers are unchanged, and `scr
 | Reworded instructions | Five single-goal phrases with "and" were split in the middle. | They stay whole, so their prompts differ from the published reworded sets. |
 | Final weights | Also written to `final_model/pytorch_model.pt`. | Only in `checkpoints/steps_<max>_pytorch_model.pt`. |
 
-Archived datasets keep the old padding, because their `meta/modality.json` has no `absolute` flags. To reproduce an archived export, remove those flags from the new file. A mixture of both kinds is rejected.
+### Older exports
+
+A LeRobot dataset that was exported before 2026-12-23 is refused, because `meta/modality.json` has no `absolute` flags and its padding repeated the last motion. A file with all flags set to `true`, which this page once recommended, asks for the same padding and is refused too. The archived datasets themselves stay as they are. Choose one:
+
+1. **New padding, new export:** export the demonstrations again with `vpvla demos export-lerobot`.
+2. **New padding, same files:** in the `action` section of `meta/modality.json`, set `"absolute": false` for `x`, `y`, `z`, `roll`, `pitch` and `yaw`, and `"absolute": true` for `gripper`. All other files of a plain export are the same as in a new one. An export with `--reword` keeps its old prompts, in which five single-goal phrases with "and" are split in the middle. Edit a copy if the original belongs to a recorded study.
+3. **Old padding:** fine-tune with commit `97007ad`, which also has the rest of the old training procedure.
+
+### Checks and files
+
+- `vpvla eval` and `vpvla finetune` refuse a VP-VLA checkpoint whose `config.yaml` disagrees with `vpvla/policy_io.py`: `feed_both_images: false`, `point` marks, a `past_action_window_size` other than 0, views other than 224 x 224 or actions without exactly seven values. Such a policy was trained as asked and then served with other inputs. Both published checkpoints pass.
+- `config.yaml` and `dataset_statistics.json` must be in the folder above `checkpoints/`. The policy client also looked beside the weights, where the policy server never did.
+- `dataset_statistics.json` needs the entry `oxe_bridge` and its `mask`. Without them the policy client guessed.
+- A dataset with an incomplete or unreadable `meta/stats_gr00t.json` is an error. The loader replaced the file with statistics of its own.
+- The loader writes nothing into a dataset folder. Step lists, and statistics for a dataset without any, are in the [store](architecture.md#core-design-principles). It ignores a `meta/steps_data_index.pkl` of an earlier version, so older commits can share the folder.
+- `datasets.vla_data.include_state` has no effect. It added a field that no model read.
+- T5 embeddings are in the store, one entry for each text, encoder and device. `demos export-mimic --embeddings` is gone and `--checkpoints` is required.
+- The mimic-video server and `demos export-mimic` set `COSMOS_PREDICT2_ARGS` from their `--checkpoints`. A value in the environment used to win.
+- An interrupted export leaves no folder with the name of the export.
 
 Fine-tuning stops with an error where it used to continue. This covers missing videos or prompts, missing checkpoint modules, unknown names in `freeze_modules` or `learning_rate`, `is_resume=true` and gradient accumulation other than 1.
 
-Every `vpvla finetune` launch now runs the [training contract](architecture.md#the-training-contract) before it trains, and the trainer refuses to start without it. It rejects a dataset without `absolute` flags, so set them all to `true` to fine-tune with the old padding. It also rejects a `past_action_window_size` other than 0. The training steps themselves do not change.
+Every `vpvla finetune` launch now runs the [training contract](architecture.md#the-training-contract) before it trains, and the trainer refuses to start without it. The training steps themselves do not change.
 
 ## Records and timing
 

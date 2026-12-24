@@ -66,28 +66,6 @@ def mat_to_rotvec(r: np.ndarray) -> np.ndarray:
     return (theta / (2.0 * math.sin(theta))) * skew_vec
 
 
-def euler_to_matrix(rpy: np.ndarray | list[float]) -> np.ndarray:
-    """Intrinsic/extrinsic sxyz roll, pitch, yaw -> 3x3 rotation matrix (Rz Ry Rx)."""
-    r, p, y = (float(a) for a in rpy)
-    cr, sr, cp, sp, cy, sy = np.cos(r), np.sin(r), np.cos(p), np.sin(p), np.cos(y), np.sin(y)
-    return np.array(
-        [
-            [cy * cp, cy * sp * sr - sy * cr, cy * sp * cr + sy * sr],
-            [sy * cp, sy * sp * sr + cy * cr, sy * sp * cr - cy * sr],
-            [-sp, cp * sr, cp * cr],
-        ],
-        dtype=np.float64,
-    )
-
-
-def matrix_to_euler(m: np.ndarray) -> np.ndarray:
-    """Inverse of `euler_to_matrix` with pitch in [-pi/2, pi/2]."""
-    return np.array(
-        [np.arctan2(m[2, 1], m[2, 2]), np.arctan2(-m[2, 0], np.hypot(m[0, 0], m[1, 0])), np.arctan2(m[1, 0], m[0, 0])],
-        dtype=np.float64,
-    )
-
-
 def pose_to_mat(pose: np.ndarray) -> np.ndarray:
     pose = np.asarray(pose, dtype=np.float64)
     mat = np.eye(4, dtype=np.float64)

@@ -12,38 +12,14 @@ from PIL import Image
 from starVLA.model.framework.base_framework import baseframework
 from starVLA.model.modules.action_model.MLP_ActionHeader import get_action_model
 from starVLA.model.modules.vlm import get_vlm_model
+from vpvla.policy_io import IMAGE_SIZE
 
 
-def to_pil_preserve(images: Any, scale_float: bool = True) -> Any:
-    """Convert nested HWC numpy arrays to PIL Images while preserving container structure."""
-    if isinstance(images, list):
-        return [to_pil_preserve(x, scale_float) for x in images]
-    if isinstance(images, tuple):
-        return tuple(to_pil_preserve(x, scale_float) for x in images)
-    if isinstance(images, Image.Image):
-        return images
-    if isinstance(images, np.ndarray):
-        if images.ndim != 3 or images.shape[2] not in (1, 3, 4):
-            raise ValueError(f"Expected 3D HWC array with 1/3/4 channels, got shape={images.shape}")
-        arr = images
-        if np.issubdtype(arr.dtype, np.floating):
-            if not scale_float:
-                raise TypeError("Float array provided with scale_float=False")
-            arr = (np.clip(arr, 0.0, 1.0) * 255.0 + 0.5).astype(np.uint8)
-        elif arr.dtype != np.uint8:
-            arr = arr.astype(np.uint8)
-        if arr.shape[2] == 1:
-            return Image.fromarray(arr[:, :, 0], mode="L")
-        return Image.fromarray(arr, mode="RGB" if arr.shape[2] == 3 else "RGBA")
-    raise TypeError(f"Unsupported element type: {type(images)}")
-
-
-def resize_images(images, target_size=(224, 224)):
-    if isinstance(images, Image.Image):
-        return images.resize(target_size)
-    if isinstance(images, list):
-        return [resize_images(img, target_size) for img in images]
-    raise ValueError("Unsupported image type or structure.")
+def as_pil(view: Any) -> Image.Image:
+    view = Image.fromarray(view) if isinstance(view, np.ndarray) else view
+    if view.size != IMAGE_SIZE:
+        raise ValueError(f"A view must have {IMAGE_SIZE} pixels, got {view.size}")
+    return view
 
 
 class Qwenvl_OFT(baseframework):
@@ -56,9 +32,8 @@ class Qwenvl_OFT(baseframework):
         config.framework.action_model.action_hidden_dim = self.qwen_vl_interface.model.config.hidden_size
         self.action_model = get_action_model(config=self.config)
 
-        self.future_action_window_size = config.framework.action_model.future_action_window_size
-        self.past_action_window_size = config.framework.action_model.past_action_window_size
-        self.chunk_len = self.past_action_window_size + 1 + self.future_action_window_size
+        # The current action and those after it. The dataset takes its chunk length from here.
+        self.chunk_len = 1 + config.framework.action_model.future_action_window_size
 
         self.action_token = "🔍"
         self.action_token_id = self.qwen_vl_interface.processor.tokenizer("🔍", add_special_tokens=False)["input_ids"][0]
@@ -100,12 +75,8 @@ class Qwenvl_OFT(baseframework):
 
     @torch.inference_mode()
     def predict_action(self, examples: list[dict] | None = None, **kwargs: str) -> dict[str, np.ndarray]:
-        batch_images = [to_pil_preserve(ex["image"]) for ex in examples]
+        batch_images = [[as_pil(view) for view in ex["image"]] for ex in examples]
         instructions = self._append_action_suffix([ex["lang"] for ex in examples])
-
-        img_size = getattr(self.config.datasets.vla_data, "image_size", None)
-        if img_size and any(getattr(im, "size", None) != tuple(img_size) for imgs in batch_images for im in imgs):
-            batch_images = resize_images(batch_images, target_size=img_size)
 
         qwen_inputs = self.qwen_vl_interface.build_qwenvl_inputs(images=batch_images, instructions=instructions)
         with torch.autocast("cuda", dtype=torch.bfloat16):

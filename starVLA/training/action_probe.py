@@ -47,10 +47,6 @@ def validate_split(
             raise ValueError("Use separate visual prompts for validation")
 
 
-def _absolute_actions(metadata) -> dict[str, bool]:
-    return {name: field.absolute for name, field in metadata.modalities.action.items()}
-
-
 def validation_batch(cfg, train):
     """Sample once, without advancing the training stream or replacing training statistics."""
     root = cfg.trainer.get("validation_root")
@@ -59,24 +55,16 @@ def validation_batch(cfg, train):
         return None
     if not root or not vp_dir:
         raise ValueError("Supply validation_root and validation_vp_dir together")
-    from starVLA.dataloader import action_indices
     from starVLA.dataloader.visual_prompt_datasets import get_vla_dataset
 
     data_cfg = deepcopy(cfg.datasets.vla_data)
     names = [ds.dataset_name for ds in train.datasets]
     validate_split(Path(data_cfg.data_root_dir), Path(root), names, Path(data_cfg.visual_prompt_dir), Path(vp_dir))
     data_cfg.data_root_dir, data_cfg.visual_prompt_dir = root, vp_dir
-    val = get_vla_dataset(data_cfg, action_indices(cfg), mode="validation")
+    val = get_vla_dataset(data_cfg, train.chunk_len, mode="validation")
     if {ds.dataset_name for ds in val.datasets} != set(names):
         raise ValueError("Incomplete validation mixture")
-    for ds in val.datasets:
-        if _absolute_actions(ds.metadata) != _absolute_actions(train.merged_metadata[ds.tag]):
-            raise ValueError(
-                f"Validation set {ds.dataset_name} pads actions differently from training: "
-                "the 'absolute' flags in meta/modality.json differ. Export both sets with the same version"
-            )
-        ds.set_transforms_metadata(train.merged_metadata[ds.tag])
-        ds.transforms.eval()
+    val.action_range = train.action_range
     return [val[i] for i in range(min(len(val), data_cfg.per_device_batch_size))]
 
 
@@ -92,13 +80,16 @@ def probe_digest(examples: list[dict]) -> str:
     return digest.hexdigest()
 
 
-def action_errors(predictions: np.ndarray, examples: list[dict], horizon: int) -> dict:
+def action_errors(predictions: np.ndarray, examples: list[dict]) -> dict:
     """Compare whole chunks, as QwenOFT.forward does. Never broadcast time or action axes."""
     pred = np.asarray(predictions, dtype=np.float64)
     target = np.asarray([ex["action"] for ex in examples], dtype=np.float64)
-    if target.ndim != 3 or target.shape[1] != horizon or not target.size:
-        raise ValueError(f"Invalid action targets {target.shape} for horizon {horizon}")
-    if pred.shape != target.shape or not (np.isfinite(pred).all() and np.isfinite(target).all()):
+    if (
+        target.ndim != 3
+        or not target.size
+        or pred.shape != target.shape
+        or not (np.isfinite(pred).all() and np.isfinite(target).all())
+    ):
         raise ValueError(f"Invalid action predictions {pred.shape} for targets {target.shape}")
     error = pred - target
     return {

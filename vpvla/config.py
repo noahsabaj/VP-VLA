@@ -11,6 +11,7 @@ from functools import reduce
 from pathlib import Path
 from typing import Any, Literal
 
+from .policy_io import LOOKAHEAD
 from .scenes import (
     INSTRUCTION_NAMES,
     SUITES,
@@ -21,13 +22,13 @@ from .scenes import (
     get_task,
     suite_tasks,
 )
+from .store import REPO_ROOT
 
 ControllerKind = Literal["vla", "planner", "selector", "null"]
 PolicyKind = Literal["vpvla", "mimic"]
 TaskSourceKind = Literal["rule", "vlm"]
 LayoutMode = Literal["paper", "iid"]
 
-REPO_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_VPVLA_CKPT = str(
     REPO_ROOT / "playground" / "Checkpoints" / "VP-VLA-OXE" / "checkpoints" / "steps_70000_pytorch_model.pt"
 )
@@ -42,11 +43,6 @@ def _check_in(val: Any, valid: Any, label: str) -> None:
 def _check_pos(val: float | int | None, label: str) -> None:
     if val is not None and val <= 0:
         raise ValueError(f"{label} must be positive, got {val}")
-
-
-def checkpoint_sidecar(ckpt: Path, name: str) -> Path | None:
-    """Find a file saved with a checkpoint, in the training run's folder or next to the weights."""
-    return next((p for folder in (ckpt.parent.parent, ckpt.parent) if (p := folder / name).is_file()), None)
 
 
 def _load_structured_file(path: Path) -> dict[str, Any]:
@@ -86,6 +82,7 @@ class MachineConfig:
     simplerenv_path: str = ""
     mimic_checkpoints: str = ""
     runs_dir: str = ""
+    store: str = str(Path.home() / ".cache" / "vpvla")  # derived data, safe to delete while nothing runs
     default_ckpt: str = DEFAULT_VPVLA_CKPT
     off_limits_gpus: list[int] = field(default_factory=list)
 
@@ -133,6 +130,7 @@ class MachineConfig:
             simplerenv_path=pick("SIMPLERENV_PATH", "simplerenv_path", str(Path.home() / "Development" / "SimplerEnv")),
             mimic_checkpoints=pick("MIMIC_CHECKPOINTS", "mimic_checkpoints", ""),
             runs_dir=pick("RUNS_DIR", "runs_dir", str(REPO_ROOT / "runs")),
+            store=pick("VPVLA_STORE", "store", cls.store),
             default_ckpt=pick("CKPT", "default_ckpt", DEFAULT_VPVLA_CKPT),
             off_limits_gpus=off_limits,
         )
@@ -246,8 +244,8 @@ class PolicyConfig:
         _check_in(self.action_aggregation, ("legacy", "direct", "aligned", "gripper"), "action_aggregation")
         if self.kind != "vpvla" and self.action_aggregation != "legacy":
             raise ValueError("Temporal aggregation applies only to VP-VLA")
-        if self.action_aggregation in ("aligned", "gripper") and self.action_stride > 7:
-            raise ValueError("The aligned forecast horizon is seven control steps")
+        if self.action_aggregation in ("aligned", "gripper") and self.action_stride > LOOKAHEAD:
+            raise ValueError(f"Averaging looks {LOOKAHEAD} control steps ahead")
         # argparse in the server also accepts abbreviations such as --ckpt.
         if self.kind == "vpvla" and any(arg.partition("=")[0].startswith("--ck") for arg in self.policy_extra_args):
             raise ValueError("Set the checkpoint with policy.ckpt_path (--ckpt), not in policy_extra_args")

@@ -27,6 +27,7 @@ from vpvla.controllers import (
     VlmTaskPlanner,
     VpvlaPolicyController,
 )
+from vpvla.policy_io import STATISTICS_FILE, ActionRange, run_file
 from vpvla.scenes import NOISE_SEED, DepthNoise, MissingDepth, RGBNoise
 from vpvla.services.depth import DepthClient
 from vpvla.services.sam31 import SAMClient
@@ -47,7 +48,7 @@ def build_controller(cfg: EvalConfig, endpoints: ServerEndpoints, machine: Machi
         if cfg.policy.kind == "mimic":
             return MimicPolicyController(host=host, port=endpoints.policy_port, unix_socket=endpoints.policy_socket)
         return VpvlaPolicyController(
-            policy_ckpt_path=str(cfg.checkpoint(machine)),
+            ActionRange.load(run_file(cfg.checkpoint(machine), STATISTICS_FILE)),
             host=host,
             port=endpoints.policy_port,
             sam_port=endpoints.vp_sam_port,

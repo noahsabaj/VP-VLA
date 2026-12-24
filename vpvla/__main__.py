@@ -10,10 +10,11 @@ from pathlib import Path
 from typing import Any
 
 from vpvla.analysis import Run, compare_runs, offline_asm_eval
-from vpvla.config import REPO_ROOT, EvalConfig, LayoutConfig, MachineConfig
+from vpvla.config import EvalConfig, LayoutConfig, MachineConfig
 from vpvla.controllers.selector import TrainingPair, TwoModelASM, train_two_model_from_runs
 from vpvla.runner import run_eval
 from vpvla.scenes import MissingDepth
+from vpvla.store import REPO_ROOT
 from vpvla.training import (
     FinetuneConfig,
     discover_demos,
@@ -164,8 +165,8 @@ def _cmd_demos(args: argparse.Namespace) -> None:
         summary = export_mimic_from_roots(
             args.roots,
             args.out,
-            args.embeddings,
-            checkpoints=args.checkpoints,
+            REPO_ROOT / MachineConfig.resolve(args.machine_config).store,
+            args.checkpoints,
             t5_device=args.t5_device,
         )
         summary.pop("files", None)
@@ -297,8 +298,8 @@ def build_parser() -> argparse.ArgumentParser:
         [
             ("roots", {"nargs": "+"}),
             ("--out", {"required": True}),
-            ("--embeddings", {"required": True}),
-            ("--checkpoints", {"default": None}),
+            ("--checkpoints", {"type": Path, "required": True, "help": "Released mimic-video models, T5 included"}),
+            ("--machine-config", {"type": Path, "default": None}),
             ("--t5-device", {"default": "cpu"}),
         ],
     )

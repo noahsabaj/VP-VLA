@@ -19,7 +19,7 @@ from omegaconf import OmegaConf
 from tqdm import tqdm
 from transformers import get_scheduler
 
-from starVLA.dataloader import action_indices, build_dataloader
+from starVLA.dataloader import build_dataloader
 from starVLA.model.framework import build_framework
 from starVLA.training.action_probe import action_errors, probe_digest, validation_batch
 from starVLA.training.contract import check_contract, config_digest, require_contract
@@ -259,10 +259,9 @@ class VisualPromptTrainer(TrainerUtils):
         self.model.eval()
         try:
             model = self.accelerator.unwrap_model(self.model)
-            horizon = len(action_indices(self.config))
             for split, batch in self.probes.items():
                 pred = model.predict_action(examples=batch)["normalized_actions"]
-                stats = action_errors(pred, batch, horizon)
+                stats = action_errors(pred, batch)
                 vp_samples, min_vp = self._select_vp_samples(batch, fixed=True)
                 if min_vp > 0:
                     with torch.autocast("cuda", dtype=torch.bfloat16):
@@ -347,7 +346,7 @@ def main(cfg, *, contract: bool = False) -> None:
     setup_directories(cfg=cfg)
     set_seed(cfg.get("seed", 3047))
     vla = build_framework(cfg)
-    vla_train_dataloader = build_dataloader(cfg=cfg)
+    vla_train_dataloader = build_dataloader(cfg, vla.chunk_len)
     accelerator.dataloader_config.dispatch_batches = False
     if dist.is_initialized():
         dist.barrier()

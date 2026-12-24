@@ -15,8 +15,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from .files import atomic_write
 from .scenes import layout_label
+from .store import atomic_write
 
 SCHEMA_VERSION = 2
 MANIFEST_FILE = "run.json"

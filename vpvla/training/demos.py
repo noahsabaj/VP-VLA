@@ -1,7 +1,6 @@
 """Demonstration recording (including measured finger positions) and unified demo discovery/filtering.
 
-Reuses `vpvla.controllers.labels` for action and state labels and replaces the marriage-study-specific
-`select_demos.py` + duplicated `find_episodes` helpers across exporters with one generic API.
+Labels follow `vpvla.policy_io`.
 """
 
 from __future__ import annotations
@@ -17,10 +16,15 @@ from typing import Any
 import numpy as np
 
 from vpvla.controllers.base import Observation, StepAction
-from vpvla.controllers.labels import label_from_action, state_from_ee_pose
+from vpvla.controllers.geometry import pose_to_mat
+from vpvla.policy_io import ACTION, FPS, GRIPPER, STATE, encode_action, matrix_to_euler
 from vpvla.schema import task_from_episode_key
 
-FPS = 5
+
+def state_label(ee_pose: np.ndarray, gripper_open: float) -> np.ndarray:
+    """The recorded state of a hand pose in the robot base frame. Its pad column is always 0."""
+    mat = pose_to_mat(ee_pose)
+    return np.concatenate([mat[:3, 3], matrix_to_euler(mat[:3, :3]), [0.0, gripper_open]])
 
 
 def scene_objects_from_env(env: Any) -> dict[str, Any]:
@@ -86,7 +90,7 @@ class DemoRecorder:
         self,
         image: np.ndarray,
         ee_pose: np.ndarray,
-        action: StepAction | dict[str, Any],
+        action: StepAction,
         instruction: str,
         *,
         fingers: np.ndarray | None = None,
@@ -96,17 +100,17 @@ class DemoRecorder:
         assert self._episode is not None
         e = self._episode
         e["frames"].append(np.asarray(image, dtype=np.uint8))
-        e["states"].append(state_from_ee_pose(ee_pose, self._open))
+        e["states"].append(state_label(ee_pose, self._open))
         if fingers is not None:
             e["fingers"].append(np.asarray(fingers, dtype=np.float32).reshape(2))
-        label = label_from_action(action)
+        label = encode_action(action.world_vector, action.rot_axangle, action.gripper)
         e["actions"].append(label)
         e["instructions"].append(instruction)
         if object_map is not None:
             e["object_maps"].append(np.asarray(object_map, dtype=np.uint8))
         if object_xyz is not None:
             e["object_xyz"].append(np.asarray(object_xyz, dtype=np.float32))
-        self._open = float(label[6])
+        self._open = float(label[GRIPPER])
 
     def add_from_adapter(self, obs: Observation, action: StepAction, adapter: Any) -> None:
         obj_map = scene_object_map(obs.camera.actor_seg, adapter.env) if hasattr(adapter, "env") else None
@@ -132,8 +136,8 @@ class DemoRecorder:
             if e[name] and len(e[name]) != total:
                 raise ValueError(f"{e['key']}: {len(e[name])} {name} entries for {total} steps")
         arrays: dict[str, np.ndarray] = {
-            "actions": np.array(e["actions"], dtype=np.float32).reshape(total, 7),
-            "states": np.array(e["states"], dtype=np.float32).reshape(total, 8),
+            "actions": np.array(e["actions"], dtype=np.float32).reshape(total, len(ACTION)),
+            "states": np.array(e["states"], dtype=np.float32).reshape(total, len(STATE)),
         }
         if e["fingers"]:
             arrays["fingers"] = np.array(e["fingers"], dtype=np.float32).reshape(total, 2)

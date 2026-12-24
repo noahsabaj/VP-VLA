@@ -15,7 +15,9 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
-from vpvla.config import REPO_ROOT, EvalConfig, MachineConfig
+from vpvla.config import EvalConfig, MachineConfig, _load_structured_file
+from vpvla.policy_io import CONFIG_FILE, STATISTICS_FILE, run_file
+from vpvla.policy_io import check_config as check_policy_config
 from vpvla.provenance import check_config, check_identity, eval_models, eval_provenance, held_lock_fds, run_lock
 from vpvla.scenes import get_task
 from vpvla.schema import (
@@ -27,6 +29,7 @@ from vpvla.schema import (
     read_manifest,
     write_manifest,
 )
+from vpvla.store import REPO_ROOT
 
 from .gpu_guard import wrap_command
 from .servers import ServerEndpoints, child_env, exit_on_signals, model_servers, new_log_dir, stop_processes
@@ -104,7 +107,10 @@ def validate_machine_for_config(cfg: EvalConfig, machine: MachineConfig) -> None
             check_dir(machine.mimic_checkpoints, "MIMIC_CHECKPOINTS")
         else:
             check_file(machine.starvla_python, "STARVLA_PYTHON")
-            check_file(cfg.checkpoint(machine), "VP-VLA checkpoint")
+            check_file(ckpt := cfg.checkpoint(machine), "VP-VLA checkpoint")
+            for name in (CONFIG_FILE, STATISTICS_FILE):
+                check_file(run_file(ckpt, name), f"{name} of the VP-VLA checkpoint")
+            check_policy_config(_load_structured_file(run_file(ckpt, CONFIG_FILE)))
     if cfg.needs_vp_servers() or cfg.needs_planner():
         check_file(machine.sam31_python, "SAM31_PYTHON")
     models = eval_models(cfg)

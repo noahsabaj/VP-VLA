@@ -42,9 +42,7 @@ def test_clock_alignment_survives_early_replans_and_skips_old_rows():
 
 
 def test_queue_flushes_only_once_per_closed_transition_and_logs_late_openings():
-    controller = VpvlaPolicyController(
-        "unused", policy_rpc=object(), action_norm_stats={}, action_stride=2, action_aggregation="direct"
-    )
+    controller = VpvlaPolicyController(None, policy_rpc=object(), action_stride=2, action_aggregation="direct")
     obs = SimpleNamespace(instruction="pick", rgb=np.zeros((32, 32, 3), np.uint8))
     controller.reset("test", obs.instruction)
     actions = np.zeros((7, 7))

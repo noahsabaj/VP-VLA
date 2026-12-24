@@ -18,6 +18,7 @@ import collections
 import copy
 import logging
 import os
+import shlex
 import time
 from collections import OrderedDict
 from collections.abc import Callable
@@ -35,12 +36,11 @@ ACTION_ITERATION = "iter_000014112"
 ACTION_KEYS = ("world_vector", "rot_axangle", "gripper", "terminate_episode")
 IMAGE_HORIZON = 5
 CONTROL_MODE = "arm_pd_ee_target_delta_pose_align2_gripper_pd_joint_pos"
-GRIPPER_CLOSED, GRIPPER_OPEN = 0.015, 0.037
 
 
-def scale_gripper_opening(finger_mean: float) -> float:
-    """Scale WidowX finger mean joint position into mimic-video's [0, 1] gripper opening."""
-    return float((finger_mean - GRIPPER_CLOSED) / (GRIPPER_OPEN - GRIPPER_CLOSED))
+def use_checkpoints(folder: Path) -> None:
+    """Tell the vendor's packages where the released models are, T5 included. They read their arguments from here."""
+    os.environ["COSMOS_PREDICT2_ARGS"] = f"--checkpoints {shlex.quote(str(folder))}"
 
 
 def install_prompt_cache(loaded: Any, max_entries: int = 256) -> dict[str, Any]:
@@ -416,7 +416,7 @@ def main(argv: list[str] | None = None) -> None:
     enable_tf32()
 
     files = checkpoint_files(args.checkpoints, args.experiment, args.action_model, args.stats)
-    os.environ.setdefault("COSMOS_PREDICT2_ARGS", f"--checkpoints {args.checkpoints}")
+    use_checkpoints(args.checkpoints)
 
     from simpler_env.policies.vam.video_action_model import VAMInference
 

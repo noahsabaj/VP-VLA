@@ -10,9 +10,8 @@ cover the trainable weights, DeepSpeed's flat fp32 copies of them, the Adam mome
 the engine, scheduler, optimizer wrapper and loader, and the random states of Python, NumPy, torch and CUDA. An item
 that is missed changes the run without a message, and only a GPU with DeepSpeed could show it. A process that has
 exited shares nothing with the next one except files. It leaves contract.json and dataset_statistics.json, which
-training writes again, and the statistics and step index cached beside the dataset, which depend only on the dataset.
-So training starts from the same weights, random states and batches as without a contract, and GPU memory never holds
-two models.
+training writes again, and the step list of each dataset in the store, which depends only on the dataset. So training
+starts from the same weights, random states and batches as without a contract, and GPU memory never holds two models.
 
 The price is a second start: the model, the checkpoint and the dataset load once more, the samples of two epochs are
 listed without decoding them, and seven more steps run. We expect two to four minutes, but nobody has measured it on a
@@ -37,12 +36,9 @@ import torch
 import torch.distributed as dist
 from omegaconf import OmegaConf
 
-from starVLA.dataloader import action_indices
 from starVLA.training.trainer_utils.trainer_tools import IGNORE_INDEX
-from vpvla.config import REPO_ROOT
-from vpvla.controllers.vpvla_policy import load_action_norm_stats, unnormalize_actions
-from vpvla.files import atomic_write
-from vpvla.provenance import file_digest
+from vpvla.policy_io import ACTION, GRIPPER, STATISTICS_FILE, ActionRange
+from vpvla.store import REPO_ROOT, atomic_write, file_digest
 
 logger = logging.getLogger(__name__)
 STEPS = 3
@@ -200,16 +196,15 @@ def _check_samples(trainer, failures) -> dict:
 def _check_statistics(trainer, failures) -> dict:
     """With the statistics that training saves, the policy client turns a target back into the recorded action."""
     dataset = trainer.vla_train_dataloader.dataset
-    statistics = load_action_norm_stats(Path(trainer.checkpoint_dir) / "steps_0_pytorch_model.pt")
-    lowest, highest = (unnormalize_actions(np.full((1, 7), end), statistics)[0] for end in (-1.0, 1.0))
+    scale = ActionRange.load(Path(trainer.config.output_dir) / STATISTICS_FILE)
+    lowest, highest = (scale.unnormalize(np.full((1, len(ACTION)), end))[0] for end in (-1.0, 1.0))
     tolerance = 0.01 * np.abs(highest - lowest) + 1e-6
     checked = 0
     for index in range(min(len(dataset), CHECKED_ACTIONS)):
         ds, episode, step = dataset.sample_step(index)
-        raw = ds.get_step_data(episode, step)
-        recorded = np.concatenate([raw[key] for key in ds.modality_keys["action"]], axis=1)
-        target = dataset[index]["action"]
-        served = unnormalize_actions(target, statistics)
+        recorded = ds.actions(episode)[step : step + dataset.chunk_len]
+        target = dataset[index]["action"][: len(recorded)]
+        served = scale.unnormalize(target)
         # A target of 1 or -1 may stand for any value beyond the normalized range.
         wrong = (np.abs(target) < 1) & (np.abs(served - recorded) > tolerance)
         if wrong.any():
@@ -360,18 +355,14 @@ def _check_losses(batches, trainer, failures) -> dict:
 
 
 def _check_served_actions(batches, trainer, failures) -> dict:
-    """The policy serves the actions that the loss compares, as many as it was trained on and from the current step."""
+    """The policy serves the actions that the loss compares, as many as it was trained on."""
     trained = {len(s["action"]) for s in batches[0]}
     trainer.model.eval()
     model = trainer.accelerator.unwrap_model(trainer.model)
     actions = model.predict_action(examples=batches[0])["normalized_actions"]
     served = actions.shape[1]
-    first = action_indices(trainer.config)[0]
     if trained != {served}:
         failures.append(f"Training uses chunks of {sorted(trained)} actions, but the policy serves {served}")
-    if first != 0:
-        failures.append(f"Training chunks start at step {first}, but a served chunk starts at the current step")
-    if failures:
         return {}
     with torch.no_grad(), torch.autocast("cuda", dtype=torch.bfloat16):
         loss = float(model(batches[0])["action_loss"])
@@ -382,44 +373,26 @@ def _check_served_actions(batches, trainer, failures) -> dict:
 
 
 def _check_padding(trainer, failures) -> dict:
-    """Rows outside an episode hold no motion for a declared delta and the nearest real value for an absolute one."""
+    """Past the end of an episode a sample holds no motion and keeps the last gripper command."""
     dataset = trainer.vla_train_dataloader.dataset
-    offsets = np.array(action_indices(trainer.config))
-    for ds in dataset.datasets:
-        fields = {key: ds.lerobot_modality_meta.action[key.split(".", 1)[1]] for key in ds.modality_keys["action"]}
-        if missing := [key for key, field in fields.items() if "absolute" not in field.model_fields_set]:
-            failures.append(
-                f"{ds.dataset_path / 'meta/modality.json'} does not say whether {', '.join(missing)} is absolute, "
-                "so its padding is undefined. Export the dataset again, or add the 'absolute' flags"
-            )
+    still = dataset.action_range.normalize(np.zeros((1, len(ACTION))))[0, :GRIPPER]
     checked: Counter = Counter()
     distinguishable = 0
     for index in range(len(dataset)):
         if failures or min(checked[ds.dataset_name] for ds in dataset.datasets) == PADDED_EXAMPLES:
             break
         ds, episode, step = dataset.sample_step(index)
-        last = int(ds.trajectory_lengths[ds.get_trajectory_index(episode)]) - 1
-        rows = offsets + int(step)
-        outside = (rows < 0) | (rows > last)
-        if not outside.any() or checked[ds.dataset_name] == PADDED_EXAMPLES:
+        inside = ds.episode_length(episode) - int(step)
+        if inside >= dataset.chunk_len or checked[ds.dataset_name] == PADDED_EXAMPLES:
             continue
         checked[ds.dataset_name] += 1
         chunk = np.asarray(dataset[index]["action"])
-        repeated = chunk[np.clip(rows, 0, last) - rows[0]]
-        raw = ds.get_step_data(episode, step)
-        still = ds.transforms({key: np.zeros_like(raw[key][:1]) for key in ds.modality_keys["action"]})
-        column = 0
-        for key in ds.modality_keys["action"]:
-            columns = slice(column, column + raw[key].shape[1])
-            column = columns.stop
-            delta = not ds.lerobot_modality_meta.action[key.split(".", 1)[1]].absolute
-            motionless = np.broadcast_to(np.asarray(still[key], dtype=chunk.dtype), chunk[:, columns].shape)
-            expected = motionless if delta else repeated[:, columns]
-            distinguishable += delta and not np.allclose(motionless[outside], repeated[outside, columns], atol=1e-3)
-            if not np.allclose(chunk[outside, columns], expected[outside], atol=1e-3):
-                failures.append(
-                    f"{ds.dataset_name} episode {episode} step {step}: {key} is {'relative' if delta else 'absolute'}, "
-                    f"so rows outside the episode need {expected[outside][0].tolist()}, "
-                    f"but they hold {chunk[outside, columns][0].tolist()}"
-                )
+        last, padding = chunk[inside - 1], chunk[inside:]
+        expected = np.append(still, last[GRIPPER])
+        distinguishable += int((np.abs(last - expected) > 1e-3).sum())
+        if not np.allclose(padding, expected, atol=1e-3):
+            failures.append(
+                f"{ds.dataset_name} episode {episode} step {step}: rows past its end need {expected.tolist()}, "
+                f"but they hold {padding[0].tolist()}"
+            )
     return {"examples": dict(checked), "deltas_where_the_last_motion_is_not_zero": distinguishable}

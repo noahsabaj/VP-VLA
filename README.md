@@ -26,6 +26,8 @@ vpvla/               First-class platform package (`python -m vpvla ...`)
   config.py          Typed MachineConfig & EvalConfig (YAML/TOML/JSON + CLI overrides)
   schema.py          Unified run storage: run.json manifest + episodes.jsonl records
   provenance.py      Code, simulator, package and input identities, resume checks and the run lock
+  policy_io.py       What VP-VLA sees and what its actions mean, for training, export and serving
+  store.py           Files and folders that appear only when complete, and the store of derived data
   scenes/            Single TaskSpec registry (21 tasks across 4 suites), layouts, noise, instructions
   sim/               SimplerAdapter (observation and stepping boundary), evaluator loop, ModelMeter
   services/          Shared WebSocket/msgpack RPC base + policy, SAM 3.1, Qwen3-VL, Depth, mimic-video, visual prompts
@@ -65,9 +67,10 @@ Configure the five roles using environment variables or a machine config file (`
 | `CKPT` (file key `default_ckpt`) | `playground/Checkpoints/VP-VLA-OXE/checkpoints/steps_70000_pytorch_model.pt` | VP-VLA policy weights for `eval` and base weights for `finetune`, unless `--ckpt` is given |
 | `SIMPLERENV_PATH` | `~/Development/SimplerEnv` | SimplerEnv checkout |
 | `RUNS_DIR` | `./runs` | Output root for run directories |
+| `VPVLA_STORE` (file key `store`) | `~/.cache/vpvla` | Derived data: step lists and statistics of datasets, T5 embeddings. Safe to delete while nothing runs |
 | `OFF_LIMITS_GPUS` | *(unset)* | Comma-separated `nvidia-smi` GPU indices blocked via Linux Landlock |
 
-Environment variables take precedence over the machine file. Its keys are the lower-case names, such as `starvla_python`, and an unknown key is an error. Relative paths on the command line start at the current folder. The exception is `finetune --base-vlm`, which is passed on unchanged: give a hub id or an absolute path. Relative checkpoint, selector and simulator paths in the environment, the machine file or an `eval --config` file start at the repository root.
+Environment variables take precedence over the machine file. Its keys are the lower-case names, such as `starvla_python`, and an unknown key is an error. Relative paths on the command line start at the current folder. The exception is `finetune --base-vlm`, which is passed on unchanged: give a hub id or an absolute path. Relative checkpoint, selector, simulator and store paths in the environment, the machine file or an `eval --config` file start at the repository root.
 
 ### 2. Run Evaluations
 
@@ -123,7 +126,7 @@ python -m vpvla demos inspect runs/demos_train/demos
 python -m vpvla demos export-lerobot runs/demos_train/demos --out data/planner_demos \
     --stats checkpoint/dataset_statistics.json --visual-prompts vp_data
 python -m vpvla demos export-mimic runs/demos_train/demos --out mimic_data/my_ds \
-    --embeddings mimic_data/t5_cache.npz --checkpoints "$MIMIC_CHECKPOINTS"
+    --checkpoints "$MIMIC_CHECKPOINTS"
 
 # Launch 1-GPU VP-VLA fine-tuning
 python -m vpvla finetune my_run vla_p --data-root data --vp-dir vp_data --gpu 0

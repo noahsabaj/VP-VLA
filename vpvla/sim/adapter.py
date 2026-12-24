@@ -15,6 +15,7 @@ import numpy as np
 
 from vpvla.controllers.base import CameraObservation, Observation, RobotState, SimTruth, StepAction
 from vpvla.controllers.geometry import mat_to_pose, pose_to_mat
+from vpvla.policy_io import FPS
 from vpvla.scenes import RGBNoise, draw_bridge_layouts, get_task, random_layout
 
 CAMERA_NAME = "3rd_view_camera"
@@ -186,7 +187,6 @@ class SimplerAdapter:
         simplerenv_path: str | Path,
         *,
         max_episode_steps: int | None = None,
-        control_freq: int = 5,
         sim_freq: int = 500,
     ) -> None:
         from simpler_env.utils.env.env_builder import build_maniskill2_env, get_robot_control_mode
@@ -203,7 +203,7 @@ class SimplerAdapter:
             robot=self.spec.robot,
             sim_freq=sim_freq,
             control_mode=self.control_mode,
-            control_freq=control_freq,
+            control_freq=FPS,
             max_episode_steps=self.max_episode_steps,
             scene_name=self.spec.sim_scene,
             camera_cfgs={"add_segmentation": True},

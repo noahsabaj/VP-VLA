@@ -63,9 +63,9 @@ class L1RegressionActionHead(nn.Module):
 
     def __init__(
         self,
-        input_dim=2048,
-        hidden_dim=4096,
-        action_dim=7,
+        input_dim,
+        hidden_dim,
+        action_dim,
     ):
         super().__init__()
         self.action_dim = action_dim

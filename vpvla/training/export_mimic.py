@@ -6,26 +6,23 @@ Folded from the `mimic-video-train` branch and unified on top of `vpvla.training
 
 from __future__ import annotations
 
-import hashlib
-import io
-import json
-import os
-import shlex
 from collections import Counter
 from collections.abc import Callable
+from functools import cache
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 
-from vpvla.controllers.geometry import euler_to_matrix
-from vpvla.files import atomic_write
-from vpvla.services.mimic_video import GRIPPER_CLOSED, GRIPPER_OPEN
+from vpvla.policy_io import FPS, GRIPPER, STATE, euler_to_matrix, finger_opening
+from vpvla.services.mimic_video import use_checkpoints
+from vpvla.store import artifact, listing, published
 
-from .demos import FPS, DemoEntry, discover_demos, filter_demos
+from .demos import DemoEntry, discover_demos, filter_demos
 
 S_TO_NS = 1_000_000_000
 HEIGHT, WIDTH = 480, 640
+STATE_GRIPPER = STATE.index("gripper")
 
 
 def pose_matrices(states: np.ndarray) -> np.ndarray:
@@ -41,8 +38,8 @@ def gripper_state_series(arrays: dict[str, np.ndarray]) -> tuple[np.ndarray, str
     """Return (0..1 gripper opening per step, 'measured' | 'command')."""
     if "fingers" in arrays:
         fingers = np.asarray(arrays["fingers"], dtype=np.float64).mean(axis=1)
-        return ((fingers - GRIPPER_CLOSED) / (GRIPPER_OPEN - GRIPPER_CLOSED)).clip(0.0, 1.0), "measured"
-    return np.asarray(arrays["states"], dtype=np.float64)[:, 7].clip(0.0, 1.0), "command"
+        return finger_opening(fingers).clip(0.0, 1.0), "measured"
+    return np.asarray(arrays["states"], dtype=np.float64)[:, STATE_GRIPPER].clip(0.0, 1.0), "command"
 
 
 def episode_tensors(
@@ -58,8 +55,8 @@ def episode_tensors(
         raise ValueError(f"Expected frames ({steps}, {HEIGHT}, {WIDTH}, 3) uint8, got {rgb.shape} {rgb.dtype}")
     if len(arrays["states"]) != steps:
         raise ValueError(f"{len(arrays['states'])} states for {steps} actions")
-    command = np.asarray(arrays["states"], dtype=np.float64)[:, 7]
-    if not np.array_equal(command[1:] > 0.5, np.asarray(arrays["actions"])[:-1, 6] > 0.5):
+    command = np.asarray(arrays["states"], dtype=np.float64)[:, STATE_GRIPPER]
+    if not np.array_equal(command[1:] > 0.5, np.asarray(arrays["actions"])[:-1, GRIPPER] > 0.5):
         raise ValueError("state gripper commands do not match previous step's action gripper command")
     if not instruction.strip():
         raise ValueError("Empty episode instruction")
@@ -98,58 +95,42 @@ def read_video_frames(path: str | Path) -> np.ndarray:
     return np.array(frames, dtype=np.uint8)
 
 
-def _embedding_key(instruction: str) -> str:
-    return "t5_" + hashlib.sha256(instruction.encode("utf-8")).hexdigest()[:24]
-
-
-def _cache_file(path: str | Path) -> Path:
-    """Add the suffix that `np.savez` gives a bare name, so that earlier caches are still found."""
-    p = Path(path)
-    return p if p.name.endswith(".npz") else p.with_name(p.name + ".npz")
-
-
-def load_embeddings(path: str | Path) -> dict[str, np.ndarray]:
-    p = _cache_file(path)
-    if not p.exists():
-        return {}
-    with np.load(p) as f:
-        instructions = json.loads(str(f["instructions"]))
-        return {text: f[_embedding_key(text)] for text in instructions}
-
-
-def save_embeddings(path: str | Path, embeddings: dict[str, np.ndarray]) -> None:
-    p = _cache_file(path)
-    p.parent.mkdir(parents=True, exist_ok=True)
-    arrays = {_embedding_key(text): np.asarray(e, dtype=np.float32) for text, e in embeddings.items()}
-    data = io.BytesIO()
-    np.savez(data, instructions=np.array(json.dumps(sorted(embeddings))), **arrays)
-    atomic_write(p, data.getvalue())
-
-
-def make_t5_encoder(device: str = "cpu", checkpoints: str | Path | None = None) -> Callable[[str], np.ndarray]:
-    if checkpoints:
-        os.environ.setdefault("COSMOS_PREDICT2_ARGS", f"--checkpoints {shlex.quote(str(checkpoints))}")
-    from imaginaire.auxiliary.text_encoder import CosmosT5TextEncoder, CosmosT5TextEncoderConfig
+def t5_embeddings(store: Path, checkpoints: Path, device: str) -> Callable[[str], np.ndarray]:
+    """Embeddings from the store. The encoder loads for the first text that the store does not have."""
+    use_checkpoints(checkpoints)
     from imaginaire.constants import T5_MODEL_DIR
 
-    encoder = CosmosT5TextEncoder(config=CosmosT5TextEncoderConfig(ckpt_path=T5_MODEL_DIR), device=device)
-    return lambda text: encoder.encode_prompts(text, max_length=512, return_mask=False).float().cpu().numpy()
+    model = Path(T5_MODEL_DIR)
+    if not (files := [f for f in model.rglob("*") if f.is_file()]):
+        raise FileNotFoundError(f"No T5 encoder in {model}")
+    inputs = {"encoder": listing(model, files), "device": device}
+
+    @cache
+    def encoder() -> Any:
+        from imaginaire.auxiliary.text_encoder import CosmosT5TextEncoder, CosmosT5TextEncoderConfig
+
+        return CosmosT5TextEncoder(config=CosmosT5TextEncoderConfig(ckpt_path=T5_MODEL_DIR), device=device)
+
+    def embed(text: str) -> np.ndarray:
+        def build(out: Path) -> None:
+            embedding = encoder().encode_prompts(text, max_length=512, return_mask=False)
+            np.save(out / "t5.npy", embedding.float().cpu().numpy())
+
+        return np.load(artifact(store, "t5", {**inputs, "text": text}, build) / "t5.npy")
+
+    return embed
 
 
 def export_mimic(
     entries: list[DemoEntry],
     out_dir: str | Path,
-    embeddings_path: str | Path,
+    embed: Callable[[str], np.ndarray],
     *,
-    make_encoder: Callable[[], Callable[[str], np.ndarray]] | None = None,
     frames_reader: Callable[[str | Path], np.ndarray] = read_video_frames,
     saver: Callable[[dict[str, np.ndarray], str], None] | None = None,
 ) -> dict[str, Any]:
     """Convert whole, successful demonstrations into mimic-video `.safetensors` files."""
     out = Path(out_dir).resolve()
-    emb_path = Path(embeddings_path).resolve()
-    if os.path.commonpath([str(out), str(emb_path)]) == str(out):
-        raise ValueError("embeddings_path must lie outside out_dir (training loads every file in out_dir)")
     if out.exists() and any(out.iterdir()):
         raise FileExistsError(f"Output directory {out} exists and is not empty")
 
@@ -169,26 +150,19 @@ def export_mimic(
     if repeated := sorted(name for name, count in Counter(names).items() if count > 1):
         raise ValueError(f"Several demonstrations share an episode_key: {', '.join(repeated)}")
 
-    embeddings = load_embeddings(emb_path)
-    missing = sorted({text for _, text in chosen} - set(embeddings))
-    if missing:
-        encode = (make_encoder or make_t5_encoder)()
-        for text in missing:
-            embeddings[text] = encode(text)
-        save_embeddings(emb_path, embeddings)
-
-    out.mkdir(parents=True, exist_ok=True)
+    embeddings = {text: embed(text) for text in sorted({text for _, text in chosen})}
     gripper_sources: dict[str, int] = {}
     inst_counts: dict[str, int] = {}
 
-    for (entry, text), name in zip(chosen, names, strict=True):
-        with np.load(entry.folder / "episode.npz") as f:
-            arrays = {k: f[k] for k in f.files if k in ("actions", "states", "fingers")}
-        frames = frames_reader(entry.folder / "frames.mp4")
-        data, source = episode_tensors(frames, arrays, text, embeddings[text])
-        saver(data, str(out / name))
-        gripper_sources[source] = gripper_sources.get(source, 0) + 1
-        inst_counts[text] = inst_counts.get(text, 0) + 1
+    with published(out) as folder:
+        for (entry, text), name in zip(chosen, names, strict=True):
+            with np.load(entry.folder / "episode.npz") as f:
+                arrays = {k: f[k] for k in f.files if k in ("actions", "states", "fingers")}
+            frames = frames_reader(entry.folder / "frames.mp4")
+            data, source = episode_tensors(frames, arrays, text, embeddings[text])
+            saver(data, str(folder / name))
+            gripper_sources[source] = gripper_sources.get(source, 0) + 1
+            inst_counts[text] = inst_counts.get(text, 0) + 1
 
     return {
         "written": len(names),
@@ -202,14 +176,10 @@ def export_mimic(
 def export_mimic_from_roots(
     roots: list[str | Path],
     out_dir: str | Path,
-    embeddings_path: str | Path,
+    store: Path,
+    checkpoints: Path,
     *,
-    checkpoints: str | Path | None = None,
     t5_device: str = "cpu",
 ) -> dict[str, Any]:
-    return export_mimic(
-        discover_demos(roots),
-        out_dir,
-        embeddings_path,
-        make_encoder=lambda: make_t5_encoder(t5_device, checkpoints),
-    )
+    embed = t5_embeddings(store, checkpoints, t5_device)
+    return export_mimic(discover_demos(roots), out_dir, embed)

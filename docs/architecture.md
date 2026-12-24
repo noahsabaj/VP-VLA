@@ -30,7 +30,7 @@ New runs differ from the recorded studies in several ways. [Behavior changes](be
    - QwenOFT policy (`policy.py`), SAM 3.1 (`sam31.py`), Qwen3-VL (`vlm.py`), Depth Anything V2 (`depth.py`) and `mimic-video` (`mimic_video.py`) share `RpcServer`, `RpcClient`, and `ServiceClient` (WebSocket + msgpack-numpy with optional Unix/SHM IPC), including retry-connect and automatic `ModelMeter` round-trip timing.
    - Dynamic micro-batching applies to the policy, VLM and mimic-video servers. The other servers answer one request at a time.
    - RPC connections bypass proxies. The policy and mimic-video servers stop after 30 minutes without a client.
-   - Visual-prompt rendering (`visual_prompts.py`) is pure and decoupled from networking.
+   - `visual_prompts.py` finds the object and place that an instruction names and asks SAM for them. `vpvla.policy_io` draws the marks.
 
 6. **Pure-Python orchestration (`vpvla.runner`)**
    - Replaces all 6 legacy bash runners, `common.sh`, and 30+ implicit env vars with typed `EvalConfig` validation upfront, automatic free-port allocation (`allocate_ports`), private MPS lifecycle, Linux Landlock GPU isolation (`gpu_guard.py`), and automatic `--resume` by skipping `(task, episode_id)` pairs already present in `episodes.jsonl`.
@@ -42,7 +42,7 @@ New runs differ from the recorded studies in several ways. [Behavior changes](be
 
 8. **Unified demonstration & training pipeline (`vpvla.training`)**
    - `DemoRecorder` records RGB frames, Bridge 8D states, VP-VLA 7D action labels, measured 2-finger joint positions (`fingers`), object maps, and 3D object trajectories.
-   - `discover_demos` + `filter_demos` feed both `export_lerobot` (VP-VLA LeRobot v2.0 + visual prompt `.npz` + `rewordings.py`) and `export_mimic` (mimic-video `.safetensors` + cached T5 embeddings).
+   - `discover_demos` + `filter_demos` feed both `export_lerobot` (VP-VLA LeRobot v2.0 + visual prompt `.npz` + `rewordings.py`) and `export_mimic` (mimic-video `.safetensors` + T5 embeddings from the store). An export gets its name only when it is complete, and a dataset only after its visual prompts.
    - `vpvla finetune` replaces `run_finetune_1gpu.sh` with validated 1-GPU DeepSpeed launching. It starts from a checkpoint and cannot continue a stopped run. Before it trains, it checks a few real steps against the [training contract](#the-training-contract).
 
 9. **Run identity and resume (`vpvla.provenance`, `vpvla.environment`)**
@@ -50,6 +50,23 @@ New runs differ from the recorded studies in several ways. [Behavior changes](be
    - A resume needs the same configuration, source digests, inputs and package versions as the first launch. A commit that changes neither runtime source nor inputs does not block it.
    - `run_lock` allows one writer per run folder. The workers hold the lock as well, so a worker that outlives a killed launcher still blocks a resume.
    - `compare_runs` calls `require_clean`, which rejects a run whose code or simulator checkout was modified or could not be identified.
+
+10. **One contract for training and serving (`vpvla.policy_io`)**
+   - One module holds the prompt text, the marks, the view size, the action columns and which of them are relative, padding, normalization and the names of the files saved with a checkpoint. Training, both exporters, the policy client and both launchers import it, and it has no second copy. The chunk length comes from the model.
+   - `vpvla eval` and `vpvla finetune` refuse a checkpoint whose `config.yaml` describes other inputs or outputs, before they start anything. The policy client refuses `dataset_statistics.json` with other normalized columns, and the data loader refuses a dataset with other columns or padding.
+   - Training and serving differ on purpose in five points. The published checkpoints were trained and evaluated with these differences, so do not remove one as a cleanup.
+
+   | Point | Training or export | Serving |
+   | --- | --- | --- |
+   | Resize to 224 x 224 | Pillow, bicubic | OpenCV, area |
+   | Frames | decoded from h264 | raw from the simulator |
+   | Marks | the simulator's masks and a tight box | SAM's masks and boxes |
+   | Box without area | dropped, because its answer text needs an area | drawn as a line |
+   | Finger opening for mimic-video | clipped to 0..1 | not clipped |
+
+11. **One store for derived data (`vpvla.store`)**
+   - The step list of a dataset, the statistics of a public dataset without its own, and T5 embeddings go to `VPVLA_STORE`. Each entry is addressed by its inputs and by the code that made it, so a change makes a new entry. `inputs.json` in the entry names the inputs.
+   - Nothing is written into a dataset folder. Nothing deletes old entries, and the whole store may be removed while nothing runs.
 
 ### Measuring learning on fixed examples
 
@@ -68,10 +85,10 @@ For a validation probe, export demonstrations on independent layout seeds to
 The launcher checks every training and validation `meta/sources.jsonl` against
 `meta/episodes.jsonl` and rejects shared (layout label, index) groups even across
 different task names or rewordings. Data from earlier pretraining need a separate
-overlap audit. The trainer takes one fixed minibatch from the validation tree,
-uses training normalization and disables stochastic transforms for it. Without
-these flags only the training probe is measured. Compare curves only if each
-probe hash is constant. Use independent rollouts for claims about task success.
+overlap audit. The trainer takes one fixed minibatch from the validation tree and
+uses training normalization. Without these flags only the training probe is
+measured. Compare curves only if each probe hash is constant. Use independent
+rollouts for claims about task success.
 
 ### Fine-tunes before and after 2026-12-23
 
@@ -80,7 +97,7 @@ training procedure. They used two optimizer updates per batch, repeated samples
 after the first epoch, a fixed sampling seed of 42 and a visual-prompt loss over
 the whole prompt. The export padding, five reworded phrases and the output files
 also changed. [Behavior changes](behavior-changes.md#fine-tuning-and-exports)
-gives the details and says how to reproduce the archived exports. Do not compare
+gives the details and says what to do with an older export. Do not compare
 `vp_loss` or `*_vp_loss` across this date.
 
 The trainer now stops at startup on a setting that it cannot honor.
@@ -102,12 +119,12 @@ commands, and `train.log` the output of both.
 | --- | --- |
 | Weights | Training starts from the weights in `trainer.pretrained_checkpoint`. The first values of every loaded tensor are compared. |
 | Samples | The second epoch draws other samples than the first, and all of them exist. The real loader and its workers list both epochs without decoding them. |
-| Statistics | With the `dataset_statistics.json` that training saves, the policy client turns training targets back into the recorded actions. |
+| Statistics | With the `dataset_statistics.json` that training saves, the policy client turns training targets back into the actions recorded from the current step on. |
 | Updates | Each batch makes one optimizer update, after the last loss, and one learning-rate step. DeepSpeed's own counters are used, and a skipped update is an error. |
 | Answers | The supervised tokens decode to the declared visual-prompt answers and nothing else. |
 | Losses | Each loss with a weight changes the gradient of a trainable parameter, and twice the weight gives twice the gradient. Parameters under `trainer.freeze_modules` get no gradient. |
-| Served actions | The policy returns as many actions as each training chunk holds, starting at the current step. They are as far from the targets as the action loss says. |
-| Padding | `meta/modality.json` says for every action value whether it is `absolute`. Rows outside an episode hold no motion for a relative value and repeat an absolute one. |
+| Served actions | The policy returns as many actions as each training chunk holds. They are as far from the targets as the action loss says. |
+| Padding | Rows past the end of an episode hold no motion and repeat the last gripper command. |
 
 The check is a separate process, so the run that follows has the same weights,
 random states and batches as a run without it, and the GPU never holds two
@@ -116,11 +133,15 @@ Expect two to four minutes per launch, or about a minute more for all of Bridge.
 This is an estimate: nobody has run the contract on a GPU or with the real
 DeepSpeed yet. `contract.json` records the seconds it took.
 
-Exports made before 2026-12-23 have no `absolute` flags, so the contract stops
-them. Export them again to get the new padding. To repeat the old padding on
-purpose, set `"absolute": true` for all action values. If only few episodes have
-visual prompts, the first three batches may contain none. The contract then stops
-too, because it cannot check the visual-prompt loss. Set
-`trainer.loss_scale.visual_prompt` to 0 if you do not need that loss.
+Exports made before 2026-12-23 have no `absolute` flags in `meta/modality.json`
+and are refused when the first process loads them. The same holds for a file with
+all flags `true`. [Older exports](behavior-changes.md#older-exports) says what to
+do. A public dataset without the flags, such as Bridge, cannot be exported again.
+If its motions are relative and its gripper is absolute, set `"absolute": false`
+for `x`, `y`, `z`, `roll`, `pitch` and `yaw` and `"absolute": true` for `gripper`
+in its file. If only few episodes have visual prompts, the first three batches may
+contain none. The contract then stops too, because it cannot check the
+visual-prompt loss. Set `trainer.loss_scale.visual_prompt` to 0 if you do not need
+that loss.
 A weight in `trainer.loss_scale` for a loss that this trainer does not have, such
 as `vlm`, is reported in `contract.json` and does not stop the launch.

@@ -13,7 +13,6 @@ import pytest
 
 from vpvla.config import (
     DEFAULT_VPVLA_CKPT,
-    REPO_ROOT,
     EvalConfig,
     LayoutConfig,
     MachineConfig,
@@ -21,9 +20,7 @@ from vpvla.config import (
     PlannerConfig,
     PolicyConfig,
     _load_structured_file,
-    checkpoint_sidecar,
 )
-from vpvla.files import atomic_write
 from vpvla.scenes import (
     CONTROL_SETS,
     CUSTOM_TASKS,
@@ -54,6 +51,7 @@ from vpvla.schema import (
     write_manifest,
 )
 from vpvla.sim.timing import ModelMeter
+from vpvla.store import REPO_ROOT
 
 
 def test_task_registry_completeness() -> None:
@@ -234,6 +232,10 @@ def test_machine_file_rejects_typos_and_expands_home(tmp_path) -> None:
     machine = MachineConfig.resolve(path, env={"SIMPLERENV_PATH": "~/sim"})
     home = str(Path.home())
     assert (machine.runs_dir, machine.simplerenv_path) == (f"{home}/runs", f"{home}/sim")
+    assert machine.store == MachineConfig().store == f"{home}/.cache/vpvla"
+    path.write_text(json.dumps({"store": "~/derived"}))
+    assert MachineConfig.resolve(path, env={}).store == f"{home}/derived"
+    assert MachineConfig.resolve(path, env={"VPVLA_STORE": "/data/derived"}).store == "/data/derived"
     assert machine.vlm_python == f"{home}/sam3/python"
 
 
@@ -248,17 +250,6 @@ def test_default_checkpoint_precedence(tmp_path) -> None:
     assert cfg.checkpoint(machine) == Path(DEFAULT_VPVLA_CKPT)
     cfg.policy.ckpt_path = "weights/a.pt"
     assert cfg.checkpoint(machine) == REPO_ROOT / "weights/a.pt"
-
-
-def test_checkpoint_sidecar_prefers_the_run_folder(tmp_path) -> None:
-    ckpt = tmp_path / "checkpoints/a.pt"
-    ckpt.parent.mkdir()
-    assert checkpoint_sidecar(ckpt, "config.yaml") is None
-    beside = ckpt.parent / "config.yaml"
-    beside.touch()
-    assert checkpoint_sidecar(ckpt, "config.yaml") == beside
-    (tmp_path / "config.yaml").touch()
-    assert checkpoint_sidecar(ckpt, "config.yaml") == tmp_path / "config.yaml"
 
 
 @pytest.mark.parametrize(
@@ -364,23 +355,6 @@ def test_schema_manifest_episodes_and_resume(tmp_path) -> None:
     append_episode(run_dir, rec0)
     with pytest.raises(ValueError, match="duplicate record"):
         load_episodes(run_dir)
-
-
-def test_atomic_write_replaces_text_and_bytes(tmp_path, monkeypatch) -> None:
-    path = tmp_path / "state.json"
-    atomic_write(path, "é\n")
-    assert path.read_bytes() == "é\n".encode()
-    atomic_write(path, b"\x00\x01")
-    assert path.read_bytes() == b"\x00\x01"
-
-    def fail(*paths):
-        raise OSError("disk full")
-
-    monkeypatch.setattr("vpvla.files.os.replace", fail)
-    with pytest.raises(OSError, match="disk full"):
-        atomic_write(path, "new")
-    assert path.read_bytes() == b"\x00\x01"
-    assert list(tmp_path.iterdir()) == [path]
 
 
 def test_model_meter(monkeypatch) -> None:

@@ -1,34 +1,26 @@
 """StarVLA training data: files, sampling, prompts and the text and pixels that inference must repeat.
 
-Tests that use the `dataset` fixture read a real parquet and h264 export. They need pandas, pyarrow, pydantic,
-numpydantic and PyAV from the `test` extra. Without them they are skipped, or fail in CI.
+Tests that use the `dataset` fixture read a real parquet and h264 export. They need pandas, pyarrow and
+PyAV from the `test` extra. Without them they are skipped, or fail in CI.
 """
 
 from __future__ import annotations
 
 import datetime
-import hashlib
 import importlib
 import json
 import multiprocessing
 import os
-import pickle
-import time
 from pathlib import Path
 
 import numpy as np
 import pytest
 from omegaconf import OmegaConf
-from PIL import Image
 
-from starVLA.dataloader import action_indices, build_dataloader
-from starVLA.dataloader import visual_prompt_utils as training_prompts
-from vpvla.controllers.vpvla_policy import VP_INSTRUCTION_PREFIX, VpvlaPolicyController
-from vpvla.services.mimic_video import GRIPPER_CLOSED, scale_gripper_opening
-from vpvla.services.visual_prompts import VisualPromptOverlay, apply_visual_prompt_overlay
-from vpvla.training.export_mimic import gripper_state_series
+from starVLA.dataloader import build_dataloader
+from vpvla.policy_io import PROMPT_PREFIX, draw_marks
 
-EPISODES, STEPS = 3, 40
+EPISODES, STEPS, CHUNK = 3, 40, 16
 ENV = "PutCarrotOnPlateInScene-v0"
 
 
@@ -100,7 +92,6 @@ def _config(root: Path, **data) -> OmegaConf:
     return OmegaConf.create(
         {
             "output_dir": str(root / "out"),
-            "framework": {"action_model": {"past_action_window_size": 0, "future_action_window_size": 15}},
             "trainer": {},
             "datasets": {
                 "vla_data": {
@@ -110,7 +101,7 @@ def _config(root: Path, **data) -> OmegaConf:
                     "per_device_batch_size": 4,
                     "num_workers": 0,
                     "video_backend": "pyav",
-                    "feed_both_images": True,
+                    "store": str(root / "store"),
                     **data,
                 }
             },
@@ -119,7 +110,7 @@ def _config(root: Path, **data) -> OmegaConf:
 
 
 def _build(root: Path, **data):
-    return build_dataloader(_config(root, **data)).dataset
+    return build_dataloader(_config(root, **data), CHUNK).dataset
 
 
 def _steps(dataset, count: int = 8) -> list[tuple[int, int]]:
@@ -128,7 +119,7 @@ def _steps(dataset, count: int = 8) -> list[tuple[int, int]]:
 
 @pytest.fixture
 def dataset(tmp_path):
-    _require("av", "numpydantic", "pandas", "pyarrow", "pydantic")
+    _require("av", "pandas", "pyarrow")
     _export(tmp_path)
     return tmp_path
 
@@ -142,36 +133,6 @@ def _edit_prompts(path: Path, **changes) -> None:
         np.savez(path, **{**npz, **changes})
 
 
-def test_prompt_text_and_known_differences_from_inference():
-    text = (
-        "You are given two images: the first is the original robot observation, and the second has "
-        "visual prompts overlaid highlighting the target object and target location. "
-    )
-    assert VP_INSTRUCTION_PREFIX == text
-
-    image = np.full((48, 64, 3), 100, np.uint8)
-    mask = np.zeros((48, 64), np.uint8)
-    mask[18:23, 20:25] = 1
-    marked = training_prompts.apply_visual_prompts(image, mask, np.array([40, 30, 60, 44], np.float32))
-    assert hashlib.sha256(marked.tobytes()).hexdigest() == (
-        "21f81c5f33f18f09996dc60592f8268e1f8a45f58c8080e581658a0d8ab1de7f"
-    )
-    # Inference draws a box without area, and training skips it.
-    line = np.array([40, 30, 40, 44], np.float32)
-    drawn = apply_visual_prompt_overlay(image, VisualPromptOverlay(mask[None], line[None], mask[None], line[None]))
-    skipped = training_prompts.apply_visual_prompts(image, mask, line)
-    assert not np.array_equal(drawn, skipped)
-    np.testing.assert_array_equal(skipped, training_prompts.apply_visual_prompts(image, mask))
-    # Training resizes with PIL's bicubic filter and inference with cv2.INTER_AREA.
-    policy = VpvlaPolicyController("unused.pt", policy_rpc=object(), action_norm_stats={})
-    large = np.kron(marked, np.ones((8, 8, 1), np.uint8))
-    difference = np.abs(np.asarray(Image.fromarray(large).resize((224, 224))).astype(int) - policy._resize(large))
-    assert 0 < difference.mean() < 5
-    # The mimic-video export clips the finger opening that inference leaves unclipped.
-    fingers = {"fingers": np.full((1, 2), GRIPPER_CLOSED / 2)}
-    assert scale_gripper_opening(GRIPPER_CLOSED / 2) < 0 == gripper_state_series(fingers)[0][0]
-
-
 def test_sample_order_is_reproducible_and_follows_the_seed(dataset):
     data = _build(dataset)
     first = [(0, 13), (1, 28), (0, 22), (1, 25), (2, 26), (2, 9), (1, 39), (1, 30)]
@@ -183,11 +144,11 @@ def test_sample_order_is_reproducible_and_follows_the_seed(dataset):
 
     config = _config(dataset)
     config.seed = 42
-    assert _steps(build_dataloader(config).dataset) == first
+    assert _steps(build_dataloader(config, CHUNK).dataset) == first
     config.seed = 1
-    other = _steps(build_dataloader(config).dataset)
+    other = _steps(build_dataloader(config, CHUNK).dataset)
     config.seed = 2
-    assert len({tuple(first), tuple(other), tuple(_steps(build_dataloader(config).dataset))}) == 3
+    assert len({tuple(first), tuple(other), tuple(_steps(build_dataloader(config, CHUNK).dataset))}) == 3
 
 
 def test_each_epoch_draws_new_samples_in_the_workers(dataset):
@@ -196,7 +157,7 @@ def test_each_epoch_draws_new_samples_in_the_workers(dataset):
     from starVLA.training.action_probe import probe_digest
 
     def epochs(workers: int) -> list[list[str]]:
-        loader = build_dataloader(_config(dataset, num_workers=workers))
+        loader = build_dataloader(_config(dataset, num_workers=workers), CHUNK)
         loader = prepare_data_loader(loader, put_on_device=False, num_processes=1, process_index=0)
         return [[probe_digest([example]) for batch in loader for example in batch] for _ in range(3)]
 
@@ -209,14 +170,13 @@ def test_frames_actions_and_prompts_describe_the_same_step(dataset):
     data = _build(dataset)
     single = data.datasets[0]
     for tid, step in ((0, 0), (1, 17), (2, STEPS - 1)):
-        raw = single.get_step_data(tid, step)
-        assert raw["video.image_0"].mean() == pytest.approx(20 + 5 * step, abs=2)
-        assert raw["action.x"][0, 0] == pytest.approx(0.001 * (step + 1))
+        assert single.frame(tid, step).mean() == pytest.approx(20 + 5 * step, abs=2)
+        assert single.actions(tid)[step, 0] == pytest.approx(0.001 * (step + 1))
     example = data[0]
     assert example["action"].shape == (16, 7)
     assert np.abs(example["action"]).max() <= 1
     assert (example["action"][:, 6] == 0).all()  # closed, on the scale from 0 to 1 that the policy server expects
-    assert example["lang"] == VP_INSTRUCTION_PREFIX + "put carrot on plate"
+    assert example["lang"] == PROMPT_PREFIX + "put carrot on plate"
     assert example["has_vp"]
     marks = json.loads(example["vp_answer"])
     assert marks[0] == {"point_2d": [151, 226], "label": "target_object"}
@@ -235,8 +195,8 @@ def test_pictures_show_the_frame_with_the_marks_of_its_step(dataset, monkeypatch
     _edit_prompts(_prompt_file(dataset, int(tid)), target_masks=masks, vlm_results=json.dumps(subtasks))
     frame = np.full((64, 96, 3), 60, np.uint8)
     frame[:, 48:] = 180
-    data, read = _build(dataset), type(single).get_step_data
-    monkeypatch.setattr(type(single), "get_step_data", lambda *args: {**read(*args), "video.image_0": frame[None]})
+    data = _build(dataset)
+    monkeypatch.setattr(type(single), "frame", lambda *args: frame)
     example = data[0]
     original, marked = (np.asarray(picture).astype(int) for picture in example["image"])
     assert original.shape == marked.shape == (224, 224, 3)
@@ -258,39 +218,22 @@ def test_pictures_show_the_frame_with_the_marks_of_its_step(dataset, monkeypatch
     assert (columns.mean(), rows.mean()) == pytest.approx((x, y), abs=3) and green.any()
 
 
-@pytest.mark.parametrize("absolute", [True, False])
-def test_padding_past_the_end_follows_the_absolute_flag(dataset, absolute):
-    path = dataset / "data/planner_demos/meta/modality.json"
-    modality = json.loads(path.read_text())
-    for name, field in modality["action"].items():
-        field["absolute"] = absolute or name == "gripper"
-    path.write_text(json.dumps(modality))
-    raw = _build(dataset).datasets[0].get_step_data(0, STEPS - 2)
-    assert raw["action.x"][:2, 0] == pytest.approx([0.001 * (STEPS - 1), 0.001 * STEPS])
-    assert raw["action.x"][2:, 0] == pytest.approx(0.001 * STEPS if absolute else 0.0)
-    assert (raw["action.gripper"] == 1).all()
+def test_samples_past_the_end_hold_no_motion_and_keep_the_gripper(dataset):
+    data = _build(dataset)
+    data.sample_step = lambda index: (data.datasets[0], 0, STEPS - 2)
+    action = data[0]["action"]
+    assert (action[:2, 0] > 0.9).all() and (action[:, 6] == 1).all()
+    np.testing.assert_allclose(action[2:], data.action_range.normalize(np.eye(7)[[6] * (CHUNK - 2)]), atol=1e-3)
 
 
-def test_a_mixture_rejects_different_padding(dataset):
-    from starVLA.dataloader.gr00t_lerobot.datasets import LeRobotMixtureDataset
-
-    metadata = _build(dataset).datasets[0].metadata
-    other = metadata.model_copy(deep=True)
-    other.modalities.action["x"].absolute = not other.modalities.action["x"].absolute
-    assert LeRobotMixtureDataset.merge_metadata([metadata, metadata], [1.0, 1.0]).modalities == metadata.modalities
-    with pytest.raises(ValueError, match="'absolute' flag"):
-        LeRobotMixtureDataset.merge_metadata([metadata, other], [1.0, 1.0])
-
-
-@pytest.mark.parametrize(("past", "future"), [(0, 7), (4, 15)])
-def test_action_chunk_follows_the_model_config(dataset, past, future):
-    config = _config(dataset)
-    config.framework.action_model = {"past_action_window_size": past, "future_action_window_size": future}
-    assert list(action_indices(config)) == list(range(-past, future + 1))
-    data = build_dataloader(config).dataset
-    assert data[0]["action"].shape == (past + 1 + future, 7)
-    raw = data.datasets[0].get_step_data(0, 10)["action.x"][:, 0]
-    assert raw == pytest.approx(0.001 * (np.arange(10 - past, 11 + future) + 1))
+@pytest.mark.parametrize("length", [1, 8, 60])
+def test_a_chunk_has_the_length_that_the_model_predicts(dataset, length):
+    data = build_dataloader(_config(dataset), length).dataset
+    data.sample_step = lambda index: (data.datasets[0], 0, 10)
+    motion = data.action_range.unnormalize(data[0]["action"])[:, 0]
+    recorded = np.append(0.001 * np.arange(11, STEPS + 1), np.zeros(60))[:length]
+    low, high = data.action_range.low[0], data.action_range.high[0]
+    assert motion == pytest.approx(np.clip(recorded, low, high), abs=1e-4)
 
 
 def test_unusable_prompt_files_raise(dataset):
@@ -334,28 +277,93 @@ def test_empty_masks_give_no_prompt_target(dataset):
     np.testing.assert_array_equal(example["image"][0], example["image"][1])
 
 
-def test_step_index_survives_an_outage_and_follows_its_metadata(dataset):
-    meta = dataset / "data/planner_demos/meta"
-    cache = meta / "steps_data_index.pkl"
+def test_a_box_without_area_is_neither_drawn_nor_an_answer(dataset):
+    """Serving draws it as a line. Only outside data has such boxes, because the exporter adds a pixel."""
+    _, tid, step = _build(dataset).sample_step(0)
+    path = _prompt_file(dataset, int(tid))
+    with np.load(path) as prompts:
+        good, places = prompts["location_boxes"], prompts["location_masks"]
+    assert places[step].any()
+    line = np.tile(np.array([40, 30, 40, 44], np.float32), (STEPS, 1))
+    _edit_prompts(path, location_boxes=line)
+    dropped = _build(dataset)[0]
+    _edit_prompts(path, location_boxes=good, location_masks=np.zeros_like(places))
+    without = _build(dataset)[0]
+    assert dropped["vp_answer"] == without["vp_answer"] and "target_location" not in dropped["vp_answer"]
+    np.testing.assert_array_equal(dropped["image"][1], without["image"][1])
+    frame = np.zeros((64, 96, 3), np.uint8)
+    assert draw_marks(frame, None, line[0]).any()
+
+
+def test_step_list_survives_an_outage_and_follows_its_metadata(dataset):
+    meta, lists = dataset / "data/planner_demos/meta", dataset / "store/lerobot_steps"
     episode = dataset / "data/planner_demos/data/chunk-000/episode_000001.parquet"
     hidden = episode.with_suffix(".hidden")
     episode.rename(hidden)
     with pytest.raises(RuntimeError, match=r"Cannot read 1 of 3 episodes.*\[1\]"):
         _build(dataset)
-    assert not cache.exists()
+    assert not list(lists.iterdir())
     hidden.rename(episode)
     steps = _build(dataset).datasets[0].all_steps
     assert steps == [(tid, step) for tid in range(EPISODES) for step in range(STEPS)]
+    assert _build(dataset).datasets[0].all_steps == steps and len(list(lists.iterdir())) == 1
 
-    written = cache.stat().st_mtime_ns
-    _build(dataset)
-    assert cache.stat().st_mtime_ns == written
-    # Caches written before the digest was added may lack episodes.
-    cache.write_bytes(pickle.dumps({"steps": steps[:STEPS], "total_steps": STEPS}))
-    assert _build(dataset).datasets[0].all_steps == steps
     rows = [json.loads(line) for line in (meta / "episodes.jsonl").read_text().splitlines()]
     (meta / "episodes.jsonl").write_text("".join(json.dumps(row) + "\n" for row in rows[:2]))
     assert len(_build(dataset)) == 2 * STEPS
+    os.utime(episode, (0, 0))  # another file may hold other instructions
+    assert len(_build(dataset)) == 2 * STEPS and len(list(lists.iterdir())) == 3
+
+
+def test_a_dataset_folder_is_only_read(dataset):
+    """Also without exported statistics, as in the public Bridge release, and with the step list of earlier versions."""
+    folder = dataset / "data"
+    exported = folder / "planner_demos/meta/stats_gr00t.json"
+    (exported.parent / "steps_data_index.pkl").write_bytes(b"of an earlier version")
+
+    def contents() -> dict:
+        return {p: (p.stat().st_mtime_ns, p.is_file() and p.read_bytes()) for p in [folder, *folder.rglob("*")]}
+
+    before, statistics = contents(), json.loads(exported.read_text())
+    assert _build(dataset).datasets[0].statistics == statistics
+    assert contents() == before and not (dataset / "store/lerobot_stats").exists()
+    exported.unlink()
+    before = contents()
+    for _ in range(2):
+        assert _build(dataset).datasets[0].statistics == statistics
+    assert contents() == before and len(list((dataset / "store/lerobot_stats").iterdir())) == 1
+
+
+@pytest.mark.parametrize("broken", ["{", "[]", '{"action": {"q01": [0]}}', "without q99"])
+def test_broken_statistics_are_an_error_and_stay_as_they_are(dataset, broken):
+    path = dataset / "data/planner_demos/meta/stats_gr00t.json"
+    if broken == "without q99":
+        statistics = json.loads(path.read_text())
+        del statistics["observation.state"]["q99"]
+        broken = json.dumps(statistics)
+    path.write_text(broken)
+    with pytest.raises(ValueError, match=r"stats_gr00t\.json has no complete statistics.* Export the dataset again"):
+        _build(dataset)
+    assert path.read_text() == broken
+
+
+@pytest.mark.parametrize("flags", [{}, {"absolute": True}])
+def test_an_export_with_the_old_padding_is_refused_with_what_to_do(dataset, flags):
+    path = dataset / "data/planner_demos/meta/modality.json"
+    modality = json.loads(path.read_text())
+    for column in modality["action"].values():
+        del column["absolute"]
+        column.update(flags)
+    path.write_text(json.dumps(modality))
+    with pytest.raises(ValueError, match=r"describes action\.x as .*, not .*'absolute': False") as refused:
+        _build(dataset)
+    assert str(path) in str(refused.value)
+    for advice in ("export the demonstrations again", "false for the motions and true for the gripper", "97007ad"):
+        assert advice in str(refused.value)
+    for name, column in modality["action"].items():  # as the message says
+        column["absolute"] = name == "gripper"
+    path.write_text(json.dumps(modality))
+    _build(dataset)
 
 
 def test_only_a_known_bad_episode_may_be_unreadable(dataset, monkeypatch, capsys):
@@ -377,15 +385,6 @@ def _build_as_rank(rank: int, root: Path, results) -> None:
         world_size=2,
         timeout=datetime.timedelta(seconds=15),
     )
-    from starVLA.dataloader.gr00t_lerobot.datasets import LeRobotSingleDataset
-
-    index_steps = LeRobotSingleDataset._get_all_steps
-
-    def late(self):
-        time.sleep(2 * rank)
-        return index_steps(self)
-
-    LeRobotSingleDataset._get_all_steps = late
     try:
         results.put((rank, len(_build(root))))
     except Exception as exc:
@@ -395,7 +394,7 @@ def _build_as_rank(rank: int, root: Path, results) -> None:
 
 
 @pytest.mark.parametrize("readable", [True, False])
-def test_ranks_share_the_step_index_and_its_failure(dataset, readable):
+def test_every_rank_gets_the_same_step_list_or_failure(dataset, readable):
     if not readable:
         (dataset / "data/planner_demos/data/chunk-000/episode_000001.parquet").unlink()
     context = multiprocessing.get_context("spawn")
@@ -411,17 +410,19 @@ def test_ranks_share_the_step_index_and_its_failure(dataset, readable):
             process.kill()
     if readable:
         assert built == {0: EPISODES * STEPS, 1: EPISODES * STEPS}
+        assert len(list((dataset / "store/lerobot_steps").iterdir())) == 1
     else:
-        assert built[0].startswith("RuntimeError: Cannot read 1 of 3 episodes")
-        assert built[1].startswith("RuntimeError: Rank 0 failed with RuntimeError: Cannot read 1 of 3")
+        assert built.keys() == {0, 1} and all(
+            failure.startswith("RuntimeError: Cannot read 1 of 3 episodes") for failure in built.values()
+        )
 
 
 def test_unknown_and_ineffective_options_are_reported(dataset):
     data = _build(dataset)
     with pytest.raises(TypeError, match="balance_trajectory_weights"):
-        type(data)([(data.datasets[0], 1.0)], "train", balance_trajectory_weights=True)
+        type(data)([(data.datasets[0], 1.0)], "train", CHUNK, balance_trajectory_weights=True)
     with pytest.raises(TypeError, match="delete_pause_frame"):
-        type(data.datasets[0])(dataset, {}, "oxe_bridge", delete_pause_frame=True)
+        type(data.datasets[0])(dataset, "pyav", dataset / "store", delete_pause_frame=True)
     with pytest.warns(UserWarning, match="delete_pause_frame has no effect"):
         assert _steps(_build(dataset, delete_pause_frame=True)) == _steps(data)
 
@@ -444,16 +445,15 @@ def test_removed_video_backends_are_rejected_before_training(dataset):
         _build(dataset, video_backend="opencv")
 
 
-def test_validation_batch_uses_the_model_horizon_and_training_statistics(dataset, tmp_path_factory):
+def test_validation_batch_uses_the_training_horizon_and_training_statistics(dataset, tmp_path_factory):
     from starVLA.training.action_probe import validation_batch
 
     held_out = tmp_path_factory.mktemp("held_out")
     _export(held_out, seed="17", episodes=1)
     config = _config(dataset)
-    config.framework.action_model.future_action_window_size = 7
     config.trainer.validation_root = str(held_out / "data")
     config.trainer.validation_vp_dir = str(held_out / "prompts")
-    train = build_dataloader(config).dataset
+    train = build_dataloader(config, 8).dataset
     batch = validation_batch(config, train)
     assert [example["action"].shape for example in batch] == [(8, 7)] * 4
     _prompt_file(held_out, 0).unlink()

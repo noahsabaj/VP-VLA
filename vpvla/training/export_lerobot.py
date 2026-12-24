@@ -7,21 +7,31 @@ import re
 import shutil
 from collections import defaultdict, deque
 from concurrent.futures import Future, ThreadPoolExecutor
+from contextlib import nullcontext
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 
+from vpvla.policy_io import (
+    ACTION,
+    DATASET_STATISTICS,
+    FPS,
+    GRIPPER,
+    MOTION,
+    ROBOT,
+    STATE,
+    VIDEO_KEY,
+    column_statistics,
+    modality,
+)
 from vpvla.services.visual_prompts import SUBTASK_SPLIT, split_subtasks
+from vpvla.store import published
 
-from .demos import FPS, DemoEntry, discover_demos, filter_demos
+from .demos import DemoEntry, discover_demos, filter_demos
 from .rewordings import FAMILIES, rewording
 
 CHUNK = 1000
-VIDEO_KEY = "observation.images.image_0"
-STATE_NAMES = ["x", "y", "z", "roll", "pitch", "yaw", "pad", "gripper"]
-ACTION_NAMES = ["x", "y", "z", "roll", "pitch", "yaw", "gripper"]
-STAT_NAMES = ("mean", "std", "min", "max", "q01", "q99")
 WORDS = {
     "bridge_carrot_generated_modified": "carrot",
     "bridge_plate_objaverse_larger": "plate",
@@ -54,19 +64,6 @@ def episode_instructions(meta: dict[str, Any], family: str | None = None) -> lis
         raise ValueError(f"{meta['episode_key']}: no training rewordings for {meta['env_name']}") from None
 
 
-def modality_json() -> dict[str, Any]:
-    """Describe the columns. Chunks past the end of an episode repeat an absolute value and hold zero for a delta.
-
-    Exports before 2026-12-23 had no `absolute` flags, so their padding repeated the last motion.
-    """
-    return {
-        "state": {n: {"start": i, "end": i + 1} for i, n in enumerate(STATE_NAMES)},
-        "action": {n: {"start": i, "end": i + 1, "absolute": n == "gripper"} for i, n in enumerate(ACTION_NAMES)},
-        "video": {"image_0": {"original_key": VIDEO_KEY}},
-        "annotation": {"human.action.task_description": {"original_key": "task_index"}},
-    }
-
-
 def info_json(episodes: int, frames: int, tasks: int, height: int, width: int) -> dict[str, Any]:
     scalar = {"shape": [1], "names": None}
     return {
@@ -95,34 +92,20 @@ def info_json(episodes: int, frames: int, tasks: int, height: int, width: int) -
                     "has_audio": False,
                 },
             },
-            "observation.state": {"dtype": "float64", "shape": [len(STATE_NAMES)], "names": STATE_NAMES},
-            "action": {"dtype": "float64", "shape": [len(ACTION_NAMES)], "names": ACTION_NAMES},
+            "observation.state": {"dtype": "float64", "shape": [len(STATE)], "names": list(STATE)},
+            "action": {"dtype": "float64", "shape": [len(ACTION)], "names": list(ACTION)},
             "timestamp": {"dtype": "float32", **scalar},
             **{k: {"dtype": "int64", **scalar} for k in ("frame_index", "episode_index", "index", "task_index")},
         },
     }
 
 
-def checkpoint_stats(path: str | Path, tag: str = "oxe_bridge") -> dict[str, Any]:
-    s = json.loads(Path(path).read_text(encoding="utf-8"))[tag]
+def checkpoint_stats(path: str | Path) -> dict[str, Any]:
+    s = json.loads(Path(path).read_text(encoding="utf-8"))[ROBOT]
     return {
-        "action": {k: list(s["action"][k]) for k in STAT_NAMES},
-        "observation.state": {k: list(s["state"][k]) for k in STAT_NAMES},
+        name: {k: list(s[group][k]) for k in ("mean", "std", "min", "max", "q01", "q99")}
+        for name, group in (("action", "action"), ("observation.state", "state"))
     }
-
-
-def data_stats(actions: np.ndarray, states: np.ndarray) -> dict[str, Any]:
-    def one(x: np.ndarray) -> dict[str, list[float]]:
-        return {
-            "mean": x.mean(0).tolist(),
-            "std": x.std(0).tolist(),
-            "min": x.min(0).tolist(),
-            "max": x.max(0).tolist(),
-            "q01": np.quantile(x, 0.01, axis=0).tolist(),
-            "q99": np.quantile(x, 0.99, axis=0).tolist(),
-        }
-
-    return {"action": one(actions), "observation.state": one(states)}
 
 
 def clip_report(actions: np.ndarray, stats: dict[str, Any]) -> list[str]:
@@ -130,7 +113,7 @@ def clip_report(actions: np.ndarray, stats: dict[str, Any]) -> list[str]:
     return [
         f"action.{name}: {100 * np.mean(actions[:, i] < q01[i]):.1f}% below {q01[i]:+.4f}, "
         f"{100 * np.mean(actions[:, i] > q99[i]):.1f}% above {q99[i]:+.4f} (max |v| {np.abs(actions[:, i]).max():.4f})"
-        for i, name in enumerate(ACTION_NAMES[:6])
+        for i, name in enumerate(MOTION)
     ]
 
 
@@ -148,7 +131,7 @@ def _goal_steps(object_xyz: np.ndarray, goals: list[list[int]]) -> list[int]:
 
 
 def _part_starts(actions: np.ndarray, reached: list[int]) -> list[int]:
-    opens = [t for t in range(1, len(actions)) if actions[t, 6] > 0.5 >= actions[t - 1, 6]]
+    opens = [t for t in range(1, len(actions)) if actions[t, GRIPPER] > 0.5 >= actions[t - 1, GRIPPER]]
     starts = [0]
     for step in reached[:-1]:
         starts.append(next((t for t in opens if t >= step - LEAD and t > starts[-1]), max(step, starts[-1] + 1)))
@@ -163,7 +146,7 @@ def _vlm_entries(
     part = 0
     named: dict[str, str | None] = {"target_object": None, "target_location": None}
     for t, action in enumerate(actions):
-        gripper = "OPEN" if action[6] > 0.5 else "CLOSED"
+        gripper = "OPEN" if action[GRIPPER] > 0.5 else "CLOSED"
         next_part = starts is not None and part + 1 < len(parts) and t >= starts[part + 1]
         if gripper == gripper_before and not next_part:
             continue
@@ -298,6 +281,7 @@ def export_lerobot(
 ) -> dict[str, Any]:
     """Write `entries` as a LeRobot v2.0 dataset (and optional VP-VLA visual prompts).
 
+    Both folders appear only when they are complete, the prompts first: a dataset without its prompts could be trained.
     `workers` threads compress the prompt files, which is most of the work. The output does not depend on it.
     """
     out = Path(out_dir)
@@ -307,8 +291,19 @@ def export_lerobot(
             raise FileExistsError(f"Output directory {d} exists and is not empty")
     if not entries:
         raise ValueError("No demonstrations to export")
+    with published(out) as dataset, published(vp_out) if vp_out else nullcontext() as prompts:
+        return _write_export(entries, dataset, prompts, stats, reword, parquet_writer or _write_parquet, workers)
 
-    write_pq = parquet_writer or _write_parquet
+
+def _write_export(
+    entries: list[DemoEntry],
+    out: Path,
+    vp_out: Path | None,
+    stats: str,
+    reword: bool,
+    write_pq: Any,
+    workers: int,
+) -> dict[str, Any]:
     families = (None, *FAMILIES) if reword else (None,)
     tasks_map: dict[str, int] = {}
     all_actions: list[np.ndarray] = []
@@ -384,14 +379,17 @@ def export_lerobot(
 
     assert size is not None
     cat_actions, cat_states = np.concatenate(all_actions), np.concatenate(all_states)
-    stat = data_stats(cat_actions, cat_states) if stats == "data" else checkpoint_stats(stats)
+    if stats == "data":
+        stat = {"action": column_statistics(cat_actions), "observation.state": column_statistics(cat_states)}
+    else:
+        stat = checkpoint_stats(stats)
 
     meta_dir = out / "meta"
     meta_dir.mkdir(parents=True, exist_ok=True)
     for fname, obj in (
         ("info.json", info_json(len(episodes_meta), frames_total, len(tasks_map), *size)),
-        ("modality.json", modality_json()),
-        ("stats_gr00t.json", stat),
+        ("modality.json", modality()),
+        (DATASET_STATISTICS, stat),
     ):
         (meta_dir / fname).write_text(json.dumps(obj, indent=1) + "\n", encoding="utf-8")
     for fname, rows in (

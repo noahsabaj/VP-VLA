@@ -94,19 +94,23 @@ def export_everything(folder: Path) -> dict[str, Any]:
     entries, _ = filter_demos(discover_demos([root / "demos"]))
     exported: dict[str, Any] = {}
 
+    def published(path: str | Path) -> str:
+        """A file is written into `.NAME.<random>`, which becomes `NAME` at the end."""
+        folder, *rest = Path(path).relative_to(root).parts
+        return "/".join([folder[1:].rpartition(".")[0], *rest])
+
     def keep_table(path: Path, *columns: Any) -> None:
         names = ("states", "actions", "episode", "first_index", "task_index")
-        exported[str(path.relative_to(root))] = dict(zip(names, columns, strict=True))
+        exported[published(path)] = dict(zip(names, columns, strict=True))
 
     lerobot = export_lerobot(entries, root / "set", visual_prompts_dir=root / "prompts", parquet_writer=keep_table)
     reworded = export_lerobot(entries[:1], root / "reworded", reword=True, parquet_writer=lambda path, *columns: None)
     mimic = export_mimic(
         entries,
         root / "mimic",
-        root / "embeddings",
-        make_encoder=lambda: lambda text: np.full((1, 512, 1024), len(text), np.float32),
+        lambda text: np.full((1, 512, 1024), len(text), np.float32),
         frames_reader=lambda path: np.repeat(np.load(path), len(np.load(path.with_name("episode.npz"))["actions"]), 0),
-        saver=lambda data, path: exported.update({str(Path(path).relative_to(root)): data}),
+        saver=lambda data, path: exported.update({published(path): data}),
     )
     for path in sorted((root / "set").rglob("*")) + sorted((root / "reworded/meta").glob("*s.jsonl")):
         if path.suffix in (".json", ".jsonl"):

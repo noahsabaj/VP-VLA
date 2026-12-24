@@ -43,11 +43,9 @@ train = [
     "decord==0.6.0",
     "deepspeed==0.16.9",
     "numpy==1.26.4",
-    "numpydantic==1.6.9",
     "omegaconf",
     "pandas==2.2.3",
     "pyarrow==14.0.1",
-    "pydantic==2.10.6",
     "torch==2.6.0",
     "torchvision==0.21.0",
     "tqdm",
@@ -61,11 +59,9 @@ test = [
     "av==12.3.0",
     "decord==0.6.0; sys_platform == 'linux' and platform_machine == 'x86_64'",
     "numpy==1.26.4",
-    "numpydantic==1.6.9",
     "omegaconf",
     "pandas==2.2.3",
     "pyarrow==14.0.1",
-    "pydantic==2.10.6",
     "pytest",
     "scipy",
     "transformers==4.57.0",
@@ -92,7 +88,6 @@ target-version = "py310"
 
 [tool.ruff.lint]
 select = ["A", "B", "E", "F", "I", "RUF", "W"]
-ignore = ["F722"]
 
 [tool.ruff.lint.per-file-ignores]
 "__init__.py" = ["E402", "F401"]

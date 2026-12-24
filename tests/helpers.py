@@ -16,6 +16,7 @@ import numpy as np
 
 from vpvla.config import EvalConfig
 from vpvla.controllers import CameraObservation, Observation, RobotState, SimTruth
+from vpvla.policy_io import CONFIG, CONFIG_FILE, STATISTICS_FILE, run_file
 from vpvla.schema import EpisodeRecord, RunManifest, make_episode_key, write_manifest
 from vpvla.services.mimic_video import CONTROL_MODE
 from vpvla.services.rpc import RpcServer
@@ -58,6 +59,28 @@ def make_obs(
         instruction=instruction,
         sim_truth=sim_truth,
     )
+
+
+def policy_config(changes: dict[str, Any] | None = None) -> dict[str, Any]:
+    """A config.yaml that agrees with `vpvla.policy_io`, except for `changes` by dotted name."""
+    config: dict[str, Any] = {}
+    for path, value in {**CONFIG, **(changes or {})}.items():
+        *sections, key = path.split(".")
+        section = config
+        for name in sections:
+            section = section.setdefault(name, {})
+        section[key] = value
+    return config
+
+
+def write_checkpoint(run: Path, weights: bytes = b"weights") -> Path:
+    """The files of a training run that an evaluation reads before it starts, and the path of its checkpoint."""
+    checkpoint = run / "checkpoints/steps_1_pytorch_model.pt"
+    checkpoint.parent.mkdir(parents=True)
+    checkpoint.write_bytes(weights)
+    run_file(checkpoint, CONFIG_FILE).write_text(json.dumps(policy_config()))  # JSON is YAML
+    run_file(checkpoint, STATISTICS_FILE).write_text("{}")
+    return checkpoint
 
 
 def make_trial(task: str, index: int, seed: int, **values: Any) -> EpisodeRecord:

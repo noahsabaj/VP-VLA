@@ -10,10 +10,12 @@ import subprocess
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from vpvla.config import REPO_ROOT, MachineConfig, _load_structured_file
+from vpvla.config import MachineConfig, _load_structured_file
+from vpvla.policy_io import CONFIG_FILE, check_config, run_file
 from vpvla.runner.gpu_guard import wrap_command
 from vpvla.runner.servers import child_env
 from vpvla.schema import current_git_commit
+from vpvla.store import REPO_ROOT
 
 ACCELERATE_CONFIG = "starVLA/config/deepseeds/deepspeed_zero2.yaml"
 
@@ -54,7 +56,7 @@ def lookup_mixture_datasets(data_mix: str) -> list[str]:
     mix = mod.DATASET_NAMED_MIXTURES.get(data_mix)
     if mix is None:
         raise ValueError(f"Mixture {data_mix!r} not found in {mix_path}")
-    return [str(name) for name, _, _ in mix]
+    return [str(name) for name, _ in mix]
 
 
 def with_absolute_paths(cfg: FinetuneConfig, machine: MachineConfig) -> FinetuneConfig:
@@ -70,7 +72,7 @@ def with_absolute_paths(cfg: FinetuneConfig, machine: MachineConfig) -> Finetune
     return replace(
         cfg,
         ckpt=ckpt,
-        config_yaml=absolute(cfg.config_yaml or Path(ckpt).parent.parent / "config.yaml"),
+        config_yaml=absolute(cfg.config_yaml or run_file(ckpt, CONFIG_FILE)),
         run_root=absolute(cfg.run_root or REPO_ROOT / "playground" / "Checkpoints"),
         data_root=absolute(cfg.data_root),
         vp_dir=absolute(cfg.vp_dir),
@@ -144,6 +146,8 @@ def build_finetune_command(cfg: FinetuneConfig, machine: MachineConfig) -> tuple
         cfg.data_root,
         "--datasets.vla_data.visual_prompt_dir",
         cfg.vp_dir,
+        "--datasets.vla_data.store",
+        str(REPO_ROOT / machine.store),
         "--datasets.vla_data.data_mix",
         cfg.data_mix,
         "--datasets.vla_data.per_device_batch_size",
@@ -204,6 +208,7 @@ def launch_finetune(cfg: FinetuneConfig, machine: MachineConfig, *, dry_run: boo
         raise FileNotFoundError(f"Checkpoint not found: {cfg.ckpt}")
     if not os.path.isfile(cfg.config_yaml):
         raise FileNotFoundError(f"Training config.yaml not found: {cfg.config_yaml}")
+    check_config(_load_structured_file(Path(cfg.config_yaml)))
     data_root, vp_dir = Path(cfg.data_root), Path(cfg.vp_dir)
     for ds in datasets:
         if not (data_root / ds / "meta" / "info.json").is_file():

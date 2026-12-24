@@ -9,9 +9,9 @@ from typing import Any
 
 import numpy as np
 
-from vpvla.files import atomic_write
 from vpvla.scenes import fixed_layout_group, get_task, suite_tasks
 from vpvla.schema import EpisodeRecord, load_episodes, matched_keys, task_from_episode_key
+from vpvla.store import atomic_write
 
 from .base import MIN_GRIP_M, Controller, Observation, StepAction
 from .planner import PickAndPlaceController

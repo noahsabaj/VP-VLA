@@ -17,6 +17,7 @@ import numpy as np
 import pytest
 from helpers import serve_in_thread, socket_path
 
+from vpvla.policy_io import draw_marks
 from vpvla.runner.servers import allocate_ports
 from vpvla.scenes.instructions import INSTRUCTION_SETS, OWN_INSTRUCTIONS
 from vpvla.scenes.specs import TASKS
@@ -24,24 +25,18 @@ from vpvla.services import sam31
 from vpvla.services.cache import LruCache, image_digest
 from vpvla.services.depth import align_monocular_depth
 from vpvla.services.mimic_video import (
-    GRIPPER_CLOSED,
-    GRIPPER_OPEN,
     MimicRpcClient,
     MimicSessions,
     checkpoint_files,
-    scale_gripper_opening,
 )
 from vpvla.services.rpc import RpcClient, RpcServer, _attach_reader, packb, unpackb
 from vpvla.services.sam31 import SAM31Model, SAMClient, _cache_text_features, make_sam_handler
 from vpvla.services.visual_prompts import (
-    VisualPromptOverlay,
     apply_visual_prompt_overlay,
     detect_visual_prompt,
     extract_place_target,
     extract_target_from_task,
     filter_top_score,
-    overlay_boxes,
-    overlay_crosshair,
     split_subtasks,
 )
 from vpvla.services.vlm import (
@@ -354,32 +349,6 @@ def test_visual_prompts_and_text_extraction() -> None:
     assert fm.shape == (1, 32, 32)
     np.testing.assert_array_equal(fb[0], boxes[1])
 
-    img = np.zeros((32, 32, 3), dtype=np.uint8)
-    cross = overlay_crosshair(img, fm)
-    assert cross[15, 15, 0] == 255  # red dot at centroid
-    boxed = overlay_boxes(img, fb)
-    assert boxed[12, 12, 0] == 255  # red box corner
-
-
-def test_overlay_pixels_match_training() -> None:
-    training = pytest.importorskip("starVLA.dataloader.visual_prompt_utils")
-    rng = np.random.default_rng(0)
-    for _ in range(100):
-        h, w = rng.integers(40, 160, size=2)
-        image = rng.integers(0, 256, size=(h, w, 3), dtype=np.uint8)
-        mask = np.zeros((h, w), dtype=np.uint8)
-        y, x = rng.integers(0, h), rng.integers(0, w)
-        mask[y : y + rng.integers(1, 40), x : x + rng.integers(1, 40)] = 1
-        mask &= rng.random((h, w)) < 0.8
-        x1, y1 = rng.uniform(-10, w), rng.uniform(-10, h)
-        box = np.array([x1, y1, x1 + rng.uniform(1, 60), y1 + rng.uniform(1, 60)], dtype=np.float32)
-        overlay = VisualPromptOverlay(
-            grasp_masks=mask[None], grasp_boxes=box[None], place_masks=mask[None], place_boxes=box[None]
-        )
-        np.testing.assert_array_equal(
-            apply_visual_prompt_overlay(image, overlay), training.apply_visual_prompts(image, mask, box)
-        )
-
 
 def test_failed_local_depth_fit_raises(monkeypatch) -> None:
     import cv2
@@ -505,9 +474,7 @@ def test_sam31_handler_and_client() -> None:
     img = np.zeros((32, 32, 3), dtype=np.uint8)
     overlay = detect_visual_prompt(client, img, "spoon", "towel")
     rendered = apply_visual_prompt_overlay(img, overlay)
-    np.testing.assert_array_equal(
-        rendered, overlay_boxes(overlay_crosshair(img, overlay.grasp_masks), overlay.place_boxes)
-    )
+    np.testing.assert_array_equal(rendered, draw_marks(img, overlay.grasp_masks[0], overlay.place_boxes[0]))
     assert rendered.any() and not img.any()
     assert fake.calls == [(["spoon", "towel"], 0.5)]
     assert meter.snapshot()["sam"]["calls"] == 1
@@ -559,9 +526,6 @@ def test_clean_mark(text, mark) -> None:
 
 
 def test_mimic_sessions_and_client(tmp_path) -> None:
-    assert scale_gripper_opening(GRIPPER_CLOSED) == pytest.approx(0.0)
-    assert scale_gripper_opening(GRIPPER_OPEN) == pytest.approx(1.0)
-
     class FakeVAM:
         def __init__(self) -> None:
             self.action_buffer = None

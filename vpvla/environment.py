@@ -10,8 +10,8 @@ import subprocess
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from vpvla.config import REPO_ROOT, MachineConfig
-from vpvla.provenance import file_digest
+from vpvla.config import MachineConfig
+from vpvla.store import REPO_ROOT, file_digest
 
 ROLES = ("simpler", "starvla", "sam31", "vlm", "mimic")
 PACKAGES = (

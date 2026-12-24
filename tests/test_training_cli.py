@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import shlex
 import sys
@@ -11,20 +12,20 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
+import torch
 import yaml
 from accelerate.utils.deepspeed import HfDeepSpeedConfig
-from helpers import make_obs
+from helpers import make_obs, policy_config, write_checkpoint
 from omegaconf import OmegaConf
 
 from starVLA.training.trainer_utils.trainer_tools import normalize_dotlist_args
 from vpvla.__main__ import main as cli_main
-from vpvla.config import REPO_ROOT, MachineConfig
+from vpvla.config import MachineConfig
 from vpvla.controllers.base import GRIPPER_CLOSED, GRIPPER_OPEN, StepAction
-from vpvla.controllers.geometry import euler_to_matrix
-from vpvla.scenes.noise import rotvec_to_mat
 from vpvla.schema import EpisodeRecord, RunManifest, append_episode, load_episodes, write_manifest
 from vpvla.services.visual_prompts import split_subtasks
 from vpvla.sim.evaluator import evaluate_episode
+from vpvla.store import REPO_ROOT
 from vpvla.training import (
     DemoRecorder,
     FinetuneConfig,
@@ -33,19 +34,11 @@ from vpvla.training import (
     export_lerobot,
     export_mimic,
     filter_demos,
-    label_from_action,
     launch_finetune,
     summarize_demos,
 )
-from vpvla.training.export_lerobot import CLAUSE_SPLIT, _prompt_masks, episode_visual_prompts, modality_json
-from vpvla.training.export_mimic import (
-    HEIGHT,
-    WIDTH,
-    episode_tensors,
-    gripper_state_series,
-    load_embeddings,
-    save_embeddings,
-)
+from vpvla.training.export_lerobot import CLAUSE_SPLIT, _prompt_masks, episode_visual_prompts
+from vpvla.training.export_mimic import HEIGHT, WIDTH, episode_tensors, gripper_state_series, t5_embeddings
 from vpvla.training.finetune import check_accelerate_config
 from vpvla.training.rewordings import FAMILIES, REWORDINGS, TEST_INSTRUCTIONS, exclusions
 
@@ -74,15 +67,7 @@ def _record_sample_demo(
     return rec.finish(success)
 
 
-def test_action_label_and_demo_discovery(tmp_path) -> None:
-    act = StepAction(
-        world_vector=np.array([0.02, -0.01, 0.03]), rot_axangle=np.array([0.05, -0.04, 0.1]), gripper=GRIPPER_CLOSED
-    )
-    label = label_from_action(act)
-    np.testing.assert_allclose(label[:3], act.world_vector, atol=1e-12)
-    np.testing.assert_allclose(euler_to_matrix(label[3:6]), rotvec_to_mat(act.rot_axangle), atol=1e-6)
-    assert label[6] == 0.0  # closed
-
+def test_demo_discovery(tmp_path) -> None:
     _record_sample_demo(tmp_path / "demos", "PutSpoonOnTableClothInScene-v0/e11/0", success=True)
     _record_sample_demo(tmp_path / "demos", "PutSpoonOnTableClothInScene-v0/e11/1", success=False)
     entries = discover_demos([tmp_path / "demos"])
@@ -280,13 +265,16 @@ def test_lerobot_export_does_not_depend_on_the_number_of_threads(tmp_path, monke
     monkeypatch.setattr(np, "savez_compressed", full_disk)
     with pytest.raises(OSError, match="No space"):
         export(tmp_path / "failed", 4)
-    assert not (tmp_path / "failed" / "set" / "meta").exists()
+    assert contents(tmp_path / "failed") == {} and not (tmp_path / "failed/set").exists()
 
 
-def test_exported_motion_is_relative_and_the_gripper_absolute() -> None:
-    # The loader pads a relative action with zeros and an absolute one with its last value.
-    absolute = {name: field["absolute"] for name, field in modality_json()["action"].items()}
-    assert absolute == {**dict.fromkeys(("x", "y", "z", "roll", "pitch", "yaw"), False), "gripper": True}
+def test_a_dataset_appears_only_after_its_visual_prompts(tmp_path, monkeypatch) -> None:
+    _record_sample_demo(tmp_path / "demos", "PutSpoonOnTableClothInScene-v0/e11/0")
+    named, rename = [], os.rename
+    monkeypatch.setattr("vpvla.store.os.rename", lambda src, dst: (named.append(dst), rename(src, dst)))
+    entries = discover_demos([tmp_path / "demos"])
+    export_lerobot(entries, tmp_path / "set", visual_prompts_dir=tmp_path / "vp", parquet_writer=_write_fake_parquet)
+    assert named == [tmp_path / "vp/set", tmp_path / "set"]
 
 
 def test_export_mimic_refuses_used_folders_and_repeated_episodes(tmp_path) -> None:
@@ -299,8 +287,7 @@ def test_export_mimic_refuses_used_folders_and_repeated_episodes(tmp_path) -> No
         export_mimic(
             discover_demos([tmp_path / r for r in roots]),
             out,
-            tmp_path / "t5.npz",
-            make_encoder=lambda: pytest.fail("Encoded a prompt of a refused export"),
+            lambda text: pytest.fail("Encoded a prompt of a refused export"),
             saver=lambda data, path: pytest.fail("Wrote an episode of a refused export"),
         )
 
@@ -312,7 +299,7 @@ def test_export_mimic_refuses_used_folders_and_repeated_episodes(tmp_path) -> No
         export(["a"])
 
 
-def test_export_mimic_measured_fingers_and_embedding_cache(tmp_path) -> None:
+def test_export_mimic_measured_fingers_and_interrupted_export(tmp_path) -> None:
     _record_sample_demo(
         tmp_path / "demos", "PutSpoonOnTableClothInScene-v0/e11/0", success=True, steps=4, with_fingers=True
     )
@@ -332,60 +319,64 @@ def test_export_mimic_measured_fingers_and_embedding_cache(tmp_path) -> None:
     assert tensors["eef_pose_lowdim"].shape == (4, 4, 4)
     assert tensors["language_embedding"].shape == (1, 512, 1024)
 
-    out_dir = tmp_path / "mimic_out"
-    emb_file = tmp_path / "t5_cache.npz"
-    saved_files: list[str] = []
-    encode_calls = 0
-
-    def fake_encode(text: str) -> np.ndarray:
-        nonlocal encode_calls
-        encode_calls += 1
-        return np.zeros((1, 512, 1024), dtype=np.float32)
-
+    saved: list[str] = []
     report = export_mimic(
         entries,
-        out_dir,
-        emb_file,
-        make_encoder=lambda: fake_encode,
+        tmp_path / "mimic_out",
+        lambda text: np.zeros((1, 512, 1024), dtype=np.float32),
         frames_reader=lambda _: frames,
-        saver=lambda data, path: saved_files.append(path),
+        saver=lambda data, path: saved.append(Path(path).name),
     )
-    assert report["written"] == 2
-    assert encode_calls == 1  # same instruction encoded once & cached
+    assert report["written"] == 2 and saved == report["files"]
     assert report["gripper_state"] == {"measured": 1, "command": 1}
-    assert "put the spoon on the towel" in load_embeddings(emb_file)
 
-    with pytest.raises(ValueError, match="must lie outside"):
-        export_mimic(entries, out_dir, out_dir / "inside.npz", saver=lambda d, p: None)
-
-    # NumPy adds .npz to a bare name, so both spellings are the same cache.
-    for i in range(2):
-        export_mimic(
-            entries,
-            tmp_path / f"again_{i}",
-            tmp_path / "t5_cache",
-            make_encoder=lambda: pytest.fail("The cached prompt was encoded again"),
-            frames_reader=lambda _: frames,
-            saver=lambda data, path: None,
-        )
-
-
-def test_embedding_cache_survives_a_failed_write(tmp_path, monkeypatch) -> None:
-    cache = tmp_path / "bare_name"
-    first = {"old": np.ones((1, 2, 3), dtype=np.float32)}
-    save_embeddings(cache, first)
-    np.testing.assert_array_equal(load_embeddings(cache)["old"], first["old"])
-
-    def interrupted(path: Path, data: bytes) -> int:
-        with path.open("wb") as stream:
-            stream.write(data[: len(data) // 2])
+    def full_disk(data: dict, path: str) -> None:
+        Path(path).touch()
         raise OSError("No space left on device")
 
-    monkeypatch.setattr(Path, "write_bytes", interrupted)
+    # Training reads every file of the folder, so a part of an export must not look like a whole one.
     with pytest.raises(OSError, match="No space"):
-        save_embeddings(cache, {**first, "new": np.zeros((1, 2, 3), dtype=np.float32)})
-    assert list(load_embeddings(cache)) == ["old"]
-    assert [p.name for p in tmp_path.iterdir()] == ["bare_name.npz"]
+        export_mimic(entries, tmp_path / "failed", lambda text: emb, frames_reader=lambda _: frames, saver=full_disk)
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["demos", "mimic_out"]
+
+
+def test_prompts_are_encoded_once_for_each_encoder(tmp_path, monkeypatch) -> None:
+    """The stand-in for the vendor's package finds T5 below the folder that COSMOS_PREDICT2_ARGS names, as it does."""
+    encoded: list[str] = []
+
+    class Encoder:
+        def __init__(self, config, device: str) -> None:
+            encoded.append(f"load on {device}")
+
+        def encode_prompts(self, text: str, max_length: int, return_mask: bool) -> torch.Tensor:
+            encoded.append(text)
+            return torch.full((1, max_length, 1024), len(text), dtype=torch.float64)
+
+    monkeypatch.setenv("COSMOS_PREDICT2_ARGS", "--checkpoints /elsewhere")
+    models = tmp_path / "released models"
+
+    def embed(texts: list[str], device: str = "cpu") -> list[float]:
+        encoder = SimpleNamespace(CosmosT5TextEncoder=Encoder, CosmosT5TextEncoderConfig=dict)
+        monkeypatch.setitem(sys.modules, "imaginaire.auxiliary.text_encoder", encoder)
+        constants = SimpleNamespace(T5_MODEL_DIR=str(models / "t5"))
+        monkeypatch.setitem(sys.modules, "imaginaire.constants", constants)
+        encoded.clear()
+        lookup = t5_embeddings(tmp_path / "store", models, device)
+        assert shlex.split(os.environ["COSMOS_PREDICT2_ARGS"]) == ["--checkpoints", str(models)]
+        found = [lookup(text) for text in texts]
+        assert all(e.shape == (1, 512, 1024) and e.dtype == np.float32 for e in found)
+        return [float(e.max()) for e in found]
+
+    with pytest.raises(FileNotFoundError, match="No T5 encoder in"):
+        embed(["a"])
+    (models / "t5").mkdir(parents=True)
+    (models / "t5/model.bin").write_bytes(b"1")
+    assert embed(["a", "bb", "a"]) == [1, 2, 1] and encoded == ["load on cpu", "a", "bb"]
+    assert embed(["bb", "ccc"]) == [2, 3] and encoded == ["load on cpu", "ccc"]
+    assert embed(["bb"]) == [2] and encoded == []
+    assert embed(["bb"], "cuda") == [2] and encoded == ["load on cuda", "bb"]
+    (models / "t5/model.bin").write_bytes(b"other weights")
+    assert embed(["bb"]) == [2] and encoded == ["load on cpu", "bb"]
 
 
 def _argument(cmd: list[str], name: str) -> str:
@@ -433,7 +424,8 @@ def test_finetune_paths_are_relative_to_the_caller(tmp_path, monkeypatch) -> Non
         validation_root="val",
         validation_vp_dir="val_vp",
     )
-    cmd, run_dir, _ = build_finetune_command(cfg, MachineConfig())
+    cmd, run_dir, _ = build_finetune_command(cfg, MachineConfig(store="derived"))
+    assert _argument(cmd, "--datasets.vla_data.store") == str(REPO_ROOT / "derived")  # a path of the machine
     here = Path.cwd()
     assert run_dir == here / "out" / "ft"
     for name, expected in {
@@ -483,12 +475,24 @@ def test_finetune_launches_from_any_folder(tmp_path, monkeypatch) -> None:
         "print(json.dumps([os.getcwd(), *map(os.environ.get, keys), *sys.argv[1:]]))\n"
     )
     accelerate.chmod(0o755)
-    for path in ("run/checkpoints/a.pt", "run/config.yaml", "data/planner_demos/meta/info.json"):
-        (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
-        (tmp_path / path).touch()
+    ckpt = write_checkpoint(Path("run"))
+    info = tmp_path / "data/planner_demos/meta/info.json"
+    info.parent.mkdir(parents=True)
+    info.touch()
     machine = MachineConfig(starvla_python=str(tmp_path / "python"))
-    cfg = FinetuneConfig("001", "vla_p", "data", "vp", ckpt="run/checkpoints/a.pt", run_root="out", gpu=2)
+    cfg = FinetuneConfig("001", "vla_p", "data", "vp", ckpt=str(ckpt), run_root="out", gpu=2)
     cfg.allow_busy_gpu = True
+    settings = Path("run/config.yaml")
+    agreed = settings.read_text()
+    for name, value in (
+        ("datasets.vla_data.feed_both_images", False),
+        ("framework.action_model.past_action_window_size", 4),  # chunks that start in the past
+    ):
+        settings.write_text(json.dumps(policy_config({name: value})))
+        with pytest.raises(ValueError, match=rf"{re.escape(name)} to .*, not {value}"):
+            launch_finetune(cfg, machine)
+        assert not Path("out").exists()
+    settings.write_text(agreed)
     with pytest.raises(FileNotFoundError, match="Missing visual prompts dir"):
         launch_finetune(cfg, machine)
     (tmp_path / "vp" / "planner_demos").mkdir(parents=True)
@@ -518,7 +522,7 @@ def test_finetune_rejects_a_run_id_that_is_not_a_folder_name(run_id: str, tmp_pa
         build_finetune_command(FinetuneConfig(run_id, "vla_p", "d", "v", run_root=str(tmp_path)), MachineConfig())
 
 
-def test_finetune_command_and_cli_subcommands(tmp_path, capsys) -> None:
+def test_finetune_command_and_cli_subcommands(tmp_path, capsys, monkeypatch) -> None:
     machine = MachineConfig(starvla_python="/envs/starVLA/bin/python", runs_dir=str(tmp_path))
     ft_cfg = FinetuneConfig(
         run_id="ft_test",
@@ -571,3 +575,9 @@ def test_finetune_command_and_cli_subcommands(tmp_path, capsys) -> None:
     _record_sample_demo(tmp_path / "cli_demos", "PutSpoonOnTableClothInScene-v0/e11/0", success=True)
     cli_main(["demos", "inspect", str(tmp_path / "cli_demos")])
     assert "1 recorded demonstrations" in capsys.readouterr().out
+
+    asked = []
+    monkeypatch.setattr("vpvla.__main__.export_mimic_from_roots", lambda *args, **kw: asked.append((args, kw)) or {})
+    monkeypatch.setenv("VPVLA_STORE", str(tmp_path / "store"))
+    cli_main(["demos", "export-mimic", "demos", "--out", "out", "--checkpoints", "released", "--t5-device", "cuda"])
+    assert asked == [((["demos"], "out", tmp_path / "store", Path("released")), {"t5_device": "cuda"})]

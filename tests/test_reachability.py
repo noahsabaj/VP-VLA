@@ -6,7 +6,7 @@ import ast
 from collections.abc import Iterator
 from pathlib import Path
 
-from vpvla.config import REPO_ROOT
+from vpvla.store import REPO_ROOT
 
 PACKAGES = ("vpvla", "starVLA")
 ENTRY = "vpvla.__main__"

@@ -21,7 +21,6 @@ from helpers import make_obs
 from vpvla.__main__ import _eval_config, build_parser
 from vpvla.config import (
     _READERS,
-    REPO_ROOT,
     EvalConfig,
     LayoutConfig,
     MachineConfig,
@@ -50,6 +49,7 @@ from vpvla.runner import (
 )
 from vpvla.runner.gpu_guard import allowed, gpu_nodes, off_limits, wrap_command
 from vpvla.schema import EpisodeRecord, RunManifest, append_episode, write_manifest
+from vpvla.store import REPO_ROOT
 
 
 def test_gpu_guard_parsing_and_allowed_paths() -> None:
@@ -198,8 +198,9 @@ def test_worker_builds_each_controller(monkeypatch, tmp_path, controller) -> Non
     if controller == "selector":
         cfg.selector_path = "asm.json"
     cfg.validate()
-    machine = MachineConfig(default_ckpt="weights/a.pt")
+    machine = MachineConfig(default_ckpt="weights/run/checkpoints/a.pt")
     endpoints, _ = build_server_plan(cfg, machine, tmp_path, socket_dir=tmp_path)
+    monkeypatch.setattr(worker.ActionRange, "load", str)
     built = worker.build_controller(cfg, endpoints, machine)
 
     kinds = {
@@ -211,7 +212,7 @@ def test_worker_builds_each_controller(monkeypatch, tmp_path, controller) -> Non
         assert type(built) is kinds[controller]
     if cfg.needs_policy_server():
         policy = built if controller == "vla" else built.policy
-        assert policy.kwargs["policy_ckpt_path"] == str(REPO_ROOT / "weights/a.pt")
+        assert policy.args == (str(REPO_ROOT / "weights/run/dataset_statistics.json"),)
         assert policy.kwargs["unix_socket"] == str(tmp_path / "policy.sock")
 
 
@@ -325,7 +326,7 @@ def launch(monkeypatch) -> Callable[[EvalConfig], str]:
 
     for module, names in (
         (worker, "SAMClient VLMClient DepthClient MPlibPlanner GPUEnergy"),
-        (vpvla_policy, "RpcClient SAMClient VLMClient load_action_norm_stats"),
+        (vpvla_policy, "RpcClient SAMClient VLMClient"),
         (mimic_policy, "MimicRpcClient"),
     ):
         for name in names.split():
@@ -333,6 +334,7 @@ def launch(monkeypatch) -> Callable[[EvalConfig], str]:
     monkeypatch.setattr("vpvla.controllers.motion.RobotSpheres", record("spheres"))
     monkeypatch.setattr("vpvla.training.demos.DemoRecorder", record("demos"))
     monkeypatch.setattr(worker.TwoModelASM, "load", record("asm"))
+    monkeypatch.setattr(worker.ActionRange, "load", record("range"))
     monkeypatch.setattr(worker, "SimplerAdapter", adapter)
     monkeypatch.setattr(worker, "evaluate_episode", episode)
     monkeypatch.setattr(worker, "ensure_headless_env", lambda: None)

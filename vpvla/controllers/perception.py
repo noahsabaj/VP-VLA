@@ -7,11 +7,11 @@ from typing import Any
 
 import numpy as np
 
+from vpvla.policy_io import FINGER_CLOSED, FINGER_OPEN
 from vpvla.services.depth import align_monocular_depth
 
 from .base import Observation
 from .geometry import CameraView, depth_roughness, short_width
-from .motion import FINGER_CLOSED, FINGER_OPEN
 
 SAM_THRESHOLDS = (0.5, 0.3, 0.1, 0.03)
 DEPTH_COMPLETION_THRESHOLD = 0.3

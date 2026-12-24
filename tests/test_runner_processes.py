@@ -17,10 +17,11 @@ from types import SimpleNamespace
 
 import pytest
 
-from vpvla.config import REPO_ROOT, EvalConfig, LayoutConfig, MachineConfig, PlannerConfig
+from vpvla.config import EvalConfig, LayoutConfig, MachineConfig, PlannerConfig
 from vpvla.provenance import run_lock
 from vpvla.runner import orchestrator, servers
 from vpvla.schema import load_episodes
+from vpvla.store import REPO_ROOT
 
 # Stands in for every configured interpreter: a model server listens on its socket, a worker writes its episodes.
 STUB = """#!{python} -S

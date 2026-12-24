@@ -7,7 +7,8 @@ from typing import Any
 
 import numpy as np
 
-from vpvla.services.mimic_video import CONTROL_MODE, MimicRpcClient, scale_gripper_opening
+from vpvla.policy_io import finger_opening
+from vpvla.services.mimic_video import CONTROL_MODE, MimicRpcClient
 
 from .base import Observation, StepAction
 
@@ -49,7 +50,7 @@ class MimicPolicyController:
 
         ee_p = obs.robot.ee_pose[:3]
         ee_q = obs.robot.ee_pose[3:]
-        gripper_open = scale_gripper_opening(obs.robot.finger_mean)
+        gripper_open = finger_opening(obs.robot.finger_mean)
         answer = self.client.step_session(self.session, obs.rgb, self.task_description, ee_p, ee_q, gripper_open)
         self.chunks += int(bool(answer.get("new_chunk", False)))
 

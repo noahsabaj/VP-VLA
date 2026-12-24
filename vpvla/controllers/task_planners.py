@@ -1,9 +1,4 @@
-"""Pluggable high-level TaskPlanner strategies (rule or VLM plan).
-
-Every strategy maps `(episode_key, instruction, image)` -> `TaskPlan(feasible, steps, ...)`, and supplies its
-own failure text. `PickAndPlaceController` moves the same way for all of them: `source` only decides whether
-it also records the per-step SAM log and the number of finished steps, which plain `rule` runs do not have.
-"""
+"""Strategies that turn an episode's instruction and first picture into pick-and-place moves (rule, VLM plan)."""
 
 from __future__ import annotations
 
@@ -12,48 +7,35 @@ import re
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
-import numpy as np
-
 from vpvla.services.visual_prompts import extract_place_target, extract_target_from_task
+from vpvla.services.vlm import clean_mark
+
+from .base import Episode, Move, Point, Ref
 
 MAX_VLM_STEPS = 4
 POINT_SCALE = 1000.0
 
 
-@dataclass
-class MoveStep:
-    """One pick-and-place move: object + target phrases and optional image pixel hints."""
-
-    object_name: str
-    target_name: str
-    object_point: tuple[float, float] | None = None
-    target_point: tuple[float, float] | None = None
-
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "object": self.object_name,
-            "target": self.target_name,
-            "object_point": list(self.object_point) if self.object_point is not None else None,
-            "target_point": list(self.target_point) if self.target_point is not None else None,
-        }
-
-
-@dataclass
+@dataclass(frozen=True)
 class TaskPlan:
-    """Output of a high-level TaskPlanner for one episode."""
+    """The moves of an episode, or no moves and the reason."""
 
     source: str
-    feasible: bool
-    steps: list[MoveStep] = field(default_factory=list)
-    error: str | None = None
-    failure: str | None = None  # recorded failure text when infeasible
-    metadata: dict[str, Any] = field(default_factory=dict)
+    moves: tuple[Move, ...]
+    failure: str | None = None
+    metadata: dict[str, Any] = field(default_factory=dict)  # what the VLM answered
+
+    def outcome(self) -> dict[str, Any]:
+        return {"task_source": self.source, "vlm_plan_feasible": bool(self.moves)}
+
+    def record(self) -> dict[str, Any]:
+        return {**self.outcome(), **self.metadata}
 
 
 class TaskPlanner(Protocol):
     source: str
 
-    def plan(self, episode_key: str, instruction: str, image: np.ndarray) -> TaskPlan: ...
+    def plan(self, episode: Episode) -> TaskPlan: ...
 
 
 # ---- VLM plan prompt & parser (preserved verbatim) --------------------------
@@ -82,7 +64,7 @@ def vlm_plan_prompt(instruction: str) -> str:
     )
 
 
-def _parse_point(value: Any, width: int, height: int) -> tuple[float, float] | None:
+def _parse_point(value: Any, width: int, height: int) -> Point | None:
     if not isinstance(value, (list, tuple)) or len(value) != 2:
         return None
     try:
@@ -91,46 +73,40 @@ def _parse_point(value: Any, width: int, height: int) -> tuple[float, float] | N
         return None
     if not (0.0 <= x <= POINT_SCALE and 0.0 <= y <= POINT_SCALE):
         return None
-    return (x * (width - 1) / POINT_SCALE, y * (height - 1) / POINT_SCALE)
+    return Point(x * (width - 1) / POINT_SCALE, y * (height - 1) / POINT_SCALE, step=0)
 
 
-def parse_vlm_plan(text: str, width: int, height: int) -> TaskPlan:
-    def fail(error: str | None) -> TaskPlan:
-        failure = "VLM plan: not pick-and-place" + (f" ({error})" if error else "")
-        return TaskPlan(source="vlm", feasible=False, steps=[], error=error, failure=failure)
+def parse_vlm_plan(text: str, width: int, height: int) -> tuple[tuple[Move, ...], str | None]:
+    """The moves in the VLM's answer about the first frame, or no moves and what is wrong with the answer.
 
+    The error is None when the VLM itself says that the task is not pick-and-place.
+    """
     start, end = text.find("{"), text.rfind("}")
     if start < 0 or end < start:
-        return fail("no JSON in the answer")
+        return (), "no JSON in the answer"
     try:
         data = json.loads(text[start : end + 1])
     except json.JSONDecodeError as exc:
-        return fail(f"bad JSON: {exc}")
+        return (), f"bad JSON: {exc}"
     if not isinstance(data, dict):
-        return fail("the JSON is not an object")
+        return (), "the JSON is not an object"
     if data.get("feasible") is not True:
-        return fail(None if data.get("feasible") is False else "no feasible: true or false")
+        return (), None if data.get("feasible") is False else "no feasible: true or false"
     raw = data.get("steps")
     if not isinstance(raw, list) or not raw:
-        return fail("feasible but no steps")
+        return (), "feasible but no steps"
     if len(raw) > MAX_VLM_STEPS:
-        return fail(f"{len(raw)} steps, more than {MAX_VLM_STEPS}")
-    steps: list[MoveStep] = []
+        return (), f"{len(raw)} steps, more than {MAX_VLM_STEPS}"
+    moves = []
     for item in raw:
         if not isinstance(item, dict):
-            return fail("a step is not an object")
-        names = [re.sub(r"^(the|a|an) ", "", str(item.get(k) or "").strip().lower()) for k in ("object", "target")]
+            return (), "a step is not an object"
+        names = [re.sub(r"^(the|a|an) ", "", (clean_mark(item.get(k)) or "").lower()) for k in ("object", "target")]
         if not all(names):
-            return fail("a step has no object or no target")
-        steps.append(
-            MoveStep(
-                object_name=names[0],
-                target_name=names[1],
-                object_point=_parse_point(item.get("object_point"), width, height),
-                target_point=_parse_point(item.get("target_point"), width, height),
-            )
-        )
-    return TaskPlan(source="vlm", feasible=True, steps=steps, error=None)
+            return (), "a step has no object or no target"
+        points = [_parse_point(item.get(k), width, height) for k in ("object_point", "target_point")]
+        moves.append(Move(len(moves), Ref(names[0], points[0]), Ref(names[1], points[1])))
+    return tuple(moves), None
 
 
 # ---- Concrete TaskPlanner strategies ----------------------------------------
@@ -141,29 +117,33 @@ class RuleTaskPlanner:
 
     source = "rule"
 
-    def plan(self, episode_key: str, instruction: str, image: np.ndarray) -> TaskPlan:
-        obj = extract_target_from_task(instruction)
-        tgt = extract_place_target(instruction) or ""
-        return TaskPlan(source=self.source, feasible=True, steps=[MoveStep(object_name=obj, target_name=tgt)])
+    def plan(self, episode: Episode) -> TaskPlan:
+        target = extract_place_target(episode.instruction)
+        move = Move(0, Ref(extract_target_from_task(episode.instruction)), Ref(target) if target else None)
+        return TaskPlan(self.source, (move,))
 
 
 class VlmTaskPlanner:
-    """Queries Qwen3-VL (`VLMClient.generate`) with `vlm_plan_prompt` on the first frame."""
+    """Asks Qwen3-VL for the moves on the first frame."""
 
     source = "vlm"
 
-    def __init__(self, vlm_client: Any) -> None:
-        self.vlm = vlm_client
+    def __init__(self, vlm: Any) -> None:
+        self.vlm = vlm
 
-    def plan(self, episode_key: str, instruction: str, image: np.ndarray) -> TaskPlan:
-        answer = self.vlm.generate([image], vlm_plan_prompt(instruction))
-        parsed = parse_vlm_plan(answer["text"], image.shape[1], image.shape[0])
-        parsed.metadata = {
-            "vlm_plan": {
-                "feasible": parsed.feasible,
-                "steps": [s.to_dict() for s in parsed.steps],
-                "error": parsed.error,
-            },
-            "vlm_plan_text": answer["text"],
-        }
-        return parsed
+    def plan(self, episode: Episode) -> TaskPlan:
+        image = episode.first.rgb
+        text = self.vlm.generate([image], vlm_plan_prompt(episode.instruction))["text"]
+        moves, error = parse_vlm_plan(text, image.shape[1], image.shape[0])
+        steps = [
+            {
+                "object": m.object.phrase,
+                "target": m.target.phrase,
+                "object_point": m.object.point and m.object.point[:2],
+                "target_point": m.target.point and m.target.point[:2],
+            }
+            for m in moves
+        ]
+        plan = {"feasible": bool(moves), "steps": steps, "error": error}
+        failure = None if moves else "VLM plan: not pick-and-place" + (f" ({error})" if error else "")
+        return TaskPlan(self.source, moves, failure, {"vlm_plan": plan, "vlm_plan_text": text})

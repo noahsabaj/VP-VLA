@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import json
 import re
 from dataclasses import replace
 from functools import reduce
@@ -39,7 +40,7 @@ def _write_run(root, name: str, outcomes: list[tuple[str, int, bool]], controlle
     d = root / name
     write_manifest(d, RunManifest(name, {"controller": "planner"}, git_commit="abc", provenance=CLEAN))
     for task, ep_id, ok in outcomes:
-        ctrl = controller_fn(task, ep_id, ok) if controller_fn else {"mode": "planner"}
+        ctrl = controller_fn(task, ep_id, ok) if controller_fn else {"sessions": []}
         append_episode(
             d,
             EpisodeRecord(
@@ -76,11 +77,15 @@ def test_run_summary_compare_and_offline_asm(tmp_path) -> None:
         "planner",
         p_outcomes,
         controller_fn=lambda t, i, ok: {
-            "mode": "planner",
             "task_source": "rule",
-            "plans": [{"success": ok, "ee_path_length": 0.2, "ee_straight_length": 0.2}],
-            "features": {"grasp_turn_rad": 0.1 if ok else 1.5, "grasp_reach_m": 0.2},
+            "vlm_plan_feasible": True,
             "failure": None if ok else "pregrasp plan failed",
+            "sessions": [
+                {
+                    "plans": [{"success": ok, "ee_path_length": 0.2, "ee_straight_length": 0.2}],
+                    "features": {"grasp_turn_rad": 0.1 if ok else 1.5, "grasp_reach_m": 0.2},
+                }
+            ],
         },
     )
     v_run = _write_run(tmp_path, "vla", v_outcomes)
@@ -102,6 +107,32 @@ def test_run_summary_compare_and_offline_asm(tmp_path) -> None:
     off = offline_asm_eval(p_run, v_run, asm)
     assert off["asm_rate"] == pytest.approx(1.0)
     assert off["oracle_rate"] == pytest.approx(1.0)
+
+
+def test_runs_with_older_records_summarize_and_compare_but_train_no_selector(tmp_path, capsys) -> None:
+    task = "PutSpoonOnTableClothInScene-v0"
+    old = {
+        "mode": "planner",
+        "task_source": "rule",
+        "plans": [{"success": True}],
+        "features": {},
+        "failure": "grasp missed",
+    }
+    for name, success in (("old", False), ("older", True)):
+        run = _write_run(tmp_path, name, [(task, i, success) for i in range(12)], controller_fn=lambda *_: old)
+        lines = [json.loads(line) for line in (run.path / "episodes.jsonl").read_text().splitlines()]
+        for line in lines:
+            line["schema_version"] = 2
+            del line["depth_faults"]
+        (run.path / "episodes.jsonl").write_text("".join(json.dumps(line) + "\n" for line in lines))
+    main(["summarize", str(tmp_path / "old")])
+    assert "Failures: grasp missed: 12" in capsys.readouterr().out
+    main(["compare", str(tmp_path / "older"), str(tmp_path / "old")])
+    assert "+100.0 pp" in capsys.readouterr().out
+    out = tmp_path / "selector.json"
+    with pytest.raises(ValueError, match="older record format"):
+        main(["selector", "train", "--pair", f"{tmp_path / 'old'}:{tmp_path / 'older'}", "--out", str(out)])
+    assert not out.exists()
 
 
 def test_index_comparison_refuses_to_drop_matched_episodes(tmp_path) -> None:

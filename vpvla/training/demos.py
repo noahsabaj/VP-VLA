@@ -15,10 +15,11 @@ from typing import Any
 
 import numpy as np
 
-from vpvla.controllers.base import Observation, StepAction
+from vpvla.controllers.base import Frame, StepAction
 from vpvla.controllers.geometry import pose_to_mat
-from vpvla.policy_io import ACTION, FPS, GRIPPER, STATE, encode_action, matrix_to_euler
+from vpvla.policy_io import ACTION, FPS, STATE, encode_action, matrix_to_euler
 from vpvla.schema import task_from_episode_key
+from vpvla.sim.adapter import CAMERA_NAME
 
 
 def state_label(ee_pose: np.ndarray, gripper_open: float) -> np.ndarray:
@@ -38,9 +39,7 @@ def scene_objects_from_env(env: Any) -> dict[str, Any]:
     return {"objects": [obj.name for obj in u.episode_objs], "goals": goals}
 
 
-def scene_object_map(actor_seg: np.ndarray | None, env: Any) -> np.ndarray | None:
-    if actor_seg is None:
-        return None
+def scene_object_map(actor_seg: np.ndarray, env: Any) -> np.ndarray:
     out = np.zeros(actor_seg.shape, dtype=np.uint8)
     for k, obj in enumerate(env.unwrapped.episode_objs):
         out[actor_seg == obj.id] = k + 1
@@ -66,7 +65,6 @@ class DemoRecorder:
         self.root = Path(root)
         self._write_video = write_video or _write_mp4
         self._episode: dict[str, Any] | None = None
-        self._open = 1.0
 
     def start(self, episode_key: str, **info: Any) -> None:
         self._episode = {
@@ -80,51 +78,36 @@ class DemoRecorder:
             "object_maps": [],
             "object_xyz": [],
         }
-        self._open = 1.0
 
     def start_from_adapter(self, episode_key: str, adapter: Any, **info: Any) -> None:
-        scene_info = scene_objects_from_env(adapter.env) if hasattr(adapter, "env") else {}
-        self.start(episode_key, **info, **scene_info)
+        self.start(episode_key, **info, **scene_objects_from_env(adapter.env))
 
     def add(
         self,
-        image: np.ndarray,
-        ee_pose: np.ndarray,
+        frame: Frame,
         action: StepAction,
         instruction: str,
         *,
-        fingers: np.ndarray | None = None,
         object_map: np.ndarray | None = None,
         object_xyz: np.ndarray | None = None,
     ) -> None:
         assert self._episode is not None
         e = self._episode
-        e["frames"].append(np.asarray(image, dtype=np.uint8))
-        e["states"].append(state_label(ee_pose, self._open))
-        if fingers is not None:
-            e["fingers"].append(np.asarray(fingers, dtype=np.float32).reshape(2))
-        label = encode_action(action.world_vector, action.rot_axangle, action.gripper)
-        e["actions"].append(label)
+        opened = frame.last is None or frame.last.action.gripper > 0.0
+        e["frames"].append(np.asarray(frame.rgb, dtype=np.uint8))
+        e["states"].append(state_label(frame.robot.ee_pose, float(opened)))
+        e["fingers"].append(np.asarray(frame.robot.qpos[-2:], dtype=np.float32))
+        e["actions"].append(encode_action(action.world_vector, action.rot_axangle, action.gripper))
         e["instructions"].append(instruction)
         if object_map is not None:
             e["object_maps"].append(np.asarray(object_map, dtype=np.uint8))
         if object_xyz is not None:
             e["object_xyz"].append(np.asarray(object_xyz, dtype=np.float32))
-        self._open = float(label[GRIPPER])
 
-    def add_from_adapter(self, obs: Observation, action: StepAction, adapter: Any) -> None:
-        obj_map = scene_object_map(obs.camera.actor_seg, adapter.env) if hasattr(adapter, "env") else None
-        obj_xyz = scene_object_xyz(adapter.env) if hasattr(adapter, "env") else None
-        fingers = obs.robot.qpos[-2:] if len(obs.robot.qpos) >= 8 else None
-        self.add(
-            obs.rgb,
-            obs.robot.ee_pose,
-            action,
-            obs.instruction,
-            fingers=fingers,
-            object_map=obj_map,
-            object_xyz=obj_xyz,
-        )
+    def add_from_adapter(self, frame: Frame, action: StepAction, instruction: str, adapter: Any) -> None:
+        actor_seg = adapter.raw_obs["image"][CAMERA_NAME]["Segmentation"][..., 1]
+        object_map, object_xyz = scene_object_map(actor_seg, adapter.env), scene_object_xyz(adapter.env)
+        self.add(frame, action, instruction, object_map=object_map, object_xyz=object_xyz)
 
     def finish(self, success: bool, **info: Any) -> Path:
         assert self._episode is not None
@@ -132,15 +115,14 @@ class DemoRecorder:
         out = self.root / Path(*e["key"].split("/"))
         out.mkdir(parents=True, exist_ok=True)
         total = len(e["actions"])
-        for name in ("fingers", "object_maps", "object_xyz"):
+        for name in ("object_maps", "object_xyz"):
             if e[name] and len(e[name]) != total:
                 raise ValueError(f"{e['key']}: {len(e[name])} {name} entries for {total} steps")
         arrays: dict[str, np.ndarray] = {
             "actions": np.array(e["actions"], dtype=np.float32).reshape(total, len(ACTION)),
             "states": np.array(e["states"], dtype=np.float32).reshape(total, len(STATE)),
+            "fingers": np.array(e["fingers"], dtype=np.float32).reshape(total, 2),
         }
-        if e["fingers"]:
-            arrays["fingers"] = np.array(e["fingers"], dtype=np.float32).reshape(total, 2)
         if e["object_maps"]:
             arrays["object_map"] = np.stack(e["object_maps"])
         if e["object_xyz"]:

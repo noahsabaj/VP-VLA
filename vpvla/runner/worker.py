@@ -13,23 +13,17 @@ from pathlib import Path
 from typing import Any
 
 from vpvla.config import EvalConfig, MachineConfig
-from vpvla.controllers import (
-    Controller,
-    MimicPolicyController,
-    MotionExecutor,
-    MPlibPlanner,
-    ObjectLocalizer,
-    PickAndPlaceController,
-    RuleTaskPlanner,
-    SelectorController,
-    TaskPlanner,
-    TwoModelASM,
-    VlmTaskPlanner,
-    VpvlaPolicyController,
-)
+from vpvla.controllers.base import Controller
+from vpvla.controllers.mimic_policy import MimicPolicyController
+from vpvla.controllers.motion import MPlibPlanner, RobotSpheres
+from vpvla.controllers.perception import ObjectLocalizer
+from vpvla.controllers.planner import PickAndPlaceController
+from vpvla.controllers.selector import SelectorController, TwoModelASM
+from vpvla.controllers.task_planners import RuleTaskPlanner, VlmTaskPlanner
+from vpvla.controllers.vpvla_policy import VpvlaPolicyController
 from vpvla.policy_io import STATISTICS_FILE, ActionRange, run_file
 from vpvla.processes import exit_with_launcher
-from vpvla.scenes import NOISE_SEED, DepthNoise, MissingDepth, RGBNoise
+from vpvla.scenes import measured_depth
 from vpvla.services.depth import DepthClient
 from vpvla.services.mimic_video import MimicClient
 from vpvla.services.policy import PolicyClient
@@ -38,62 +32,39 @@ from vpvla.services.vlm import VLMClient
 from vpvla.sim.adapter import SimplerAdapter, ensure_headless_env
 from vpvla.sim.energy import GPUEnergy, NullController
 from vpvla.sim.evaluator import evaluate_episode
+from vpvla.training.demos import DemoRecorder
 
 
 def build_controller(cfg: EvalConfig, sockets: Path, machine: MachineConfig) -> Controller:
     """Connect to the model servers in the folder `sockets` and build the configured Controller."""
 
-    def make_policy() -> Controller:
+    def policy() -> VpvlaPolicyController | MimicPolicyController:
         if cfg.policy.kind == "mimic":
-            return MimicPolicyController(MimicClient(sockets / "policy.sock"), execute=cfg.policy.mimic_execute)
+            return MimicPolicyController(MimicClient(sockets / "policy.sock"), cfg.policy)
         return VpvlaPolicyController(
-            ActionRange.load(run_file(cfg.checkpoint(machine), STATISTICS_FILE)),
             PolicyClient(sockets / "policy.sock"),
             SAMClient(sockets / "sam.sock"),
             VLMClient(sockets / "vlm.sock"),
-            action_stride=cfg.policy.action_stride,
-            action_aggregation=cfg.policy.action_aggregation,
-            sam_refresh_every=cfg.policy.sam_refresh_every,
+            ActionRange.load(run_file(cfg.checkpoint(machine), STATISTICS_FILE)),
+            cfg.policy,
         )
 
-    def make_planner() -> PickAndPlaceController:
-        planner = MPlibPlanner(
-            planning_time=cfg.planner.planning_time, use_screw_precheck=cfg.planner.use_screw_precheck
-        )
-        localizer = ObjectLocalizer(
-            sam_client=SAMClient(sockets / "sam.sock"),
-            depth_client=DepthClient(sockets / "depth.sock") if cfg.needs_depth_server() else None,
-            target_plane=cfg.planner.depth_completion == "target_plane",
-            measure_shift=cfg.noise.missing_depth == "target_mixed_80",
-        )
-        task_planner: TaskPlanner = RuleTaskPlanner()
-        if cfg.planner.task_source == "vlm":
-            task_planner = VlmTaskPlanner(VLMClient(sockets / "vlm.sock"))
-        return PickAndPlaceController(
-            motion=MotionExecutor(planner=planner),
-            localizer=localizer,
-            task_planner=task_planner,
-            depth_noise=DepthNoise(cfg.noise.depth, NOISE_SEED),
-            missing_depth=MissingDepth(cfg.noise.missing_depth, NOISE_SEED),
-            second_view=cfg.planner.depth_completion if cfg.planner.depth_completion.startswith("second_") else "none",
-        )
+    def planner() -> PickAndPlaceController:
+        mplib = MPlibPlanner(cfg.planner)
+        depth = DepthClient(sockets / "depth.sock") if cfg.needs_depth_server() else None
+        localizer = ObjectLocalizer(SAMClient(sockets / "sam.sock"), depth, cfg)
+        by_vlm = cfg.planner.task_source == "vlm"
+        task_planner = VlmTaskPlanner(VLMClient(sockets / "vlm.sock")) if by_vlm else RuleTaskPlanner()
+        return PickAndPlaceController(mplib, RobotSpheres(mplib.planner), localizer, task_planner, cfg.planner)
 
     if cfg.controller == "vla":
-        return make_policy()
+        return policy()
     if cfg.controller == "planner":
-        return make_planner()
+        return planner()
     if cfg.controller == "null":
         return NullController()
     if cfg.controller == "selector":
-        assert cfg.selector_path is not None
-        return SelectorController(
-            make_planner(),
-            make_policy(),
-            TwoModelASM.load(cfg.selector_path),
-            handoff_first_look=cfg.policy.handoff_first_look,
-            per_subtask_routing=cfg.per_subtask_routing,
-            subtask_prompt=cfg.subtask_prompt,
-        )
+        return SelectorController(planner(), policy(), TwoModelASM.load(cfg.selector_path), cfg)
     raise ValueError(f"Unsupported controller {cfg.controller!r}")
 
 
@@ -103,43 +74,28 @@ def run_worker_job(job: dict[str, Any]) -> list[bool]:
     cfg = EvalConfig.from_dict(job["config"])
     machine = MachineConfig(**job["machine"])
     run_dir = Path(job["run_dir"])
-    items: list[list[Any]] = job["items"]
 
     controller = build_controller(cfg, Path(job["sockets"]), machine)
-    rgb_noise = RGBNoise(cfg.noise.rgb, NOISE_SEED)
-    demo_recorder = None
-    if cfg.record_demos:
-        from vpvla.training.demos import DemoRecorder
-
-        demo_recorder = DemoRecorder(run_dir / "demos")
+    recorder = DemoRecorder(run_dir / "demos") if cfg.record_demos else None
+    energy = GPUEnergy(cfg.gpu) if cfg.measure_energy else None
+    bank = measured_depth.bank_path() if cfg.noise.missing_depth in measured_depth.MODES else None
 
     # Group by task so each ManiSkill2 env is constructed once per task
     by_task: dict[str, list[int]] = defaultdict(list)
-    for task_name, ep_id in items:
-        by_task[str(task_name)].append(int(ep_id))
+    for task, episode_id in job["items"]:
+        by_task[task].append(episode_id)
 
-    gpu_energy = GPUEnergy(cfg.gpu) if cfg.measure_energy else None
     outcomes: list[bool] = []
-    for task_name, ep_ids in by_task.items():
-        adapter = SimplerAdapter(task_name, machine.simplerenv_path, max_episode_steps=cfg.episode_steps)
+    for task, episode_ids in by_task.items():
+        adapter = SimplerAdapter(task, Path(machine.simplerenv_path), cfg.episode_steps)
         try:
-            for ep_id in ep_ids:
+            for episode_id in episode_ids:
                 rec = evaluate_episode(
-                    adapter=adapter,
-                    controller=controller,
-                    task_name=task_name,
-                    episode_id=ep_id,
-                    run_dir=run_dir,
-                    layout_seed=cfg.layouts.seed,
-                    instruction_set=cfg.instruction_set,
-                    rgb_noise=rgb_noise,
-                    save_video=cfg.save_videos,
-                    demo_recorder=demo_recorder,
-                    gpu_energy=gpu_energy,
+                    adapter, controller, cfg, episode_id, run_dir, bank=bank, recorder=recorder, energy=energy
                 )
                 outcomes.append(rec.success)
                 print(
-                    f"[{task_name} ep {ep_id}] success={rec.success} steps={rec.steps} ({rec.wall_seconds:.1f}s)",
+                    f"[{task} ep {episode_id}] success={rec.success} steps={rec.steps} ({rec.wall_seconds:.1f}s)",
                     flush=True,
                 )
         finally:

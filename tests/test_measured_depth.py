@@ -6,7 +6,15 @@ import pytest
 from vpvla.config import EvalConfig, NoiseConfig
 from vpvla.provenance import eval_provenance, file_digest
 from vpvla.scenes import MissingDepth
-from vpvla.scenes.measured_depth import MEASURED, MISSING, UNRESOLVED, DepthPattern, load_bank, rank_map
+from vpvla.scenes.measured_depth import (
+    MEASURED,
+    MISSING,
+    UNRESOLVED,
+    DepthPattern,
+    bank_path,
+    load_bank,
+    rank_map,
+)
 
 
 def test_same_silhouette_preserves_all_foreground_pixels_and_row_order():
@@ -45,18 +53,18 @@ def test_transfer_censors_out_of_range_and_never_fills_missing_simulated_values(
 def test_paired_patterns_need_an_explicit_bank_and_follow_its_assignment(tmp_path, monkeypatch):
     monkeypatch.delenv("VPVLA_DEPTH_BANK", raising=False)
     with pytest.raises(FileNotFoundError, match="VPVLA_DEPTH_BANK"):
-        MissingDepth("paired_signed")
+        bank_path()
     key, name = "NovelCarrotOnTowel-v0/e34/0", "d415_7"
     path = tmp_path / "bank.npz"
     np.savez(path, episodes=[key], frames=[name], rows0=[2], state0=[0, 2], error0=[0, -0.1])
     monkeypatch.setenv("VPVLA_DEPTH_BANK", str(path))
-    bank = load_bank(path)
-    assert set(bank) == {key}
-    fault = MissingDepth("paired_gaps")
-    assert fault.new_episode(key) and fault.measured.name == name
-    assert not fault.new_episode("NovelCarrotInBasket-v0/e34/0") and fault.measured is None
+    assert bank_path() == path.resolve() and set(load_bank(path)) == {key}
+    assert load_bank(path) is load_bank(path)  # read once for all episodes
+    fault = MissingDepth("paired_gaps", key, path)
+    assert fault.missing and fault.measured.name == name
+    assert not MissingDepth("paired_gaps", "NovelCarrotInBasket-v0/e34/0", path).missing
     with pytest.raises(ValueError, match="Missing depth pattern"):
-        fault.new_episode("other/e34/0")
+        MissingDepth("paired_gaps", "other/e34/0", path)
     cfg = EvalConfig(name="test", noise=NoiseConfig(missing_depth="paired_gaps"))
     # This check only needs to see which data files the orchestrator will fingerprint.
     monkeypatch.setattr("vpvla.provenance.provenance", lambda machine, *, files, **_: {"inputs": files})

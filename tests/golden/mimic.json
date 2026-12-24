@@ -173,12 +173,21 @@
     ],
     "source_yaw": 0.0
    },
-   "controller": {
-    "mode": "vla",
-    "policy": "mimic_video",
-    "chunks": 20
+   "depth_faults": {
+    "target_depth_missing": false
    },
-   "schema_version": 2
+   "controller": {
+    "sessions": [
+     {
+      "driver": "mimic",
+      "move": null,
+      "first_step": 0,
+      "steps": 80,
+      "chunks": 20
+     }
+    ]
+   },
+   "schema_version": 3
   },
   "PutCarrotOnPlateInScene-v0/None/1": {
    "episode_key": "PutCarrotOnPlateInScene-v0/None/1",
@@ -210,12 +219,21 @@
     ],
     "source_yaw": 1.570796
    },
-   "controller": {
-    "mode": "vla",
-    "policy": "mimic_video",
-    "chunks": 20
+   "depth_faults": {
+    "target_depth_missing": false
    },
-   "schema_version": 2
+   "controller": {
+    "sessions": [
+     {
+      "driver": "mimic",
+      "move": null,
+      "first_step": 0,
+      "steps": 80,
+      "chunks": 20
+     }
+    ]
+   },
+   "schema_version": 3
   },
   "TwoStepSpoonAndCarrot-v0/None/0": {
    "episode_key": "TwoStepSpoonAndCarrot-v0/None/0",
@@ -266,12 +284,21 @@
      ]
     ]
    },
-   "controller": {
-    "mode": "vla",
-    "policy": "mimic_video",
-    "chunks": 20
+   "depth_faults": {
+    "target_depth_missing": false
    },
-   "schema_version": 2
+   "controller": {
+    "sessions": [
+     {
+      "driver": "mimic",
+      "move": null,
+      "first_step": 0,
+      "steps": 80,
+      "chunks": 20
+     }
+    ]
+   },
+   "schema_version": 3
   },
   "TwoStepSpoonAndCarrot-v0/None/1": {
    "episode_key": "TwoStepSpoonAndCarrot-v0/None/1",
@@ -322,12 +349,21 @@
      ]
     ]
    },
-   "controller": {
-    "mode": "vla",
-    "policy": "mimic_video",
-    "chunks": 20
+   "depth_faults": {
+    "target_depth_missing": false
    },
-   "schema_version": 2
+   "controller": {
+    "sessions": [
+     {
+      "driver": "mimic",
+      "move": null,
+      "first_step": 0,
+      "steps": 80,
+      "chunks": 20
+     }
+    ]
+   },
+   "schema_version": 3
   }
  },
  "gripper": {

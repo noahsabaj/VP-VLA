@@ -154,20 +154,21 @@ def test_instructions_and_noise_determinism() -> None:
     assert instruction_for("default", "PutSpoonOnTableClothInScene-v0") is None
     assert instruction_for("blank", "PutCarrotOnPlateInScene-v0") == ""
 
-    dn1, dn2 = DepthNoise("harsh", seed=0), DepthNoise("harsh", seed=0)
-    dn1.new_episode("PutSpoonOnTableClothInScene-v0/e16/0")
-    dn2.new_episode("PutSpoonOnTableClothInScene-v0/e16/0")
+    dn1, dn2 = (DepthNoise("harsh", "PutSpoonOnTableClothInScene-v0/e16/0") for _ in range(2))
     np.testing.assert_allclose(dn1.pose_error, dn2.pose_error)
     assert np.allclose(dn1.pose_error[:3, :3] @ dn1.pose_error[:3, :3].T, np.eye(3), atol=1e-12)
     depth = np.full((16, 16), 0.7, dtype=np.float64)
     np.testing.assert_allclose(dn1.apply(depth), dn2.apply(depth))
+    assert not np.allclose(dn1.pose_error, DepthNoise("harsh", "PutSpoonOnTableClothInScene-v0/e16/1").pose_error)
+    # The key of an episode seeds its noise as in the recorded runs.
+    np.testing.assert_allclose(dn1.pose_error[:3, 3], [0.00991015, -0.01176829, -0.00571648], atol=1e-8)
     assert sweep_level(0.5) in DepthNoise.LEVELS
 
-    rn1, rn2 = RGBNoise("realistic", seed=0), RGBNoise("realistic", seed=0)
-    rn1.new_episode("ep/0")
-    rn2.new_episode("ep/0")
+    rn1, rn2 = RGBNoise("realistic", "ep/0"), RGBNoise("realistic", "ep/0")
     img = np.full((16, 16, 3), 120, dtype=np.uint8)
     np.testing.assert_array_equal(rn1.apply(img), rn2.apply(img))
+    np.testing.assert_allclose(rn1.gain, [0.99133652, 0.98651197, 0.95457363], atol=1e-8)
+    assert RGBNoise("none", "ep/0").apply(img) is img
 
 
 def test_eval_config_validation_and_serialization(tmp_path) -> None:

@@ -46,15 +46,7 @@ TIMEOUT = 240
 PARALLEL_RUNS = 3
 # The stand-ins that each configured interpreter can import.
 ENVIRONMENTS = {"simpler": "simulator", "starvla": "qwen", "vlm": "qwen", "sam31": "sam31", "mimic": "mimic"}
-TIMING_FIELDS = {
-    "time",
-    "seconds",
-    "wall_seconds",
-    "controller_seconds",
-    "controller_cpu_seconds",
-    "first_look_seconds",
-    "first_look_cpu_seconds",
-}
+TIMING_FIELDS = {"time", "seconds", "cpu_seconds", "wall_seconds", "controller_seconds", "controller_cpu_seconds"}
 
 PLANNER_EXPERIMENT = "w2a_bridge_planner"
 TWO_MOVES, CARROT, REASONING = "TwoStepSpoonAndCarrot-v0", "PutCarrotOnPlateInScene-v0", "NovelNotOrangeOnTowel-v0"
@@ -697,38 +689,47 @@ def test_golden_runs_cover_the_situations_they_are_for() -> None:
         assert {e["success"] for run in runs for e in episodes[run]} == {True, False}, runs
         assert any(e["task"] == TWO_MOVES for run in runs for e in episodes[run]), runs
 
+    def controllers(run: str) -> list[dict[str, Any]]:
+        return [e["controller"] for e in episodes[run]]
+
+    def looks(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        return [s for c in records for s in c["sessions"] if s["driver"] == "planner"]
+
     def choices(run: str) -> set[tuple[str, ...]]:
-        return {tuple(d["choice"] for d in e["controller"]["subtask_decisions"]) for e in episodes[run]}
+        return {tuple(route["choice"] for route in c["routes"]) for c in controllers(run)}
 
     assert choices("selector_episode") == {("planner",), ("vla",)}
     assert choices("selector_moves") >= {("planner", "vla"), ("vla", "planner")}
     assert choices("selector_moves_noise") == {("vla", "vla")}
-    noisy = [e["controller"] for e in episodes["selector_moves_noise"]]
-    assert [p["status"] for c in noisy for p in c["plans"]] == ["Screw", "RRT Failed. Timeout", "Screw", "Success"]
-    assert [c["policy_segments"][0]["end"] for c in noisy] == ["step_limit", "release"]
-
-    def controllers(run: str) -> list[dict[str, Any]]:
-        return [e["controller"] for e in episodes[run]]
+    noisy = controllers("selector_moves_noise")
+    assert [p["status"] for s in looks(noisy) for p in s["plans"]] == [
+        "Screw",
+        "RRT Failed. Timeout",
+        "Screw",
+        "Success",
+    ]
+    assert [c["routes"][0]["end"] for c in noisy] == ["step_limit", "release"]
 
     # The planner hands over with and without the object in the gripper, also after it was tried first.
     empty, holding = controllers("selector_handover"), controllers("selector_handover_holding")
     for runs, held in ((empty, False), (holding, True)):
-        assert {event["holding"] for c in runs for event in c["escalation_events"]} == {held}
-        assert any(d.get("optimistic_try") for c in runs for d in c["subtask_decisions"])
-        assert any(s.get("end") == "release" and s["step_idx"] == 0 for c in runs for s in c["policy_segments"])
+        routes = [route for c in runs for route in c["routes"]]
+        assert {route["handover"]["holding"] for route in routes if "handover" in route} == {held}
+        assert any(route.get("optimistic_try") for route in routes)
+        assert any(route["move"] == 0 and route.get("end") == "release" for route in routes)
 
     # A point of the first frame no longer lies on a cube that was missed, or that an earlier move took away.
-    moves = controllers("planner_three_moves")
-    assert {f["which"] for c in moves for f in c["vlm_plan_sam"] if not f["covers_point"]} == {"grasp", "place"}
-    assert {p["status"] for c in moves for p in c["plans"]} == {"Screw", "Success", "RRT Failed. Timeout"}
-    assert max(c.get("grasp_retries", 0) for c in moves) == 2  # of one that each move may have
-    assert all(c["side_view"]["filled"] for run in ("second_view", "second_view_clear") for c in controllers(run))
+    moves = looks(controllers("planner_three_moves"))
+    assert {f["which"] for s in moves for f in s["sam"] if not f["covers_point"]} == {"grasp", "place"}
+    assert {p["status"] for s in moves for p in s["plans"]} == {"Screw", "Success", "RRT Failed. Timeout"}
+    retries = [[s.get("grasp_retries", 0) for s in c["sessions"]] for c in controllers("planner_three_moves")]
+    assert max(map(sum, retries)) == 2 and max(map(max, retries)) == 1  # each move may have one
+    second_views = [*controllers("second_view"), *controllers("second_view_clear")]
+    assert all(c["sessions"][0]["side_view"]["filled"] for c in second_views)
     assert load_golden("policy_workers")[0]["batched"] == ["vpvla.services.policy"]
-    depth = controllers("depth_noise")
-    assert {c["target_depth_missing"] for c in depth} == {True, False}
-    assert any(c.get("grasp_retries") for c in depth) and any(
-        "depth" in e["model_calls"] for e in episodes["depth_noise"]
-    )
+    assert {e["depth_faults"]["target_depth_missing"] for e in episodes["depth_noise"]} == {True, False}
+    assert any(s.get("grasp_retries") for s in looks(controllers("depth_noise")))
+    assert any("depth" in e["model_calls"] for e in episodes["depth_noise"])
 
 
 def write_golden(names: list[str]) -> None:

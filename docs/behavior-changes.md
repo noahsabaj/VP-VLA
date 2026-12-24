@@ -27,7 +27,8 @@ Archived results, their tables and the published numbers are unchanged, and `scr
 | --- | --- | --- |
 | Points from the VLM plan | The first look and the placement after the lift used them. All other searches took the mask with the highest score. | Retries and later steps use them too. An object may have moved since the plan, so after the first look its point only chooses between similar objects and never lowers the SAM threshold. Plain rule plans have no points and do not change. |
 | Missed grasp with `per_subtask_routing` | An empty close followed by a reopening counted as a finished move. | A grasp counts only from finger readings taken after an executed close. The policy keeps its move until a real release or 55 steps. The archived per-move T5 runs used the old rule and must not be rescored. |
-| `"null"` and `"none"` from the VLM | They went to SAM as object names. | They count as absent. How often this happened was not recorded. |
+| `"null"` and `"none"` from the VLM | They went to SAM as object names. | They count as absent. How often this happened to the policy was not recorded. A VLM plan with such an object or target is not feasible, like one without a name. None of the 24,668 moves in the recorded episodes that were checked has one. |
+| Instruction of an episode | Read again at every step. A change would have restarted the policy in the middle of the episode. | Fixed when the simulator resets. No scene ever changed it. |
 
 ## Fine-tuning and exports
 
@@ -78,6 +79,13 @@ Every `vpvla finetune` launch now runs the [training contract](architecture.md#t
 
 ## Records and timing
 
+- `episodes.jsonl` has record format 3 (`schema_version`). `controller.sessions` has one entry for each planner move and each part that a policy drove, with `driver`, `move`, `first_step` and `steps`.
+  - Plans, features, SAM results (`sam`, before `vlm_plan_sam`), errors, retries and `transit_contact` are in the planner session that they belong to. `placed` in each session replaces `steps_done`. All planner runs have both now, not only those with a VLM plan.
+  - `routes` has one entry for each choice of a selector, with its `handover` and its `end`. It replaces `selector`, `subtask_decisions`, `escalated`, `escalation_events` and `policy_segments`. Steps are counted from 0.
+  - `first_look` holds the seconds and model calls of the first look. `depth_faults`, next to `controller`, holds what the simulated camera lost.
+  - Settings that every record repeated are only in `run.json`: `planner`, `sam_model`, `depth_noise`, `missing_depth`, `action_stride`, `sam_refresh_every` and `action_aggregation`. `command_changes`, `closed_queries` and `later_open` are gone.
+- `ee_path_length` is the planner's path in one session. The old `ee_path_length_planner` joined all moves of an episode, so it also counted the way from one move to the next, even when the policy drove it.
+- `vpvla summarize` and `vpvla compare` still read older `episodes.jsonl` files. A comparison of an older run with a new one needs `--exploratory`, because their code differs. `vpvla selector train` and `vpvla selector eval` refuse planner runs with older records, and `--resume` refuses older runs. Use the commit in the `run.json` of such a run.
 - `model_calls.vla` of mimic-video counts action chunks, for example 20 where it was 81. The client asks the server once for each chunk and no longer at every step. The executed actions do not change.
 - A `policy.mimic_execute` that is longer than the chunk of mimic-video stops the run with an error that says so.
 - mimic-video chunks of several workers are no longer batched. The server had switched that off on GPUs below 60 GB, such as the one of the lab.

@@ -3,14 +3,12 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Sequence
 
 import numpy as np
 
-from vpvla.scenes.noise import DepthNoise
 from vpvla.scenes.specs import quat_mul
 
-from .base import CameraObservation
+from .base import DepthImage
 
 MIN_DEPTH_M = 1e-3
 MAX_DEPTH_M = 2.0
@@ -192,24 +190,15 @@ def _points_in_spheres(pts: np.ndarray, spheres: np.ndarray) -> np.ndarray:
 
 
 class CameraView:
-    """Depth camera frame projected into 3D robot-base coordinates, with sphere-based robot masking."""
+    """Depth picture projected into 3D robot-base coordinates, with sphere-based robot masking."""
 
     def __init__(
         self,
-        cam: CameraObservation,
-        noise: DepthNoise | None = None,
+        image: DepthImage,
         robot_spheres: np.ndarray | None = None,
         ignore_sphere: tuple[np.ndarray, float] | None = None,
-        no_depth_ids: Sequence[int] = (),
     ) -> None:
-        self.depth = np.asarray(cam.depth, dtype=np.float64).copy()
-        self.intrinsic = np.asarray(cam.intrinsic, dtype=np.float64)
-        self.base_from_cam = np.asarray(cam.base_from_cam, dtype=np.float64)
-        if noise is not None and noise.active:
-            self.depth = noise.apply(self.depth)
-            self.base_from_cam = self.base_from_cam @ noise.pose_error
-        if len(no_depth_ids) and cam.actor_seg is not None:
-            self.depth[np.isin(cam.actor_seg, np.asarray(list(no_depth_ids)))] = 0.0
+        self.depth, self.intrinsic, self.base_from_cam = image.depth, image.intrinsic, image.base_from_cam
         self.robot_spheres = robot_spheres
         self.ignore_sphere = ignore_sphere
         self._pixel_points_cache: np.ndarray | None = None

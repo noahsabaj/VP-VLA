@@ -2,8 +2,7 @@
 - Shared-memory (SHM) NumPy IPC encode/decode + leak-free cleanup
 - Dynamic micro-batching RpcServer (policy, VLM) + error isolation
 - VLM deterministic `decompose_task` LRU cache & batched greedy `generate`
-- Lazy `policy.reset()`, Frame-0 VLM handoff, `action_stride`, and `sam_refresh_every`
-- Shared Pinocchio `RobotSpheres`, `MPlibPlanner` screw pre-check, fast float32 `CameraView` & `voxel_downsample`
+- `RobotSpheres`, `MPlibPlanner` screw pre-check, fast float32 `CameraView` & `voxel_downsample`
 - Reversible patcher of the mimic-video checkout
 - Automated 64-ep Pareto sweep winner selection
 """
@@ -13,18 +12,20 @@ from __future__ import annotations
 import asyncio
 import collections
 import gc
+import json
 import os
 import shutil
 import subprocess
 import sys
 import time
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
 import numpy as np
 import pytest
-from helpers import make_obs
+from helpers import make_frame
 
 from scripts.apply_mimic_video_fast_patch import (
     V2W_BATCH_OLD,
@@ -37,12 +38,15 @@ from scripts.apply_mimic_video_fast_patch import (
     check_patches,
     revert_patches,
 )
-from vpvla.controllers.base import CameraObservation, Observation, RobotState, StepAction
+from vpvla.config import EvalConfig, PlannerConfig
+from vpvla.controllers.base import DepthImage, Frame, Ref
 from vpvla.controllers.geometry import CameraView, _points_in_spheres, voxel_downsample
-from vpvla.controllers.motion import MotionExecutor, MPlibPlanner, RobotSpheres, widowx_asset_dir
-from vpvla.controllers.selector import SelectorController, SuccessModel, TwoModelASM
-from vpvla.controllers.vpvla_policy import VpvlaPolicyController
-from vpvla.policy_io import ActionRange
+from vpvla.controllers.motion import SPHERES_JSON, MPlibPlanner, RobotSpheres, widowx_asset_dir
+from vpvla.controllers.perception import ObjectLocalizer
+from vpvla.controllers.selector import first_look, fit_two_model
+from vpvla.controllers.task_planners import parse_vlm_plan, vlm_plan_prompt
+from vpvla.schema import EpisodeRecord
+from vpvla.services.depth import align_monocular_depth
 from vpvla.services.policy import make_policy_handlers
 from vpvla.services.rpc import SHM_NAME_MAX, RpcServer, ShmRecvCache, ShmSendPool, packb, unpackb
 from vpvla.services.vlm import VLMModel, make_vlm_batch_handler, make_vlm_handler
@@ -309,124 +313,12 @@ def test_vlm_decompose_task_lru_cache() -> None:
     assert calls == 1  # second call served directly from cache
 
 
-def _dummy_obs(instruction: str = "put spoon on towel") -> Observation:
-    return make_obs(instruction, gray=0, focal=100.0, camera_x=0.0, ee_xyz=(0.2, 0.0, 0.2))
+def _center_view(**options: Any) -> CameraView:
+    """A camera at the robot's base that looks straight at the scene."""
+    return CameraView(make_frame(focal=100.0, camera_x=0.0).look(), **options)
 
 
-def test_lazy_selector_reset_handoff_action_stride_and_sam_cadence() -> None:
-    # Build minimal policy mocks
-    vlm_calls = {"decompose": 0, "detect": 0}
-    sam_calls = {"n": 0}
-    pol_calls = {"n": 0}
-
-    class FakeVLMClient:
-        def decompose_task(self, task):
-            vlm_calls["decompose"] += 1
-            return ["pick spoon", "place spoon on towel"]
-
-        def detect_subtask(self, **kwargs):
-            vlm_calls["detect"] += 1
-            return {"decision": "continue", "target_object": "spoon", "target_location": "towel"}
-
-    class FakeSAMClient:
-        def segment_many(self, image, prompts, threshold=0.5, mask_threshold=0.5):
-            sam_calls["n"] += 1
-            h, w = image.shape[:2]
-            m = np.zeros((1, h, w), dtype=np.uint8)
-            m[0, 5:10, 5:10] = 1
-            res = {
-                "masks": m,
-                "boxes": np.array([[5, 5, 10, 10]], dtype=np.float32),
-                "scores": np.array([0.9], dtype=np.float32),
-            }
-            return [res for _ in prompts]
-
-        def segment(self, image, prompt, threshold=0.5, mask_threshold=0.5):
-            return self.segment_many(image, [prompt], threshold, mask_threshold)[0]
-
-    class FakePolicyClient:
-        def predict(self, example):
-            pol_calls["n"] += 1
-            # Return 7-step chunk keeping gripper OPEN (>0.5) so stride executes cleanly
-            chunk = np.zeros((7, 7), dtype=np.float32)
-            chunk[:, 0] = 0.1
-            chunk[:, 6] = 1.0
-            return chunk
-
-    norm_stats = {
-        "q01": np.full(7, -1.0),
-        "q99": np.full(7, 1.0),
-        "mask": np.ones(7, dtype=bool),
-    }
-
-    # Test 1: action_stride=3 and sam_refresh_every=2 across 6 steps -> 2 policy calls, 1 SAM call!
-    pol = VpvlaPolicyController(
-        ActionRange.of(norm_stats),
-        FakePolicyClient(),  # type: ignore[arg-type]
-        FakeSAMClient(),  # type: ignore[arg-type]
-        FakeVLMClient(),  # type: ignore[arg-type]
-        action_stride=3,
-        sam_refresh_every=2,
-    )
-    obs = _dummy_obs()
-    pol.reset("task/0", obs.instruction)
-    for _ in range(6):
-        pol.step(obs)
-    assert pol_calls["n"] == 2  # steps 0 and 3 (3 steps per chunk!)
-    assert sam_calls["n"] == 1  # policy query 0 only; query 1 reuses cached overlay
-    assert vlm_calls["decompose"] == 1
-    assert vlm_calls["detect"] == 1
-
-    # Test 2: Selector lazy reset (planner chosen -> policy.reset NEVER called!)
-    vlm_calls["decompose"] = 0
-    vlm_calls["detect"] = 0
-    pol_calls["n"] = 0
-    sam_calls["n"] = 0
-
-    class FakePlanner:
-        def __init__(self, plan_ok: bool) -> None:
-            self.plan_ok = plan_ok
-
-        def reset(self, key, instr):
-            pass
-
-        def first_look(self, obs):
-            return {
-                "plans": [{"success": self.plan_ok, "ee_path_length": 0.2, "ee_straight_length": 0.2}],
-                "features": {"grasp_turn_rad": 0.0, "grasp_reach_m": 0.2},
-                "vlm_plan": {"feasible": True, "steps": [{"object": "spoon", "target": "towel"}]},
-            }
-
-        def step(self, obs):
-            return SimpleNamespace(world_vector=np.zeros(3), rot_axangle=np.zeros(3), gripper=1.0, terminate=True)
-
-        def finish_episode(self, s, info):
-            return {"mode": "planner"}
-
-    pm = SuccessModel(["plan_ok"], tasks=[])
-    pm.model.mean, pm.model.std, pm.model.w, pm.model.b = np.array([0.5]), np.array([0.5]), np.array([5.0]), 0.0
-    vm = SuccessModel(["grasp_reach_m"], tasks=[])
-    vm.model.mean, vm.model.std, vm.model.w, vm.model.b = np.array([0.2]), np.array([1.0]), np.array([0.0]), 0.0
-    asm = TwoModelASM(pm, vm)
-
-    # Planner wins -> ZERO VLM decompose/detect calls on policy!
-    sel_plan = SelectorController(FakePlanner(True), pol, asm, handoff_first_look=True)  # type: ignore[arg-type]
-    sel_plan.reset("task/0", obs.instruction)
-    sel_plan.step(obs)
-    assert sel_plan.choice == "planner"
-    assert vlm_calls["decompose"] == 0 and vlm_calls["detect"] == 0
-
-    # VLA wins with handoff_first_look=True -> ZERO duplicate VLM decompose or frame-0 detect calls!
-    sel_vla = SelectorController(FakePlanner(False), pol, asm, handoff_first_look=True)  # type: ignore[arg-type]
-    sel_vla.reset("task/1", obs.instruction)
-    sel_vla.step(obs)
-    assert sel_vla.choice == "vla"
-    assert vlm_calls["decompose"] == 0
-    assert vlm_calls["detect"] == 0
-    assert pol._handoff_used is True
-
-
-def test_geometry_float32_voxel_downsample_and_shared_robot_spheres() -> None:
+def test_geometry_float32_voxel_downsample_and_robot_spheres() -> None:
     pts = np.array(
         [[0.001, 0.001, 0.001], [0.004, 0.002, 0.003], [0.025, 0.015, 0.005], [0.026, 0.016, 0.006]],
         dtype=np.float32,
@@ -434,37 +326,51 @@ def test_geometry_float32_voxel_downsample_and_shared_robot_spheres() -> None:
     down = voxel_downsample(pts, 0.01)
     assert len(down) == 2
 
-    obs = _dummy_obs()
-    spheres = np.array([[0.0, 0.0, 0.5, 0.05]], dtype=np.float32)
-    view = CameraView(obs.camera, robot_spheres=spheres)
+    view = _center_view(robot_spheres=np.array([[0.0, 0.0, 0.5, 0.05]], dtype=np.float32))
     cloud = view.obstacle_cloud(voxel=0.01, workspace=((-1.0, -1.0, -1.0), (1.0, 1.0, 1.0)))
     assert cloud.dtype == np.float32
     assert len(cloud) > 0
     # Center pixel (0, 0, 0.5) was inside the robot sphere so it must be filtered out
     assert float(np.linalg.norm(cloud - np.array([0.0, 0.0, 0.5]), axis=1).min()) >= 0.049
 
-    # Shared Pinocchio planner injection into RobotSpheres + MPlibPlanner screw pre-check
-    fake_mplib = SimpleNamespace(
-        user_link_names=["ee_gripper_link"],
-        update_point_cloud=lambda c, resolution=0.01: None,
-        plan_screw=lambda goal, q, time_step=0.1: {"status": "Success", "position": np.zeros((3, 8))},
-        plan_pose=lambda *a, **kw: {"status": "Failed"},
+
+@pytest.mark.parametrize(("precheck", "straight"), [(True, True), (True, False), (False, True)])
+def test_mplib_searches_for_a_way_only_without_a_straight_one(tmp_path, monkeypatch, precheck, straight) -> None:
+    searched = []
+
+    class Planner:
+        def __init__(self, urdf: str, move_group: str) -> None:
+            assert Path(urdf).name == "wx250s.urdf"
+            self.user_link_names = [move_group, "wrist_link"]
+            self.pinocchio_model = SimpleNamespace(
+                compute_forward_kinematics=lambda q: None, get_link_pose=lambda i: SimpleNamespace(p=q3, q=q4)
+            )
+
+        def update_point_cloud(self, cloud: np.ndarray, resolution: float) -> None:
+            self.cloud = cloud
+
+        def plan_screw(self, goal: Any, q: np.ndarray, time_step: float) -> dict[str, Any]:
+            return {"status": "Success", "position": np.zeros((3, 8))} if straight else {"status": "screw plan failed"}
+
+        def plan_pose(self, goal: Any, q: np.ndarray, time_step: float, planning_time: float) -> dict[str, Any]:
+            searched.append(planning_time)
+            return {"status": "Success", "position": np.zeros((5, 8))}
+
+    q3, q4 = np.array([0.1, 0.0, 0.2]), np.array([1.0, 0.0, 0.0, 0.0])
+    mplib = SimpleNamespace(Planner=Planner, Pose=lambda p, q: (p, q), set_global_seed=lambda seed: None)
+    monkeypatch.setitem(sys.modules, "mplib", mplib)
+    monkeypatch.setenv("SIMPLERENV_PATH", str(_fake_simulator(tmp_path / "sim", 1)))
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    planner = MPlibPlanner(PlannerConfig(planning_time=0.5, use_screw_precheck=precheck))
+    found = planner.plan(np.zeros(8), np.r_[0.2, 0.0, 0.2, q4], _center_view())
+    assert found.success and (found.status, len(found.path)) == (
+        ("Screw", 3) if precheck and straight else ("Success", 5)
     )
-    rs = RobotSpheres(mplib_planner=fake_mplib)
-    assert rs._planner is fake_mplib
-
-    mp = object.__new__(MPlibPlanner)
-    mp._mplib = SimpleNamespace(Pose=lambda p, q: (p, q))
-    mp.planner = fake_mplib
-    mp.planning_time = 0.5
-    mp.use_screw_precheck = True
-    res = mp.plan(np.zeros(8), np.array([0.2, 0.0, 0.2, 1.0, 0.0, 0.0, 0.0]), view)
-    assert res.success and res.status == "Screw"
-    assert res.path is not None and res.path.shape == (3, 6)
-
-    # MotionExecutor reuses MPlibPlanner's planner handle instead of creating a second one
-    ex = MotionExecutor(planner=mp, robot_spheres=rs)
-    assert ex.robot_spheres._planner is mp.planner
+    assert searched == ([] if precheck and straight else [0.5]) and found.path.shape[1] == 6
+    # The spheres of the arm are placed by the same model, and each is 2 cm larger than the link that it covers.
+    links = json.loads(SPHERES_JSON.read_text())["wrist_link"]
+    expected = [[*(np.array(s["center"]) + q3), s["radius"] + 0.02] for s in links]
+    np.testing.assert_allclose(RobotSpheres(planner.planner)(np.zeros(8)), expected)
 
 
 @pytest.mark.parametrize("dtype", [np.float32, np.float64])
@@ -604,25 +510,19 @@ def test_mimic_video_patcher(tmp_path: Path) -> None:
     assert np.abs(scaled - original).max() < 2e-7
 
 
-def test_t2_order_prompt_smart_retry_and_obstacle_cloud_cache() -> None:
-    from vpvla.controllers.perception import LocatedObject
-    from vpvla.controllers.planner import PickAndPlaceController
-    from vpvla.controllers.task_planners import parse_vlm_plan, vlm_plan_prompt
-
+def test_t2_order_prompt_and_obstacle_cloud_cache() -> None:
     prompt = vlm_plan_prompt("the plate should get the carrot")
     assert "BEFORE" in prompt and '"summary"' in prompt
-    parsed = parse_vlm_plan(
+    (move,), error = parse_vlm_plan(
         '{"feasible": true, "summary": "carrot -> plate", '
         '"steps": [{"object": "carrot", "object_point": [200, 300], "target": "plate", "target_point": [700, 300]}]}',
         640,
         480,
     )
-    assert parsed.feasible and len(parsed.steps) == 1
-    assert parsed.steps[0].object_name == "carrot" and parsed.steps[0].target_name == "plate"
+    assert error is None and (move.object.phrase, move.target.phrase) == ("carrot", "plate")
 
     # Obstacle cloud cache returns identical array instance on repeated calls and clears on fill_missing_depth
-    obs = _dummy_obs()
-    view = CameraView(obs.camera)
+    view = _center_view()
     c1 = view.obstacle_cloud(voxel=0.01, workspace=((-1.0, -1.0, -1.0), (1.0, 1.0, 1.0)))
     c2 = view.obstacle_cloud(voxel=0.01, workspace=((-1.0, -1.0, -1.0), (1.0, 1.0, 1.0)))
     assert c1 is c2
@@ -630,23 +530,8 @@ def test_t2_order_prompt_smart_retry_and_obstacle_cloud_cache() -> None:
     c3 = view.obstacle_cloud(voxel=0.01, workspace=((-1.0, -1.0, -1.0), (1.0, 1.0, 1.0)))
     assert c3 is not c1
 
-    # Smart retry perturbs grasp center along major axis and flips sign across attempts
-    pts_xy = np.column_stack([np.linspace(-0.04, 0.04, 40), np.linspace(-0.005, 0.005, 40)])
-    loc = LocatedObject(center=np.array([0.2, 0.0]), top=0.05, bottom=0.01, points_xy=pts_xy)
-    ctrl = PickAndPlaceController(
-        motion=SimpleNamespace(reset_state=lambda: None, planner=SimpleNamespace(name="fake")),  # type: ignore[arg-type]
-        localizer=SimpleNamespace(sam_model=None),  # type: ignore[arg-type]
-    )
-    off1 = ctrl._retry_offset_xy(loc, 1)
-    off2 = ctrl._retry_offset_xy(loc, 2)
-    assert abs(off1[0]) > 0.01 and abs(off1[1]) < 0.003
-    np.testing.assert_allclose(off1, -off2, atol=1e-9)
-
 
 def test_monocular_depth_alignment_and_localizer() -> None:
-    from vpvla.controllers.perception import ObjectLocalizer
-    from vpvla.services.depth import align_monocular_depth
-
     h, w = 48, 64
     yy, xx = np.mgrid[0:h, 0:w].astype(np.float64)
     true_depth = 0.6 + 0.005 * yy + 0.002 * xx
@@ -676,27 +561,14 @@ def test_monocular_depth_alignment_and_localizer() -> None:
             depth_calls["n"] += 1
             return mono_disp.astype(np.float32)
 
-    cam = CameraObservation(
-        rgb=np.zeros((h, w, 3), dtype=np.uint8),
-        depth=sensor,
-        intrinsic=np.array([[200.0, 0.0, w / 2.0], [0.0, 200.0, h / 2.0], [0.0, 0.0, 1.0]]),
-        base_from_cam=np.eye(4),
-    )
-    obs = Observation(
-        rgb=cam.rgb,
-        camera=cam,
-        robot=RobotState(
-            qpos=np.zeros(8),
-            ee_pose=np.array([0.2, 0.0, 0.2, 1.0, 0.0, 0.0, 0.0]),
-            target_pose=np.array([0.2, 0.0, 0.2, 1.0, 0.0, 0.0, 0.0]),
-            finger_mean=0.037,
-        ),
-        instruction="put spoon on towel",
-    )
-    view = CameraView(cam)
-    loc = ObjectLocalizer(sam_client=FakeSAM(), depth_client=FakeDepthClient())
+    intrinsic = np.array([[200.0, 0.0, w / 2.0], [0.0, 200.0, h / 2.0], [0.0, 0.0, 1.0]])
+    picture = DepthImage(sensor, intrinsic, np.eye(4))
+    frame: Frame = replace(make_frame(), rgb=np.zeros((h, w, 3), dtype=np.uint8), look=lambda: picture)
+    localizer = ObjectLocalizer(FakeSAM(), FakeDepthClient(), EvalConfig("x"))  # type: ignore[arg-type]
     feats: dict[str, Any] = {}
-    found = loc.locate(obs, view, "spoon", "grasp", features_out=feats)
+    found = localizer.locate(
+        frame, CameraView(frame.look()), Ref("spoon"), "grasp", truth=None, features=feats, sam_log=[]
+    )
     assert found is not None
     assert depth_calls["n"] == 1
     assert feats["grasp_valid_depth_frac"] == pytest.approx(0.0)
@@ -705,15 +577,23 @@ def test_monocular_depth_alignment_and_localizer() -> None:
 
 
 def test_selector_picks_the_candidate_features_that_separate_noisy_depth() -> None:
-    from vpvla.controllers.selector import fit_two_model
-    from vpvla.schema import EpisodeRecord
-
     rng = np.random.default_rng(0)
     recs: list[EpisodeRecord] = []
     y_vla: list[float] = []
     for i in range(40):
         noisy = i >= 20
         rough = float(0.18 + rng.uniform(0.0, 0.04)) if noisy else float(0.005 + rng.uniform(0.0, 0.004))
+        look = {
+            "plans": [{"success": True, "ee_path_length": 0.25, "ee_straight_length": 0.22}],
+            "features": {
+                "grasp_valid_depth_frac": 1.0,
+                "place_valid_depth_frac": 1.0,
+                "grasp_depth_roughness_rel": rough,
+                "place_depth_roughness_rel": rough,
+                "grasp_turn_rad": 0.1,
+                "grasp_reach_m": 0.2,
+            },
+        }
         recs.append(
             EpisodeRecord(
                 episode_key=f"PutSpoonOnTableClothInScene-v0/e11/{i}",
@@ -725,24 +605,7 @@ def test_selector_picks_the_candidate_features_that_separate_noisy_depth() -> No
                 success=not noisy,
                 steps=20,
                 wall_seconds=3.0,
-                controller={
-                    "plans": [{"success": True, "ee_path_length": 0.25, "ee_straight_length": 0.22}],
-                    "features": {
-                        "grasp_valid_depth_frac": 1.0,
-                        "place_valid_depth_frac": 1.0,
-                        "grasp_depth_roughness_rel": rough,
-                        "place_depth_roughness_rel": rough,
-                        "grasp_depth_roughness": rough * 0.05,
-                        "place_depth_roughness": rough * 0.05,
-                        "grasp_depth_spread": rough * 0.2,
-                        "grasp_grip_margin": 0.5,
-                        "pregrasp_corridor_points": 0,
-                        "grasp_sam3_score": 0.9,
-                        "place_sam3_score": 0.9,
-                        "grasp_turn_rad": 0.1,
-                        "grasp_reach_m": 0.2,
-                    },
-                },
+                controller={"task_source": "rule", "vlm_plan_feasible": True, "sessions": [look]},
             )
         )
         y_vla.append(0.8)
@@ -755,311 +618,5 @@ def test_selector_picks_the_candidate_features_that_separate_noisy_depth() -> No
         task_columns=[],
     )
     assert "grasp_depth_roughness_rel" in asm.planner.features
-    assert asm.decide(recs[0].controller, recs[0].task)["choice"] == "planner"
-    assert asm.decide(recs[-1].controller, recs[-1].task)["choice"] == "vla"
-
-
-def test_per_move_routing_hands_over_on_failure_and_goes_back_to_the_planner() -> None:
-    from vpvla.controllers.task_planners import MoveStep
-
-    pm = SuccessModel(["plan_ok"], tasks=[])
-    pm.model.mean, pm.model.std, pm.model.w, pm.model.b = np.array([0.5]), np.array([0.5]), np.array([4.0]), -0.2
-    vm = SuccessModel(["grasp_reach_m"], tasks=[])
-    vm.model.mean, vm.model.std, vm.model.w, vm.model.b = np.array([0.2]), np.array([1.0]), np.array([0.0]), 0.1
-    asm = TwoModelASM(pm, vm)
-
-    # 1. The planner tries first, fails with 'grasp missed', and the policy continues the move.
-    class FailingPlanner:
-        def __init__(self) -> None:
-            self.pause_between_steps = False
-            self.steps = [MoveStep("spoon", "towel")]
-            self.step_index = 0
-            self.phase = "transit_pregrasp"
-            self.stats: dict[str, Any] = {"mode": "planner", "plans": [{"success": True}], "features": {}}
-            self.ticks = 0
-
-        @property
-        def runtime_failure(self) -> str | None:
-            return str(self.stats["failure"]) if self.phase == "done" and self.stats.get("failure") else None
-
-        def is_holding(self, obs: Observation) -> bool:
-            return False
-
-        def reset(self, key: str, instr: str) -> None:
-            self.ticks = 0
-            self.phase = "transit_pregrasp"
-            self.stats = {"mode": "planner", "plans": [{"success": True}], "features": {}}
-
-        def first_look(self, obs: Observation) -> dict[str, Any]:
-            return self.stats
-
-        def step(self, obs: Observation) -> StepAction:
-            self.ticks += 1
-            if self.ticks >= 2:
-                self.phase = "done"
-                self.stats["failure"] = "grasp missed"
-                return StepAction(np.zeros(3), np.zeros(3), 1.0, terminate=True)
-            return StepAction(np.array([0.01, 0.0, 0.0]), np.zeros(3), 1.0, terminate=False)
-
-        def finish_episode(self, s: bool, info: dict[str, Any]) -> dict[str, Any]:
-            return dict(self.stats)
-
-    class RecordingPolicy:
-        def __init__(self) -> None:
-            self.subtask_resets: list[tuple[str, str, str | None, bool]] = []
-            self.steps = 0
-
-        def reset(self, key: str, instr: str) -> None:
-            pass
-
-        def reset_for_subtask(self, key, atomic, obj, tgt, frame, *, holding=False):
-            self.subtask_resets.append((atomic, obj, tgt, holding))
-
-        def step(self, obs: Observation) -> StepAction:
-            self.steps += 1
-            # Grasp on step 1 (gripper=-1), release on steps 2..4 (gripper=+1)
-            grip = -1.0 if self.steps == 1 else 1.0
-            return StepAction(np.array([0.0, 0.02, 0.0]), np.zeros(3), grip, terminate=False)
-
-        def finish_episode(self, s: bool, info: dict[str, Any]) -> dict[str, Any]:
-            return {"mode": "vla", "steps": self.steps}
-
-    obs = _dummy_obs("put spoon on towel")
-    pol = RecordingPolicy()
-    sel = SelectorController(FailingPlanner(), pol, asm, per_subtask_routing=True)  # type: ignore[arg-type]
-    sel.reset("task/0", obs.instruction)
-    a1 = sel.step(obs)
-    assert sel.choice == "planner" and not a1.terminate
-    a2 = sel.step(obs)  # planner hits 'grasp missed' -> immediately escalates to VLA instead of terminating!
-    assert sel.escalated is True and sel.choice == "vla" and not a2.terminate
-    assert pol.steps == 1 and len(sel.escalation_events) == 1
-    fin = sel.finish_episode(True, {})
-    assert fin["escalated"] is True and fin["escalation_events"][0]["reason"] == "grasp missed"
-
-    # 2. Per-subtask mixed execution: MoveStep 0 goes to VLA (plan_ok=False), completes grasp->release,
-    #    then MoveStep 1 inspects live frame (plan_ok=True) and hands off back to Planner!
-    class TwoStepPlanner:
-        def __init__(self) -> None:
-            self.pause_between_steps = False
-            self.steps = [MoveStep("spoon", "towel"), MoveStep("carrot", "plate")]
-            self.step_index = 0
-            self.phase = "start"
-            self.stats: dict[str, Any] = {}
-            self.planner_steps = 0
-
-        @property
-        def runtime_failure(self) -> str | None:
-            return None
-
-        def reset(self, key: str, instr: str) -> None:
-            self.step_index = 0
-            self.phase = "start"
-
-        def first_look(self, obs: Observation) -> dict[str, Any]:
-            # Step 0 has bad depth (plan_ok=False) -> routes to VLA!
-            self.stats = {"plans": [{"success": False}], "features": {"grasp_reach_m": 0.2}}
-            return self.stats
-
-        def inspect_step(self, obs: Observation, step_index: int) -> dict[str, Any]:
-            assert obs.instruction == "post-release observation"
-            self.step_index = step_index
-            self.phase = "transit_pregrasp"
-            # Step 1 has clean depth (plan_ok=True) -> routes back to Planner!
-            return {"plans": [{"success": True}], "features": {"grasp_reach_m": 0.2}}
-
-        def step(self, obs: Observation) -> StepAction:
-            self.planner_steps += 1
-            return StepAction(np.array([0.01, 0.0, 0.0]), np.zeros(3), 1.0, terminate=False)
-
-        def finish_episode(self, s: bool, info: dict[str, Any]) -> dict[str, Any]:
-            return {"mode": "planner"}
-
-    p2 = TwoStepPlanner()
-    pol2 = RecordingPolicy()
-    sel2 = SelectorController(p2, pol2, asm, per_subtask_routing=True)  # type: ignore[arg-type]
-    assert p2.pause_between_steps is True
-    sel2.reset("novel/0", "put spoon on towel and put carrot on plate")
-    # 4 VLA steps: 1 closed grasp + 3 open ticks -> hands off to Step 1!
-    for _ in range(4):
-        sel2.step(obs)
-    assert sel2.choice == "vla"
-    sel2.step(_dummy_obs("post-release observation"))
-    assert sel2.choice == "planner"
-    assert [d["choice"] for d in sel2.subtask_decisions] == ["vla", "planner"]
-    assert pol2.subtask_resets[0][:3] == ("put the spoon on the towel", "spoon", "towel")
-    assert p2.planner_steps == 1
-
-
-@pytest.mark.parametrize("mode", ["atomic", "episode"])
-def test_selector_preserves_handoff_through_the_real_policy(mode: str) -> None:
-    from vpvla.controllers.task_planners import MoveStep
-
-    instruction = "put the yellow cube on the plate, then stack the green cube on it"
-    obs = _dummy_obs(instruction)
-    messages = []
-
-    def predict(example):
-        messages.append(example["lang"])
-        return np.ones((7, 7), dtype=np.float32)
-
-    policy = VpvlaPolicyController(
-        ActionRange.of({"q01": -np.ones(7), "q99": np.ones(7)}),
-        SimpleNamespace(predict=predict),  # type: ignore[arg-type]
-    )
-    planner = SimpleNamespace(
-        steps=[MoveStep("yellow cube", "plate"), MoveStep("green cube", "yellow cube")],
-        step_index=0,
-        reset=lambda *_: None,
-        first_look=lambda *_: {"plans": [{"success": False}]},
-        finish_episode=lambda *_: {},
-    )
-    selector = SelectorController(
-        planner,
-        policy,
-        SimpleNamespace(decide=lambda *_, **kw: {"choice": "vla"}),
-        per_subtask_routing=True,
-        subtask_prompt=mode,
-    )
-    selector.reset("task/e27/0", instruction)
-    for _ in range(3):
-        selector.step(obs)
-    expected = "put the yellow cube on the plate" if mode == "atomic" else instruction
-    assert len(messages) == 3 and all(text.endswith(expected) for text in messages)
-    stats = selector.finish_episode(False, {})
-    assert stats["policy_data"]["handoff_used"]
-    assert stats["policy_segments"][0]["instruction"] == expected
-    assert stats["policy_segments"][0]["steps"] == 3
-    assert obs.instruction == instruction
-    # Whole-episode selectors must not turn a multi-move command into just its first move.
-    whole = SelectorController(planner, policy, selector.asm, handoff_first_look=False)
-    whole.reset("task/e27/1", instruction)
-    whole.step(obs)
-    assert messages[-1].endswith(instruction) and not policy._handoff_used
-
-
-class _MovesPlanner:
-    """Two known moves. `failure` ends the planner on its first step, at move `step_index`."""
-
-    pause_between_steps = False
-
-    def __init__(self, *, step_index: int = 0, failure: str | None = None, holding: bool = False) -> None:
-        from vpvla.controllers.task_planners import MoveStep
-
-        self.steps = [MoveStep("a", "b"), MoveStep("c", "d")]
-        self.step_index, self.runtime_failure, self.holding = step_index, failure, holding
-        self.stats: dict[str, Any] = {"plans": [{"success": True}]}
-
-    def reset(self, key: str, instruction: str) -> None:
-        pass
-
-    def first_look(self, obs: Observation) -> dict[str, Any]:
-        return self.stats
-
-    def inspect_step(self, obs: Observation, step_index: int) -> dict[str, Any]:
-        self.step_index = step_index
-        return self.stats
-
-    def is_holding(self, obs: Observation) -> bool:
-        return self.holding
-
-    def step(self, obs: Observation) -> StepAction:
-        return StepAction.hold()
-
-    def finish_episode(self, success: bool, info: dict[str, Any]) -> dict[str, Any]:
-        return {}
-
-
-class _RecordingServers:
-    """Policy, SAM and VLM in one fake. The policy commands `opens` one value per query, repeating the last."""
-
-    def __init__(self, *opens: float, **answer: Any) -> None:
-        self.opens, self.answer = opens, answer
-        self.policy_calls = 0
-        self.prompts: list[list[str]] = []
-        self.subtasks: list[tuple[str, str | None]] = []
-
-    def predict(self, example: dict[str, Any]) -> np.ndarray:
-        value = self.opens[min(self.policy_calls, len(self.opens) - 1)]
-        self.policy_calls += 1
-        return np.full((7, 7), value, dtype=np.float32)
-
-    def segment_many(self, image: np.ndarray, prompts: list[str], **_kw: Any) -> list[dict[str, Any]]:
-        self.prompts.append(list(prompts))
-        return [{} for _ in prompts]
-
-    def segment(self, image: np.ndarray, prompt: str, **_kw: Any) -> dict[str, Any]:
-        return self.segment_many(image, [prompt])[0]
-
-    def decompose_task(self, task: str) -> list[str]:
-        return []
-
-    def detect_subtask(self, **kwargs: Any) -> dict[str, Any]:
-        self.subtasks.append((kwargs["current_subtask"], kwargs["next_subtask"]))
-        return self.answer
-
-    def policy(self) -> VpvlaPolicyController:
-        return VpvlaPolicyController(
-            ActionRange.of({"q01": -np.ones(7), "q99": np.ones(7)}),
-            self,  # type: ignore[arg-type]
-            self,  # type: ignore[arg-type]
-            self,  # type: ignore[arg-type]
-            action_ensemble=False,
-        )
-
-
-def _selector(planner: _MovesPlanner, policy: Any, choice: str, **options: Any) -> SelectorController:
-    asm = SimpleNamespace(decide=lambda *_, **_kw: {"choice": choice})
-    selector = SelectorController(planner, policy, asm, **options)  # type: ignore[arg-type]
-    selector.reset("task/e27/0", "put a on b and c on d")
-    return selector
-
-
-def test_missed_grasp_keeps_the_policy_on_its_move() -> None:
-    servers = _RecordingServers(1.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0, 0.0, 0.0, 1.0)
-    planner = _MovesPlanner()
-    selector = _selector(planner, servers.policy(), "vla", per_subtask_routing=True)
-    # The fingers close on nothing, which only the frame after the last close shows. They reopen, then close on the
-    # object and release it.
-    for finger in (0.037, 0.037, 0.029, 0.021, 0.002, 0.037, 0.037, 0.037, 0.037, 0.025, 0.025, 0.037, 0.037):
-        selector.step(make_obs("put a on b and c on d", finger_mean=finger))
-        assert planner.step_index == 0
-    assert selector.policy_segments[0]["end"] == "release" and selector.policy_segments[0]["steps"] == 13
-    selector.step(make_obs("put a on b and c on d"))
-    assert planner.step_index == 1
-
-
-def test_policy_that_takes_over_a_held_object_finishes_the_move_by_releasing_it() -> None:
-    planner = _MovesPlanner(failure="place plan failed", holding=True)
-    policy = _RecordingServers(1.0).policy()
-    selector = _selector(planner, policy, "planner", per_subtask_routing=True)
-    for finger in (0.025, 0.037, 0.037):
-        selector.step(make_obs("put a on b and c on d", finger_mean=finger))
-    assert selector.policy_segments[0] | {"holding": True, "end": "release", "steps": 3} == selector.policy_segments[0]
-
-
-def test_policy_segments_count_every_query_of_the_episode() -> None:
-    servers = _RecordingServers(0.0, 0.0, 1.0)
-    selector = _selector(_MovesPlanner(), servers.policy(), "vla", per_subtask_routing=True)
-    for _ in range(8):
-        selector.step(make_obs("put a on b and c on d", finger_mean=0.025))
-    out = selector.finish_episode(True, {})
-    assert [s["policy_queries"] for s in out["policy_segments"]] == [5, 3]
-    assert sum(s["policy_queries"] for s in out["policy_segments"]) == servers.policy_calls
-    assert sum(s["sam_queries"] for s in out["policy_segments"]) == len(servers.prompts)
-    assert out["policy_data"]["policy_queries"] == 3
-
-
-@pytest.mark.parametrize("missing", ["target_object", "target_location"])
-@pytest.mark.parametrize("absent", ["null", "None", " NULL ", None])
-def test_absent_names_never_reach_sam(absent: str | None, missing: str) -> None:
-    text = "put the carrot on the plate"
-    answer = {"target_object": "carrot", "target_location": "plate", missing: absent}
-    servers = _RecordingServers(1.0, decision="continue", **answer)
-    policy = servers.policy()
-    policy.reset("ep/0", text)
-    policy.step(make_obs(text))
-    step = {"object": answer["target_object"], "target": answer["target_location"]}
-    first_look = {"vlm_plan": {"feasible": True, "steps": [step]}}
-    policy.reset_with_first_look("ep/1", text, first_look, make_obs(text).rgb)
-    policy.step(make_obs(text))
-    assert servers.prompts == [["carrot"] if missing == "target_location" else ["carrot", "plate"]] * 2
+    assert asm.decide(first_look(recs[0].controller), recs[0].task, "")["choice"] == "planner"
+    assert asm.decide(first_look(recs[-1].controller), recs[-1].task, "")["choice"] == "vla"

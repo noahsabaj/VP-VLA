@@ -10,15 +10,18 @@ from __future__ import annotations
 import hashlib
 import json
 import tempfile
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 import numpy as np
+from helpers import make_frame
 from test_end_to_end import GOLDEN, differences, rounded
 
 from vpvla.controllers.base import GRIPPER_CLOSED, GRIPPER_OPEN, StepAction
-from vpvla.training import DemoRecorder, discover_demos, export_lerobot, export_mimic, filter_demos
-from vpvla.training.export_mimic import HEIGHT, WIDTH
+from vpvla.training.demos import DemoRecorder, discover_demos, filter_demos
+from vpvla.training.export_lerobot import export_lerobot
+from vpvla.training.export_mimic import HEIGHT, WIDTH, export_mimic
 
 SPOON, TOWEL = "bridge_spoon_generated_modified", "table_cloth_generated_shorter"
 CARROT, PLATE = "bridge_carrot_generated_modified", "bridge_plate_objaverse_larger"
@@ -33,9 +36,18 @@ def _record(
     recorder = DemoRecorder(root, write_video=lambda path, frames, fps: pictures.append((Path(path), frames)))
     recorder.start(key, env_name=key.split("/")[0], objects=objects, goals=goals)
     places = np.array([[0.05 + 0.1 * i, 0.05 + 0.05 * i, 0.02] for i in range(len(objects))])
+    action = None
     for step, (grip, moving) in enumerate(zip(grips, carried, strict=True)):
         if moving != "-":
             places[int(moving)] += (0.02, 0.01, 0.0)
+        half_turn = 0.02 * step
+        frame = make_frame(
+            step,
+            last=action,
+            ee_xyz=(0.2 + 0.01 * step, 0.0, 0.1),
+            ee_quat=(np.cos(half_turn), 0.0, 0.0, np.sin(half_turn)),
+            fingers=0.025 if grip == "c" else 0.037,
+        )
         action = StepAction(
             world_vector=np.array([0.02, 0.01, -0.001 * step]),
             rot_axangle=np.array([0.0, 0.1 * (step % 3), 0.05]),
@@ -46,13 +58,10 @@ def _record(
             if step % 7 != i:  # each object is hidden now and then
                 row, column = round(1000 * y), round(1000 * x)
                 numbers[row : row + BLOCK, column : column + BLOCK] = i + 1
-        half_turn = 0.02 * step
         recorder.add(
-            np.full((HEIGHT, WIDTH, 3), 8 * step, np.uint8),
-            np.array([0.2 + 0.01 * step, 0.0, 0.1, np.cos(half_turn), 0.0, 0.0, np.sin(half_turn)]),
+            replace(frame, rgb=np.full((HEIGHT, WIDTH, 3), 8 * step, np.uint8)),
             action,
             instruction,
-            fingers=np.full(2, 0.025 if grip == "c" else 0.037),
             object_map=numbers,
             object_xyz=places,
         )

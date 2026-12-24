@@ -14,14 +14,10 @@ from vpvla.controllers.selector import TrainingPair, TwoModelASM, train_two_mode
 from vpvla.runner.orchestrator import run_eval
 from vpvla.scenes import MissingDepth
 from vpvla.store import REPO_ROOT
-from vpvla.training import (
-    FinetuneConfig,
-    discover_demos,
-    export_lerobot_from_roots,
-    export_mimic_from_roots,
-    launch_finetune,
-    summarize_demos,
-)
+from vpvla.training.demos import discover_demos, summarize_demos
+from vpvla.training.export_lerobot import export_lerobot_from_roots
+from vpvla.training.export_mimic import export_mimic_from_roots
+from vpvla.training.finetune import FinetuneConfig, launch_finetune
 
 
 def _add_args(parser: argparse.ArgumentParser, specs: list[tuple[Any, ...]]) -> None:

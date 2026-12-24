@@ -346,65 +346,12 @@
      ]
     ]
    },
+   "depth_faults": {
+    "target_depth_missing": false
+   },
    "controller": {
-    "mode": "planner",
-    "planner": "mplib",
     "task_source": "vlm",
-    "depth_noise": "harsh",
-    "missing_depth": "none",
-    "target_depth_missing": false,
-    "sam_model": "SAM31Model",
-    "plans": [
-     {
-      "label": "pregrasp",
-      "success": true,
-      "status": "Screw",
-      "joint_path_length": 1.182224,
-      "ee_path_length": 0.137166,
-      "ee_straight_length": 0.137166
-     },
-     {
-      "label": "pregrasp",
-      "success": true,
-      "status": "Screw",
-      "joint_path_length": 0.054245,
-      "ee_path_length": 0.032124,
-      "ee_straight_length": 0.032124
-     }
-    ],
-    "features": {
-     "grasp_sam3_score": 0.194934,
-     "grasp_sam3_count": 1,
-     "grasp_sam3_ambiguity": 0.0,
-     "grasp_mask_px": 531,
-     "grasp_points": 306,
-     "grasp_valid_depth_frac": 0.847458,
-     "grasp_depth_roughness": 0.007543,
-     "grasp_height": 0.021318,
-     "grasp_extent_long": 0.032714,
-     "grasp_extent_short": 0.030474,
-     "grasp_depth_spread": 0.006551,
-     "grasp_width": 0.023797,
-     "grasp_depth_roughness_rel": 0.316998,
-     "grasp_grip_margin": 0.459167,
-     "place_sam3_score": 0.95314,
-     "place_sam3_count": 1,
-     "place_sam3_ambiguity": 0.0,
-     "place_mask_px": 3051,
-     "place_points": 2281,
-     "place_valid_depth_frac": 0.901344,
-     "place_depth_roughness": 0.009335,
-     "place_height": 0.007931,
-     "place_extent_long": 0.120079,
-     "place_extent_short": 0.119667,
-     "place_depth_spread": 0.002407,
-     "place_width": 0.099685,
-     "place_depth_roughness_rel": 0.093648,
-     "grasp_turn_rad": 0.912282,
-     "grasp_reach_m": 0.104719,
-     "pregrasp_corridor_points": 0
-    },
-    "failure": "grasp missed",
+    "vlm_plan_feasible": true,
     "vlm_plan": {
      "feasible": true,
      "steps": [
@@ -436,62 +383,120 @@
      "error": null
     },
     "vlm_plan_text": "{\"feasible\": true, \"summary\": \"put the yellow cube on the plate, then stack the green cube on it\", \"steps\": [{\"object\": \"yellow cube\", \"object_point\": [549, 657], \"target\": \"plate\", \"target_point\": [312, 525]}, {\"object\": \"green cube\", \"object_point\": [465, 306], \"target\": \"yellow cube\", \"target_point\": [549, 657]}]}",
-    "vlm_plan_feasible": true,
-    "steps_done": 0,
-    "vlm_plan_sam": [
-     {
-      "step": 0,
-      "which": "grasp",
-      "name": "yellow cube",
-      "score": 0.194934,
-      "covers_point": true
-     },
-     {
-      "step": 0,
-      "which": "place",
-      "name": "plate",
-      "score": 0.95314,
-      "covers_point": true
-     },
-     {
-      "step": 0,
-      "which": "grasp",
-      "name": "yellow cube",
-      "score": 0.194113,
-      "covers_point": false
-     }
-    ],
-    "grasp_sam3_score": 0.194113,
-    "grasp_error_xy": 0.024896,
-    "grasp_error_3d": 0.026132,
-    "place_sam3_score": 0.95314,
-    "place_error_xy": 0.024572,
-    "place_error_3d": 0.026172,
-    "initial_place_error_xy": 0.024572,
-    "first_look_model": {
-     "sam": {
-      "calls": 4
-     },
-     "vlm": {
-      "calls": 1
+    "first_look": {
+     "model_calls": {
+      "sam": {
+       "calls": 4
+      },
+      "vlm": {
+       "calls": 1
+      }
      }
     },
-    "pregrasp_error": 0.002429,
-    "grip_after_lift": [
-     0.015,
-     0.015
-    ],
-    "grasp_retries": 1,
-    "retry_offsets_xy": [
-     [
-      0.003021,
-      0.003652
-     ]
-    ],
-    "ee_path_length_planner": 0.173028,
-    "transit_contact": false
+    "failure": "grasp missed",
+    "sessions": [
+     {
+      "driver": "planner",
+      "move": 0,
+      "first_step": 0,
+      "steps": 49,
+      "failure": "grasp missed",
+      "plans": [
+       {
+        "label": "pregrasp",
+        "success": true,
+        "status": "Screw",
+        "joint_path_length": 1.182224,
+        "ee_path_length": 0.137166,
+        "ee_straight_length": 0.137166
+       },
+       {
+        "label": "pregrasp",
+        "success": true,
+        "status": "Screw",
+        "joint_path_length": 0.054245,
+        "ee_path_length": 0.032124,
+        "ee_straight_length": 0.032124
+       }
+      ],
+      "features": {
+       "grasp_sam3_score": 0.194934,
+       "grasp_sam3_count": 1,
+       "grasp_sam3_ambiguity": 0.0,
+       "grasp_mask_px": 531,
+       "grasp_points": 306,
+       "grasp_valid_depth_frac": 0.847458,
+       "grasp_depth_roughness": 0.007543,
+       "grasp_height": 0.021318,
+       "grasp_extent_long": 0.032714,
+       "grasp_extent_short": 0.030474,
+       "grasp_depth_spread": 0.006551,
+       "grasp_width": 0.023797,
+       "grasp_depth_roughness_rel": 0.316998,
+       "grasp_grip_margin": 0.459167,
+       "place_sam3_score": 0.95314,
+       "place_sam3_count": 1,
+       "place_sam3_ambiguity": 0.0,
+       "place_mask_px": 3051,
+       "place_points": 2281,
+       "place_valid_depth_frac": 0.901344,
+       "place_depth_roughness": 0.009335,
+       "place_height": 0.007931,
+       "place_extent_long": 0.120079,
+       "place_extent_short": 0.119667,
+       "place_depth_spread": 0.002407,
+       "place_width": 0.099685,
+       "place_depth_roughness_rel": 0.093648,
+       "grasp_turn_rad": 0.912282,
+       "grasp_reach_m": 0.104719,
+       "pregrasp_corridor_points": 0
+      },
+      "sam": [
+       {
+        "which": "grasp",
+        "name": "yellow cube",
+        "score": 0.194934,
+        "covers_point": true
+       },
+       {
+        "which": "place",
+        "name": "plate",
+        "score": 0.95314,
+        "covers_point": true
+       },
+       {
+        "which": "grasp",
+        "name": "yellow cube",
+        "score": 0.194113,
+        "covers_point": false
+       }
+      ],
+      "grip_after_lift": [
+       0.015,
+       0.015
+      ],
+      "transit_contact": false,
+      "placed": false,
+      "grasp_sam3_score": 0.194113,
+      "grasp_error_xy": 0.024896,
+      "grasp_error_3d": 0.026132,
+      "place_sam3_score": 0.95314,
+      "place_error_xy": 0.024572,
+      "place_error_3d": 0.026172,
+      "initial_place_error_xy": 0.024572,
+      "pregrasp_error": 0.002429,
+      "grasp_retries": 1,
+      "retry_offsets_xy": [
+       [
+        0.003021,
+        0.003652
+       ]
+      ],
+      "ee_path_length": 0.173028
+     }
+    ]
    },
-   "schema_version": 2
+   "schema_version": 3
   },
   "NovelStackOnPlate-v0/e17/7": {
    "episode_key": "NovelStackOnPlate-v0/e17/7",
@@ -545,97 +550,12 @@
      ]
     ]
    },
+   "depth_faults": {
+    "target_depth_missing": false
+   },
    "controller": {
-    "mode": "planner",
-    "planner": "mplib",
     "task_source": "vlm",
-    "depth_noise": "harsh",
-    "missing_depth": "none",
-    "target_depth_missing": false,
-    "sam_model": "SAM31Model",
-    "plans": [
-     {
-      "label": "pregrasp",
-      "success": true,
-      "status": "Screw",
-      "joint_path_length": 0.615111,
-      "ee_path_length": 0.09685,
-      "ee_straight_length": 0.09685
-     },
-     {
-      "label": "pregrasp",
-      "success": true,
-      "status": "Screw",
-      "joint_path_length": 0.016394,
-      "ee_path_length": 0.009902,
-      "ee_straight_length": 0.009902
-     },
-     {
-      "label": "place",
-      "success": true,
-      "status": "Screw",
-      "joint_path_length": 0.769565,
-      "ee_path_length": 0.238919,
-      "ee_straight_length": 0.238919
-     },
-     {
-      "label": "pregrasp",
-      "success": true,
-      "status": "Screw",
-      "joint_path_length": 0.506311,
-      "ee_path_length": 0.174617,
-      "ee_straight_length": 0.174617
-     },
-     {
-      "label": "pregrasp",
-      "success": true,
-      "status": "Screw",
-      "joint_path_length": 0.04362,
-      "ee_path_length": 0.010546,
-      "ee_straight_length": 0.010546
-     },
-     {
-      "label": "place",
-      "success": true,
-      "status": "Screw",
-      "joint_path_length": 0.551525,
-      "ee_path_length": 0.183055,
-      "ee_straight_length": 0.183055
-     }
-    ],
-    "features": {
-     "grasp_sam3_score": 0.19168,
-     "grasp_sam3_count": 1,
-     "grasp_sam3_ambiguity": 0.0,
-     "grasp_mask_px": 493,
-     "grasp_points": 293,
-     "grasp_valid_depth_frac": 0.829615,
-     "grasp_depth_roughness": 0.007614,
-     "grasp_height": 0.022624,
-     "grasp_extent_long": 0.033972,
-     "grasp_extent_short": 0.026364,
-     "grasp_depth_spread": 0.007017,
-     "grasp_width": 0.020866,
-     "grasp_depth_roughness_rel": 0.364886,
-     "grasp_grip_margin": 0.525777,
-     "place_sam3_score": 0.919311,
-     "place_sam3_count": 1,
-     "place_sam3_ambiguity": 0.0,
-     "place_mask_px": 1709,
-     "place_points": 1209,
-     "place_valid_depth_frac": 0.89175,
-     "place_depth_roughness": 0.013226,
-     "place_height": 0.009128,
-     "place_extent_long": 0.124713,
-     "place_extent_short": 0.101572,
-     "place_depth_spread": 0.002836,
-     "place_width": 0.082745,
-     "place_depth_roughness_rel": 0.159836,
-     "grasp_turn_rad": 0.415378,
-     "grasp_reach_m": 0.077405,
-     "pregrasp_corridor_points": 0
-    },
-    "failure": null,
+    "vlm_plan_feasible": true,
     "vlm_plan": {
      "feasible": true,
      "steps": [
@@ -667,96 +587,205 @@
      "error": null
     },
     "vlm_plan_text": "{\"feasible\": true, \"summary\": \"put the yellow cube on the plate, then stack the green cube on it\", \"steps\": [{\"object\": \"yellow cube\", \"object_point\": [539, 668], \"target\": \"plate\", \"target_point\": [465, 314]}, {\"object\": \"green cube\", \"object_point\": [302, 520], \"target\": \"yellow cube\", \"target_point\": [539, 668]}]}",
-    "vlm_plan_feasible": true,
-    "steps_done": 2,
-    "vlm_plan_sam": [
-     {
-      "step": 0,
-      "which": "grasp",
-      "name": "yellow cube",
-      "score": 0.19168,
-      "covers_point": true
-     },
-     {
-      "step": 0,
-      "which": "place",
-      "name": "plate",
-      "score": 0.919311,
-      "covers_point": true
-     },
-     {
-      "step": 0,
-      "which": "grasp",
-      "name": "yellow cube",
-      "score": 0.19168,
-      "covers_point": true
-     },
-     {
-      "step": 0,
-      "which": "place",
-      "name": "plate",
-      "score": 0.926579,
-      "covers_point": true
-     },
-     {
-      "step": 1,
-      "which": "grasp",
-      "name": "green cube",
-      "score": 0.19,
-      "covers_point": true
-     },
-     {
-      "step": 1,
-      "which": "grasp",
-      "name": "green cube",
-      "score": 0.19,
-      "covers_point": true
-     },
-     {
-      "step": 1,
-      "which": "place",
-      "name": "yellow cube",
-      "score": 0.173156,
-      "covers_point": false
-     }
-    ],
-    "grasp_sam3_score": 0.19,
-    "grasp_error_xy": 0.002489,
-    "grasp_error_3d": 0.022479,
-    "place_sam3_score": 0.173156,
-    "place_error_xy": 0.004518,
-    "place_error_3d": 0.021356,
-    "initial_place_error_xy": 0.01144,
-    "first_look_model": {
-     "sam": {
-      "calls": 4
-     },
-     "vlm": {
-      "calls": 1
+    "first_look": {
+     "model_calls": {
+      "sam": {
+       "calls": 4
+      },
+      "vlm": {
+       "calls": 1
+      }
      }
     },
-    "pregrasp_error": 0.001582,
-    "grip_after_lift": [
-     0.015,
-     0.03,
-     0.015,
-     0.03
-    ],
-    "grasp_retries": 2,
-    "retry_offsets_xy": [
-     [
-      -0.004584,
-      -0.001664
-     ],
-     [
-      -0.004481,
-      0.002363
-     ]
-    ],
-    "ee_path_length_planner": 0.719746,
-    "transit_contact": false
+    "failure": null,
+    "sessions": [
+     {
+      "driver": "planner",
+      "move": 0,
+      "first_step": 0,
+      "steps": 67,
+      "failure": null,
+      "plans": [
+       {
+        "label": "pregrasp",
+        "success": true,
+        "status": "Screw",
+        "joint_path_length": 0.615111,
+        "ee_path_length": 0.09685,
+        "ee_straight_length": 0.09685
+       },
+       {
+        "label": "pregrasp",
+        "success": true,
+        "status": "Screw",
+        "joint_path_length": 0.016394,
+        "ee_path_length": 0.009902,
+        "ee_straight_length": 0.009902
+       },
+       {
+        "label": "place",
+        "success": true,
+        "status": "Screw",
+        "joint_path_length": 0.769565,
+        "ee_path_length": 0.238919,
+        "ee_straight_length": 0.238919
+       }
+      ],
+      "features": {
+       "grasp_sam3_score": 0.19168,
+       "grasp_sam3_count": 1,
+       "grasp_sam3_ambiguity": 0.0,
+       "grasp_mask_px": 493,
+       "grasp_points": 293,
+       "grasp_valid_depth_frac": 0.829615,
+       "grasp_depth_roughness": 0.007614,
+       "grasp_height": 0.022624,
+       "grasp_extent_long": 0.033972,
+       "grasp_extent_short": 0.026364,
+       "grasp_depth_spread": 0.007017,
+       "grasp_width": 0.020866,
+       "grasp_depth_roughness_rel": 0.364886,
+       "grasp_grip_margin": 0.525777,
+       "place_sam3_score": 0.919311,
+       "place_sam3_count": 1,
+       "place_sam3_ambiguity": 0.0,
+       "place_mask_px": 1709,
+       "place_points": 1209,
+       "place_valid_depth_frac": 0.89175,
+       "place_depth_roughness": 0.013226,
+       "place_height": 0.009128,
+       "place_extent_long": 0.124713,
+       "place_extent_short": 0.101572,
+       "place_depth_spread": 0.002836,
+       "place_width": 0.082745,
+       "place_depth_roughness_rel": 0.159836,
+       "grasp_turn_rad": 0.415378,
+       "grasp_reach_m": 0.077405,
+       "pregrasp_corridor_points": 0
+      },
+      "sam": [
+       {
+        "which": "grasp",
+        "name": "yellow cube",
+        "score": 0.19168,
+        "covers_point": true
+       },
+       {
+        "which": "place",
+        "name": "plate",
+        "score": 0.919311,
+        "covers_point": true
+       },
+       {
+        "which": "grasp",
+        "name": "yellow cube",
+        "score": 0.19168,
+        "covers_point": true
+       },
+       {
+        "which": "place",
+        "name": "plate",
+        "score": 0.926579,
+        "covers_point": true
+       }
+      ],
+      "grip_after_lift": [
+       0.015,
+       0.03
+      ],
+      "transit_contact": false,
+      "placed": true,
+      "grasp_sam3_score": 0.19168,
+      "grasp_error_xy": 0.002489,
+      "grasp_error_3d": 0.022479,
+      "place_sam3_score": 0.926579,
+      "place_error_xy": 0.004518,
+      "place_error_3d": 0.021356,
+      "initial_place_error_xy": 0.01144,
+      "pregrasp_error": 0.001485,
+      "grasp_retries": 1,
+      "retry_offsets_xy": [
+       [
+        -0.004584,
+        -0.001664
+       ]
+      ],
+      "ee_path_length": 0.346674
+     },
+     {
+      "driver": "planner",
+      "move": 1,
+      "first_step": 67,
+      "steps": 69,
+      "failure": null,
+      "plans": [
+       {
+        "label": "pregrasp",
+        "success": true,
+        "status": "Screw",
+        "joint_path_length": 0.506311,
+        "ee_path_length": 0.174617,
+        "ee_straight_length": 0.174617
+       },
+       {
+        "label": "pregrasp",
+        "success": true,
+        "status": "Screw",
+        "joint_path_length": 0.04362,
+        "ee_path_length": 0.010546,
+        "ee_straight_length": 0.010546
+       },
+       {
+        "label": "place",
+        "success": true,
+        "status": "Screw",
+        "joint_path_length": 0.551525,
+        "ee_path_length": 0.183055,
+        "ee_straight_length": 0.183055
+       }
+      ],
+      "features": {},
+      "sam": [
+       {
+        "which": "grasp",
+        "name": "green cube",
+        "score": 0.19,
+        "covers_point": true
+       },
+       {
+        "which": "grasp",
+        "name": "green cube",
+        "score": 0.19,
+        "covers_point": true
+       },
+       {
+        "which": "place",
+        "name": "yellow cube",
+        "score": 0.173156,
+        "covers_point": false
+       }
+      ],
+      "grip_after_lift": [
+       0.015,
+       0.03
+      ],
+      "transit_contact": false,
+      "placed": true,
+      "grasp_sam3_score": 0.19,
+      "pregrasp_error": 0.001582,
+      "grasp_retries": 1,
+      "retry_offsets_xy": [
+       [
+        -0.004481,
+        0.002363
+       ]
+      ],
+      "place_sam3_score": 0.173156,
+      "ee_path_length": 0.374725
+     }
+    ]
    },
-   "schema_version": 2
+   "schema_version": 3
   },
   "NovelStackOnPlate-v0/e17/8": {
    "episode_key": "NovelStackOnPlate-v0/e17/8",
@@ -810,54 +839,12 @@
      ]
     ]
    },
+   "depth_faults": {
+    "target_depth_missing": false
+   },
    "controller": {
-    "mode": "planner",
-    "planner": "mplib",
     "task_source": "vlm",
-    "depth_noise": "harsh",
-    "missing_depth": "none",
-    "target_depth_missing": false,
-    "sam_model": "SAM31Model",
-    "plans": [
-     {
-      "label": "pregrasp",
-      "success": false,
-      "status": "RRT Failed. Timeout"
-     }
-    ],
-    "features": {
-     "grasp_sam3_score": 0.193946,
-     "grasp_sam3_count": 1,
-     "grasp_sam3_ambiguity": 0.0,
-     "grasp_mask_px": 519,
-     "grasp_points": 319,
-     "grasp_valid_depth_frac": 0.816956,
-     "grasp_depth_roughness": 0.006515,
-     "grasp_height": 0.023265,
-     "grasp_extent_long": 0.035757,
-     "grasp_extent_short": 0.027492,
-     "grasp_depth_spread": 0.007308,
-     "grasp_width": 0.021562,
-     "grasp_depth_roughness_rel": 0.302154,
-     "grasp_grip_margin": 0.50996,
-     "place_sam3_score": 0.954737,
-     "place_sam3_count": 1,
-     "place_sam3_ambiguity": 0.0,
-     "place_mask_px": 3164,
-     "place_points": 2363,
-     "place_valid_depth_frac": 0.901707,
-     "place_depth_roughness": 0.009029,
-     "place_height": 0.008073,
-     "place_extent_long": 0.120764,
-     "place_extent_short": 0.119528,
-     "place_depth_spread": 0.002479,
-     "place_width": 0.093704,
-     "place_depth_roughness_rel": 0.096352,
-     "grasp_turn_rad": 0.510859,
-     "grasp_reach_m": 0.123807,
-     "pregrasp_corridor_points": 0
-    },
-    "failure": "pregrasp plan failed: RRT Failed. Timeout",
+    "vlm_plan_feasible": true,
     "vlm_plan": {
      "feasible": true,
      "steps": [
@@ -889,43 +876,92 @@
      "error": null
     },
     "vlm_plan_text": "{\"feasible\": true, \"summary\": \"put the yellow cube on the plate, then stack the green cube on it\", \"steps\": [{\"object\": \"yellow cube\", \"object_point\": [549, 690], \"target\": \"plate\", \"target_point\": [306, 543]}, {\"object\": \"green cube\", \"object_point\": [665, 422], \"target\": \"yellow cube\", \"target_point\": [549, 690]}]}",
-    "vlm_plan_feasible": true,
-    "steps_done": 0,
-    "vlm_plan_sam": [
-     {
-      "step": 0,
-      "which": "grasp",
-      "name": "yellow cube",
-      "score": 0.193946,
-      "covers_point": true
-     },
-     {
-      "step": 0,
-      "which": "place",
-      "name": "plate",
-      "score": 0.954737,
-      "covers_point": true
-     }
-    ],
-    "grasp_sam3_score": 0.193946,
-    "grasp_error_xy": 0.047932,
-    "grasp_error_3d": 0.05018,
-    "place_sam3_score": 0.954737,
-    "place_error_xy": 0.048598,
-    "place_error_3d": 0.049777,
-    "initial_place_error_xy": 0.048598,
-    "first_look_model": {
-     "sam": {
-      "calls": 4
-     },
-     "vlm": {
-      "calls": 1
+    "first_look": {
+     "model_calls": {
+      "sam": {
+       "calls": 4
+      },
+      "vlm": {
+       "calls": 1
+      }
      }
     },
-    "ee_path_length_planner": 0.0,
-    "transit_contact": false
+    "failure": "pregrasp plan failed: RRT Failed. Timeout",
+    "sessions": [
+     {
+      "driver": "planner",
+      "move": 0,
+      "first_step": 0,
+      "steps": 1,
+      "failure": "pregrasp plan failed: RRT Failed. Timeout",
+      "plans": [
+       {
+        "label": "pregrasp",
+        "success": false,
+        "status": "RRT Failed. Timeout"
+       }
+      ],
+      "features": {
+       "grasp_sam3_score": 0.193946,
+       "grasp_sam3_count": 1,
+       "grasp_sam3_ambiguity": 0.0,
+       "grasp_mask_px": 519,
+       "grasp_points": 319,
+       "grasp_valid_depth_frac": 0.816956,
+       "grasp_depth_roughness": 0.006515,
+       "grasp_height": 0.023265,
+       "grasp_extent_long": 0.035757,
+       "grasp_extent_short": 0.027492,
+       "grasp_depth_spread": 0.007308,
+       "grasp_width": 0.021562,
+       "grasp_depth_roughness_rel": 0.302154,
+       "grasp_grip_margin": 0.50996,
+       "place_sam3_score": 0.954737,
+       "place_sam3_count": 1,
+       "place_sam3_ambiguity": 0.0,
+       "place_mask_px": 3164,
+       "place_points": 2363,
+       "place_valid_depth_frac": 0.901707,
+       "place_depth_roughness": 0.009029,
+       "place_height": 0.008073,
+       "place_extent_long": 0.120764,
+       "place_extent_short": 0.119528,
+       "place_depth_spread": 0.002479,
+       "place_width": 0.093704,
+       "place_depth_roughness_rel": 0.096352,
+       "grasp_turn_rad": 0.510859,
+       "grasp_reach_m": 0.123807,
+       "pregrasp_corridor_points": 0
+      },
+      "sam": [
+       {
+        "which": "grasp",
+        "name": "yellow cube",
+        "score": 0.193946,
+        "covers_point": true
+       },
+       {
+        "which": "place",
+        "name": "plate",
+        "score": 0.954737,
+        "covers_point": true
+       }
+      ],
+      "grip_after_lift": [],
+      "transit_contact": false,
+      "placed": false,
+      "grasp_sam3_score": 0.193946,
+      "grasp_error_xy": 0.047932,
+      "grasp_error_3d": 0.05018,
+      "place_sam3_score": 0.954737,
+      "place_error_xy": 0.048598,
+      "place_error_3d": 0.049777,
+      "initial_place_error_xy": 0.048598,
+      "ee_path_length": 0.0
+     }
+    ]
    },
-   "schema_version": 2
+   "schema_version": 3
   },
   "NovelThreeStep-v0/e17/6": {
    "episode_key": "NovelThreeStep-v0/e17/6",
@@ -988,105 +1024,12 @@
      ]
     ]
    },
+   "depth_faults": {
+    "target_depth_missing": false
+   },
    "controller": {
-    "mode": "planner",
-    "planner": "mplib",
     "task_source": "vlm",
-    "depth_noise": "harsh",
-    "missing_depth": "none",
-    "target_depth_missing": false,
-    "sam_model": "SAM31Model",
-    "plans": [
-     {
-      "label": "pregrasp",
-      "success": true,
-      "status": "Screw",
-      "joint_path_length": 1.756942,
-      "ee_path_length": 0.124599,
-      "ee_straight_length": 0.124599
-     },
-     {
-      "label": "pregrasp",
-      "success": true,
-      "status": "Screw",
-      "joint_path_length": 0.037959,
-      "ee_path_length": 0.024774,
-      "ee_straight_length": 0.024774
-     },
-     {
-      "label": "place",
-      "success": true,
-      "status": "Screw",
-      "joint_path_length": 1.900299,
-      "ee_path_length": 0.253105,
-      "ee_straight_length": 0.253105
-     },
-     {
-      "label": "pregrasp",
-      "success": true,
-      "status": "Screw",
-      "joint_path_length": 1.408833,
-      "ee_path_length": 0.192952,
-      "ee_straight_length": 0.192952
-     },
-     {
-      "label": "place",
-      "success": true,
-      "status": "Screw",
-      "joint_path_length": 1.580427,
-      "ee_path_length": 0.265357,
-      "ee_straight_length": 0.265357
-     },
-     {
-      "label": "pregrasp",
-      "success": true,
-      "status": "Screw",
-      "joint_path_length": 0.429552,
-      "ee_path_length": 0.111065,
-      "ee_straight_length": 0.111065
-     },
-     {
-      "label": "pregrasp",
-      "success": true,
-      "status": "Screw",
-      "joint_path_length": 0.141952,
-      "ee_path_length": 0.034777,
-      "ee_straight_length": 0.034777
-     }
-    ],
-    "features": {
-     "grasp_sam3_score": 0.928876,
-     "grasp_sam3_count": 1,
-     "grasp_sam3_ambiguity": 0.0,
-     "grasp_mask_px": 1959,
-     "grasp_points": 1333,
-     "grasp_valid_depth_frac": 0.883614,
-     "grasp_depth_roughness": 0.00681,
-     "grasp_height": 0.010407,
-     "grasp_extent_long": 0.131104,
-     "grasp_extent_short": 0.038588,
-     "grasp_depth_spread": 0.003151,
-     "grasp_width": 0.029143,
-     "grasp_depth_roughness_rel": 0.233668,
-     "grasp_grip_margin": 0.33766,
-     "place_sam3_score": 0.894589,
-     "place_sam3_count": 1,
-     "place_sam3_ambiguity": 0.0,
-     "place_mask_px": 1273,
-     "place_points": 846,
-     "place_valid_depth_frac": 0.882954,
-     "place_depth_roughness": 0.013699,
-     "place_height": 0.009913,
-     "place_extent_long": 0.112194,
-     "place_extent_short": 0.085112,
-     "place_depth_spread": 0.003023,
-     "place_width": 0.068759,
-     "place_depth_roughness_rel": 0.199239,
-     "grasp_turn_rad": 1.541568,
-     "grasp_reach_m": 0.09708,
-     "pregrasp_corridor_points": 0
-    },
-    "failure": "grasp missed",
+    "vlm_plan_feasible": true,
     "vlm_plan": {
      "feasible": true,
      "steps": [
@@ -1130,104 +1073,239 @@
      "error": null
     },
     "vlm_plan_text": "{\"feasible\": true, \"summary\": \"put the spoon on the towel, the carrot on the plate, and the green cube on the yellow cube\", \"steps\": [{\"object\": \"spoon\", \"object_point\": [547, 723], \"target\": \"towel\", \"target_point\": [454, 308]}, {\"object\": \"carrot\", \"object_point\": [704, 423], \"target\": \"plate\", \"target_point\": [265, 531]}, {\"object\": \"green cube\", \"object_point\": [447, 435], \"target\": \"yellow cube\", \"target_point\": [541, 492]}]}",
-    "vlm_plan_feasible": true,
-    "steps_done": 2,
-    "vlm_plan_sam": [
-     {
-      "step": 0,
-      "which": "grasp",
-      "name": "spoon",
-      "score": 0.928876,
-      "covers_point": true
-     },
-     {
-      "step": 0,
-      "which": "place",
-      "name": "towel",
-      "score": 0.894589,
-      "covers_point": true
-     },
-     {
-      "step": 0,
-      "which": "grasp",
-      "name": "spoon",
-      "score": 0.928876,
-      "covers_point": true
-     },
-     {
-      "step": 0,
-      "which": "place",
-      "name": "towel",
-      "score": 0.90689,
-      "covers_point": true
-     },
-     {
-      "step": 1,
-      "which": "grasp",
-      "name": "carrot",
-      "score": 0.902025,
-      "covers_point": true
-     },
-     {
-      "step": 1,
-      "which": "place",
-      "name": "plate",
-      "score": 0.953718,
-      "covers_point": true
-     },
-     {
-      "step": 2,
-      "which": "grasp",
-      "name": "green cube",
-      "score": 0.181193,
-      "covers_point": true
-     },
-     {
-      "step": 2,
-      "which": "grasp",
-      "name": "green cube",
-      "score": 0.177326,
-      "covers_point": true
-     }
-    ],
-    "grasp_sam3_score": 0.177326,
-    "grasp_error_xy": 0.018293,
-    "grasp_error_3d": 0.02256,
-    "place_sam3_score": 0.953718,
-    "place_error_xy": 0.018483,
-    "place_error_3d": 0.018998,
-    "initial_place_error_xy": 0.02052,
-    "first_look_model": {
-     "sam": {
-      "calls": 2
-     },
-     "vlm": {
-      "calls": 1
+    "first_look": {
+     "model_calls": {
+      "sam": {
+       "calls": 2
+      },
+      "vlm": {
+       "calls": 1
+      }
      }
     },
-    "pregrasp_error": 0.002999,
-    "grip_after_lift": [
-     0.015,
-     0.0325,
-     0.031,
-     0.015,
-     0.015
-    ],
-    "grasp_retries": 2,
-    "retry_offsets_xy": [
-     [
-      0.000476,
-      0.014992
-     ],
-     [
-      -0.000724,
-      0.004674
-     ]
-    ],
-    "ee_path_length_planner": 1.033785,
-    "transit_contact": false
+    "failure": "grasp missed",
+    "sessions": [
+     {
+      "driver": "planner",
+      "move": 0,
+      "first_step": 0,
+      "steps": 85,
+      "failure": null,
+      "plans": [
+       {
+        "label": "pregrasp",
+        "success": true,
+        "status": "Screw",
+        "joint_path_length": 1.756942,
+        "ee_path_length": 0.124599,
+        "ee_straight_length": 0.124599
+       },
+       {
+        "label": "pregrasp",
+        "success": true,
+        "status": "Screw",
+        "joint_path_length": 0.037959,
+        "ee_path_length": 0.024774,
+        "ee_straight_length": 0.024774
+       },
+       {
+        "label": "place",
+        "success": true,
+        "status": "Screw",
+        "joint_path_length": 1.900299,
+        "ee_path_length": 0.253105,
+        "ee_straight_length": 0.253105
+       }
+      ],
+      "features": {
+       "grasp_sam3_score": 0.928876,
+       "grasp_sam3_count": 1,
+       "grasp_sam3_ambiguity": 0.0,
+       "grasp_mask_px": 1959,
+       "grasp_points": 1333,
+       "grasp_valid_depth_frac": 0.883614,
+       "grasp_depth_roughness": 0.00681,
+       "grasp_height": 0.010407,
+       "grasp_extent_long": 0.131104,
+       "grasp_extent_short": 0.038588,
+       "grasp_depth_spread": 0.003151,
+       "grasp_width": 0.029143,
+       "grasp_depth_roughness_rel": 0.233668,
+       "grasp_grip_margin": 0.33766,
+       "place_sam3_score": 0.894589,
+       "place_sam3_count": 1,
+       "place_sam3_ambiguity": 0.0,
+       "place_mask_px": 1273,
+       "place_points": 846,
+       "place_valid_depth_frac": 0.882954,
+       "place_depth_roughness": 0.013699,
+       "place_height": 0.009913,
+       "place_extent_long": 0.112194,
+       "place_extent_short": 0.085112,
+       "place_depth_spread": 0.003023,
+       "place_width": 0.068759,
+       "place_depth_roughness_rel": 0.199239,
+       "grasp_turn_rad": 1.541568,
+       "grasp_reach_m": 0.09708,
+       "pregrasp_corridor_points": 0
+      },
+      "sam": [
+       {
+        "which": "grasp",
+        "name": "spoon",
+        "score": 0.928876,
+        "covers_point": true
+       },
+       {
+        "which": "place",
+        "name": "towel",
+        "score": 0.894589,
+        "covers_point": true
+       },
+       {
+        "which": "grasp",
+        "name": "spoon",
+        "score": 0.928876,
+        "covers_point": true
+       },
+       {
+        "which": "place",
+        "name": "towel",
+        "score": 0.90689,
+        "covers_point": true
+       }
+      ],
+      "grip_after_lift": [
+       0.015,
+       0.0325
+      ],
+      "transit_contact": false,
+      "placed": true,
+      "grasp_sam3_score": 0.928876,
+      "grasp_error_xy": 0.018293,
+      "grasp_error_3d": 0.02256,
+      "place_sam3_score": 0.90689,
+      "place_error_xy": 0.018483,
+      "place_error_3d": 0.018998,
+      "initial_place_error_xy": 0.02052,
+      "pregrasp_error": 0.001347,
+      "grasp_retries": 1,
+      "retry_offsets_xy": [
+       [
+        0.000476,
+        0.014992
+       ]
+      ],
+      "ee_path_length": 0.420739
+     },
+     {
+      "driver": "planner",
+      "move": 1,
+      "first_step": 85,
+      "steps": 63,
+      "failure": null,
+      "plans": [
+       {
+        "label": "pregrasp",
+        "success": true,
+        "status": "Screw",
+        "joint_path_length": 1.408833,
+        "ee_path_length": 0.192952,
+        "ee_straight_length": 0.192952
+       },
+       {
+        "label": "place",
+        "success": true,
+        "status": "Screw",
+        "joint_path_length": 1.580427,
+        "ee_path_length": 0.265357,
+        "ee_straight_length": 0.265357
+       }
+      ],
+      "features": {},
+      "sam": [
+       {
+        "which": "grasp",
+        "name": "carrot",
+        "score": 0.902025,
+        "covers_point": true
+       },
+       {
+        "which": "place",
+        "name": "plate",
+        "score": 0.953718,
+        "covers_point": true
+       }
+      ],
+      "grip_after_lift": [
+       0.031
+      ],
+      "transit_contact": false,
+      "placed": true,
+      "grasp_sam3_score": 0.902025,
+      "pregrasp_error": 0.002838,
+      "place_sam3_score": 0.953718,
+      "ee_path_length": 0.45313
+     },
+     {
+      "driver": "planner",
+      "move": 2,
+      "first_step": 148,
+      "steps": 43,
+      "failure": "grasp missed",
+      "plans": [
+       {
+        "label": "pregrasp",
+        "success": true,
+        "status": "Screw",
+        "joint_path_length": 0.429552,
+        "ee_path_length": 0.111065,
+        "ee_straight_length": 0.111065
+       },
+       {
+        "label": "pregrasp",
+        "success": true,
+        "status": "Screw",
+        "joint_path_length": 0.141952,
+        "ee_path_length": 0.034777,
+        "ee_straight_length": 0.034777
+       }
+      ],
+      "features": {},
+      "sam": [
+       {
+        "which": "grasp",
+        "name": "green cube",
+        "score": 0.181193,
+        "covers_point": true
+       },
+       {
+        "which": "grasp",
+        "name": "green cube",
+        "score": 0.177326,
+        "covers_point": true
+       }
+      ],
+      "grip_after_lift": [
+       0.015,
+       0.015
+      ],
+      "transit_contact": false,
+      "placed": false,
+      "grasp_sam3_score": 0.177326,
+      "pregrasp_error": 0.002999,
+      "grasp_retries": 1,
+      "retry_offsets_xy": [
+       [
+        -0.000724,
+        0.004674
+       ]
+      ],
+      "ee_path_length": 0.149713
+     }
+    ]
    },
-   "schema_version": 2
+   "schema_version": 3
   },
   "NovelThreeStep-v0/e17/7": {
    "episode_key": "NovelThreeStep-v0/e17/7",
@@ -1290,97 +1368,12 @@
      ]
     ]
    },
+   "depth_faults": {
+    "target_depth_missing": false
+   },
    "controller": {
-    "mode": "planner",
-    "planner": "mplib",
     "task_source": "vlm",
-    "depth_noise": "harsh",
-    "missing_depth": "none",
-    "target_depth_missing": false,
-    "sam_model": "SAM31Model",
-    "plans": [
-     {
-      "label": "pregrasp",
-      "success": true,
-      "status": "Screw",
-      "joint_path_length": 1.345988,
-      "ee_path_length": 0.124379,
-      "ee_straight_length": 0.124379
-     },
-     {
-      "label": "place",
-      "success": true,
-      "status": "Screw",
-      "joint_path_length": 1.50447,
-      "ee_path_length": 0.263839,
-      "ee_straight_length": 0.263839
-     },
-     {
-      "label": "pregrasp",
-      "success": true,
-      "status": "Screw",
-      "joint_path_length": 1.309614,
-      "ee_path_length": 0.19682,
-      "ee_straight_length": 0.19682
-     },
-     {
-      "label": "place",
-      "success": true,
-      "status": "Screw",
-      "joint_path_length": 1.49188,
-      "ee_path_length": 0.27496,
-      "ee_straight_length": 0.27496
-     },
-     {
-      "label": "pregrasp",
-      "success": true,
-      "status": "Success",
-      "joint_path_length": 0.548529,
-      "ee_path_length": 0.1862,
-      "ee_straight_length": 0.164691
-     },
-     {
-      "label": "pregrasp",
-      "success": true,
-      "status": "Screw",
-      "joint_path_length": 0.133983,
-      "ee_path_length": 0.031595,
-      "ee_straight_length": 0.031595
-     }
-    ],
-    "features": {
-     "grasp_sam3_score": 0.906484,
-     "grasp_sam3_count": 1,
-     "grasp_sam3_ambiguity": 0.0,
-     "grasp_mask_px": 1454,
-     "grasp_points": 987,
-     "grasp_valid_depth_frac": 0.865199,
-     "grasp_depth_roughness": 0.008476,
-     "grasp_height": 0.014627,
-     "grasp_extent_long": 0.132471,
-     "grasp_extent_short": 0.039771,
-     "grasp_depth_spread": 0.004283,
-     "grasp_width": 0.029678,
-     "grasp_depth_roughness_rel": 0.285588,
-     "grasp_grip_margin": 0.325503,
-     "place_sam3_score": 0.928435,
-     "place_sam3_count": 1,
-     "place_sam3_ambiguity": 0.0,
-     "place_mask_px": 1946,
-     "place_points": 1380,
-     "place_valid_depth_frac": 0.910072,
-     "place_depth_roughness": 0.011098,
-     "place_height": 0.008672,
-     "place_extent_long": 0.106995,
-     "place_extent_short": 0.103776,
-     "place_depth_spread": 0.002548,
-     "place_width": 0.08014,
-     "place_depth_roughness_rel": 0.138486,
-     "grasp_turn_rad": 1.127888,
-     "grasp_reach_m": 0.089304,
-     "pregrasp_corridor_points": 0
-    },
-    "failure": "grasp missed",
+    "vlm_plan_feasible": true,
     "vlm_plan": {
      "feasible": true,
      "steps": [
@@ -1424,92 +1417,217 @@
      "error": null
     },
     "vlm_plan_text": "{\"feasible\": true, \"summary\": \"put the spoon on the towel, the carrot on the plate, and the green cube on the yellow cube\", \"steps\": [{\"object\": \"spoon\", \"object_point\": [266, 518], \"target\": \"towel\", \"target_point\": [696, 432]}, {\"object\": \"carrot\", \"object_point\": [556, 725], \"target\": \"plate\", \"target_point\": [462, 298]}, {\"object\": \"green cube\", \"object_point\": [543, 497], \"target\": \"yellow cube\", \"target_point\": [444, 432]}]}",
-    "vlm_plan_feasible": true,
-    "steps_done": 2,
-    "vlm_plan_sam": [
-     {
-      "step": 0,
-      "which": "grasp",
-      "name": "spoon",
-      "score": 0.906484,
-      "covers_point": true
-     },
-     {
-      "step": 0,
-      "which": "place",
-      "name": "towel",
-      "score": 0.928435,
-      "covers_point": true
-     },
-     {
-      "step": 0,
-      "which": "place",
-      "name": "towel",
-      "score": 0.928435,
-      "covers_point": true
-     },
-     {
-      "step": 1,
-      "which": "grasp",
-      "name": "carrot",
-      "score": 0.927361,
-      "covers_point": true
-     },
-     {
-      "step": 1,
-      "which": "place",
-      "name": "plate",
-      "score": 0.923974,
-      "covers_point": true
-     },
-     {
-      "step": 2,
-      "which": "grasp",
-      "name": "green cube",
-      "score": 0.187811,
-      "covers_point": true
-     },
-     {
-      "step": 2,
-      "which": "grasp",
-      "name": "green cube",
-      "score": 0.183628,
-      "covers_point": true
-     }
-    ],
-    "grasp_sam3_score": 0.183628,
-    "grasp_error_xy": 0.020045,
-    "grasp_error_3d": 0.020214,
-    "place_sam3_score": 0.923974,
-    "place_error_xy": 0.01871,
-    "place_error_3d": 0.019204,
-    "initial_place_error_xy": 0.019585,
-    "first_look_model": {
-     "sam": {
-      "calls": 2
-     },
-     "vlm": {
-      "calls": 1
+    "first_look": {
+     "model_calls": {
+      "sam": {
+       "calls": 2
+      },
+      "vlm": {
+       "calls": 1
+      }
      }
     },
-    "pregrasp_error": 0.002389,
-    "grip_after_lift": [
-     0.0325,
-     0.031,
-     0.015,
-     0.015
-    ],
-    "grasp_retries": 1,
-    "retry_offsets_xy": [
-     [
-      -0.002707,
-      0.00433
-     ]
-    ],
-    "ee_path_length_planner": 1.081323,
-    "transit_contact": false
+    "failure": "grasp missed",
+    "sessions": [
+     {
+      "driver": "planner",
+      "move": 0,
+      "first_step": 0,
+      "steps": 63,
+      "failure": null,
+      "plans": [
+       {
+        "label": "pregrasp",
+        "success": true,
+        "status": "Screw",
+        "joint_path_length": 1.345988,
+        "ee_path_length": 0.124379,
+        "ee_straight_length": 0.124379
+       },
+       {
+        "label": "place",
+        "success": true,
+        "status": "Screw",
+        "joint_path_length": 1.50447,
+        "ee_path_length": 0.263839,
+        "ee_straight_length": 0.263839
+       }
+      ],
+      "features": {
+       "grasp_sam3_score": 0.906484,
+       "grasp_sam3_count": 1,
+       "grasp_sam3_ambiguity": 0.0,
+       "grasp_mask_px": 1454,
+       "grasp_points": 987,
+       "grasp_valid_depth_frac": 0.865199,
+       "grasp_depth_roughness": 0.008476,
+       "grasp_height": 0.014627,
+       "grasp_extent_long": 0.132471,
+       "grasp_extent_short": 0.039771,
+       "grasp_depth_spread": 0.004283,
+       "grasp_width": 0.029678,
+       "grasp_depth_roughness_rel": 0.285588,
+       "grasp_grip_margin": 0.325503,
+       "place_sam3_score": 0.928435,
+       "place_sam3_count": 1,
+       "place_sam3_ambiguity": 0.0,
+       "place_mask_px": 1946,
+       "place_points": 1380,
+       "place_valid_depth_frac": 0.910072,
+       "place_depth_roughness": 0.011098,
+       "place_height": 0.008672,
+       "place_extent_long": 0.106995,
+       "place_extent_short": 0.103776,
+       "place_depth_spread": 0.002548,
+       "place_width": 0.08014,
+       "place_depth_roughness_rel": 0.138486,
+       "grasp_turn_rad": 1.127888,
+       "grasp_reach_m": 0.089304,
+       "pregrasp_corridor_points": 0
+      },
+      "sam": [
+       {
+        "which": "grasp",
+        "name": "spoon",
+        "score": 0.906484,
+        "covers_point": true
+       },
+       {
+        "which": "place",
+        "name": "towel",
+        "score": 0.928435,
+        "covers_point": true
+       },
+       {
+        "which": "place",
+        "name": "towel",
+        "score": 0.928435,
+        "covers_point": true
+       }
+      ],
+      "grip_after_lift": [
+       0.0325
+      ],
+      "transit_contact": false,
+      "placed": true,
+      "grasp_sam3_score": 0.906484,
+      "grasp_error_xy": 0.020045,
+      "grasp_error_3d": 0.020214,
+      "place_sam3_score": 0.928435,
+      "place_error_xy": 0.01871,
+      "place_error_3d": 0.019204,
+      "initial_place_error_xy": 0.019585,
+      "pregrasp_error": 0.001829,
+      "ee_path_length": 0.388772
+     },
+     {
+      "driver": "planner",
+      "move": 1,
+      "first_step": 63,
+      "steps": 63,
+      "failure": null,
+      "plans": [
+       {
+        "label": "pregrasp",
+        "success": true,
+        "status": "Screw",
+        "joint_path_length": 1.309614,
+        "ee_path_length": 0.19682,
+        "ee_straight_length": 0.19682
+       },
+       {
+        "label": "place",
+        "success": true,
+        "status": "Screw",
+        "joint_path_length": 1.49188,
+        "ee_path_length": 0.27496,
+        "ee_straight_length": 0.27496
+       }
+      ],
+      "features": {},
+      "sam": [
+       {
+        "which": "grasp",
+        "name": "carrot",
+        "score": 0.927361,
+        "covers_point": true
+       },
+       {
+        "which": "place",
+        "name": "plate",
+        "score": 0.923974,
+        "covers_point": true
+       }
+      ],
+      "grip_after_lift": [
+       0.031
+      ],
+      "transit_contact": false,
+      "placed": true,
+      "grasp_sam3_score": 0.927361,
+      "pregrasp_error": 0.002894,
+      "place_sam3_score": 0.923974,
+      "ee_path_length": 0.471083
+     },
+     {
+      "driver": "planner",
+      "move": 2,
+      "first_step": 126,
+      "steps": 49,
+      "failure": "grasp missed",
+      "plans": [
+       {
+        "label": "pregrasp",
+        "success": true,
+        "status": "Success",
+        "joint_path_length": 0.548529,
+        "ee_path_length": 0.1862,
+        "ee_straight_length": 0.164691
+       },
+       {
+        "label": "pregrasp",
+        "success": true,
+        "status": "Screw",
+        "joint_path_length": 0.133983,
+        "ee_path_length": 0.031595,
+        "ee_straight_length": 0.031595
+       }
+      ],
+      "features": {},
+      "sam": [
+       {
+        "which": "grasp",
+        "name": "green cube",
+        "score": 0.187811,
+        "covers_point": true
+       },
+       {
+        "which": "grasp",
+        "name": "green cube",
+        "score": 0.183628,
+        "covers_point": true
+       }
+      ],
+      "grip_after_lift": [
+       0.015,
+       0.015
+      ],
+      "transit_contact": false,
+      "placed": false,
+      "grasp_sam3_score": 0.183628,
+      "pregrasp_error": 0.002389,
+      "grasp_retries": 1,
+      "retry_offsets_xy": [
+       [
+        -0.002707,
+        0.00433
+       ]
+      ],
+      "ee_path_length": 0.219978
+     }
+    ]
    },
-   "schema_version": 2
+   "schema_version": 3
   },
   "NovelThreeStep-v0/e17/8": {
    "episode_key": "NovelThreeStep-v0/e17/8",
@@ -1572,97 +1690,12 @@
      ]
     ]
    },
+   "depth_faults": {
+    "target_depth_missing": false
+   },
    "controller": {
-    "mode": "planner",
-    "planner": "mplib",
     "task_source": "vlm",
-    "depth_noise": "harsh",
-    "missing_depth": "none",
-    "target_depth_missing": false,
-    "sam_model": "SAM31Model",
-    "plans": [
-     {
-      "label": "pregrasp",
-      "success": true,
-      "status": "Screw",
-      "joint_path_length": 1.870916,
-      "ee_path_length": 0.236853,
-      "ee_straight_length": 0.236853
-     },
-     {
-      "label": "place",
-      "success": true,
-      "status": "Screw",
-      "joint_path_length": 1.643252,
-      "ee_path_length": 0.192671,
-      "ee_straight_length": 0.192671
-     },
-     {
-      "label": "pregrasp",
-      "success": true,
-      "status": "Screw",
-      "joint_path_length": 1.561316,
-      "ee_path_length": 0.271454,
-      "ee_straight_length": 0.271454
-     },
-     {
-      "label": "place",
-      "success": true,
-      "status": "Screw",
-      "joint_path_length": 1.372976,
-      "ee_path_length": 0.19543,
-      "ee_straight_length": 0.19543
-     },
-     {
-      "label": "pregrasp",
-      "success": true,
-      "status": "Success",
-      "joint_path_length": 0.597526,
-      "ee_path_length": 0.140297,
-      "ee_straight_length": 0.114368
-     },
-     {
-      "label": "pregrasp",
-      "success": true,
-      "status": "Screw",
-      "joint_path_length": 1.933325,
-      "ee_path_length": 0.02539,
-      "ee_straight_length": 0.02539
-     }
-    ],
-    "features": {
-     "grasp_sam3_score": 0.89339,
-     "grasp_sam3_count": 1,
-     "grasp_sam3_ambiguity": 0.0,
-     "grasp_mask_px": 1257,
-     "grasp_points": 797,
-     "grasp_valid_depth_frac": 0.863962,
-     "grasp_depth_roughness": 0.009838,
-     "grasp_height": 0.01493,
-     "grasp_extent_long": 0.126035,
-     "grasp_extent_short": 0.03812,
-     "grasp_depth_spread": 0.004414,
-     "grasp_width": 0.028825,
-     "grasp_depth_roughness_rel": 0.341307,
-     "grasp_grip_margin": 0.344896,
-     "place_sam3_score": 0.896266,
-     "place_sam3_count": 1,
-     "place_sam3_ambiguity": 0.0,
-     "place_mask_px": 1296,
-     "place_points": 860,
-     "place_valid_depth_frac": 0.888117,
-     "place_depth_roughness": 0.014583,
-     "place_height": 0.009801,
-     "place_extent_long": 0.110587,
-     "place_extent_short": 0.087009,
-     "place_depth_spread": 0.002925,
-     "place_width": 0.070711,
-     "place_depth_roughness_rel": 0.206233,
-     "grasp_turn_rad": 1.443376,
-     "grasp_reach_m": 0.222401,
-     "pregrasp_corridor_points": 0
-    },
-    "failure": "grasp missed",
+    "vlm_plan_feasible": true,
     "vlm_plan": {
      "feasible": true,
      "steps": [
@@ -1706,92 +1739,217 @@
      "error": null
     },
     "vlm_plan_text": "{\"feasible\": true, \"summary\": \"put the spoon on the towel, the carrot on the plate, and the green cube on the yellow cube\", \"steps\": [{\"object\": \"spoon\", \"object_point\": [704, 436], \"target\": \"towel\", \"target_point\": [456, 308]}, {\"object\": \"carrot\", \"object_point\": [558, 730], \"target\": \"plate\", \"target_point\": [260, 539]}, {\"object\": \"green cube\", \"object_point\": [443, 434], \"target\": \"yellow cube\", \"target_point\": [543, 501]}]}",
-    "vlm_plan_feasible": true,
-    "steps_done": 2,
-    "vlm_plan_sam": [
-     {
-      "step": 0,
-      "which": "grasp",
-      "name": "spoon",
-      "score": 0.89339,
-      "covers_point": true
-     },
-     {
-      "step": 0,
-      "which": "place",
-      "name": "towel",
-      "score": 0.896266,
-      "covers_point": true
-     },
-     {
-      "step": 0,
-      "which": "place",
-      "name": "towel",
-      "score": 0.907121,
-      "covers_point": true
-     },
-     {
-      "step": 1,
-      "which": "grasp",
-      "name": "carrot",
-      "score": 0.929011,
-      "covers_point": true
-     },
-     {
-      "step": 1,
-      "which": "place",
-      "name": "plate",
-      "score": 0.954407,
-      "covers_point": true
-     },
-     {
-      "step": 2,
-      "which": "grasp",
-      "name": "green cube",
-      "score": 0.183036,
-      "covers_point": true
-     },
-     {
-      "step": 2,
-      "which": "grasp",
-      "name": "green cube",
-      "score": 0.173156,
-      "covers_point": false
-     }
-    ],
-    "grasp_sam3_score": 0.173156,
-    "grasp_error_xy": 0.02725,
-    "grasp_error_3d": 0.028281,
-    "place_sam3_score": 0.954407,
-    "place_error_xy": 0.02787,
-    "place_error_3d": 0.028407,
-    "initial_place_error_xy": 0.031887,
-    "first_look_model": {
-     "sam": {
-      "calls": 2
-     },
-     "vlm": {
-      "calls": 1
+    "first_look": {
+     "model_calls": {
+      "sam": {
+       "calls": 2
+      },
+      "vlm": {
+       "calls": 1
+      }
      }
     },
-    "pregrasp_error": 0.000186,
-    "grip_after_lift": [
-     0.0325,
-     0.031,
-     0.015,
-     0.015
-    ],
-    "grasp_retries": 1,
-    "retry_offsets_xy": [
-     [
-      -0.00373,
-      -0.002939
-     ]
-    ],
-    "ee_path_length_planner": 1.059856,
-    "transit_contact": false
+    "failure": "grasp missed",
+    "sessions": [
+     {
+      "driver": "planner",
+      "move": 0,
+      "first_step": 0,
+      "steps": 51,
+      "failure": null,
+      "plans": [
+       {
+        "label": "pregrasp",
+        "success": true,
+        "status": "Screw",
+        "joint_path_length": 1.870916,
+        "ee_path_length": 0.236853,
+        "ee_straight_length": 0.236853
+       },
+       {
+        "label": "place",
+        "success": true,
+        "status": "Screw",
+        "joint_path_length": 1.643252,
+        "ee_path_length": 0.192671,
+        "ee_straight_length": 0.192671
+       }
+      ],
+      "features": {
+       "grasp_sam3_score": 0.89339,
+       "grasp_sam3_count": 1,
+       "grasp_sam3_ambiguity": 0.0,
+       "grasp_mask_px": 1257,
+       "grasp_points": 797,
+       "grasp_valid_depth_frac": 0.863962,
+       "grasp_depth_roughness": 0.009838,
+       "grasp_height": 0.01493,
+       "grasp_extent_long": 0.126035,
+       "grasp_extent_short": 0.03812,
+       "grasp_depth_spread": 0.004414,
+       "grasp_width": 0.028825,
+       "grasp_depth_roughness_rel": 0.341307,
+       "grasp_grip_margin": 0.344896,
+       "place_sam3_score": 0.896266,
+       "place_sam3_count": 1,
+       "place_sam3_ambiguity": 0.0,
+       "place_mask_px": 1296,
+       "place_points": 860,
+       "place_valid_depth_frac": 0.888117,
+       "place_depth_roughness": 0.014583,
+       "place_height": 0.009801,
+       "place_extent_long": 0.110587,
+       "place_extent_short": 0.087009,
+       "place_depth_spread": 0.002925,
+       "place_width": 0.070711,
+       "place_depth_roughness_rel": 0.206233,
+       "grasp_turn_rad": 1.443376,
+       "grasp_reach_m": 0.222401,
+       "pregrasp_corridor_points": 0
+      },
+      "sam": [
+       {
+        "which": "grasp",
+        "name": "spoon",
+        "score": 0.89339,
+        "covers_point": true
+       },
+       {
+        "which": "place",
+        "name": "towel",
+        "score": 0.896266,
+        "covers_point": true
+       },
+       {
+        "which": "place",
+        "name": "towel",
+        "score": 0.907121,
+        "covers_point": true
+       }
+      ],
+      "grip_after_lift": [
+       0.0325
+      ],
+      "transit_contact": false,
+      "placed": true,
+      "grasp_sam3_score": 0.89339,
+      "grasp_error_xy": 0.02725,
+      "grasp_error_3d": 0.028281,
+      "place_sam3_score": 0.907121,
+      "place_error_xy": 0.02787,
+      "place_error_3d": 0.028407,
+      "initial_place_error_xy": 0.031887,
+      "pregrasp_error": 0.003483,
+      "ee_path_length": 0.4258
+     },
+     {
+      "driver": "planner",
+      "move": 1,
+      "first_step": 51,
+      "steps": 63,
+      "failure": null,
+      "plans": [
+       {
+        "label": "pregrasp",
+        "success": true,
+        "status": "Screw",
+        "joint_path_length": 1.561316,
+        "ee_path_length": 0.271454,
+        "ee_straight_length": 0.271454
+       },
+       {
+        "label": "place",
+        "success": true,
+        "status": "Screw",
+        "joint_path_length": 1.372976,
+        "ee_path_length": 0.19543,
+        "ee_straight_length": 0.19543
+       }
+      ],
+      "features": {},
+      "sam": [
+       {
+        "which": "grasp",
+        "name": "carrot",
+        "score": 0.929011,
+        "covers_point": true
+       },
+       {
+        "which": "place",
+        "name": "plate",
+        "score": 0.954407,
+        "covers_point": true
+       }
+      ],
+      "grip_after_lift": [
+       0.031
+      ],
+      "transit_contact": false,
+      "placed": true,
+      "grasp_sam3_score": 0.929011,
+      "pregrasp_error": 0.001996,
+      "place_sam3_score": 0.954407,
+      "ee_path_length": 0.465252
+     },
+     {
+      "driver": "planner",
+      "move": 2,
+      "first_step": 114,
+      "steps": 67,
+      "failure": "grasp missed",
+      "plans": [
+       {
+        "label": "pregrasp",
+        "success": true,
+        "status": "Success",
+        "joint_path_length": 0.597526,
+        "ee_path_length": 0.140297,
+        "ee_straight_length": 0.114368
+       },
+       {
+        "label": "pregrasp",
+        "success": true,
+        "status": "Screw",
+        "joint_path_length": 1.933325,
+        "ee_path_length": 0.02539,
+        "ee_straight_length": 0.02539
+       }
+      ],
+      "features": {},
+      "sam": [
+       {
+        "which": "grasp",
+        "name": "green cube",
+        "score": 0.183036,
+        "covers_point": true
+       },
+       {
+        "which": "grasp",
+        "name": "green cube",
+        "score": 0.173156,
+        "covers_point": false
+       }
+      ],
+      "grip_after_lift": [
+       0.015,
+       0.015
+      ],
+      "transit_contact": false,
+      "placed": false,
+      "grasp_sam3_score": 0.173156,
+      "pregrasp_error": 0.000186,
+      "grasp_retries": 1,
+      "retry_offsets_xy": [
+       [
+        -0.00373,
+        -0.002939
+       ]
+      ],
+      "ee_path_length": 0.168517
+     }
+    ]
    },
-   "schema_version": 2
+   "schema_version": 3
   }
  },
  "gripper": {

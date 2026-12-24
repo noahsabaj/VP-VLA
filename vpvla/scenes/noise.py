@@ -1,15 +1,16 @@
-"""Camera noise models (RGB, depth, and missing depth) seeded deterministically per episode.
+"""Camera noise models (RGB, depth, and missing depth). Each object is the noise of one episode.
 
 All models use pure NumPy (no SciPy or simulator dependency) and independent RNG streams
 so turning one on does not perturb the others' draws:
-- DepthNoise: seeded with (seed, crc32(episode_key))
-- RGBNoise: seeded with (seed, crc32(episode_key), 1)
-- MissingDepth: seeded with (seed, crc32(episode_key), 2)
+- DepthNoise: seeded with (NOISE_SEED, crc32(episode_key))
+- RGBNoise: seeded with (NOISE_SEED, crc32(episode_key), 1)
+- MissingDepth: seeded with (NOISE_SEED, crc32(episode_key), 2)
 """
 
 from __future__ import annotations
 
 import zlib
+from pathlib import Path
 from typing import Any, ClassVar
 
 import numpy as np
@@ -72,33 +73,18 @@ class DepthNoise:
         **{sweep_level(scale): _scaled_depth_level(HARSH_DEPTH, scale) for scale in DEPTH_SWEEP_SCALES},
     }
 
-    def __init__(self, level: str = "none", seed: int | None = None) -> None:
-        if level not in self.LEVELS:
-            raise ValueError(f"Unknown depth noise level {level!r}; valid: {', '.join(self.LEVELS)}")
-        self.level = level
+    def __init__(self, level: str, key: str) -> None:
         self.cfg = self.LEVELS[level]
-        self.seed = seed
-        self.rng = np.random.default_rng(seed)
-        self.pose_error = np.eye(4, dtype=np.float64)
-
-    @property
-    def active(self) -> bool:
-        return self.cfg is not None
-
-    def new_episode(self, key: str | None = None) -> None:
-        """Draw fixed per-episode camera calibration error."""
-        if self.seed is not None and key is not None:
-            self.rng = np.random.default_rng([self.seed, zlib.crc32(key.encode())])
-        self.pose_error = np.eye(4, dtype=np.float64)
-        if not self.active or self.cfg is None:
-            return
-        axis = self.rng.normal(size=3)
-        angle = np.deg2rad(self.cfg["rot_deg"]) * self.rng.normal()
-        self.pose_error[:3, :3] = rotvec_to_mat(axis / np.linalg.norm(axis) * angle)
-        self.pose_error[:3, 3] = self.rng.normal(size=3) * self.cfg["pos_mm"] / 1000.0
+        self.rng = np.random.default_rng([NOISE_SEED, zlib.crc32(key.encode())])
+        self.pose_error = np.eye(4, dtype=np.float64)  # the camera's calibration error, fixed for the episode
+        if self.cfg is not None:
+            axis = self.rng.normal(size=3)
+            angle = np.deg2rad(self.cfg["rot_deg"]) * self.rng.normal()
+            self.pose_error[:3, :3] = rotvec_to_mat(axis / np.linalg.norm(axis) * angle)
+            self.pose_error[:3, 3] = self.rng.normal(size=3) * self.cfg["pos_mm"] / 1000.0
 
     def apply(self, depth: np.ndarray) -> np.ndarray:
-        if not self.active or self.cfg is None:
+        if self.cfg is None:
             return depth
         c = self.cfg
         valid = depth > 1e-3
@@ -138,32 +124,16 @@ class RGBNoise:
         "harsh": {"shot": 0.003, "read": 0.02, "exposure": 0.15, "white_balance": 0.05, "blur_px": 1.5},
     }
 
-    def __init__(self, level: str = "none", seed: int | None = None) -> None:
-        if level not in self.LEVELS:
-            raise ValueError(f"Unknown RGB noise level {level!r}; valid: {', '.join(self.LEVELS)}")
-        self.level = level
+    def __init__(self, level: str, key: str) -> None:
         self.cfg = self.LEVELS[level]
-        self.seed = seed
-        self.rng = np.random.default_rng(seed)
-        self.gain = np.ones(3, dtype=np.float64)
-
-    @property
-    def active(self) -> bool:
-        return self.cfg is not None
-
-    def new_episode(self, key: str | None = None) -> None:
-        """Draw fixed per-episode exposure and white-balance gains."""
-        if self.seed is not None and key is not None:
-            self.rng = np.random.default_rng([self.seed, zlib.crc32(key.encode()), RGB_STREAM])
-        self.gain = np.ones(3, dtype=np.float64)
-        if not self.active or self.cfg is None:
-            return
-        c = self.cfg
-        self.gain = np.exp(c["exposure"] * self.rng.normal() + c["white_balance"] * self.rng.normal(size=3))
+        self.rng = np.random.default_rng([NOISE_SEED, zlib.crc32(key.encode()), RGB_STREAM])
+        if self.cfg is not None:  # exposure and white balance, fixed for the episode
+            c = self.cfg
+            self.gain = np.exp(c["exposure"] * self.rng.normal() + c["white_balance"] * self.rng.normal(size=3))
 
     def apply(self, image: np.ndarray) -> np.ndarray:
         """Apply blur, exposure/WB gain, and shot+read noise to an (H, W, 3) uint8 image."""
-        if not self.active or self.cfg is None:
+        if self.cfg is None:
             return image
         c = self.cfg
         x = gaussian_blur(image.astype(np.float32) / 255.0, c["blur_px"]) * self.gain.astype(np.float32)
@@ -171,23 +141,12 @@ class RGBNoise:
         x = x + sigma * self.rng.standard_normal(x.shape, dtype=np.float32)
         return np.clip(np.rint(x * 255.0), 0, 255).astype(np.uint8)
 
-    def apply_to_obs(self, obs: dict[str, Any], image: np.ndarray) -> np.ndarray:
-        """Apply RGB noise and update any matching camera entry in raw obs dict."""
-        if not self.active:
-            return image
-        noisy = self.apply(image)
-        for camera in obs.get("image", {}).values():
-            if camera.get("rgb") is image:
-                camera["rgb"] = noisy
-        return noisy
-
 
 class MissingDepth:
     """Surfaces whose pixels drop out of depth completely (glass, dark cloth, mirror metal).
 
-    Mode ``target`` drops all depth pixels of the episode's place target with probability ``p``,
-    excluding fixed-scene targets in ``SCENE_TARGETS`` (such as the sink basket). Uses stream 2
-    so DepthNoise and RGBNoise RNG streams remain identical.
+    Mode ``target`` drops all depth pixels of the place target in about half of the episodes, and the other modes
+    drop some of them in every episode. Fixed-scene targets in ``SCENE_TARGETS`` (such as the sink basket) keep theirs.
     """
 
     PARTIAL: ClassVar[dict[str, tuple[str, float]]] = {
@@ -195,57 +154,43 @@ class MissingDepth:
     }
     PARTIAL["target_mixed_80"] = ("mixed", 0.8)
     MODES: ClassVar[tuple[str, ...]] = ("none", "target", *PARTIAL, *measured_depth.MODES)
-    STREAM: ClassVar[int] = MISSING_DEPTH_STREAM
     # The place target of a sink task is part of the fixed scene.
     SCENE_TARGETS: ClassVar[tuple[str, ...]] = tuple(name for name, spec in TASKS.items() if spec.scene_type == "sink")
 
-    def __init__(self, mode: str = "none", seed: int | None = None, p: float = 0.5) -> None:
-        if mode not in self.MODES:
-            raise ValueError(f"Unknown missing_depth mode {mode!r}; valid: {', '.join(self.MODES)}")
-        self.mode = mode
-        self.seed = seed
-        self.p = float(p)
-        self.rng = np.random.default_rng(seed)
-        self.missing = False
-        self.pattern_seed = None
-        self.bank = measured_depth.load_bank(measured_depth.bank_path()) if mode in measured_depth.MODES else None
-        self.measured = None
-
-    def new_episode(self, key: str | None = None) -> bool:
-        """Draw full holes as before. Partial stress conditions affect every eligible episode."""
-        self.missing = False
-        self.pattern_seed = None
-        self.measured = None
-        if self.mode == "none":
-            return False
-        if self.seed is not None and key is not None:
-            self.rng = np.random.default_rng([self.seed, zlib.crc32(key.encode()), self.STREAM])
-        draw = self.rng.random() < self.p
-        task_name = (key or "").split("/")[0]
-        if self.bank is not None:
-            if task_name in self.SCENE_TARGETS:
-                return False
-            if key not in self.bank:
+    def __init__(self, mode: str, key: str, bank: Path | None) -> None:
+        task, _, episode = key.split("/")
+        self.mode, self.missing = mode, mode != "none" and task not in self.SCENE_TARGETS
+        if not self.missing:
+            return
+        rng = np.random.default_rng([NOISE_SEED, zlib.crc32(key.encode()), MISSING_DEPTH_STREAM])
+        drawn = bool(rng.random() < 0.5)
+        if mode == "target":
+            self.missing = drawn
+        elif mode in self.PARTIAL:
+            self.pattern_seed = int(rng.integers(0, 2**32))
+            self.pattern, self.fraction = self.PARTIAL[mode]
+            if self.pattern == "mixed":
+                self.pattern = "side" if int(episode) % 2 else "scatter"
+        else:
+            patterns = measured_depth.load_bank(bank)
+            if key not in patterns:
                 raise ValueError(f"Missing depth pattern for {key}")
-            self.measured = self.bank[key]
-            self.missing = True
-            return True
-        if self.mode in self.PARTIAL:
-            if self.mode == "target_mixed_80":
-                index = int((key or "").split("/")[-1])
-                self.mixed_pattern = "side" if index % 2 else "scatter"
-            self.pattern_seed = int(self.rng.integers(0, 2**32))
-            draw = True
-        self.missing = bool(draw) and task_name not in self.SCENE_TARGETS
-        return self.missing
+            self.measured = patterns[key]
+
+    def remove(self, depth: np.ndarray, target: np.ndarray) -> dict[str, Any]:
+        """Take the target's lost pixels out of `depth` and describe what was lost."""
+        if self.mode == "target":
+            depth[target] = 0.0
+            return {}
+        if self.mode in measured_depth.MODES:
+            return self.measured.apply(depth, target, signed=self.mode == "paired_signed")
+        removed, pattern = self.partial_mask(target)
+        depth[removed] = 0.0
+        return {"visible": int(target.sum()), "removed": int(removed.sum()), "pattern": pattern}
 
     def partial_mask(self, target: np.ndarray) -> tuple[np.ndarray, str]:
         """Order the visible actor pixels once per silhouette. Both patterns remove the same count."""
-        if self.pattern_seed is None or not self.missing:
-            raise ValueError("No active partial target dropout")
-        pattern, fraction = self.PARTIAL[self.mode]
-        if pattern == "mixed":
-            pattern = self.mixed_pattern
+        pattern = self.pattern
         y, x = np.nonzero(target)
         rng = np.random.default_rng(self.pattern_seed)
         if pattern == "scatter":
@@ -253,7 +198,7 @@ class MissingDepth:
         else:
             pattern = "left" if rng.integers(2) == 0 else "right"
             order = np.lexsort((y, x if pattern == "left" else -x))
-        drop = order[: round(fraction * len(y))]
+        drop = order[: round(self.fraction * len(y))]
         removed = np.zeros(target.shape, dtype=bool)
         removed[y[drop], x[drop]] = True
         return removed, pattern

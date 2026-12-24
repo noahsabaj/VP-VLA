@@ -10,17 +10,22 @@ New runs differ from the recorded studies in several ways. [Behavior changes](be
    - `SimplerAdapter` is the only module that builds or steps the simulator and reads its raw observations.
    - Three other `vpvla` modules import simulator packages, each for one purpose. `scenes/envs.py` registers the custom tasks, `sim/evaluator.py` uses the video writer of `simpler_env` when it saves an episode, and `services/mimic_video.py` loads the external policy that ships inside `simpler_env`.
    - No controller imports any of them.
-   - Every controller receives a typed `Observation` (`rgb`, `CameraObservation`, `RobotState`, `instruction`, optional `SimTruth`) and returns a typed `StepAction`.
-   - Controllers can be unit-tested on CPU with synthetic `Observation` objects without installing ManiSkill2, SAPIEN, or MPlib.
+   - Every control step gives the controller a frozen `Frame`: the step number, the RGB picture, the `RobotState`, the last executed command, and `SimTruth`, which goes into records and never controls the arm. `frame.look()` takes a depth picture. Only the adapter creates frames and `Executed` commands.
+   - The adapter also applies the simulated camera errors. `EpisodeCameras` holds the random streams of one episode, so a controller sees only the resulting pictures.
+   - Controllers can be unit-tested on CPU with synthetic frames without installing ManiSkill2, SAPIEN, or MPlib.
 
-2. **Shared robot motion primitive (`vpvla.controllers.motion.MotionExecutor`)**
-   - `MotionExecutor` owns MPlib planning, joint-angle sphere masking (`widowx_spheres.json`), straight-line interpolation, trajectory resampling, waypoint queues, settling, gripper holds, and `ee_delta_action` emission.
-   - `PickAndPlaceController` delegates all low-level motion execution directly to `MotionExecutor`.
+2. **A fresh session for each episode (`vpvla.controllers.base`)**
+   - A controller is a frozen dataclass of clients, models and settings. `controller.start(episode)` returns a session with `step(frame)`, which proposes one command, and `result()`, which gives its record. All that changes during an episode lives in the session, so nothing is ever cleared, and one controller can drive several episodes in turn or at the same time.
+   - `Episode` holds what is fixed when the simulator resets: the key, the instruction and the first frame, and with it the orientation of the hand that later moves return to.
+   - `frame.holding` is the only test of whether the hand holds something: the last *executed* command closed the fingers, and they did not meet. A proposed command counts for nothing.
+   - A plan is a tuple of `Move`s. Each names its object and target as a `Ref`, a phrase with maybe a point and the frame that the point was marked on. `ObjectLocalizer.locate` compares that frame with the current one: on its own frame a point is exact and lowers SAM's threshold, later it only chooses between similar objects.
+   - MPlib has one random stream per process. Each episode seeds it again, so planner episodes at the same time in one process would share it.
 
-3. **Composable controllers & meta-controllers**
-   - `PickAndPlaceController` composes `MotionExecutor` + `ObjectLocalizer` + a pluggable `TaskPlanner` (`RuleTaskPlanner`, `VlmTaskPlanner`).
-   - `VpvlaPolicyController` and `MimicPolicyController` implement the same `Controller` protocol.
-   - `SelectorController(planner, policy, asm)` is a thin meta-controller around the planner and any learned policy. It chooses once per episode, or once per move with `per_subtask_routing`. Only the second mode hands a move over to the policy after the planner has failed, and it tries the planner first unless the policy looks better by more than 0.25.
+3. **Planner, policies and selector**
+   - `PickAndPlaceController` combines `MPlibPlanner`, `RobotSpheres` (joint-angle sphere masking with `widowx_spheres.json`), `ObjectLocalizer` and a `TaskPlanner` (`RuleTaskPlanner`, `VlmTaskPlanner`). `PlannerEpisode` is the first look and then one `PlannerMove` for each move. `PlannerMove._run` is the whole move in order: approach, grasp, lift, place, let go. Each `yield` gives a command and gets the next frame.
+   - `VpvlaPolicyController` and `MimicPolicyController` drive whole episodes. VP-VLA can also start in the middle of one with `start_move`.
+   - `SelectorController(planner, policy, asm, settings)` chooses after the planner's first look. `WholeEpisodeChoice` chooses once. `PerMoveRouting` (`per_subtask_routing`) chooses before every move: the planner gets all remaining moves and the policy only its own. `Release` ends a policy's move after three commands to open a hand that held something, or after 55 steps.
+   - Only per-move routing hands a move over to the policy after the planner has failed, on the frame on which the planner knows it. It tries the planner first unless the policy looks better by more than 0.25.
 
 4. **Single task registry (`vpvla.scenes.specs`)**
    - All 21 tasks across 4 suites (`simpler`, `harder`, `novel`, `choice`) are declared once as `TaskSpec` records owning robot setup, overlay filename, default step budget, objects, goals, logged pairs, and deterministic layout generators.
@@ -29,7 +34,7 @@ New runs differ from the recorded studies in several ways. [Behavior changes](be
 5. **Model servers that keep no state (`vpvla.services`)**
    - QwenOFT policy (`policy.py`), SAM 3.1 (`sam31.py`), Qwen3-VL (`vlm.py`), Depth Anything V2 (`depth.py`) and mimic-video (`mimic_video.py`) share `RpcServer`, `RpcClient` and `ServiceClient` (`rpc.py`): msgpack over WebSockets on a Unix socket, with POSIX shared memory for arrays of 32 KB and more. There is no TCP and no port.
    - A server first listens and then gives its socket the name `<folder>/<server>.sock`. The file therefore means that the server accepts requests.
-   - No server keeps anything that belongs to an episode. `MimicPolicyController` keeps the last five pictures, the rest of the action chunk and the target of the hand. The mimic-video server turns one request into one chunk.
+   - No server keeps anything that belongs to an episode. `MimicSession` keeps the last five pictures, the rest of the action chunk and the target of the hand. The mimic-video server turns one request into one chunk.
    - The policy and VLM servers answer waiting requests of several workers in one batch. The other servers answer one request at a time.
    - `ModelMeter` counts the requests of each kind and their round-trip time.
    - `visual_prompts.py` finds the object and place that an instruction names and asks SAM for them. `vpvla.policy_io` draws the marks.
@@ -46,6 +51,8 @@ New runs differ from the recorded studies in several ways. [Behavior changes](be
 
 7. **Unified run storage & composable analysis (`vpvla.schema`, `vpvla.analysis`)**
    - Every run writes `<run_dir>/run.json` (manifest) and `<run_dir>/episodes.jsonl` (one structured `EpisodeRecord` per episode) plus optional flat `videos/<task>/ep_0000_success.mp4`.
+   - `EpisodeRecord.controller` holds the results of all sessions in order under `sessions`. Planner and selector add the task plan, the cost of the first look and the planner's last `failure`, and the selector adds one entry in `routes` for each choice. A planner session with 0 `steps` only looked. `depth_faults` says what the simulated camera lost.
+   - `first_look(record.controller)` is what a selector may know. Training, `vpvla selector eval` and the running selector all use it.
    - `Run`, `compare_runs` and `offline_asm_eval` build on pure-NumPy exact statistical tests (`vpvla.analysis.stats`).
 
 8. **Unified demonstration & training pipeline (`vpvla.training`)**

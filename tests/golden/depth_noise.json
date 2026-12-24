@@ -223,93 +223,122 @@
      ]
     ]
    },
+   "depth_faults": {
+    "target_depth_missing": true
+   },
    "controller": {
-    "mode": "planner",
-    "planner": "mplib",
     "task_source": "rule",
-    "depth_noise": "harsh",
-    "missing_depth": "target",
-    "target_depth_missing": true,
-    "sam_model": "SAM31Model",
-    "plans": [
-     {
-      "label": "pregrasp",
-      "success": true,
-      "status": "Screw",
-      "joint_path_length": 1.137467,
-      "ee_path_length": 0.11499,
-      "ee_straight_length": 0.11499
-     },
-     {
-      "label": "pregrasp",
-      "success": true,
-      "status": "Screw",
-      "joint_path_length": 0.032746,
-      "ee_path_length": 0.014702,
-      "ee_straight_length": 0.014702
+    "vlm_plan_feasible": true,
+    "first_look": {
+     "model_calls": {
+      "depth": {
+       "calls": 1
+      },
+      "sam": {
+       "calls": 2
+      }
      }
-    ],
-    "features": {
-     "grasp_sam3_score": 0.863388,
-     "grasp_sam3_count": 1,
-     "grasp_sam3_ambiguity": 0.0,
-     "grasp_mask_px": 948,
-     "grasp_points": 592,
-     "grasp_valid_depth_frac": 0.831224,
-     "grasp_depth_roughness": 0.008191,
-     "grasp_height": 0.025342,
-     "grasp_extent_long": 0.093271,
-     "grasp_extent_short": 0.033394,
-     "grasp_depth_spread": 0.00749,
-     "grasp_width": 0.025723,
-     "grasp_depth_roughness_rel": 0.318449,
-     "grasp_grip_margin": 0.415397,
-     "place_sam3_score": 0.944444,
-     "place_sam3_count": 1,
-     "place_sam3_ambiguity": 0.0,
-     "place_mask_px": 2550,
-     "place_points": 0,
-     "place_valid_depth_frac": 0.0,
-     "place_depth_roughness": 0.0,
-     "place_depth_completed": true,
-     "place_completed_points": 2033,
-     "grasp_turn_rad": 0.94838,
-     "grasp_reach_m": 0.071999,
-     "pregrasp_corridor_points": 0
     },
     "failure": "grasp missed",
-    "vlm_plan_feasible": true,
-    "grasp_sam3_score": 0.863139,
-    "grasp_error_xy": 0.029875,
-    "grasp_error_3d": 0.032477,
-    "place_sam3_score": 0.944444,
-    "place_error_xy": 0.020074,
-    "place_error_3d": 0.025288,
-    "initial_place_error_xy": 0.020074,
-    "first_look_model": {
-     "depth": {
-      "calls": 1
-     },
-     "sam": {
-      "calls": 2
+    "sessions": [
+     {
+      "driver": "planner",
+      "move": 0,
+      "first_step": 0,
+      "steps": 48,
+      "failure": "grasp missed",
+      "plans": [
+       {
+        "label": "pregrasp",
+        "success": true,
+        "status": "Screw",
+        "joint_path_length": 1.137467,
+        "ee_path_length": 0.11499,
+        "ee_straight_length": 0.11499
+       },
+       {
+        "label": "pregrasp",
+        "success": true,
+        "status": "Screw",
+        "joint_path_length": 0.032746,
+        "ee_path_length": 0.014702,
+        "ee_straight_length": 0.014702
+       }
+      ],
+      "features": {
+       "grasp_sam3_score": 0.863388,
+       "grasp_sam3_count": 1,
+       "grasp_sam3_ambiguity": 0.0,
+       "grasp_mask_px": 948,
+       "grasp_points": 592,
+       "grasp_valid_depth_frac": 0.831224,
+       "grasp_depth_roughness": 0.008191,
+       "grasp_height": 0.025342,
+       "grasp_extent_long": 0.093271,
+       "grasp_extent_short": 0.033394,
+       "grasp_depth_spread": 0.00749,
+       "grasp_width": 0.025723,
+       "grasp_depth_roughness_rel": 0.318449,
+       "grasp_grip_margin": 0.415397,
+       "place_sam3_score": 0.944444,
+       "place_sam3_count": 1,
+       "place_sam3_ambiguity": 0.0,
+       "place_mask_px": 2550,
+       "place_points": 0,
+       "place_valid_depth_frac": 0.0,
+       "place_depth_roughness": 0.0,
+       "place_depth_completed": true,
+       "place_completed_points": 2033,
+       "grasp_turn_rad": 0.94838,
+       "grasp_reach_m": 0.071999,
+       "pregrasp_corridor_points": 0
+      },
+      "sam": [
+       {
+        "which": "grasp",
+        "name": "eggplant",
+        "score": 0.863388,
+        "covers_point": false
+       },
+       {
+        "which": "place",
+        "name": "plate",
+        "score": 0.944444,
+        "covers_point": false
+       },
+       {
+        "which": "grasp",
+        "name": "eggplant",
+        "score": 0.863139,
+        "covers_point": false
+       }
+      ],
+      "grip_after_lift": [
+       0.015,
+       0.015
+      ],
+      "transit_contact": false,
+      "placed": false,
+      "grasp_sam3_score": 0.863139,
+      "grasp_error_xy": 0.029875,
+      "grasp_error_3d": 0.032477,
+      "place_sam3_score": 0.944444,
+      "place_error_xy": 0.020074,
+      "place_error_3d": 0.025288,
+      "initial_place_error_xy": 0.020074,
+      "pregrasp_error": 0.002205,
+      "grasp_retries": 1,
+      "retry_offsets_xy": [
+       [
+        0.008033,
+        0.011013
+       ]
+      ],
+      "ee_path_length": 0.131899
      }
-    },
-    "pregrasp_error": 0.002205,
-    "grip_after_lift": [
-     0.015,
-     0.015
-    ],
-    "grasp_retries": 1,
-    "retry_offsets_xy": [
-     [
-      0.008033,
-      0.011013
-     ]
-    ],
-    "ee_path_length_planner": 0.131899,
-    "transit_contact": false
+    ]
    },
-   "schema_version": 2
+   "schema_version": 3
   },
   "NovelEggplantOnPlate-v0/e7/8": {
    "episode_key": "NovelEggplantOnPlate-v0/e7/8",
@@ -362,101 +391,136 @@
      ]
     ]
    },
+   "depth_faults": {
+    "target_depth_missing": true
+   },
    "controller": {
-    "mode": "planner",
-    "planner": "mplib",
     "task_source": "rule",
-    "depth_noise": "harsh",
-    "missing_depth": "target",
-    "target_depth_missing": true,
-    "sam_model": "SAM31Model",
-    "plans": [
-     {
-      "label": "pregrasp",
-      "success": true,
-      "status": "Screw",
-      "joint_path_length": 1.699476,
-      "ee_path_length": 0.207006,
-      "ee_straight_length": 0.207006
-     },
-     {
-      "label": "pregrasp",
-      "success": true,
-      "status": "Screw",
-      "joint_path_length": 0.040387,
-      "ee_path_length": 0.014738,
-      "ee_straight_length": 0.014738
-     },
-     {
-      "label": "place",
-      "success": true,
-      "status": "Screw",
-      "joint_path_length": 1.65564,
-      "ee_path_length": 0.203232,
-      "ee_straight_length": 0.203232
+    "vlm_plan_feasible": true,
+    "first_look": {
+     "model_calls": {
+      "depth": {
+       "calls": 1
+      },
+      "sam": {
+       "calls": 2
+      }
      }
-    ],
-    "features": {
-     "grasp_sam3_score": 0.879615,
-     "grasp_sam3_count": 1,
-     "grasp_sam3_ambiguity": 0.0,
-     "grasp_mask_px": 1096,
-     "grasp_points": 723,
-     "grasp_valid_depth_frac": 0.851277,
-     "grasp_depth_roughness": 0.010623,
-     "grasp_height": 0.028391,
-     "grasp_extent_long": 0.079442,
-     "grasp_extent_short": 0.040622,
-     "grasp_depth_spread": 0.009315,
-     "grasp_width": 0.030977,
-     "grasp_depth_roughness_rel": 0.342953,
-     "grasp_grip_margin": 0.295987,
-     "place_sam3_score": 0.954778,
-     "place_sam3_count": 1,
-     "place_sam3_ambiguity": 0.0,
-     "place_mask_px": 3167,
-     "place_points": 0,
-     "place_valid_depth_frac": 0.0,
-     "place_depth_roughness": 0.0,
-     "place_depth_completed": true,
-     "place_completed_points": 2574,
-     "grasp_turn_rad": 1.384526,
-     "grasp_reach_m": 0.201388,
-     "pregrasp_corridor_points": 0
     },
     "failure": null,
-    "vlm_plan_feasible": true,
-    "grasp_sam3_score": 0.879615,
-    "grasp_error_xy": 0.014137,
-    "grasp_error_3d": 0.029945,
-    "place_sam3_score": 0.954778,
-    "place_error_xy": 0.018183,
-    "place_error_3d": 0.03175,
-    "initial_place_error_xy": 0.018206,
-    "first_look_model": {
-     "depth": {
-      "calls": 1
-     },
-     "sam": {
-      "calls": 2
+    "sessions": [
+     {
+      "driver": "planner",
+      "move": 0,
+      "first_step": 0,
+      "steps": 71,
+      "failure": null,
+      "plans": [
+       {
+        "label": "pregrasp",
+        "success": true,
+        "status": "Screw",
+        "joint_path_length": 1.699476,
+        "ee_path_length": 0.207006,
+        "ee_straight_length": 0.207006
+       },
+       {
+        "label": "pregrasp",
+        "success": true,
+        "status": "Screw",
+        "joint_path_length": 0.040387,
+        "ee_path_length": 0.014738,
+        "ee_straight_length": 0.014738
+       },
+       {
+        "label": "place",
+        "success": true,
+        "status": "Screw",
+        "joint_path_length": 1.65564,
+        "ee_path_length": 0.203232,
+        "ee_straight_length": 0.203232
+       }
+      ],
+      "features": {
+       "grasp_sam3_score": 0.879615,
+       "grasp_sam3_count": 1,
+       "grasp_sam3_ambiguity": 0.0,
+       "grasp_mask_px": 1096,
+       "grasp_points": 723,
+       "grasp_valid_depth_frac": 0.851277,
+       "grasp_depth_roughness": 0.010623,
+       "grasp_height": 0.028391,
+       "grasp_extent_long": 0.079442,
+       "grasp_extent_short": 0.040622,
+       "grasp_depth_spread": 0.009315,
+       "grasp_width": 0.030977,
+       "grasp_depth_roughness_rel": 0.342953,
+       "grasp_grip_margin": 0.295987,
+       "place_sam3_score": 0.954778,
+       "place_sam3_count": 1,
+       "place_sam3_ambiguity": 0.0,
+       "place_mask_px": 3167,
+       "place_points": 0,
+       "place_valid_depth_frac": 0.0,
+       "place_depth_roughness": 0.0,
+       "place_depth_completed": true,
+       "place_completed_points": 2574,
+       "grasp_turn_rad": 1.384526,
+       "grasp_reach_m": 0.201388,
+       "pregrasp_corridor_points": 0
+      },
+      "sam": [
+       {
+        "which": "grasp",
+        "name": "eggplant",
+        "score": 0.879615,
+        "covers_point": false
+       },
+       {
+        "which": "place",
+        "name": "plate",
+        "score": 0.954778,
+        "covers_point": false
+       },
+       {
+        "which": "grasp",
+        "name": "eggplant",
+        "score": 0.879615,
+        "covers_point": false
+       },
+       {
+        "which": "place",
+        "name": "plate",
+        "score": 0.954778,
+        "covers_point": false
+       }
+      ],
+      "grip_after_lift": [
+       0.015,
+       0.0335
+      ],
+      "transit_contact": false,
+      "placed": true,
+      "grasp_sam3_score": 0.879615,
+      "grasp_error_xy": 0.014137,
+      "grasp_error_3d": 0.029945,
+      "place_sam3_score": 0.954778,
+      "place_error_xy": 0.018183,
+      "place_error_3d": 0.03175,
+      "initial_place_error_xy": 0.018206,
+      "pregrasp_error": 0.00221,
+      "grasp_retries": 1,
+      "retry_offsets_xy": [
+       [
+        -0.002519,
+        0.012119
+       ]
+      ],
+      "ee_path_length": 0.424674
      }
-    },
-    "pregrasp_error": 0.00221,
-    "grip_after_lift": [
-     0.015,
-     0.0335
-    ],
-    "grasp_retries": 1,
-    "retry_offsets_xy": [
-     [
-      -0.002519,
-      0.012119
-     ]
-    ],
-    "ee_path_length_planner": 0.424674,
-    "transit_contact": false
+    ]
    },
-   "schema_version": 2
+   "schema_version": 3
   },
   "TwoStepSpoonAndCarrot-v0/e7/7": {
    "episode_key": "TwoStepSpoonAndCarrot-v0/e7/7",
@@ -507,102 +571,137 @@
      ]
     ]
    },
+   "depth_faults": {
+    "target_depth_missing": false
+   },
    "controller": {
-    "mode": "planner",
-    "planner": "mplib",
     "task_source": "rule",
-    "depth_noise": "harsh",
-    "missing_depth": "target",
-    "target_depth_missing": false,
-    "sam_model": "SAM31Model",
-    "plans": [
-     {
-      "label": "pregrasp",
-      "success": true,
-      "status": "Screw",
-      "joint_path_length": 0.764058,
-      "ee_path_length": 0.192762,
-      "ee_straight_length": 0.192762
-     },
-     {
-      "label": "pregrasp",
-      "success": true,
-      "status": "Screw",
-      "joint_path_length": 0.046089,
-      "ee_path_length": 0.024404,
-      "ee_straight_length": 0.024404
-     },
-     {
-      "label": "place",
-      "success": true,
-      "status": "Screw",
-      "joint_path_length": 0.641561,
-      "ee_path_length": 0.161427,
-      "ee_straight_length": 0.161427
+    "vlm_plan_feasible": true,
+    "first_look": {
+     "model_calls": {
+      "sam": {
+       "calls": 2
+      }
      }
-    ],
-    "features": {
-     "grasp_sam3_score": 0.867491,
-     "grasp_sam3_count": 1,
-     "grasp_sam3_ambiguity": 0.0,
-     "grasp_mask_px": 982,
-     "grasp_points": 654,
-     "grasp_valid_depth_frac": 0.835031,
-     "grasp_depth_roughness": 0.010946,
-     "grasp_height": 0.01165,
-     "grasp_extent_long": 0.139962,
-     "grasp_extent_short": 0.033558,
-     "grasp_depth_spread": 0.003535,
-     "grasp_width": 0.02642,
-     "grasp_depth_roughness_rel": 0.414298,
-     "grasp_grip_margin": 0.39954,
-     "place_sam3_score": 0.909802,
-     "place_sam3_count": 1,
-     "place_sam3_ambiguity": 0.0,
-     "place_mask_px": 1513,
-     "place_points": 1022,
-     "place_valid_depth_frac": 0.900198,
-     "place_depth_roughness": 0.012777,
-     "place_height": 0.008866,
-     "place_extent_long": 0.10797,
-     "place_extent_short": 0.09721,
-     "place_depth_spread": 0.002744,
-     "place_width": 0.079102,
-     "place_depth_roughness_rel": 0.161523,
-     "grasp_turn_rad": 0.462869,
-     "grasp_reach_m": 0.176334,
-     "pregrasp_corridor_points": 0
     },
     "failure": null,
-    "vlm_plan_feasible": true,
-    "grasp_sam3_score": 0.867491,
-    "grasp_error_xy": 0.021441,
-    "grasp_error_3d": 0.025191,
-    "place_sam3_score": 0.91274,
-    "place_error_xy": 0.015025,
-    "place_error_3d": 0.017413,
-    "initial_place_error_xy": 0.012863,
-    "first_look_model": {
-     "sam": {
-      "calls": 2
+    "sessions": [
+     {
+      "driver": "planner",
+      "move": 0,
+      "first_step": 0,
+      "steps": 71,
+      "failure": null,
+      "plans": [
+       {
+        "label": "pregrasp",
+        "success": true,
+        "status": "Screw",
+        "joint_path_length": 0.764058,
+        "ee_path_length": 0.192762,
+        "ee_straight_length": 0.192762
+       },
+       {
+        "label": "pregrasp",
+        "success": true,
+        "status": "Screw",
+        "joint_path_length": 0.046089,
+        "ee_path_length": 0.024404,
+        "ee_straight_length": 0.024404
+       },
+       {
+        "label": "place",
+        "success": true,
+        "status": "Screw",
+        "joint_path_length": 0.641561,
+        "ee_path_length": 0.161427,
+        "ee_straight_length": 0.161427
+       }
+      ],
+      "features": {
+       "grasp_sam3_score": 0.867491,
+       "grasp_sam3_count": 1,
+       "grasp_sam3_ambiguity": 0.0,
+       "grasp_mask_px": 982,
+       "grasp_points": 654,
+       "grasp_valid_depth_frac": 0.835031,
+       "grasp_depth_roughness": 0.010946,
+       "grasp_height": 0.01165,
+       "grasp_extent_long": 0.139962,
+       "grasp_extent_short": 0.033558,
+       "grasp_depth_spread": 0.003535,
+       "grasp_width": 0.02642,
+       "grasp_depth_roughness_rel": 0.414298,
+       "grasp_grip_margin": 0.39954,
+       "place_sam3_score": 0.909802,
+       "place_sam3_count": 1,
+       "place_sam3_ambiguity": 0.0,
+       "place_mask_px": 1513,
+       "place_points": 1022,
+       "place_valid_depth_frac": 0.900198,
+       "place_depth_roughness": 0.012777,
+       "place_height": 0.008866,
+       "place_extent_long": 0.10797,
+       "place_extent_short": 0.09721,
+       "place_depth_spread": 0.002744,
+       "place_width": 0.079102,
+       "place_depth_roughness_rel": 0.161523,
+       "grasp_turn_rad": 0.462869,
+       "grasp_reach_m": 0.176334,
+       "pregrasp_corridor_points": 0
+      },
+      "sam": [
+       {
+        "which": "grasp",
+        "name": "spoon",
+        "score": 0.867491,
+        "covers_point": false
+       },
+       {
+        "which": "place",
+        "name": "towel and the carrot on the plate",
+        "score": 0.909802,
+        "covers_point": false
+       },
+       {
+        "which": "grasp",
+        "name": "spoon",
+        "score": 0.867491,
+        "covers_point": false
+       },
+       {
+        "which": "place",
+        "name": "towel and the carrot on the plate",
+        "score": 0.91274,
+        "covers_point": false
+       }
+      ],
+      "grip_after_lift": [
+       0.015,
+       0.0325
+      ],
+      "transit_contact": false,
+      "placed": true,
+      "grasp_sam3_score": 0.867491,
+      "grasp_error_xy": 0.021441,
+      "grasp_error_3d": 0.025191,
+      "place_sam3_score": 0.91274,
+      "place_error_xy": 0.015025,
+      "place_error_3d": 0.017413,
+      "initial_place_error_xy": 0.012863,
+      "pregrasp_error": 0.001327,
+      "grasp_retries": 1,
+      "retry_offsets_xy": [
+       [
+        -0.013463,
+        -0.006614
+       ]
+      ],
+      "ee_path_length": 0.39264
      }
-    },
-    "pregrasp_error": 0.001327,
-    "grip_after_lift": [
-     0.015,
-     0.0325
-    ],
-    "grasp_retries": 1,
-    "retry_offsets_xy": [
-     [
-      -0.013463,
-      -0.006614
-     ]
-    ],
-    "ee_path_length_planner": 0.39264,
-    "transit_contact": false
+    ]
    },
-   "schema_version": 2
+   "schema_version": 3
   },
   "TwoStepSpoonAndCarrot-v0/e7/8": {
    "episode_key": "TwoStepSpoonAndCarrot-v0/e7/8",
@@ -653,86 +752,115 @@
      ]
     ]
    },
+   "depth_faults": {
+    "target_depth_missing": false
+   },
    "controller": {
-    "mode": "planner",
-    "planner": "mplib",
     "task_source": "rule",
-    "depth_noise": "harsh",
-    "missing_depth": "target",
-    "target_depth_missing": false,
-    "sam_model": "SAM31Model",
-    "plans": [
-     {
-      "label": "pregrasp",
-      "success": true,
-      "status": "Screw",
-      "joint_path_length": 0.947903,
-      "ee_path_length": 0.122507,
-      "ee_straight_length": 0.122507
-     },
-     {
-      "label": "place",
-      "success": true,
-      "status": "Screw",
-      "joint_path_length": 0.918482,
-      "ee_path_length": 0.168438,
-      "ee_straight_length": 0.168438
+    "vlm_plan_feasible": true,
+    "first_look": {
+     "model_calls": {
+      "sam": {
+       "calls": 2
+      }
      }
-    ],
-    "features": {
-     "grasp_sam3_score": 0.883359,
-     "grasp_sam3_count": 1,
-     "grasp_sam3_ambiguity": 0.0,
-     "grasp_mask_px": 1136,
-     "grasp_points": 760,
-     "grasp_valid_depth_frac": 0.824824,
-     "grasp_depth_roughness": 0.008774,
-     "grasp_height": 0.00984,
-     "grasp_extent_long": 0.138168,
-     "grasp_extent_short": 0.033547,
-     "grasp_depth_spread": 0.003196,
-     "grasp_width": 0.026182,
-     "grasp_depth_roughness_rel": 0.3351,
-     "grasp_grip_margin": 0.404958,
-     "place_sam3_score": 0.95796,
-     "place_sam3_count": 1,
-     "place_sam3_ambiguity": 0.0,
-     "place_mask_px": 3418,
-     "place_points": 2599,
-     "place_valid_depth_frac": 0.92715,
-     "place_depth_roughness": 0.007606,
-     "place_height": 0.006877,
-     "place_extent_long": 0.107856,
-     "place_extent_short": 0.106058,
-     "place_depth_spread": 0.002129,
-     "place_width": 0.082739,
-     "place_depth_roughness_rel": 0.091927,
-     "grasp_turn_rad": 0.746051,
-     "grasp_reach_m": 0.083812,
-     "pregrasp_corridor_points": 0
     },
     "failure": null,
-    "vlm_plan_feasible": true,
-    "grasp_sam3_score": 0.883359,
-    "grasp_error_xy": 0.017812,
-    "grasp_error_3d": 0.017951,
-    "place_sam3_score": 0.95796,
-    "place_error_xy": 0.01203,
-    "place_error_3d": 0.012193,
-    "initial_place_error_xy": 0.013288,
-    "first_look_model": {
-     "sam": {
-      "calls": 2
+    "sessions": [
+     {
+      "driver": "planner",
+      "move": 0,
+      "first_step": 0,
+      "steps": 48,
+      "failure": null,
+      "plans": [
+       {
+        "label": "pregrasp",
+        "success": true,
+        "status": "Screw",
+        "joint_path_length": 0.947903,
+        "ee_path_length": 0.122507,
+        "ee_straight_length": 0.122507
+       },
+       {
+        "label": "place",
+        "success": true,
+        "status": "Screw",
+        "joint_path_length": 0.918482,
+        "ee_path_length": 0.168438,
+        "ee_straight_length": 0.168438
+       }
+      ],
+      "features": {
+       "grasp_sam3_score": 0.883359,
+       "grasp_sam3_count": 1,
+       "grasp_sam3_ambiguity": 0.0,
+       "grasp_mask_px": 1136,
+       "grasp_points": 760,
+       "grasp_valid_depth_frac": 0.824824,
+       "grasp_depth_roughness": 0.008774,
+       "grasp_height": 0.00984,
+       "grasp_extent_long": 0.138168,
+       "grasp_extent_short": 0.033547,
+       "grasp_depth_spread": 0.003196,
+       "grasp_width": 0.026182,
+       "grasp_depth_roughness_rel": 0.3351,
+       "grasp_grip_margin": 0.404958,
+       "place_sam3_score": 0.95796,
+       "place_sam3_count": 1,
+       "place_sam3_ambiguity": 0.0,
+       "place_mask_px": 3418,
+       "place_points": 2599,
+       "place_valid_depth_frac": 0.92715,
+       "place_depth_roughness": 0.007606,
+       "place_height": 0.006877,
+       "place_extent_long": 0.107856,
+       "place_extent_short": 0.106058,
+       "place_depth_spread": 0.002129,
+       "place_width": 0.082739,
+       "place_depth_roughness_rel": 0.091927,
+       "grasp_turn_rad": 0.746051,
+       "grasp_reach_m": 0.083812,
+       "pregrasp_corridor_points": 0
+      },
+      "sam": [
+       {
+        "which": "grasp",
+        "name": "spoon",
+        "score": 0.883359,
+        "covers_point": false
+       },
+       {
+        "which": "place",
+        "name": "towel and the carrot on the plate",
+        "score": 0.95796,
+        "covers_point": false
+       },
+       {
+        "which": "place",
+        "name": "towel and the carrot on the plate",
+        "score": 0.95796,
+        "covers_point": false
+       }
+      ],
+      "grip_after_lift": [
+       0.0325
+      ],
+      "transit_contact": false,
+      "placed": true,
+      "grasp_sam3_score": 0.883359,
+      "grasp_error_xy": 0.017812,
+      "grasp_error_3d": 0.017951,
+      "place_sam3_score": 0.95796,
+      "place_error_xy": 0.01203,
+      "place_error_3d": 0.012193,
+      "initial_place_error_xy": 0.013288,
+      "pregrasp_error": 0.001801,
+      "ee_path_length": 0.293709
      }
-    },
-    "pregrasp_error": 0.001801,
-    "grip_after_lift": [
-     0.0325
-    ],
-    "ee_path_length_planner": 0.293709,
-    "transit_contact": false
+    ]
    },
-   "schema_version": 2
+   "schema_version": 3
   }
  },
  "gripper": {

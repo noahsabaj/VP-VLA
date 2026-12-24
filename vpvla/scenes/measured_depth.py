@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass
+from functools import cache
 from pathlib import Path
 
 import numpy as np
@@ -82,6 +83,7 @@ class DepthPattern:
         }
 
 
+@cache
 def load_bank(path: Path) -> dict[str, DepthPattern]:
     with np.load(path, allow_pickle=False) as archive:
         keys = archive["episodes"].tolist()

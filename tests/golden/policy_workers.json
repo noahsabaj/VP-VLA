@@ -266,30 +266,28 @@
     ],
     "source_yaw": -2.826178
    },
-   "controller": {
-    "mode": "vla",
-    "policy": "vpvla",
-    "subtasks": [
-     "pick up the set the carrot",
-     "place the set the carrot on the dish"
-    ],
-    "subtasks_from_vlm": true,
-    "action_stride": 2,
-    "sam_refresh_every": 1,
-    "policy_queries": 30,
-    "sam_queries": 30,
-    "handoff_used": false,
-    "action_aggregation": "gripper",
-    "command_changes": [
-     [
-      8,
-      "CLOSED"
-     ]
-    ],
-    "closed_queries": 26,
-    "later_open": 0
+   "depth_faults": {
+    "target_depth_missing": false
    },
-   "schema_version": 2
+   "controller": {
+    "sessions": [
+     {
+      "driver": "vpvla",
+      "move": null,
+      "first_step": 0,
+      "steps": 60,
+      "instruction": "set the carrot on the dish",
+      "subtasks": [
+       "pick up the set the carrot",
+       "place the set the carrot on the dish"
+      ],
+      "subtasks_from_vlm": true,
+      "policy_queries": 30,
+      "sam_queries": 30
+     }
+    ]
+   },
+   "schema_version": 3
   },
   "PutCarrotOnPlateInScene-v0/e28/1": {
    "episode_key": "PutCarrotOnPlateInScene-v0/e28/1",
@@ -327,30 +325,28 @@
     ],
     "source_yaw": -2.64267
    },
-   "controller": {
-    "mode": "vla",
-    "policy": "vpvla",
-    "subtasks": [
-     "pick up the set the carrot",
-     "place the set the carrot on the dish"
-    ],
-    "subtasks_from_vlm": true,
-    "action_stride": 2,
-    "sam_refresh_every": 1,
-    "policy_queries": 30,
-    "sam_queries": 30,
-    "handoff_used": false,
-    "action_aggregation": "gripper",
-    "command_changes": [
-     [
-      10,
-      "CLOSED"
-     ]
-    ],
-    "closed_queries": 25,
-    "later_open": 0
+   "depth_faults": {
+    "target_depth_missing": false
    },
-   "schema_version": 2
+   "controller": {
+    "sessions": [
+     {
+      "driver": "vpvla",
+      "move": null,
+      "first_step": 0,
+      "steps": 60,
+      "instruction": "set the carrot on the dish",
+      "subtasks": [
+       "pick up the set the carrot",
+       "place the set the carrot on the dish"
+      ],
+      "subtasks_from_vlm": true,
+      "policy_queries": 30,
+      "sam_queries": 30
+     }
+    ]
+   },
+   "schema_version": 3
   },
   "PutCarrotOnPlateInScene-v0/e28/2": {
    "episode_key": "PutCarrotOnPlateInScene-v0/e28/2",
@@ -388,30 +384,28 @@
     ],
     "source_yaw": 0.821535
    },
-   "controller": {
-    "mode": "vla",
-    "policy": "vpvla",
-    "subtasks": [
-     "pick up the set the carrot",
-     "place the set the carrot on the dish"
-    ],
-    "subtasks_from_vlm": true,
-    "action_stride": 2,
-    "sam_refresh_every": 1,
-    "policy_queries": 30,
-    "sam_queries": 30,
-    "handoff_used": false,
-    "action_aggregation": "gripper",
-    "command_changes": [
-     [
-      8,
-      "CLOSED"
-     ]
-    ],
-    "closed_queries": 26,
-    "later_open": 0
+   "depth_faults": {
+    "target_depth_missing": false
    },
-   "schema_version": 2
+   "controller": {
+    "sessions": [
+     {
+      "driver": "vpvla",
+      "move": null,
+      "first_step": 0,
+      "steps": 60,
+      "instruction": "set the carrot on the dish",
+      "subtasks": [
+       "pick up the set the carrot",
+       "place the set the carrot on the dish"
+      ],
+      "subtasks_from_vlm": true,
+      "policy_queries": 30,
+      "sam_queries": 30
+     }
+    ]
+   },
+   "schema_version": 3
   },
   "PutCarrotOnPlateInScene-v0/e28/3": {
    "episode_key": "PutCarrotOnPlateInScene-v0/e28/3",
@@ -449,30 +443,28 @@
     ],
     "source_yaw": 0.386549
    },
-   "controller": {
-    "mode": "vla",
-    "policy": "vpvla",
-    "subtasks": [
-     "pick up the set the carrot",
-     "place the set the carrot on the dish"
-    ],
-    "subtasks_from_vlm": true,
-    "action_stride": 2,
-    "sam_refresh_every": 1,
-    "policy_queries": 31,
-    "sam_queries": 31,
-    "handoff_used": false,
-    "action_aggregation": "gripper",
-    "command_changes": [
-     [
-      9,
-      "CLOSED"
-     ]
-    ],
-    "closed_queries": 26,
-    "later_open": 0
+   "depth_faults": {
+    "target_depth_missing": false
    },
-   "schema_version": 2
+   "controller": {
+    "sessions": [
+     {
+      "driver": "vpvla",
+      "move": null,
+      "first_step": 0,
+      "steps": 60,
+      "instruction": "set the carrot on the dish",
+      "subtasks": [
+       "pick up the set the carrot",
+       "place the set the carrot on the dish"
+      ],
+      "subtasks_from_vlm": true,
+      "policy_queries": 31,
+      "sam_queries": 31
+     }
+    ]
+   },
+   "schema_version": 3
   }
  },
  "gripper": {

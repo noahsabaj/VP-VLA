@@ -1,4 +1,4 @@
-"""SimplerAdapter: the single boundary translating ManiSkill2/SimplerEnv into typed `Observation`s.
+"""SimplerAdapter: the single boundary translating ManiSkill2/SimplerEnv into typed `Frame`s.
 
 No controller anywhere in `vpvla.controllers` imports SimplerEnv or reaches into raw ManiSkill2
 observation dicts — all simulator extraction, layout configuration, RGB noise injection, and
@@ -13,10 +13,11 @@ from typing import Any
 
 import numpy as np
 
-from vpvla.controllers.base import CameraObservation, Observation, RobotState, SimTruth, StepAction
+from vpvla.config import NoiseConfig
+from vpvla.controllers.base import DepthImage, Episode, Executed, Frame, RobotState, SimTruth, StepAction
 from vpvla.controllers.geometry import mat_to_pose, pose_to_mat
 from vpvla.policy_io import FPS
-from vpvla.scenes import RGBNoise, draw_bridge_layouts, get_task, random_layout
+from vpvla.scenes import DepthNoise, MissingDepth, RGBNoise, draw_bridge_layouts, get_task, random_layout
 
 CAMERA_NAME = "3rd_view_camera"
 
@@ -27,67 +28,72 @@ def _quat_yaw(q: np.ndarray) -> float:
     return float(np.arctan2(2.0 * (w * z + x * y), 1.0 - 2.0 * (y * y + z * z)))
 
 
-def extract_observation(
-    env: Any,
-    raw_obs: dict[str, Any],
-    instruction: str,
-    *,
-    rgb_noise: RGBNoise | None = None,
-) -> Observation:
-    """Convert raw ManiSkill2 `(env, obs)` into a typed `Observation` (pure function, easily unit-tested)."""
-    from simpler_env.utils.env.observation_utils import get_image_from_maniskill2_obs_dict
+class EpisodeCameras:
+    """The simulated errors of one episode's color and depth cameras."""
 
-    image = get_image_from_maniskill2_obs_dict(env, raw_obs, camera_name=None)
-    if rgb_noise is not None and rgb_noise.active:
-        image = rgb_noise.apply_to_obs(raw_obs, image)
+    def __init__(self, noise: NoiseConfig, bank: Path | None, key: str) -> None:
+        self.rgb = RGBNoise(noise.rgb, key)
+        self.depth = DepthNoise(noise.depth, key)
+        self.missing = MissingDepth(noise.missing_depth, key, bank)
+        self.record: dict[str, Any] = {"target_depth_missing": self.missing.missing}
+
+    def look(self, image: DepthImage, on_target: np.ndarray) -> DepthImage:
+        depth = self.depth.apply(image.depth.copy())
+        if self.missing.missing and (lost := self.missing.remove(depth, on_target)):
+            self.record.setdefault("first_target_dropout", lost)
+        return DepthImage(depth, image.intrinsic, image.base_from_cam @ self.depth.pose_error)
+
+    def look_aside(self, image: DepthImage, on_target: np.ndarray, *, shared_dropout: bool) -> DepthImage:
+        """The second camera has no noise of its own, but the target can be as hard to measure from there."""
+        if shared_dropout and self.missing.missing:
+            self.record["side_view_dropout"] = self.missing.remove(image.depth, on_target)
+        return image
+
+
+def extract_frame(env: Any, raw_obs: dict[str, Any], step: int, last: Executed | None, cameras: EpisodeCameras) -> Frame:
+    """Convert raw ManiSkill2 `(env, obs)` into a typed `Frame`."""
+    from simpler_env.utils.env.observation_utils import get_image_from_maniskill2_obs_dict
 
     cam_img = raw_obs["image"][CAMERA_NAME]
     cam_param = raw_obs["camera_param"][CAMERA_NAME]
     base_from_world = np.linalg.inv(pose_to_mat(raw_obs["agent"]["base_pose"]))
     world_from_cam = np.linalg.inv(np.asarray(cam_param["extrinsic_cv"], dtype=np.float64))
-    base_from_cam = base_from_world @ world_from_cam
-
-    camera = CameraObservation(
-        rgb=image,
+    image = DepthImage(
         depth=cam_img["depth"][..., 0].astype(np.float64),
         intrinsic=np.asarray(cam_param["intrinsic_cv"], dtype=np.float64),
-        base_from_cam=base_from_cam,
-        actor_seg=cam_img["Segmentation"][..., 1] if "Segmentation" in cam_img else None,
+        base_from_cam=base_from_world @ world_from_cam,
     )
-
-    qpos = np.asarray(raw_obs["agent"]["qpos"], dtype=np.float64)
-    target_pose = np.asarray(raw_obs["agent"]["controller"]["arm"]["target_pose"], dtype=np.float64)
-    ee_pose = mat_to_pose(base_from_world @ pose_to_mat(raw_obs["extra"]["tcp_pose"]))
-
     unwrapped = env.unwrapped
+    target = unwrapped.episode_target_obj
+
+    def look_aside(shared_dropout: bool) -> DepthImage:
+        aside, seg = side_view(unwrapped._scene, image, world_from_cam, base_from_world)
+        return cameras.look_aside(aside, seg == target.id, shared_dropout=shared_dropout)
+
+    qpos = np.array(raw_obs["agent"]["qpos"], dtype=np.float64)
+    ee_pose = mat_to_pose(base_from_world @ pose_to_mat(raw_obs["extra"]["tcp_pose"]))
+    finger_mean = float(np.mean(qpos[6:8]))
     agent = unwrapped.agent
-    control_mode = str(getattr(agent, "control_mode", ""))
-    if control_mode and hasattr(agent, "controllers") and control_mode in agent.controllers:
-        ctrls = agent.controllers[control_mode].controllers
-        if "arm" in ctrls and hasattr(ctrls["arm"], "ee_pose_at_base"):
-            p = ctrls["arm"].ee_pose_at_base
+    if agent.control_mode in agent.controllers:
+        parts = agent.controllers[agent.control_mode].controllers
+        if hasattr(parts["arm"], "ee_pose_at_base"):
+            p = parts["arm"].ee_pose_at_base
             ee_pose = np.concatenate([np.asarray(p.p, dtype=np.float64), np.asarray(p.q, dtype=np.float64)])
-        finger_mean = float(ctrls["gripper"].qpos.mean()) if "gripper" in ctrls else float(np.mean(qpos[6:8]))
-    else:
-        finger_mean = float(np.mean(qpos[6:8]))
-
-    robot_link_ids = tuple(int(link.id) for link in agent.robot.get_links())
-    robot = RobotState(
-        qpos=qpos,
-        target_pose=target_pose,
-        ee_pose=ee_pose,
-        finger_mean=finger_mean,
-        control_mode=control_mode,
-        robot_link_ids=robot_link_ids,
-    )
-
-    return Observation(
-        rgb=image,
-        camera=camera,
-        robot=robot,
-        instruction=instruction,
-        sim_truth=_build_sim_truth(unwrapped, base_from_world, robot_link_ids),
-        acquire_side_view=lambda: side_view(unwrapped._scene, camera, world_from_cam, base_from_world),
+        finger_mean = float(parts["gripper"].qpos.mean())
+    return Frame(
+        step=step,
+        rgb=cameras.rgb.apply(get_image_from_maniskill2_obs_dict(env, raw_obs, camera_name=None)),
+        robot=RobotState(
+            qpos=qpos,
+            target_pose=np.array(raw_obs["agent"]["controller"]["arm"]["target_pose"], dtype=np.float64),
+            ee_pose=ee_pose,
+            finger_mean=finger_mean,
+            control_mode=str(agent.control_mode),
+        ),
+        last=last,
+        look=lambda: cameras.look(image, cam_img["Segmentation"][..., 1] == target.id),
+        look_aside=look_aside,
+        truth=_sim_truth(unwrapped, base_from_world),
     )
 
 
@@ -99,8 +105,8 @@ def side_pose(world_from_cv: np.ndarray, offset_m: float = 0.07):
     return cv, mat_to_pose(cv @ cv_from_sapien)
 
 
-def side_view(scene, reference: CameraObservation, world_from_cam, base_from_world) -> CameraObservation:
-    """Render one calibrated depth observation without advancing physics or moving the arm."""
+def side_view(scene, reference: DepthImage, world_from_cam, base_from_world) -> tuple[DepthImage, np.ndarray]:
+    """Render one calibrated depth picture and its actor ids without advancing physics or moving the arm."""
     import sapien.core as sapien
 
     h, w = reference.depth.shape
@@ -120,7 +126,7 @@ def side_view(scene, reference: CameraObservation, world_from_cam, base_from_wor
         points = camera.get_float_texture("Position")
         depth = np.where(points[:, :, 3] < 1, -points[:, :, 2], 0.0).astype(float)
         seg = camera.get_uint32_texture("Segmentation")[:, :, 1].copy()
-        return CameraObservation(np.empty((0, 0, 3), dtype=np.uint8), depth, intrinsic, base_from_world @ extrinsic, seg)
+        return DepthImage(depth, intrinsic, base_from_world @ extrinsic), seg
     finally:
         scene.remove_camera(camera)
 
@@ -136,28 +142,23 @@ def _sim_actor_box(unwrapped: Any, base_from_world: np.ndarray, which: str) -> d
     return {"center": center[:2], "center3": center, "top": center[2] + half, "bottom": center[2] - half}
 
 
-def _build_sim_truth(unwrapped: Any, base_from_world: np.ndarray, robot_link_ids: tuple[int, ...]) -> SimTruth:
-    robot_set = set(robot_link_ids)
+def _sim_truth(unwrapped: Any, base_from_world: np.ndarray) -> SimTruth:
+    links = {int(link.id) for link in unwrapped.agent.robot.get_links()}
 
-    def check_contact(holding_source: bool) -> bool:
-        held = (
-            {unwrapped.episode_source_obj.id} if holding_source and hasattr(unwrapped, "episode_source_obj") else set()
-        )
+    def touches(carrying: bool) -> bool:
+        held = {unwrapped.episode_source_obj.id} if carrying else set()
         for contact in unwrapped._scene.get_contacts():
             ids = {contact.actor0.id, contact.actor1.id}
             if ids & held:
                 continue
-            if len(ids & robot_set) == 1 and any(np.linalg.norm(p.impulse) > 1e-6 for p in contact.points):
+            if len(ids & links) == 1 and any(np.linalg.norm(p.impulse) > 1e-6 for p in contact.points):
                 return True
         return False
 
-    target_actor = getattr(unwrapped, "episode_target_obj", None)
-    target_ids = (int(target_actor.id),) if target_actor is not None else ()
     return SimTruth(
         grasp_object=_sim_actor_box(unwrapped, base_from_world, "grasp"),
         place_target=_sim_actor_box(unwrapped, base_from_world, "place"),
-        check_transit_contact=check_contact,
-        target_actor_ids=target_ids,
+        touches=touches,
     )
 
 
@@ -184,10 +185,8 @@ class SimplerAdapter:
     def __init__(
         self,
         task_name: str,
-        simplerenv_path: str | Path,
-        *,
-        max_episode_steps: int | None = None,
-        sim_freq: int = 500,
+        simulator: Path,
+        max_episode_steps: int | None,
     ) -> None:
         from simpler_env.utils.env.env_builder import build_maniskill2_env, get_robot_control_mode
 
@@ -195,13 +194,13 @@ class SimplerAdapter:
 
         self.spec = get_task(task_name)
         self.max_episode_steps = max_episode_steps or self.spec.default_steps
-        overlay_path = Path(simplerenv_path) / "ManiSkill2_real2sim" / "data" / "real_inpainting" / self.spec.overlay
+        overlay_path = simulator / "ManiSkill2_real2sim" / "data" / "real_inpainting" / self.spec.overlay
         self.control_mode = get_robot_control_mode(self.spec.robot, "rt1")
         self.env = build_maniskill2_env(
             task_name,
             obs_mode="rgbd",
             robot=self.spec.robot,
-            sim_freq=sim_freq,
+            sim_freq=500,
             control_mode=self.control_mode,
             control_freq=FPS,
             max_episode_steps=self.max_episode_steps,
@@ -212,7 +211,6 @@ class SimplerAdapter:
         u = self.env.unwrapped
         self._orig_xy_configs = [np.array(c, copy=True) for c in getattr(u, "_xy_configs", [])]
         self._orig_quat_configs = [np.array(c, copy=True) for c in getattr(u, "_quat_configs", [])]
-        self.raw_obs: dict[str, Any] = {}
 
     def apply_layout(self, layout_seed: int | None, episode_id: int) -> None:
         """The fixed layout of SimplerEnv, or with a seed a random one of its own for each episode."""
@@ -234,14 +232,9 @@ class SimplerAdapter:
             u._xy_configs, u._quat_configs = draw_bridge_layouts(orig_xy, orig_quat, rng, 1, 1)
 
     def reset(
-        self,
-        episode_id: int,
-        *,
-        layout_seed: int | None = None,
-        instruction_override: str | None = None,
-        rgb_noise: RGBNoise | None = None,
-        episode_key: str = "",
-    ) -> Observation:
+        self, episode_id: int, key: str, layout_seed: int | None, instruction: str | None, cameras: EpisodeCameras
+    ) -> Episode:
+        """Set the scene up. Without an `instruction` the task's own one is used, for the whole episode."""
         self.apply_layout(layout_seed, episode_id)
         rx, ry = self.spec.robot_init_xy
         options = {
@@ -252,23 +245,16 @@ class SimplerAdapter:
             "obj_init_options": {"episode_id": episode_id},
         }
         self.raw_obs, _ = self.env.reset(options=options)
-        if rgb_noise is not None:
-            rgb_noise.new_episode(episode_key)
-        instruction = self.env.get_language_instruction() if instruction_override is None else instruction_override
-        return extract_observation(self.env, self.raw_obs, instruction, rgb_noise=rgb_noise)
+        self.steps, self.cameras = 0, cameras
+        if instruction is None:
+            instruction = self.env.get_language_instruction()
+        return Episode(key, instruction, extract_frame(self.env, self.raw_obs, 0, None, self.cameras))
 
-    def step(
-        self,
-        action: StepAction,
-        *,
-        instruction_override: str | None = None,
-        current_instruction: str = "",
-        rgb_noise: RGBNoise | None = None,
-    ) -> tuple[Observation, bool, bool, dict[str, Any]]:
+    def step(self, action: StepAction) -> tuple[Frame, bool, bool, dict[str, Any]]:
         self.raw_obs, _reward, done, truncated, info = self.env.step(action.to_env_vector())
-        next_inst = self.env.get_language_instruction() if instruction_override is None else current_instruction
-        obs = extract_observation(self.env, self.raw_obs, next_inst, rgb_noise=rgb_noise)
-        return obs, bool(done), bool(truncated), info
+        self.steps += 1
+        frame = extract_frame(self.env, self.raw_obs, self.steps, Executed(action), self.cameras)
+        return frame, bool(done), bool(truncated), info
 
     def layout_truth(self, episode_id: int) -> dict[str, Any] | None:
         return episode_layout_truth(self.env, episode_id)

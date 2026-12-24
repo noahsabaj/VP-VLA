@@ -18,31 +18,35 @@ import pytest
 import torch
 import yaml
 from accelerate.utils.deepspeed import HfDeepSpeedConfig
-from helpers import make_obs, policy_config, write_checkpoint
+from helpers import make_frame, policy_config, write_checkpoint
 from omegaconf import OmegaConf
 
 from starVLA.training.trainer_utils.trainer_tools import normalize_dotlist_args
 from vpvla.__main__ import main as cli_main
-from vpvla.config import MachineConfig
-from vpvla.controllers.base import GRIPPER_CLOSED, GRIPPER_OPEN, StepAction
+from vpvla.config import EvalConfig, LayoutConfig, MachineConfig
+from vpvla.controllers.base import GRIPPER_CLOSED, GRIPPER_OPEN, Episode, Frame, StepAction
+from vpvla.scenes import get_task
 from vpvla.schema import EpisodeRecord, RunManifest, append_episode, load_episodes, write_manifest
 from vpvla.services.visual_prompts import split_subtasks
+from vpvla.sim.adapter import CAMERA_NAME
 from vpvla.sim.evaluator import evaluate_episode
 from vpvla.store import REPO_ROOT
-from vpvla.training import (
-    DemoRecorder,
+from vpvla.training.demos import DemoRecorder, discover_demos, filter_demos, summarize_demos
+from vpvla.training.export_lerobot import CLAUSE_SPLIT, _prompt_masks, episode_visual_prompts, export_lerobot
+from vpvla.training.export_mimic import (
+    HEIGHT,
+    WIDTH,
+    episode_tensors,
+    export_mimic,
+    gripper_state_series,
+    t5_embeddings,
+)
+from vpvla.training.finetune import (
     FinetuneConfig,
     build_finetune_command,
-    discover_demos,
-    export_lerobot,
-    export_mimic,
-    filter_demos,
+    check_accelerate_config,
     launch_finetune,
-    summarize_demos,
 )
-from vpvla.training.export_lerobot import CLAUSE_SPLIT, _prompt_masks, episode_visual_prompts
-from vpvla.training.export_mimic import HEIGHT, WIDTH, episode_tensors, gripper_state_series, t5_embeddings
-from vpvla.training.finetune import check_accelerate_config
 from vpvla.training.rewordings import FAMILIES, REWORDINGS, TEST_INSTRUCTIONS, exclusions
 
 
@@ -56,18 +60,22 @@ def _record_sample_demo(
         objects=["bridge_spoon_generated_modified", "table_cloth_generated_shorter"],
         goals=[[0, 1]],
     )
-    ee_pose = np.array([0.2, 0.0, 0.1, 1.0, 0.0, 0.0, 0.0], dtype=np.float64)
+    act = None
     for t in range(steps):
+        frame = make_frame(t, last=act, size=16, gray=t * 20, ee_xyz=(0.2, 0.0, 0.1), fingers=0.025)
         grip = GRIPPER_CLOSED if 1 <= t <= 3 else GRIPPER_OPEN
         act = StepAction(world_vector=np.array([0.01, 0.0, 0.0]), rot_axangle=np.zeros(3), gripper=grip)
-        img = np.full((16, 16, 3), t * 20, dtype=np.uint8)
         omap = np.zeros((16, 16), dtype=np.uint8)
         omap[2:6, 2:6] = 1
         omap[8:12, 8:12] = 2
         oxyz = np.array([[0.2 + 0.01 * t, 0.0, 0.02], [0.2, 0.1, 0.0]], dtype=np.float32)
-        fingers = np.array([0.025, 0.025], dtype=np.float32) if with_fingers else None
-        rec.add(img, ee_pose, act, "put the spoon on the towel", fingers=fingers, object_map=omap, object_xyz=oxyz)
-    return rec.finish(success)
+        rec.add(frame, act, "put the spoon on the towel", object_map=omap, object_xyz=oxyz)
+    folder = rec.finish(success)
+    if not with_fingers:  # as in recordings from before the fingers were measured
+        with np.load(folder / "episode.npz") as recorded:
+            arrays = {name: recorded[name] for name in recorded.files if name != "fingers"}
+        np.savez_compressed(folder / "episode.npz", **arrays)
+    return folder
 
 
 def test_demo_discovery(tmp_path) -> None:
@@ -81,7 +89,9 @@ def test_demo_discovery(tmp_path) -> None:
 
 
 class _TabletopAdapter:
-    """Two objects under a camera with segmentation, as SimplerAdapter always records."""
+    """Two objects under a camera with segmentation, as SimplerAdapter always records. The hand rises with each step."""
+
+    spec = get_task("PutSpoonOnTableClothInScene-v0")
 
     def __init__(self) -> None:
         spoon, towel = (
@@ -92,11 +102,18 @@ class _TabletopAdapter:
             unwrapped=SimpleNamespace(episode_objs=[spoon, towel], episode_source_obj=spoon, episode_target_obj=towel)
         )
 
-    def reset(self, episode_id: int, **kwargs):
-        return make_obs(actor_seg=np.full((32, 32), 5))
+    def _look(self, step: int, last: StepAction | None = None) -> Frame:
+        segmentation = np.zeros((32, 32, 4), dtype=np.uint32)
+        segmentation[step, :, 1] = 5  # the spoon is in the row of the step
+        self.raw_obs = {"image": {CAMERA_NAME: {"Segmentation": segmentation}}}
+        self.step_index = step
+        return make_frame(step, last=last, ee_xyz=(0.2, 0.0, 0.1 * step), fingers=0.02 + 0.001 * step)
 
-    def step(self, action: StepAction, **kwargs):
-        return self.reset(0), action.terminate, False, {}
+    def reset(self, episode_id: int, key: str, *_args) -> Episode:
+        return Episode(key, "put the spoon on the towel", self._look(0))
+
+    def step(self, action: StepAction):
+        return self._look(self.step_index + 1, action), action.terminate, False, {}
 
     def layout_truth(self, episode_id: int) -> None:
         return None
@@ -104,33 +121,38 @@ class _TabletopAdapter:
 
 def test_evaluated_episode_is_recorded_as_a_whole_demonstration(tmp_path) -> None:
     class Controller:
-        def reset(self, episode_key: str, instruction: str) -> None:
-            self.steps = 0
+        def start(self, episode: Episode):
+            return self
 
-        def step(self, obs) -> StepAction:
-            self.steps += 1
-            return StepAction(np.zeros(3), np.zeros(3), GRIPPER_OPEN, terminate=self.steps == 2)
+        def step(self, frame: Frame) -> StepAction:
+            closes = frame.step != 1
+            return StepAction(np.zeros(3), np.zeros(3), -1.0 if closes else 1.0, terminate=frame.step == 3)
 
-        def finish_episode(self, success: bool, info: dict) -> dict:
-            return {}
+        def result(self) -> dict:
+            return {"driver": "test"}
 
     filmed: list[int] = []
     recorder = DemoRecorder(tmp_path / "demos", write_video=lambda path, frames, fps: filmed.append(len(frames)))
+    spec = EvalConfig("x", layouts=LayoutConfig.parse("iid11"), save_videos=False, record_demos=True)
     record = evaluate_episode(
-        _TabletopAdapter(),
-        Controller(),
-        "PutSpoonOnTableClothInScene-v0",
-        0,
-        tmp_path / "run",
-        save_video=False,
-        demo_recorder=recorder,
+        _TabletopAdapter(), Controller(), spec, 0, tmp_path / "run", bank=None, recorder=recorder, energy=None
     )
     assert record.success and [e.episode_key for e in load_episodes(tmp_path / "run")] == [record.episode_key]
     (demo,) = discover_demos([tmp_path / "demos"])
-    assert filmed == [2] and demo.steps == demo.meta["episode_steps"] == 2 and demo.is_whole
+    assert filmed == [4] and demo.steps == demo.meta["episode_steps"] == 4 and demo.is_whole
+    assert demo.episode_key == record.episode_key == "PutSpoonOnTableClothInScene-v0/e11/0"
+    assert (demo.meta["layout_seed"], demo.meta["layout_per_episode"]) == (11, True)
+    assert demo.meta["instructions"] == ["put the spoon on the towel"] * 4
+    # Each step has the frame before its action, and the gripper state is what was commanded before that frame.
+    with np.load(demo.folder / "episode.npz") as saved:
+        np.testing.assert_array_equal(saved["actions"][:, 6], [0, 1, 0, 0])
+        np.testing.assert_array_equal(saved["states"][:, 7], [1, 0, 1, 0])
+        np.testing.assert_allclose(saved["states"][:, 2], [0.0, 0.1, 0.2, 0.3], atol=1e-6)
+        np.testing.assert_allclose(saved["fingers"][:, 0], [0.02, 0.021, 0.022, 0.023], atol=1e-6)
+        assert [np.flatnonzero(m.any(axis=1)).tolist() for m in saved["object_map"]] == [[0], [1], [2], [3]]
     assert demo.meta["objects"] == ["bridge_spoon_generated_modified", "table_cloth_generated_shorter"]
     assert filter_demos([demo], whole_only=True) == ([demo], {})
-    assert filter_demos([demo], min_steps=3) == ([], {"fewer than 3 steps": 1})
+    assert filter_demos([demo], min_steps=5) == ([], {"fewer than 5 steps": 1})
 
 
 def test_rewordings_pass_exclusion_check() -> None:

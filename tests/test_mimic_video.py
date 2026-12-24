@@ -13,9 +13,11 @@ from typing import Any
 
 import numpy as np
 import pytest
-from helpers import make_obs, rpc_server
+from helpers import make_frame, rpc_server
 
-from vpvla.controllers import MimicPolicyController, Observation
+from vpvla.config import PolicyConfig
+from vpvla.controllers.base import Episode, Frame
+from vpvla.controllers.mimic_policy import MimicPolicyController
 from vpvla.services.mimic_video import (
     MimicClient,
     cache_prompts,
@@ -27,9 +29,12 @@ from vpvla.sim.timing import METER
 
 CHUNK = 16
 WORKERS, EPISODES, STEPS = 3, 2, 23
+CHANGE = 9  # step at which the second worker got another instruction
 TASKS = ("put the spoon on the towel", "put carrot on plate")
 # What commit a0d0cf5 executed in `episode` with this `Vendor`, when its server held a session for each worker. The
 # keys are execute/worker/episode, and a row holds the motion, the turn, the gripper and whether the episode ended.
+# There the instruction changed in the middle of 1/0. It no longer can, so that recording stands for two episodes, one
+# before the change and one after it.
 RECORDED = Path(__file__).parent / "golden" / "mimic_client.npz"
 
 
@@ -125,34 +130,40 @@ class Vendor:
         }
 
 
-def episode(worker: int, number: int) -> Iterator[Observation]:
-    """Random pictures and hand poses. The second worker gets another instruction in the middle of its first chunks."""
+def recorded_frames(worker: int, number: int) -> Iterator[Frame]:
+    """Random pictures and hand poses."""
     rng = np.random.default_rng([worker, number])
     for step in range(STEPS):
         quaternion = rng.normal(size=4)
-        obs = make_obs(
-            TASKS[number if (worker, number) != (1, 0) or step < 9 else 1],
+        frame = make_frame(
+            step,
             gray=int(rng.integers(256)),
             ee_xyz=tuple(rng.normal(0, 0.2, 3)),
             ee_quat=tuple(quaternion / np.linalg.norm(quaternion)),
-            finger_mean=float(rng.uniform(0.01, 0.04)),
+            fingers=float(rng.uniform(0.01, 0.04)),
         )
-        obs.rgb[:8] = rng.integers(0, 256, (8, 32, 3))
-        yield obs
+        frame.rgb[:8] = rng.integers(0, 256, (8, 32, 3))
+        yield frame
 
 
 def play(policy: MimicPolicyController, worker: int, meet: Callable[[], Any]) -> dict[str, np.ndarray]:
     """Every episode of one worker, one after the other with the same controller."""
     found = {}
     for number in range(EPISODES):
-        policy.reset(f"episode/{number}", TASKS[number])
         rows = []
-        for obs in episode(worker, number):
+        for i, frame in enumerate(recorded_frames(worker, number)):
+            if i in (0, CHANGE if (worker, number) == (1, 0) else 0):
+                text = TASKS[number if i == 0 else 1]
+                session = policy.start(Episode(f"episode/{number}", text, frame))
             meet()
-            action = policy.step(obs)
+            action = session.step(frame)
             rows.append([*action.world_vector, *action.rot_axangle, action.gripper, action.terminate])
         found[f"{worker}/{number}"] = np.array(rows, dtype=np.float64)
     return found
+
+
+def controller(client: Any, execute: int) -> MimicPolicyController:
+    return MimicPolicyController(client, PolicyConfig(kind="mimic", mimic_execute=execute))
 
 
 @pytest.mark.parametrize("execute", [1, 5, CHUNK])
@@ -167,7 +178,7 @@ def test_several_workers_execute_what_they_did_with_sessions(execute) -> None:
         return answer(req)
 
     with rpc_server(handler) as socket, ThreadPoolExecutor(WORKERS) as pool:
-        policies = [MimicPolicyController(MimicClient(socket), execute=execute) for _ in range(WORKERS)]
+        policies = [controller(MimicClient(socket), execute) for _ in range(WORKERS)]
         found = [pool.submit(play, policy, worker, meet) for worker, policy in enumerate(policies)]
         actions = {f"{execute}/{key}": rows for each in found for key, rows in each.result().items()}
     with np.load(RECORDED) as archive:
@@ -175,35 +186,35 @@ def test_several_workers_execute_what_they_did_with_sessions(execute) -> None:
     assert actions.keys() == recorded.keys() and len(actions) == WORKERS * EPISODES
     for key, rows in recorded.items():
         np.testing.assert_allclose(actions[key], rows, rtol=0, atol=1e-6, err_msg=key)
-    # One request for each chunk. A changed instruction starts a new one.
+    # One request for each chunk, and a new episode starts a new one.
     whole = -(-STEPS // execute)
-    assert len(requests) == (WORKERS * EPISODES - 1) * whole - (-9 // execute) - (-(STEPS - 9) // execute)
+    assert len(requests) == (WORKERS * EPISODES - 1) * whole - (-CHANGE // execute) - (-(STEPS - CHANGE) // execute)
     assert vars(vendor) == before and not vendor._viz_records and not vendor._obs_hist
 
 
 def test_a_chunk_shorter_than_execute_is_an_error() -> None:
     with rpc_server(make_mimic_handler(Vendor(CHUNK + 1))) as socket:
-        policy = MimicPolicyController(MimicClient(socket), execute=CHUNK + 1)
+        session = controller(MimicClient(socket), CHUNK + 1).start(Episode("k", TASKS[0], make_frame()))
         with pytest.raises(ValueError, match="execute is 17, but a chunk has 16 actions"):
-            policy.step(make_obs())
+            session.step(make_frame())
 
 
 def test_another_control_mode_is_refused() -> None:
-    obs = make_obs()
-    policy = MimicPolicyController(SimpleNamespace(infer=lambda *_: pytest.fail("asked the server")), execute=5)
+    frame = make_frame()
+    other = replace(frame, robot=replace(frame.robot, control_mode="pd_joint_pos"))
+    policy = controller(SimpleNamespace(infer=lambda *_: pytest.fail("asked the server")), 5)
     with pytest.raises(ValueError, match="requires control mode"):
-        policy.step(replace(obs, robot=replace(obs.robot, control_mode="pd_joint_pos")))
+        policy.start(Episode("k", TASKS[0], other))
 
 
 def test_an_episode_counts_its_chunks() -> None:
     METER.reset()
     with rpc_server(make_mimic_handler(Vendor(5))) as socket:
-        policy = MimicPolicyController(MimicClient(socket), execute=5)
-        policy.reset("episode/0", TASKS[0])
-        for obs in episode(0, 0):
-            policy.step(obs)
+        session = controller(MimicClient(socket), 5).start(Episode("k", TASKS[0], next(recorded_frames(0, 0))))
+        for frame in recorded_frames(0, 0):
+            session.step(frame)
     assert METER.snapshot()["vla"]["calls"] == 5
-    assert policy.finish_episode(True, {}) == {"mode": "vla", "policy": "mimic_video", "chunks": 5}
+    assert session.result() == {"driver": "mimic", "move": None, "first_step": 0, "steps": STEPS, "chunks": 5}
 
 
 def test_each_prompt_is_encoded_once() -> None:

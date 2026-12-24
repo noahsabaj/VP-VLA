@@ -1,8 +1,4 @@
-"""Shared MPlib motion planner, joint-angle robot sphere masking, and waypoint MotionExecutor.
-
-Owns the planning, waypoint queue, settling, gripper-hold, and action-emission stack used
-by `PickAndPlaceController`.
-"""
+"""MPlib motion planning around the depth picture, and the robot's own collision spheres."""
 
 from __future__ import annotations
 
@@ -12,32 +8,24 @@ import os
 import shutil
 import tempfile
 import time
-import zlib
-from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 
+from vpvla.config import PlannerConfig
 from vpvla.policy_io import FINGER_OPEN
-from vpvla.scenes.noise import DepthNoise
 
-from .base import GRIPPER_OPEN, Observation, StepAction
-from .geometry import (
-    CameraView,
-    ee_delta_action,
-    interpolate_poses,
-    path_length,
-    pose_to_mat,
-    resample_poses,
-)
+from .base import Frame
+from .geometry import CameraView, path_length, pose_to_mat, resample_poses
 
 EE_LINK = "ee_gripper_link"
 ARM_DOF = 6
-CLOUD_VOXEL_M = 0.01
-PLANNER_SEED = 0
 WORKSPACE = ((-0.15, -0.45, -0.05), (0.75, 0.45, 0.55))
+CLOUD_VOXEL_M = 0.01
+SPHERE_MARGIN_M = 0.02
+MAX_STEP_POS, MAX_STEP_ROT = 0.02, 0.15  # meters and radians of one control step
 SPHERES_JSON = Path(__file__).with_name("widowx_spheres.json")
 
 
@@ -72,12 +60,7 @@ def widowx_asset_dir() -> Path:
 class RobotSpheres:
     """Collision spheres of the WidowX arm placed via FK from joint angles (real-robot masking)."""
 
-    def __init__(self, margin: float = 0.02, mplib_planner: Any | None = None) -> None:
-        if mplib_planner is None:
-            import mplib
-
-            urdf = widowx_asset_dir() / "wx250s.urdf"
-            mplib_planner = mplib.Planner(urdf=str(urdf), move_group=EE_LINK)
+    def __init__(self, mplib_planner: Any) -> None:
         self._planner = mplib_planner
         names = self._planner.user_link_names
         spheres = json.loads(SPHERES_JSON.read_text(encoding="utf-8"))
@@ -86,7 +69,7 @@ class RobotSpheres:
             if link not in names:
                 continue
             centers = np.array([s["center"] for s in items], dtype=np.float64)
-            radii = np.array([s["radius"] for s in items], dtype=np.float64) + margin
+            radii = np.array([s["radius"] for s in items], dtype=np.float64) + SPHERE_MARGIN_M
             self._links.append((names.index(link), centers, radii))
 
     def __call__(self, qpos: np.ndarray) -> np.ndarray:
@@ -111,22 +94,14 @@ class PlanResult:
 class MPlibPlanner:
     """MPlib collision-free motion planner for the 6-DOF WidowX arm."""
 
-    name = "mplib"
-
-    def __init__(
-        self,
-        planning_time: float = 2.0,
-        *,
-        use_screw_precheck: bool = True,
-    ) -> None:
+    def __init__(self, settings: PlannerConfig) -> None:
         import mplib
 
         self._mplib = mplib
         urdf = widowx_asset_dir() / "wx250s.urdf"
         self.planner = mplib.Planner(urdf=str(urdf), move_group=EE_LINK)
         self._ee_idx = self.planner.user_link_names.index(EE_LINK)
-        self.planning_time = float(planning_time)
-        self.use_screw_precheck = bool(use_screw_precheck)
+        self.settings = settings
 
     def seed(self, seed: int) -> None:
         self._mplib.set_global_seed(seed)
@@ -143,164 +118,29 @@ class MPlibPlanner:
         self.planner.update_point_cloud(cloud, resolution=CLOUD_VOXEL_M)
         q = np.concatenate([qpos[:ARM_DOF], [FINGER_OPEN, FINGER_OPEN]])
         goal = self._mplib.Pose(goal_pose[:3], goal_pose[3:])
-        if self.use_screw_precheck and hasattr(self.planner, "plan_screw"):
+        if self.settings.use_screw_precheck:
             screw = self.planner.plan_screw(goal, q, time_step=0.1)
             if screw.get("status") == "Success":
                 elapsed = time.perf_counter() - t0
                 return PlanResult(True, np.asarray(screw["position"])[:, :ARM_DOF], elapsed, "Screw")
-        result = self.planner.plan_pose(goal, q, time_step=0.1, planning_time=self.planning_time)
+        result = self.planner.plan_pose(goal, q, time_step=0.1, planning_time=self.settings.planning_time)
         elapsed = time.perf_counter() - t0
         if result["status"] != "Success":
             return PlanResult(False, None, elapsed, str(result["status"]))
         return PlanResult(True, np.asarray(result["position"])[:, :ARM_DOF], elapsed, "Success")
 
 
-@dataclass
-class PlannedMotion:
-    """Result of planning a single collision-free move."""
-
-    success: bool
-    waypoints: list[np.ndarray]
-    goal: np.ndarray
-    record: dict[str, Any]
-
-
-class MotionExecutor:
-    """Shared low-level robot motion primitive: planning, waypoint queue, settling, gripper holds, actions."""
-
-    def __init__(
-        self,
-        planner: Any | None = None,
-        robot_spheres: Any | None = None,
-        *,
-        max_step_pos: float = 0.02,
-        max_step_rot: float = 0.15,
-        settle_steps: int = 3,
-        settle_tol: float = 0.01,
-        hold_steps: int = 5,
-    ) -> None:
-        self.planner = planner if planner is not None else MPlibPlanner()
-        if robot_spheres is not None:
-            self.robot_spheres = robot_spheres
-        else:
-            shared_mplib = self.planner.planner if isinstance(self.planner, MPlibPlanner) else None
-            self.robot_spheres = RobotSpheres(mplib_planner=shared_mplib)
-        self.max_step_pos = max_step_pos
-        self.max_step_rot = max_step_rot
-        self.settle_steps = settle_steps
-        self.settle_tol = settle_tol
-        self.default_hold_steps = hold_steps
-        self.reset_state()
-
-    def reset_state(self) -> None:
-        self.home_orientation: np.ndarray | None = None
-        self.discard_motion()
-
-    def discard_motion(self) -> None:
-        """Drop unexecuted motion and open the gripper command. The episode's home orientation stays."""
-        self.queue: list[np.ndarray] = []
-        self.active_goal: np.ndarray | None = None
-        self.settled = 0
-        self.hold_remaining = 0
-        self.gripper = GRIPPER_OPEN
-
-    def seed_episode(self, episode_key: str) -> None:
-        """Deterministically seed MPlib for `episode_key`."""
-        if hasattr(self.planner, "seed"):
-            seed_val = zlib.crc32(f"{PLANNER_SEED}/{episode_key}".encode()) % 2147483647 + 1
-            self.planner.seed(seed_val)
-
-    def start_episode(self, episode_key: str, obs: Observation) -> None:
-        """Record home orientation and deterministically seed MPlib for `episode_key`."""
-        self.home_orientation = obs.robot.target_pose[3:].copy()
-        self.seed_episode(episode_key)
-
-    def ensure_home(self, obs: Observation) -> np.ndarray:
-        if self.home_orientation is None:
-            self.home_orientation = obs.robot.target_pose[3:].copy()
-        return self.home_orientation
-
-    def obstacle_view(
-        self,
-        obs: Observation,
-        depth_noise: DepthNoise | None = None,
-        *,
-        ignore_held: bool = False,
-        held_radius: float = 0.08,
-        no_depth_ids: Sequence[int] = (),
-    ) -> CameraView:
-        spheres = self.robot_spheres(obs.robot.qpos) if self.robot_spheres is not None else None
-        ignore = (obs.robot.ee_pose[:3].copy(), held_radius) if ignore_held else None
-        return CameraView(
-            obs.camera,
-            noise=depth_noise,
-            robot_spheres=spheres,
-            ignore_sphere=ignore,
-            no_depth_ids=no_depth_ids,
-        )
-
-    def plan_to(
-        self,
-        obs: Observation,
-        goal_pose: np.ndarray,
-        view: CameraView,
-        label: str = "move",
-    ) -> PlannedMotion:
-        """Plan collision-free waypoints via MPlib."""
-        goal = np.asarray(goal_pose, dtype=np.float64)
-        res = self.planner.plan(obs.robot.qpos, goal, view)
-        record: dict[str, Any] = {"label": label, "success": res.success, "time": res.plan_time, "status": res.status}
-        if not res.success or res.path is None:
-            return PlannedMotion(False, [], goal, record)
-
-        poses = [self.planner.fk(q) for q in res.path]
-        record["joint_path_length"] = float(np.abs(np.diff(res.path, axis=0)).sum())
-        record["ee_path_length"] = path_length(np.array([p[:3] for p in poses]))
-        record["ee_straight_length"] = float(np.linalg.norm(goal[:3] - poses[0][:3]))
-        poses[-1] = goal
-        wps = resample_poses(poses, self.max_step_pos, self.max_step_rot)
-        return PlannedMotion(True, wps, goal, record)
-
-    def start_waypoints(self, waypoints: list[np.ndarray], goal: np.ndarray) -> None:
-        self.queue = list(waypoints)
-        self.active_goal = np.asarray(goal, dtype=np.float64)
-        self.settled = 0
-
-    def start_straight(self, target_pose: np.ndarray, goal_pose: np.ndarray) -> None:
-        self.queue = interpolate_poses(target_pose, goal_pose, self.max_step_pos, self.max_step_rot)
-        self.active_goal = np.asarray(goal_pose, dtype=np.float64)
-        self.settled = 0
-
-    def start_gripper(self, gripper: float) -> None:
-        self.gripper = float(gripper)
-        self.hold_remaining = self.default_hold_steps
-
-    def distance_to(self, obs: Observation, goal: np.ndarray) -> float:
-        return float(np.linalg.norm(obs.robot.ee_pose[:3] - goal[:3]))
-
-    def command(self, obs: Observation, desired: np.ndarray | None = None, *, terminate: bool = False) -> StepAction:
-        target = obs.robot.target_pose
-        goal = target if desired is None else desired
-        world_vec, rot_ax = ee_delta_action(target, goal, obs.robot.ee_pose[:3])
-        return StepAction(world_vector=world_vec, rot_axangle=rot_ax, gripper=self.gripper, terminate=terminate)
-
-    def pop_waypoint_or_settle(self, obs: Observation, *, allow_settle: bool = True) -> StepAction | None:
-        """Advance waypoint queue or settling hold; returns StepAction while in progress, else None."""
-        if self.queue:
-            return self.command(obs, self.queue.pop(0))
-        if (
-            allow_settle
-            and self.active_goal is not None
-            and self.settled < self.settle_steps
-            and self.distance_to(obs, self.active_goal) > self.settle_tol
-        ):
-            self.settled += 1
-            return self.command(obs, self.active_goal)
-        return None
-
-    def pop_gripper_hold(self, obs: Observation) -> StepAction | None:
-        """Advance gripper open/close hold; returns StepAction while holding, else None."""
-        if self.hold_remaining > 0:
-            self.hold_remaining -= 1
-            return self.command(obs, None)
-        return None
+def plan_waypoints(
+    planner: MPlibPlanner, frame: Frame, goal: np.ndarray, view: CameraView, label: str
+) -> tuple[list[np.ndarray] | None, dict[str, Any]]:
+    """Collision-free waypoints with `goal` itself as the last one, or None, and the record of the plan."""
+    res = planner.plan(frame.robot.qpos, goal, view)
+    record: dict[str, Any] = {"label": label, "success": res.success, "time": res.plan_time, "status": res.status}
+    if res.path is None:
+        return None, record
+    poses = [planner.fk(q) for q in res.path]
+    record["joint_path_length"] = float(np.abs(np.diff(res.path, axis=0)).sum())
+    record["ee_path_length"] = path_length(np.array([p[:3] for p in poses]))
+    record["ee_straight_length"] = float(np.linalg.norm(goal[:3] - poses[0][:3]))
+    poses[-1] = goal
+    return [*resample_poses(poses, MAX_STEP_POS, MAX_STEP_ROT), goal], record

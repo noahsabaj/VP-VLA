@@ -18,7 +18,7 @@ from typing import Any
 from .scenes import layout_label
 from .store import atomic_write
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3  # one entry for each controller session of an episode
 MANIFEST_FILE = "run.json"
 EPISODES_FILE = "episodes.jsonl"
 
@@ -95,6 +95,7 @@ class EpisodeRecord:
     model_calls: dict[str, dict[str, int | float]] = field(default_factory=dict)
     episode_stats: dict[str, Any] = field(default_factory=dict)
     layout_truth: dict[str, Any] | None = None
+    depth_faults: dict[str, Any] = field(default_factory=dict)
     controller: dict[str, Any] = field(default_factory=dict)
     schema_version: int = SCHEMA_VERSION
 
@@ -122,6 +123,7 @@ class EpisodeRecord:
             model_calls=dict(data.get("model_calls") or {}),
             episode_stats=dict(data.get("episode_stats") or {}),
             layout_truth=data.get("layout_truth"),
+            depth_faults=dict(data.get("depth_faults") or {}),
             controller=dict(data.get("controller") or {}),
             schema_version=int(data.get("schema_version", SCHEMA_VERSION)),
         )

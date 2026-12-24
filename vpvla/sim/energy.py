@@ -10,10 +10,10 @@ from __future__ import annotations
 import ctypes
 import time
 from collections.abc import Callable
-from typing import TYPE_CHECKING, Any
+from dataclasses import dataclass
+from typing import Any
 
-if TYPE_CHECKING:
-    from vpvla.controllers.base import Observation, StepAction
+from vpvla.controllers.base import Episode, Frame, StepAction
 
 
 def _check_nvml(code: int, func_name: str) -> None:
@@ -67,17 +67,15 @@ def measure_idle_power(
     }
 
 
+@dataclass(frozen=True)
 class NullController:
-    """Zero-motion controller for isolating simulator overhead during GPU energy runs."""
+    """Zero-motion controller for isolating simulator overhead during GPU energy runs. It is its own session."""
 
-    def reset(self, episode_key: str, instruction: str) -> None:
-        self.episode_key = episode_key
-        self.instruction = instruction
+    def start(self, episode: Episode) -> NullController:
+        return self
 
-    def step(self, obs: Observation) -> StepAction:
-        from vpvla.controllers.base import GRIPPER_OPEN, StepAction
+    def step(self, frame: Frame) -> StepAction:
+        return StepAction.hold()
 
-        return StepAction.hold(GRIPPER_OPEN, terminate=False)
-
-    def finish_episode(self, success: bool, info: dict[str, Any]) -> dict[str, Any]:
-        return {"mode": "null", "episode_key": getattr(self, "episode_key", "")}
+    def result(self) -> dict[str, Any]:
+        return {"sessions": []}

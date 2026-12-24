@@ -1,37 +1,46 @@
-"""Two-model Adaptive Selector (TwoModelASM) and SelectorController meta-controller."""
+"""Two-model Adaptive Selector (TwoModelASM), and the controller that lets it choose between planner and policy."""
 
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 
+from vpvla.config import EvalConfig
 from vpvla.scenes import fixed_layout_group, get_task, suite_tasks
 from vpvla.schema import EpisodeRecord, load_episodes, matched_keys, task_from_episode_key
 from vpvla.store import atomic_write
 
-from .base import MIN_GRIP_M, Controller, Observation, StepAction
-from .planner import PickAndPlaceController
+from .base import GRIPPER_OPEN, Episode, Frame, Move, Session, StepAction
+from .mimic_policy import MimicPolicyController
+from .planner import PickAndPlaceController, PlannerMove, command
 from .support import PolicyCalibration, TrainingSupport, geometric_choice
+from .vpvla_policy import VpvlaPolicyController, VpvlaSession
 
 PLANNER_FEATURES = ["plan_ok", "plan_path_ratio"]
 VLA_FEATURES = ["grasp_turn_rad", "grasp_reach_m"]
 FIRST_PLAN_FEATURES = ("plan_ok", "plan_time", "plan_ee_length", "plan_path_ratio")  # derived by extract_features
 DEFAULT_TASKS = list(suite_tasks("simpler"))
-SUBTASK_POLICY_STEPS = 55  # after this many policy steps, per-move routing plans the next move
-# Per-move routing tries the planner first when the policy is expected to be better by at most this much.
-OPTIMISTIC_MARGIN = 0.25
+SUBTASK_POLICY_STEPS = 55  # of a policy that moves on to a later move
+OPTIMISTIC_MARGIN = 0.25  # a planned way is tried first unless the policy looks better by more than this
 
 
 def sigmoid(z: np.ndarray) -> np.ndarray:
     return 1.0 / (1.0 + np.exp(-np.clip(z, -60.0, 60.0)))
 
 
+def first_look(controller_data: dict[str, Any]) -> dict[str, Any]:
+    """What a selector may know: the task plan, and what the planner's first session saw and planned."""
+    if "sessions" not in controller_data:
+        raise ValueError("This run has an older record format. Use the commit in its run.json")
+    return {**controller_data, **(controller_data["sessions"][0] if controller_data["sessions"] else {})}
+
+
 def extract_features(controller_data: dict[str, Any], names: list[str]) -> np.ndarray:
-    """Extract feature vector from a planner controller payload (`EpisodeRecord.controller`)."""
+    """Extract the feature vector from what `first_look` returns."""
     f = dict(controller_data.get("features") or {})
     first = (controller_data.get("plans") or [{}])[0]
     f["plan_ok"] = float(bool(first.get("success", False)))
@@ -44,7 +53,7 @@ def extract_features(controller_data: dict[str, Any], names: list[str]) -> np.nd
 
 def vlm_plan_gate(controller_data: dict[str, Any]) -> dict[str, Any] | None:
     """Gate to policy before ASM when a VLM task planner found the instruction infeasible."""
-    if controller_data.get("task_source") == "vlm" and not controller_data.get("vlm_plan_feasible", True):
+    if controller_data["task_source"] == "vlm" and not controller_data["vlm_plan_feasible"]:
         return {"choice": "vla", "reason": "VLM plan: not pick-and-place"}
     return None
 
@@ -168,17 +177,10 @@ class TwoModelASM:
             "planner_threshold": threshold,
         }
 
-    def decide(
-        self,
-        controller_data: dict[str, Any],
-        task: str,
-        *,
-        instruction: str | None = None,
-    ) -> dict[str, Any]:
+    def decide(self, controller_data: dict[str, Any], task: str, instruction: str) -> dict[str, Any]:
+        """The choice for what `first_look` returned, with its reasons."""
         support = None
         if self.support is not None:
-            if instruction is None:
-                raise ValueError("Transfer routing needs the episode instruction")
             support = self.support.match(instruction, controller_data)
             if self.calibration is not None:
                 calibrated = self._calibrated_choice(self.calibration, instruction, controller_data, task)
@@ -189,10 +191,8 @@ class TwoModelASM:
         if (gate := vlm_plan_gate(controller_data)) is not None:
             return {**gate, "support": support} if support else gate
         p_plan, p_vla = (float(p[0]) for p in self.probs([controller_data], np.array([task])))
-        out: dict[str, Any] = {"p_planner": p_plan, "p_vla": p_vla, "choice": "planner" if p_plan >= p_vla else "vla"}
-        if support:
-            out["support"] = support
-        return out
+        choice = "planner" if p_plan >= p_vla else "vla"
+        return {"p_planner": p_plan, "p_vla": p_vla, "choice": choice, **({"support": support} if support else {})}
 
     def describe(self) -> list[str]:
         lines = []
@@ -304,7 +304,7 @@ def fit_two_model(
     trained_on: dict[str, Any] | None = None,
 ) -> TwoModelASM:
     """Fit a TwoModelASM from matched planner EpisodeRecords and policy success array."""
-    ctrl_dicts = [r.controller for r in planner_records]
+    ctrl_dicts = [first_look(r.controller) for r in planner_records]
     tasks = np.array([r.task for r in planner_records])
     y_plan = np.array([float(r.success) for r in planner_records], dtype=np.float64)
     cols = sorted(set(tasks.tolist())) if task_columns is None else list(task_columns)
@@ -342,7 +342,7 @@ def train_two_model_from_runs(
             for key in matched_keys(p_by_key, v_by_key, same_instruction=True):
                 v_lists.setdefault(key, []).append(float(v_by_key[key].success))
         for key, rec in p_by_key.items():
-            if key in v_lists and vlm_plan_gate(rec.controller) is None:
+            if key in v_lists and vlm_plan_gate(first_look(rec.controller)) is None:
                 matched_records.append(rec)
                 matched_y_vla.append(float(np.mean(v_lists[key])))
     if not matched_records:
@@ -360,189 +360,134 @@ def train_two_model_from_runs(
     )
 
 
+@dataclass(frozen=True)
 class SelectorController:
-    """One choice for the episode at frame 0, or one per move, which hands over to the policy when the planner fails."""
+    """Chooses between the planner and the policy after the planner's first look, once or before every move."""
 
-    def __init__(
-        self,
-        planner: PickAndPlaceController,
-        policy: Controller,
-        asm: TwoModelASM,
-        *,
-        handoff_first_look: bool = True,
-        per_subtask_routing: bool = False,
-        subtask_prompt: str = "atomic",
-    ) -> None:
-        self.planner, self.policy, self.asm = planner, policy, asm
-        if getattr(asm, "calibration", None) is not None and (handoff_first_look or per_subtask_routing):
+    planner: PickAndPlaceController
+    policy: VpvlaPolicyController | MimicPolicyController
+    asm: TwoModelASM
+    settings: EvalConfig
+
+    def __post_init__(self) -> None:
+        settings = self.settings
+        if self.asm.calibration is not None and (settings.policy.handoff_first_look or settings.per_subtask_routing):
             raise ValueError("Calibrated full-request routing needs independent controllers and one initial decision")
-        self.handoff_first_look = bool(handoff_first_look)
-        self.per_subtask_routing = bool(per_subtask_routing)
-        if subtask_prompt not in ("atomic", "episode"):
-            raise ValueError("Invalid subtask prompt")
-        self.subtask_prompt = subtask_prompt
-        if self.per_subtask_routing:
-            self.planner.pause_between_steps = True
-        self._reset_state("", "")
 
-    def _reset_state(self, episode_key: str, instruction: str) -> None:
-        self.episode_key, self._instruction = episode_key, instruction
-        self._policy_initialized = self.escalated = self._vla_grasped = self._policy_ever_used = False
-        self._vla_closed = False  # whether the last executed policy command closed the gripper
-        self._step_count = self._vla_step_count = self._vla_open_streak = 0
-        self.choice: str | None = None
-        self.decision: dict[str, Any] = {}
-        self.escalation_events: list[dict[str, Any]] = []
-        self.subtask_decisions: list[dict[str, Any]] = []
-        self._escalated_steps: set[int] = set()
-        self._next_subtask: int | None = None
-        self._policy_instruction = instruction
-        self.policy_segments: list[dict[str, Any]] = []
+    def start(self, episode: Episode) -> Session:
+        return (PerMoveRouting if self.settings.per_subtask_routing else WholeEpisodeChoice)(self, episode)
 
-    def reset(self, episode_key: str, instruction: str) -> None:
-        self._reset_state(episode_key, instruction)
-        self.planner.reset(episode_key, instruction)
+    def route(self, episode: Episode, evidence: dict[str, Any], moves: tuple[Move, ...]) -> dict[str, Any]:
+        route = self.asm.decide(evidence, task_from_episode_key(episode.key), episode.instruction)
+        return {**route, "move": moves[0].index if moves else None}
 
-    def _route_stats(self, stats: dict[str, Any], step_idx: int) -> dict[str, Any]:
-        dec = self.asm.decide(
-            stats,
-            task_from_episode_key(self.episode_key),
-            instruction=self._instruction,
-        )
-        if self.per_subtask_routing and dec["choice"] == "vla" and "reason" not in dec:
-            plans = stats.get("plans") or []
-            u_plan = float(dec.get("p_planner", 0.0))
-            u_vla = float(dec.get("p_vla", 1.0))
-            if plans and plans[0].get("success", False) and (u_vla - u_plan) <= OPTIMISTIC_MARGIN:
-                dec = {**dec, "choice": "planner", "optimistic_try": True}
-        entry: dict[str, Any] = {"step_idx": step_idx, **dec}
-        steps = getattr(self.planner, "steps", None) or []
-        if step_idx < len(steps):
-            entry["object"], entry["target"] = steps[step_idx].object_name, steps[step_idx].target_name
-        self.subtask_decisions.append(entry)
-        return dec
 
-    def _route_next_subtask(self, obs: Observation, next_idx: int) -> None:
-        step_stats = self.planner.inspect_step(obs, next_idx)
-        self.choice = str(self._route_stats(step_stats, next_idx)["choice"])
-        if self.choice == "vla":
-            self._activate_policy(obs, step_stats)
+class WholeEpisodeChoice:
+    """One choice after the first look."""
 
-    def _record_segment_queries(self) -> None:
-        """Copy the policy's query counts into its latest segment. The next policy reset clears them."""
-        if self.policy_segments and hasattr(self.policy, "stats"):
-            self.policy_segments[-1].update(self.policy.stats())
+    def __init__(self, selector: SelectorController, episode: Episode) -> None:
+        self.planned = selector.planner.start(episode)
+        moves = self.planned.moves
+        self.route = selector.route(episode, first_look(self.planned.result()), moves)
+        self.driver: Session = self.planned
+        if self.route["choice"] == "vla":
+            # The policy's own VLM plans again, unless VP-VLA may start from the only move that the planner's VLM found.
+            settings = selector.settings
+            shared = settings.policy.handoff_first_look and settings.planner.task_source == "vlm"
+            if shared and settings.policy.kind == "vpvla" and len(moves) == 1:
+                self.driver = selector.policy.start_move(episode.first, moves[0], episode.instruction, holding=False)
+            else:
+                self.driver = selector.policy.start(episode)
 
-    def _activate_policy(self, obs: Observation, stats: dict[str, Any], *, holding: bool = False) -> None:
-        self._record_segment_queries()
-        self._policy_ever_used = True
-        self._vla_step_count = self._vla_open_streak = 0
-        self._vla_grasped = self._vla_closed = holding
-        steps, idx = getattr(self.planner, "steps", None) or [], int(getattr(self.planner, "step_index", 0))
-        self._policy_instruction = self._instruction
-        known_move = idx < len(steps) and hasattr(self.policy, "reset_for_subtask")
-        if known_move and self.per_subtask_routing:
-            mv = steps[idx]
-            atomic = (
-                f"put the {mv.object_name} on the {mv.target_name}"
-                if mv.target_name
-                else f"pick up the {mv.object_name}"
-            )
-            if self.subtask_prompt == "atomic":
-                self._policy_instruction = atomic
-            self.policy.reset_for_subtask(
-                self.episode_key,
-                self._policy_instruction,
-                mv.object_name,
-                mv.target_name or None,
-                obs.rgb,
-                holding=holding,
-            )
-        elif self.handoff_first_look and len(steps) <= 1 and hasattr(self.policy, "reset_with_first_look"):
-            self.policy.reset_with_first_look(self.episode_key, self._instruction, stats, obs.rgb)
+    def step(self, frame: Frame) -> StepAction:
+        return self.driver.step(frame)
+
+    def result(self) -> dict[str, Any]:
+        record = self.planned.result()
+        if self.driver is not self.planned:
+            record["sessions"].append(self.driver.result())
+        return {**record, "routes": [self.route]}
+
+
+class PerMoveRouting:
+    """A choice before every move, on what the planner sees then. The policy finishes a move that the planner fails."""
+
+    def __init__(self, selector: SelectorController, episode: Episode) -> None:
+        self.selector, self.episode = selector, episode
+        self.planned = selector.planner.start(episode)
+        self.moves = self.planned.moves
+        self.sessions: list[PlannerMove | VpvlaSession] = list(self.planned.sessions)
+        self.routes: list[dict[str, Any]] = []
+        self.move_over = False
+        self._choose(episode.first, first_look(self.planned.result()))
+
+    def _choose(self, frame: Frame, evidence: dict[str, Any]) -> None:
+        """Let the planner's session, which has just looked at this frame, or a new one of the policy drive."""
+        route = self.selector.route(self.episode, evidence, self.moves)
+        planned = bool(evidence.get("plans")) and evidence["plans"][0]["success"]
+        if planned and route["choice"] == "vla" and "reason" not in route:
+            if route["p_vla"] - route["p_planner"] <= OPTIMISTIC_MARGIN:
+                route |= {"choice": "planner", "optimistic_try": True}
+        self.routes.append(route)
+        self.release: Release | None = None
+        if route["choice"] == "vla":
+            self._start_policy(frame, holding=False)
+
+    def _start_policy(self, frame: Frame, *, holding: bool) -> None:
+        policy = self.selector.policy
+        if self.moves:
+            atomic = self.selector.settings.subtask_prompt == "atomic"
+            instruction = self.moves[0].instruction if atomic else self.episode.instruction
+            self.sessions.append(policy.start_move(frame, self.moves[0], instruction, holding=holding))
         else:
-            self.policy.reset(self.episode_key, self._instruction)
-        self.policy_segments.append(
-            {
-                "step_idx": idx,
-                "start_step": self._step_count,
-                "holding": holding,
-                "instruction": self._policy_instruction,
-                "steps": 0,
-            }
-        )
-        self._policy_initialized = True
+            self.sessions.append(policy.start(self.episode))
+        if self.moves[1:]:
+            self.release = Release(frame, SUBTASK_POLICY_STEPS, holding=holding)
 
-    def _escalate_to_vla(self, obs: Observation, reason: str) -> StepAction:
-        step_idx = int(getattr(self.planner, "step_index", 0))
-        self.escalated = True
-        self._escalated_steps.add(step_idx)
-        holding = bool(self.planner.is_holding(obs)) if hasattr(self.planner, "is_holding") else False
-        self.escalation_events.append(
-            {"step": self._step_count, "subtask_idx": step_idx, "reason": reason, "holding": holding}
-        )
-        self.choice = "vla"
-        self._activate_policy(obs, getattr(self.planner, "stats", {}), holding=holding)
-        return self._step_vla(obs)
-
-    def _step_vla(self, obs: Observation) -> StepAction:
-        if not self._policy_initialized:
-            self._activate_policy(obs, getattr(self.planner, "stats", {}))
-        # VP-VLA treats a changed instruction as a new task. Preserve the active prompt
-        # without mutating the observation seen by the simulator or the planner.
-        current = (
-            obs if self._policy_instruction == obs.instruction else replace(obs, instruction=self._policy_instruction)
-        )
-        action = self.policy.step(current)
-        self.policy_segments[-1]["steps"] += 1
-        self._vla_step_count += 1
-        steps, idx = getattr(self.planner, "steps", None) or [], int(getattr(self.planner, "step_index", 0))
-        if self.per_subtask_routing and idx + 1 < len(steps):
-            # `obs` shows the fingers before `action`, so it can only confirm an earlier close.
-            if self._vla_closed:
-                self._vla_grasped = float(obs.robot.finger_mean) >= MIN_GRIP_M
-            self._vla_closed = action.gripper < 0.0
-            self._vla_open_streak = self._vla_open_streak + 1 if self._vla_grasped and not self._vla_closed else 0
-            if self._vla_open_streak >= 3 or self._vla_step_count >= SUBTASK_POLICY_STEPS:
-                # Wait for the simulator to apply this action before planning the next move.
-                self._next_subtask = idx + 1
-                self.policy_segments[-1]["end"] = "release" if self._vla_open_streak >= 3 else "step_limit"
+    def step(self, frame: Frame) -> StepAction:
+        if self.move_over:  # and its last command has been carried out
+            self.move_over, self.moves = False, self.moves[1:]
+            look = self.selector.planner.start_move(self.episode, frame, self.moves, describe=True)
+            self.sessions.append(look)
+            self._choose(frame, {**self.planned.plan.outcome(), **look.result()})
+        driver = self.sessions[-1]
+        action = driver.step(frame)
+        if action is None:  # the planner has let go and moved up. The next look is one step later.
+            self.move_over = True
+            return command(frame, GRIPPER_OPEN)
+        if isinstance(driver, PlannerMove) and (failure := driver.stats["failure"]):
+            driver.stats["steps"] -= 1  # the policy's first command replaces this one
+            # On the planner's first frame the hand may still be closed around the object of the move before.
+            holding = frame.holding and frame.step > driver.stats["first_step"]
+            self.routes[-1]["handover"] = {"step": frame.step, "failure": failure, "holding": holding}
+            self._start_policy(frame, holding=holding)
+            action = self.sessions[-1].step(frame)
+        if self.release is not None and (end := self.release.end(frame, action)):
+            self.move_over, self.routes[-1]["end"] = True, end
         return action
 
-    def step(self, obs: Observation) -> StepAction:
-        self._step_count += 1
-        if self._next_subtask is not None:
-            next_idx, self._next_subtask = self._next_subtask, None
-            self._route_next_subtask(obs, next_idx)
-        if self.choice is None:
-            stats = self.planner.first_look(obs)
-            self.decision = self._route_stats(stats, 0)
-            self.choice = str(self.decision["choice"])
-            if self.choice == "vla":
-                self._activate_policy(obs, stats)
-        if self.choice == "vla":
-            return self._step_vla(obs)
-        if self.per_subtask_routing and getattr(self.planner, "phase", None) == "await_next_step":
-            self._route_next_subtask(obs, int(getattr(self.planner, "step_index", 0)))
-            if self.choice == "vla":
-                return self._step_vla(obs)
-        action = self.planner.step(obs)
-        step_idx = int(getattr(self.planner, "step_index", 0))
-        failure = getattr(self.planner, "runtime_failure", None)
-        if self.per_subtask_routing and failure is not None and step_idx not in self._escalated_steps:
-            return self._escalate_to_vla(obs, failure)
-        return action
-
-    def finish_episode(self, success: bool, info: dict[str, Any]) -> dict[str, Any]:
-        self._record_segment_queries()
+    def result(self) -> dict[str, Any]:
+        sessions = [session.result() for session in self.sessions]
+        looks = [s["failure"] for s in sessions if s["driver"] == "planner"]
         return {
-            **self.planner.finish_episode(success, info),
-            "mode": "selector",
-            "selector": dict(self.decision),
-            "escalated": self.escalated,
-            "escalation_events": list(self.escalation_events),
-            "subtask_decisions": list(self.subtask_decisions),
-            "policy_segments": list(self.policy_segments),
-            # Only the last activation. `policy_segments` has the query counts of each one.
-            "policy_data": self.policy.finish_episode(success, info) if self._policy_ever_used else {},
+            **self.planned.result(),
+            "failure": looks[-1] if looks else self.planned.plan.failure,
+            "routes": self.routes,
+            "sessions": sessions,
         }
+
+
+class Release:
+    """Ends a policy's move: the hand held something and was told to open three times in a row, or time is up."""
+
+    def __init__(self, first: Frame, limit: int, *, holding: bool) -> None:
+        self.first_step, self.limit = first.step, limit
+        self.held, self.opens = holding, 0
+
+    def end(self, frame: Frame, action: StepAction) -> str | None:
+        if frame.step > self.first_step and frame.last.action.closed:
+            self.held = frame.holding
+        self.opens = self.opens + 1 if self.held and not action.closed else 0
+        if self.opens == 3:
+            return "release"
+        return "step_limit" if frame.step - self.first_step + 1 >= self.limit else None

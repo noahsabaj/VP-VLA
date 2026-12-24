@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import copy
+import inspect
 import json
 import re
 import shlex
+import sys
 import tempfile
 from collections.abc import Callable, Iterator, Mapping, Sequence
-from dataclasses import asdict, fields, replace
+from dataclasses import asdict, fields, is_dataclass, replace
 from itertools import product
 from pathlib import Path
 from types import SimpleNamespace
@@ -16,7 +18,7 @@ from typing import Any
 
 import numpy as np
 import pytest
-from helpers import make_obs
+from helpers import PolicyServers, Robot, make_frame, make_planner, make_selector, play
 
 from vpvla.__main__ import _eval_config, build_parser
 from vpvla.config import (
@@ -28,17 +30,19 @@ from vpvla.config import (
     PolicyConfig,
     _setting,
 )
-from vpvla.controllers import (
-    MoveStep,
-    ObjectLocalizer,
-    SelectorController,
-    StepAction,
-)
+from vpvla.controllers.base import Episode, Move, Ref
 from vpvla.controllers.geometry import CameraView
+from vpvla.controllers.motion import MPlibPlanner
+from vpvla.controllers.perception import ObjectLocalizer
+from vpvla.controllers.planner import PickAndPlaceController
+from vpvla.controllers.selector import SelectorController
+from vpvla.controllers.vpvla_policy import VpvlaPolicyController
 from vpvla.runner import servers, worker
 from vpvla.runner.orchestrator import plan_work_items, run_eval, shard_work_items
 from vpvla.runner.servers import server_commands
 from vpvla.schema import EpisodeRecord, RunManifest, append_episode, write_manifest
+from vpvla.sim import evaluator
+from vpvla.sim.energy import NullController
 from vpvla.store import REPO_ROOT
 
 MACHINE = MachineConfig(
@@ -100,16 +104,12 @@ def test_a_second_detector_is_refused() -> None:
 
 @pytest.mark.parametrize("controller", ["planner", "vla", "selector", "null"])
 def test_worker_builds_each_controller(monkeypatch, tmp_path, controller) -> None:
-    from vpvla.controllers import PickAndPlaceController
-    from vpvla.sim.energy import NullController
-
     def fake(kind):
-        return lambda *args, **kwargs: SimpleNamespace(kind=kind, args=args, kwargs=kwargs)
+        return lambda *args: SimpleNamespace(kind=kind, args=args, planner="mplib", calibration=None)
 
     clients = ("PolicyClient", "SAMClient", "VLMClient", "DepthClient")
-    for name in (*clients, "MPlibPlanner", "VpvlaPolicyController"):
+    for name in (*clients, "MPlibPlanner", "RobotSpheres"):
         monkeypatch.setattr(worker, name, fake(name))
-    monkeypatch.setattr("vpvla.controllers.motion.RobotSpheres", fake("spheres"))
     monkeypatch.setattr(worker.TwoModelASM, "load", fake("asm"))
     cfg = EvalConfig(name="x", controller=controller)
     if controller in ("planner", "selector"):
@@ -123,19 +123,26 @@ def test_worker_builds_each_controller(monkeypatch, tmp_path, controller) -> Non
 
     kinds = {
         "planner": PickAndPlaceController,
+        "vla": VpvlaPolicyController,
         "selector": SelectorController,
         "null": NullController,
     }
-    if controller != "vla":
-        assert type(built) is kinds[controller]
+    assert type(built) is kinds[controller]
     if cfg.needs_policy_server():
         policy = built if controller == "vla" else built.policy
-        statistics, *connected = policy.args
-        assert statistics == str(REPO_ROOT / "weights/run/dataset_statistics.json")
-        assert [(c.kind, c.args) for c in connected] == [
+        assert policy.settings is cfg.policy
+        assert policy.actions == str(REPO_ROOT / "weights/run/dataset_statistics.json")
+        assert [(c.kind, c.args) for c in (policy.client, policy.sam, policy.vlm)] == [
             (kind, (tmp_path / socket,))
             for kind, socket in zip(clients, ("policy.sock", "sam.sock", "vlm.sock"), strict=False)
         ]
+    if cfg.needs_planner():
+        planner = built if controller == "planner" else built.planner
+        assert planner.settings is cfg.planner and planner.mplib.args == (cfg.planner,)
+        assert planner.spheres.args == ("mplib",)  # the arm model of the motion planner
+        assert planner.localizer == ObjectLocalizer(planner.localizer.sam, None, cfg)
+        assert planner.localizer.sam.args == (tmp_path / "sam.sock",)
+        assert planner.task_planner.vlm.args == (tmp_path / "vlm.sock",)
 
 
 # Changed values for settings that take only certain ones. Other settings get a value of the same type.
@@ -158,14 +165,9 @@ CHANGED = {
     "episode_steps": 7,
     "episode_range": (1, 2),
 }
-# The controllers receive these in every run but use them only under the condition in the table of readers, which
-# the two tests called *_settings_matter_only_* check by running them.
-USED_BY_CONTROLLER = (
-    "subtask_prompt",
-    "policy.handoff_first_look",
-    "policy.sam_refresh_every",
-    "planner.depth_completion",
-)
+# Code reads these in every run that has it, but they matter only under the condition in the table of readers. Tests
+# called *_settings_matter_only_* and *_never_looks_* check that by running a controller.
+READ_BUT_UNUSED = ("subtask_prompt", "policy.handoff_first_look", "noise.depth", "noise.missing_depth")
 
 
 def _settings() -> Iterator[str]:
@@ -214,6 +216,20 @@ def _variants() -> Iterator[EvalConfig]:
                     yield variant
 
 
+def _read_from(module: Any, settings: Any) -> dict[str, Any]:
+    """The settings that the source of `module` names, with their values in `settings`."""
+    found = {}
+    for path in re.findall(r"\b(?:settings|spec)\.([\w.]+)", inspect.getsource(module)):
+        value, names = settings, []
+        for name in path.split("."):
+            if is_dataclass(value) and name in {f.name for f in fields(value)}:
+                value = getattr(value, name)
+                names.append(name)
+        if names:
+            found[".".join(names)] = asdict(value) if is_dataclass(value) else value
+    return found
+
+
 @pytest.fixture
 def launch(monkeypatch, tmp_path) -> Callable[[EvalConfig], str]:
     """Run the real job planning, server plan and worker, and return all that reaches a process or the simulator."""
@@ -228,14 +244,20 @@ def launch(monkeypatch, tmp_path) -> Callable[[EvalConfig], str]:
         return call
 
     def describe(value: Any) -> Any:
-        if isinstance(value, (worker.DepthNoise, worker.RGBNoise)) and not value.active:
-            return "off"
-        if isinstance(value, worker.MissingDepth) and value.mode == "none":
-            return "off"
-        return [type(value).__name__, vars(value)] if hasattr(value, "__dict__") else str(type(value))
+        """An object by its fields. A controller gets all settings, so only those that its source names count."""
+        if not hasattr(value, "__dict__"):
+            return str(value)
+        parts = dict(vars(value))
+        if is_dataclass(value) and "settings" in parts:
+            parts["settings"] = _read_from(sys.modules[type(value).__module__], value.settings)
+        return [type(value).__name__, parts]
 
-    def episode(**kwargs: Any) -> Any:
-        seen.append(kwargs)
+    def mplib(settings: PlannerConfig) -> Any:
+        seen.append(["MPlibPlanner", _read_from(sys.modules[MPlibPlanner.__module__], settings)])
+        return SimpleNamespace(planner=None)
+
+    def episode(adapter: Any, controller: Any, spec: EvalConfig, *args: Any, **kwargs: Any) -> Any:
+        seen.append([controller, _read_from(evaluator, spec), args, kwargs])
         return SimpleNamespace(success=True, steps=1, wall_seconds=0.0)
 
     def adapter(*args: Any, **kwargs: Any) -> Any:
@@ -250,10 +272,10 @@ def launch(monkeypatch, tmp_path) -> Callable[[EvalConfig], str]:
         def wait_ready(self, files: Mapping[str, Path], seconds: float) -> None:
             pass
 
-    for name in "PolicyClient MimicClient SAMClient VLMClient DepthClient MPlibPlanner GPUEnergy".split():
+    names = "PolicyClient MimicClient SAMClient VLMClient DepthClient RobotSpheres GPUEnergy DemoRecorder"
+    for name in names.split():
         monkeypatch.setattr(worker, name, record(name))
-    monkeypatch.setattr("vpvla.controllers.motion.RobotSpheres", record("spheres"))
-    monkeypatch.setattr("vpvla.training.demos.DemoRecorder", record("demos"))
+    monkeypatch.setattr(worker, "MPlibPlanner", mplib)
     monkeypatch.setattr(worker.TwoModelASM, "load", record("asm"))
     monkeypatch.setattr(worker.ActionRange, "load", record("range"))
     monkeypatch.setattr(worker, "SimplerAdapter", adapter)
@@ -295,7 +317,7 @@ def test_every_changed_setting_is_used_or_rejected(launch) -> None:
         for name in _settings():
             changed = _change(cfg, name)
             used = launch(changed) != usual
-            assert used == _reads(cfg, name) or (used and name in USED_BY_CONTROLLER), (name, cfg)
+            assert used == _reads(cfg, name) or (used and name in READ_BUT_UNUSED), (name, cfg)
             try:
                 changed.reject_ignored_settings()
                 error = ""
@@ -304,75 +326,53 @@ def test_every_changed_setting_is_used_or_rejected(launch) -> None:
             assert (f"{name}={_setting(changed, name)!r} (" in error) == (not _reads(cfg, name)), (name, cfg)
 
 
-def _play_selector(*, moves: int = 2, **options: Any) -> list[Any]:
-    """Every call that a selector makes in six steps when it slightly prefers the policy and its planner fails."""
-    calls: list[Any] = []
-
-    def log(name: str, result: Any = None) -> Callable[..., Any]:
-        def call(*args: Any, **kwargs: Any) -> Any:
-            calls.append((name, [a for a in args if isinstance(a, (str, int, dict))], kwargs))
-            return copy.deepcopy(result)
-
-        return call
-
-    steps = [MoveStep("spoon", "towel"), MoveStep("carrot", "plate")][:moves]
-    look = {"plans": [{"success": True}], "features": {}}
-    planner = SimpleNamespace(
-        steps=steps,
-        step_index=0,
-        phase="",
-        stats=look,
-        runtime_failure="grasp missed",
-        reset=log("planner.reset"),
-        first_look=log("first_look", look),
-        inspect_step=log("inspect_step", look),
-        step=log("planner.step", StepAction.hold()),
-        is_holding=lambda obs: False,
-        finish_episode=log("planner.finish", {}),
-    )
-    policy = SimpleNamespace(
-        reset=log("reset"),
-        reset_for_subtask=log("reset_for_subtask"),
-        reset_with_first_look=log("reset_with_first_look"),
-        step=lambda obs: calls.append(obs.instruction) or StepAction.hold(),
-        stats=dict,
-        finish_episode=log("policy.finish", {}),
-    )
-    asm = SimpleNamespace(decide=log("decide", {"choice": "vla", "p_planner": 0.5, "p_vla": 0.6}))
-    selector = SelectorController(planner, policy, asm, **options)  # type: ignore[arg-type]
-    selector.reset("PutSpoonOnTableClothInScene-v0/iid1/0", "tidy the table")
-    for _ in range(6):
-        selector.step(make_obs("tidy the table"))
-    return [*calls, selector.finish_episode(False, {})]
+def _play_selector(*moves: Move, per_move: bool, **settings: Any) -> Any:
+    """What the policy is asked, and the record, when the selector prefers the policy for every move."""
+    servers = PolicyServers(1.0)
+    prompt = {"subtask_prompt": settings.pop("subtask_prompt")} if "subtask_prompt" in settings else {}
+    selector = make_selector(make_planner(*moves), servers.policy(**settings), "vla", per_move=per_move, **prompt)
+    _, record = play(selector, Robot(), "tidy the table", steps=3)
+    return [e["lang"] for e in servers.examples], servers.prompts, servers.decomposed, record["sessions"][1:]
 
 
 @pytest.mark.parametrize(
-    ("setting", "value", "ignored_with", "used_with"),
-    [
-        ("subtask_prompt", "episode", {}, {"per_subtask_routing": True}),
-        ("handoff_first_look", False, {"per_subtask_routing": True}, {"moves": 1}),
-    ],
+    ("setting", "value", "used_per_move"),
+    [("subtask_prompt", "episode", True), ("handoff_first_look", False, False)],
 )
-def test_selector_settings_matter_only_with_their_option(setting, value, ignored_with, used_with) -> None:
-    assert _play_selector(**ignored_with) == _play_selector(**ignored_with, **{setting: value})
-    assert _play_selector(**used_with) != _play_selector(**used_with, **{setting: value})
+def test_selector_settings_matter_only_with_their_option(setting, value, used_per_move) -> None:
+    move = Move(0, Ref("spoon"), Ref("towel"))
+    for per_move in (True, False):
+        usual, changed = (_play_selector(move, per_move=per_move, **options) for options in ({}, {setting: value}))
+        assert (usual != changed) == (per_move == used_per_move)
+
+
+def test_a_policy_never_looks_at_the_depth() -> None:
+    def look(*_: Any) -> Any:
+        pytest.fail("took a depth picture")
+
+    frame = replace(make_frame(), look=look, look_aside=look)
+    session = PolicyServers(1.0).policy().start(Episode("k", "put the spoon on the towel", frame))
+    assert session.step(frame).gripper == 1.0
 
 
 def test_monocular_and_plane_completion_change_the_place_target() -> None:
     mask = np.zeros((32, 32), dtype=bool)
     mask[8:20, 8:20] = True
-    obs = make_obs()
-    obs.camera.depth[8:17, 8:20] = 0.0  # a quarter of the target keeps its depth
+    frame = make_frame()
     found = {"masks": np.stack([mask]), "scores": np.array([0.9]), "boxes": np.array([[8.0, 8.0, 20.0, 20.0]])}
     sam = SimpleNamespace(segment=lambda *args, **kwargs: found)
     depth = SimpleNamespace(predict=lambda image: np.full(image.shape[:2], 2.0, dtype=np.float32))
 
-    def locate(**options: Any) -> str:
+    def locate(completion: str) -> str:
         features: dict[str, Any] = {}
-        localizer = ObjectLocalizer(sam, **options)
-        return repr((localizer.locate(obs, CameraView(obs.camera), "towel", "place", features_out=features), features))
+        picture = frame.look()
+        picture.depth[8:17, 8:20] = 0.0  # a quarter of the target keeps its depth
+        settings = EvalConfig("x", planner=PlannerConfig(depth_completion=completion))
+        localizer = ObjectLocalizer(sam, depth if completion == "monocular" else None, settings)  # type: ignore[arg-type]
+        options: dict[str, Any] = {"truth": None, "features": features, "sam_log": []}
+        return repr((localizer.locate(frame, CameraView(picture), Ref("towel"), "place", **options), features))
 
-    assert len({locate(), locate(target_plane=True), locate(depth_client=depth)}) == 3
+    assert len({locate(completion) for completion in ("none", "target_plane", "monocular")}) == 3
 
 
 def test_documented_eval_commands_are_accepted() -> None:

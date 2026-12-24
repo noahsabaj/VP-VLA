@@ -33,8 +33,7 @@ vpvla/               First-class platform package (`python -m vpvla ...`)
   scenes/            Single TaskSpec registry (21 tasks across 4 suites), layouts, noise, instructions
   sim/               SimplerAdapter (observation and stepping boundary), evaluator loop, ModelMeter
   services/          Model servers and their clients: policy, SAM 3.1, Qwen3-VL, depth, mimic-video. Visual prompts
-  controllers/       Shared MotionExecutor + composable controllers (Planner, VP-VLA, mimic-video,
-                     TwoModelASM Selector)
+  controllers/       One session for each episode: planner, VP-VLA, mimic-video and the TwoModelASM selector
   runner/            Evaluation launcher, the model servers of a run and its workers
   analysis/          Exact nonparametric stats, run summaries and paired comparisons
   training/          DemoRecorder (with finger joints), LeRobot & mimic-video exporters, rewordings, 1-GPU finetune

@@ -15,7 +15,7 @@ from typing import Any, Literal
 
 import numpy as np
 
-from vpvla.controllers.selector import TwoModelASM
+from vpvla.controllers.selector import TwoModelASM, first_look
 from vpvla.environment import difference
 from vpvla.provenance import require_clean
 from vpvla.scenes import TASKS
@@ -320,7 +320,7 @@ def offline_asm_eval(
     choices: dict[tuple[str, int], str] = {}
     for k in keys:
         pr, vr = planner_run.by_key[k], policy_run.by_key[k]
-        decision = asm.decide(pr.controller, k[0], instruction=pr.instruction)
+        decision = asm.decide(first_look(pr.controller), k[0], pr.instruction)
         choice = str(decision["choice"])
         choices[k] = choice
         yp, yv = float(pr.success), float(vr.success)

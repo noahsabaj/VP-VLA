@@ -474,21 +474,28 @@
     ],
     "source_yaw": 0.0
    },
-   "controller": {
-    "mode": "vla",
-    "policy": "vpvla",
-    "subtasks": [
-     "pick up the carrot",
-     "place the carrot on the plate"
-    ],
-    "subtasks_from_vlm": true,
-    "action_stride": 1,
-    "sam_refresh_every": 1,
-    "policy_queries": 80,
-    "sam_queries": 80,
-    "handoff_used": false
+   "depth_faults": {
+    "target_depth_missing": false
    },
-   "schema_version": 2
+   "controller": {
+    "sessions": [
+     {
+      "driver": "vpvla",
+      "move": null,
+      "first_step": 0,
+      "steps": 80,
+      "instruction": "put carrot on plate",
+      "subtasks": [
+       "pick up the carrot",
+       "place the carrot on the plate"
+      ],
+      "subtasks_from_vlm": true,
+      "policy_queries": 80,
+      "sam_queries": 80
+     }
+    ]
+   },
+   "schema_version": 3
   },
   "PutCarrotOnPlateInScene-v0/None/1": {
    "episode_key": "PutCarrotOnPlateInScene-v0/None/1",
@@ -526,21 +533,28 @@
     ],
     "source_yaw": 1.570796
    },
-   "controller": {
-    "mode": "vla",
-    "policy": "vpvla",
-    "subtasks": [
-     "pick up the carrot",
-     "place the carrot on the plate"
-    ],
-    "subtasks_from_vlm": true,
-    "action_stride": 1,
-    "sam_refresh_every": 1,
-    "policy_queries": 80,
-    "sam_queries": 80,
-    "handoff_used": false
+   "depth_faults": {
+    "target_depth_missing": false
    },
-   "schema_version": 2
+   "controller": {
+    "sessions": [
+     {
+      "driver": "vpvla",
+      "move": null,
+      "first_step": 0,
+      "steps": 80,
+      "instruction": "put carrot on plate",
+      "subtasks": [
+       "pick up the carrot",
+       "place the carrot on the plate"
+      ],
+      "subtasks_from_vlm": true,
+      "policy_queries": 80,
+      "sam_queries": 80
+     }
+    ]
+   },
+   "schema_version": 3
   },
   "TwoStepSpoonAndCarrot-v0/None/0": {
    "episode_key": "TwoStepSpoonAndCarrot-v0/None/0",
@@ -597,23 +611,30 @@
      ]
     ]
    },
-   "controller": {
-    "mode": "vla",
-    "policy": "vpvla",
-    "subtasks": [
-     "pick up the spoon",
-     "place the spoon on the towel",
-     "pick up the carrot",
-     "place the carrot on the plate"
-    ],
-    "subtasks_from_vlm": true,
-    "action_stride": 1,
-    "sam_refresh_every": 1,
-    "policy_queries": 80,
-    "sam_queries": 80,
-    "handoff_used": false
+   "depth_faults": {
+    "target_depth_missing": false
    },
-   "schema_version": 2
+   "controller": {
+    "sessions": [
+     {
+      "driver": "vpvla",
+      "move": null,
+      "first_step": 0,
+      "steps": 80,
+      "instruction": "put the spoon on the towel and the carrot on the plate",
+      "subtasks": [
+       "pick up the spoon",
+       "place the spoon on the towel",
+       "pick up the carrot",
+       "place the carrot on the plate"
+      ],
+      "subtasks_from_vlm": true,
+      "policy_queries": 80,
+      "sam_queries": 80
+     }
+    ]
+   },
+   "schema_version": 3
   },
   "TwoStepSpoonAndCarrot-v0/None/1": {
    "episode_key": "TwoStepSpoonAndCarrot-v0/None/1",
@@ -670,23 +691,30 @@
      ]
     ]
    },
-   "controller": {
-    "mode": "vla",
-    "policy": "vpvla",
-    "subtasks": [
-     "pick up the spoon",
-     "place the spoon on the towel",
-     "pick up the carrot",
-     "place the carrot on the plate"
-    ],
-    "subtasks_from_vlm": true,
-    "action_stride": 1,
-    "sam_refresh_every": 1,
-    "policy_queries": 80,
-    "sam_queries": 80,
-    "handoff_used": false
+   "depth_faults": {
+    "target_depth_missing": false
    },
-   "schema_version": 2
+   "controller": {
+    "sessions": [
+     {
+      "driver": "vpvla",
+      "move": null,
+      "first_step": 0,
+      "steps": 80,
+      "instruction": "put the spoon on the towel and the carrot on the plate",
+      "subtasks": [
+       "pick up the spoon",
+       "place the spoon on the towel",
+       "pick up the carrot",
+       "place the carrot on the plate"
+      ],
+      "subtasks_from_vlm": true,
+      "policy_queries": 80,
+      "sam_queries": 80
+     }
+    ]
+   },
+   "schema_version": 3
   }
  },
  "gripper": {

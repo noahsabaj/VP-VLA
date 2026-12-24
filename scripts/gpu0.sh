@@ -54,6 +54,15 @@ for option in "$@"; do
         exec "$SIMPLER_PYTHON" -m vpvla "$@"
     fi
 done
+# What `vpvla compare` needs: no modified file, and no new one in the code.
+check_revision() {
+    local changes
+    git rev-parse --verify HEAD >/dev/null
+    changes=$(git status --porcelain --untracked-files=no && git status --porcelain -- vpvla starVLA)
+    if [[ -n "$changes" ]]; then printf 'Use a clean revision for queue jobs.\n%s\n' "$changes" >&2; exit 1; fi
+}
+
+check_revision
 mkdir -p "$queue/paper" "$TMPDIR"
 
 check_stop() {
@@ -76,8 +85,7 @@ while true; do
     echo "$(date -u) Waiting for GPU 0 ($mem MiB used)" >&2
     sleep 45
 done
-changes=$(git status --porcelain)
-[[ -z "$changes" ]] || { echo 'Use a clean revision for queue jobs.' >&2; exit 1; }
+check_revision  # the wait can be long
 head=$(git rev-parse HEAD)
 echo "$(date -u) $head $PWD"
 "$SIMPLER_PYTHON" -m vpvla.gpu_guard "$OFF_LIMITS_GPUS"

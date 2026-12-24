@@ -73,13 +73,13 @@ def _choose(tp: Any, value: Any, at: str) -> type:
     return classes[value["kind"]]
 
 
-def _settings(tp: Any, data: Any, at: str = "") -> Iterator[str]:
-    """The dotted paths that JSON data may set, given the kinds of its objects."""
+def _settings(tp: Any, data: Any, at: str = "") -> Iterator[tuple[str, Any, Any]]:
+    """The dotted paths that JSON data may set, given the kinds of its objects, each with its type and value now."""
     cls = _choose(tp, data, at)
     for field in fields(cls):
         kind, path = _types(cls)[field.name], _join(at, field.name)
-        yield path
         value = data.get(field.name, None if field.default is MISSING else encode(kind, field.default))
+        yield path, kind, value
         if isinstance(value, dict) and _classes(kind):
             yield from _settings(kind, value, path)
 
@@ -95,9 +95,17 @@ def _all_classes(tp: Any) -> dict[str, type]:
 def _no_such(tp: Any, data: Any, path: str) -> SpecError:
     """The error for a setting that does not exist here, with the closest one that does."""
     at, _, name = path.rpartition(".")
+    settings = list(_settings(tp, data))
+    for setting, kind, value in settings:
+        if value is None and path.startswith(f"{setting}."):  # then no setting of another object is meant
+            classes = [*_classes(kind).values()]
+            names = ["kind"] if len(classes) > 1 else [f.name for cls in classes for f in fields(cls)]
+            whole = ", ".join(f'"{name}": ...' for name in names)
+            advice = f"Set the whole object: {setting}='{{{whole}}}'" if names else f"It must be {_expected(kind)}"
+            return SpecError(f"There is no {path}, because {setting} is not set. {advice}")
     if name == "kind" and at:
         return SpecError(f"{path} cannot be set alone. Set the whole object: {at}='{{\"kind\": ...}}'")
-    known = {setting: setting.rpartition(".")[2] for setting in _settings(tp, data)}
+    known = {setting: setting.rpartition(".")[2] for setting, _, _ in settings}
     owners = [title for title, cls in _all_classes(tp).items() if name in _types(cls)]
     if owners and name not in known.values():
         return SpecError(f"There is no {path} in this run. It is a setting of {' and '.join(owners)}")
@@ -191,7 +199,7 @@ def override(tp: Any, data: dict[str, Any], assignment: str, root: Path) -> None
     path, equals, text = assignment.partition("=")
     if not equals:
         raise SpecError(f"Expected PATH=VALUE, not {assignment!r}")
-    if path not in _settings(tp, data):
+    if path not in [setting for setting, _, _ in _settings(tp, data)]:
         raise _no_such(tp, data, path)
     kind, node, (*parents, last) = tp, data, path.split(".")
     for name in parents:

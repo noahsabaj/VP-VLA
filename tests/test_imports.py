@@ -56,6 +56,18 @@ def owner(name: str, names: set[str]) -> str | None:
     return max((n for n in names if name == n or name.startswith(f"{n}.")), key=len, default=None)
 
 
+COMPUTED = "a module by a computed name"
+
+
+def _called(node: ast.Call) -> list[str]:
+    """What importlib.import_module or __import__ gets."""
+    if getattr(node.func, "attr", getattr(node.func, "id", "")) not in ("import_module", "__import__"):
+        return []
+    name = node.args[0] if node.args else None
+    absolute = isinstance(name, ast.Constant) and not name.value.startswith(".")
+    return [name.value if absolute else COMPUTED]
+
+
 def imports(root: Path) -> Iterator[tuple[str, str, bool]]:
     """Each import of vpvla and starVLA: the module, without `vpvla.`, what it names, and whether that is at its top."""
     for path in sorted([*root.glob("vpvla/**/*.py"), *root.glob("starVLA/**/*.py")]):
@@ -68,6 +80,8 @@ def imports(root: Path) -> Iterator[tuple[str, str, bool]]:
             elif isinstance(node, ast.ImportFrom):
                 base = [*package[: len(package) - node.level + 1]] if node.level else []
                 found = [".".join([*base, *filter(None, [node.module]), alias.name]) for alias in node.names]
+            elif isinstance(node, ast.Call):
+                found = _called(node)
             else:
                 continue
             yield from ((module, name, node in tree.body) for name in found)
@@ -80,7 +94,9 @@ def violations(root: Path) -> list[str]:
         rule = owner("starVLA" if module.startswith("starVLA") else module, RULES.keys())
         if module != "__main__" and top == "vpvla" and not (rule and owner(inside, RULES[rule] | {rule})):
             found.append(f"{module} may not import {name}")
-        if module in STANDARD and top not in {*sys.stdlib_module_names, "vpvla"}:
+        if name == COMPUTED:
+            found.append(f"{module} may not import {name}")
+        elif module in STANDARD and top not in {*sys.stdlib_module_names, "vpvla"}:
             found.append(f"{module} may not import {name}, which is not in the standard library")
         if at_top and not module.startswith("starVLA") and top in HEAVY:
             found.append(f"{module} may import {name} only inside a function")
@@ -110,6 +126,17 @@ def test_modules_import_only_what_they_may() -> None:
             "starVLA/training/train.py",
             "from vpvla.spec import TrainSpec",
             "starVLA.training.train may not import vpvla.s",
+        ),
+        (
+            "vpvla/services/depth.py",
+            "import importlib\ndef main():\n    importlib.import_module('vpvla.machine').Machine.load()",
+            "services.depth may not import vpvla.machine",
+        ),
+        ("vpvla/runner/worker.py", "x = __import__('vpvla.resolve')", "runner.worker may not import vpvla.resolve"),
+        (
+            "vpvla/services/vlm.py",
+            "from importlib import import_module\nfor x in 'ab':\n    import_module(x)",
+            f"services.vlm may not import {COMPUTED}",
         ),
         ("vpvla/scenes/noise.py", "from vpvla.schema import first", "scenes.noise may not import vpvla.schema.first"),
         ("vpvla/codec.py", "import numpy", "codec may not import numpy, which is not in the standard library"),

@@ -10,6 +10,7 @@ process of the launch reads, the episodes of each worker, and the logs.
 from __future__ import annotations
 
 import json
+import sys
 import time
 from collections.abc import Collection
 from dataclasses import replace
@@ -19,12 +20,12 @@ from pathlib import Path
 from vpvla.codec import SpecError, differences, dump
 from vpvla.machine import Machine
 from vpvla.processes import Processes
-from vpvla.provenance import run_lock
-from vpvla.resolve import make_manifest, servers
+from vpvla.provenance import changed_files, run_lock
+from vpvla.resolve import CODE, SIMULATOR, make_manifest, servers
 from vpvla.scenes import get_task
 from vpvla.schema import EPISODES_FILE, MANIFEST_FILE, load_episodes, read_manifest
 from vpvla.spec import EvalSpec, IidLayouts, Manifest, MeasureEnergy, Parallel
-from vpvla.store import atomic_write
+from vpvla.store import REPO_ROOT, atomic_write
 
 from .servers import child_env, start_servers
 
@@ -103,6 +104,22 @@ def _check_same_run(recorded: Manifest, new: Manifest) -> None:
         raise SpecError(f"Cannot resume with changes: {names}. Undo them, or choose a new name")
 
 
+def warn_about_changes(machine: Machine) -> None:
+    """Say before a new run what `vpvla compare` would say after it."""
+    reasons = []
+    for root, packages in ((REPO_ROOT, CODE), (machine.simplerenv_path, SIMULATOR)):
+        if not root.is_dir():  # a preview needs no simulator, and a run stops without one
+            continue
+        if (files := changed_files(root, packages)) is None:
+            reasons.append(f"git cannot tell the state of {root}")
+        elif files:
+            more = f" and {len(files) - 3} more" if len(files) > 3 else ""
+            reasons.append(f"{root} has uncommitted changes in {', '.join(files[:3])}{more}")
+    if reasons:
+        reason = "; ".join(reasons)
+        print(f"Warning: `vpvla compare` will need --exploratory for this run, because {reason}", file=sys.stderr)
+
+
 def new_attempt(run_dir: Path) -> Path:
     """Create the next logs/attempt_NNN, so a resumed run keeps the files of the attempt that failed."""
     number = 1
@@ -125,13 +142,15 @@ def run_eval(
     machine.check_gpu(gpu)
     run_dir = machine.run_dir(spec.name)
     if dry_run:
-        recorded_run(spec, run_dir, resume=resume)
+        recorded = recorded_run(spec, run_dir, resume=resume)
         shards = shard_items(pending_items(spec, episode_range, finished_items(spec, run_dir)), spec.execution)
         print(f"DRY RUN: {spec.name} ({type(spec.controller).__name__}) -> {run_dir}")
         print(f"  tasks={len(spec.tasks)} pending_episodes={sum(map(len, shards))} workers={len(shards)} gpu={gpu}")
         limits = [sum(spec.episode_steps or get_task(task).default_steps for task, _ in shard) for shard in shards]
         print(f"  maximum control steps per worker: {limits}")
         print(f"  servers: {', '.join(servers(spec)) or 'none'}")
+        if not recorded:
+            warn_about_changes(machine)
         return run_dir
     with run_lock(run_dir) as lock:
         recorded = recorded_run(spec, run_dir, resume=resume)
@@ -141,6 +160,8 @@ def run_eval(
         if not items:
             print(f"{spec.name}: all episodes already completed in {run_dir}")
             return run_dir
+        if not recorded:
+            warn_about_changes(machine)
         run = make_manifest(spec, machine, gpu)
         if recorded:
             _check_same_run(recorded, run)

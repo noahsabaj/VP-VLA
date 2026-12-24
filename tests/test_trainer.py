@@ -59,7 +59,7 @@ from vpvla.machine import Machine
 from vpvla.policy_io import ActionRange
 from vpvla.spec import TrainSpec, Validation
 from vpvla.store import REPO_ROOT
-from vpvla.training.finetune import launch_finetune
+from vpvla.training.finetune import ACCELERATE_CONFIG, launch_finetune
 
 ANSWERS = ('[{"point_2d": [12, 7], "label": "target_object"}]', '[{"bbox_2d": [3, 4, 50, 60], "label": "x"}]')
 PAD, IMAGE = "<pad>", "<image>"
@@ -323,7 +323,7 @@ def _config(**trainer):
                 "lr_scheduler_type": "linear",
                 "num_warmup_steps": 0,
                 "scheduler_specific_kwargs": {},
-                "gradient_clipping": None,
+                "gradient_clipping": 1.0,
                 "max_train_steps": 10,
                 "logging_frequency": 1,
                 "eval_interval": 100,
@@ -522,6 +522,8 @@ def test_the_last_weights_are_saved_exactly_once(fresh_accelerate, tmp_path, ste
     [
         ("trainer.is_resume=true", 1, "is_resume is not supported"),
         ("trainer.gradient_accumulation_steps=4", 1, "gradient_accumulation_steps must be 1, got 4"),
+        ("trainer.gradient_clipping=0.5", 1, r"gradient_clipping must be 1\.0, as in .*/ds_config\.yaml, got 0\.5"),
+        ("trainer.gradient_clipping=null", 1, r"gradient_clipping must be 1\.0, as in .*/ds_config\.yaml, got None"),
         ("use_inline_vp=false", 1, "The visual-prompt loss needs"),
         ("datasets.vla_data.dataset_py=vlm_datasets", 1, "The visual-prompt loss needs"),
         ("trainer.is_resume=false", 4, "Gradient accumulation must be 1, got 4"),
@@ -539,6 +541,8 @@ def test_main_logs_steps_and_rejects_unsupported_settings(monkeypatch, caplog, s
     cfg = OmegaConf.merge(_config(), OmegaConf.from_dotlist([setting]))
     with pytest.raises(ValueError, match=message):
         training.main(cfg, contract=True)
+    launched = OmegaConf.load(REPO_ROOT / ACCELERATE_CONFIG).deepspeed_config.deepspeed_config_file
+    assert training.DEEPSPEED_CONFIG.samefile(REPO_ROOT / launched)
     assert logging.getLogger().level == logging.INFO
 
 
@@ -628,7 +632,7 @@ def demonstrations(tmp_path_factory):
 
 def _training_config(root: Path, **data):
     """What the config.yaml beside a published checkpoint holds, plus a run folder."""
-    cfg = _config(max_train_steps=5, save_interval=5, gradient_clipping=1.0, num_warmup_steps=2)
+    cfg = _config(max_train_steps=5, save_interval=5, num_warmup_steps=2)
     trainer = {
         "freeze_modules": "qwen_vl_interface.model.model.visual, qwen_vl_interface.model.model.language_model.layers.0"
     }

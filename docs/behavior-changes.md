@@ -14,11 +14,13 @@
 | `scripts/yilab.sh eval --name x ...` | `scripts/yilab.sh eval configs/t5_plan_clean.json --set name=x` |
 | `vpvla finetune NAME vla_p --data-root D --vp-dir V` | `vpvla finetune configs/finetune/vla_p.json --set name=NAME --set data_root=D --set vp_dir=V` |
 | `vpvla demos export-lerobot --all`, with failed episodes | Only successful ones, without `--all` |
-| `vpvla demos export-mimic --embeddings E` | `vpvla demos export-mimic ROOT --out OUT --checkpoints MODELS` |
+| `vpvla demos export-mimic --embeddings E` | `vpvla demos export-mimic ROOT --out OUT --checkpoints MODELS`, in the environment of mimic-video, which has T5 |
 | `vpvla demos export-mimic --limit N --visual-prompts --t5-device cuda` | These options are gone, and T5 runs on the CPU |
 | `vpvla serve sam31 ...` | `python -m vpvla.services.sam31 --run ATTEMPT/run.json --socket S.sock`. When GPU 1 is off limits, put `python -m vpvla.gpu_guard 1` before it |
 | `vpvla gpu-guard --check` | `python -m vpvla.gpu_guard 1`, for GPU 1 |
+| `vpvla eval --vlm-plan-min-score S` | Gone. No plan is refused for a low score, as with the default 0 |
 | `vpvla import-legacy` | At commit `175e6c0` only |
+| `scripts/verify_results.sh`, which came shortly after `97007ad` | `python scripts/evidence.py --verify`, and the [checks of the paper](../README.md#paper) |
 | `scripts/gpu0.sh` with `sweep`, `live`, `ark` and other modes of studies | At the commit of the study only |
 
 The options of `vpvla eval` are now [settings of the run file](../README.md#2-run-evaluations):
@@ -72,6 +74,10 @@ These are gone too, because no recorded run after the v2 refactor used or varied
 - mimic-video with visual prompts, the confidence probe of the policy, and energy weights in the selector.
 - `seedN` layouts, planner targets from the simulator, the subtask as the instruction of the policy, camera noise named `same`, and the seeds of noise, planner and VLM.
 - Options of the model servers, TCP ports, and the switches for MPS, shared memory and compiled layers. MPS runs with VP-VLA only.
+- These settings of the planner: `vlm_plan_min_score` (0), `pregrasp_height` (0.06 m), `place_height` (0.05 m), `cloud_voxel` (0.01 m), the retry sizes `retry_perturb_m` (0.015 m) and `retry_lower_z_m` (0.005 m), `depth_completion_threshold` (0.3) and `depth_model` (Depth Anything V2 Small).
+- `subtask_vla_max_steps` (55), the longest move of a policy in a `MoveSelector`.
+
+For scripts that used them, `holm` and `holm_report` of `vpvla.analysis` are gone too, and the scorers of the studies have them at their commits.
 
 ## Other results
 
@@ -103,7 +109,7 @@ Do not mix timing or energy from before and after `97007ad`.
 | Settings in `config.yaml` | `include_state`, `reload_modules` and `is_debug` were read. | They have no effect. No model read the state, and a checkpoint is always loaded as a whole. |
 | Final weights | Also in `final_model/pytorch_model.pt`. | Only in `checkpoints/steps_<max>_pytorch_model.pt`. |
 
-Fine-tuning stops where it used to continue: for missing videos or prompts, checkpoint weights that do not fit the model, unknown names in `freeze_modules` or `learning_rate`, `is_resume=true`, and gradient accumulation other than 1.
+Fine-tuning stops where it used to continue: for missing videos or prompts, checkpoint weights that do not fit the model, unknown names in `freeze_modules` or `learning_rate`, `is_resume=true`, gradient accumulation other than 1, and a `trainer.gradient_clipping` other than the 1.0 in `starVLA/config/deepseeds/ds_config.yaml`. DeepSpeed has always clipped to the value in that file.
 
 ## Old files
 
@@ -131,7 +137,7 @@ An incomplete `meta/stats_gr00t.json` is an error. The loader used to replace it
 | Comparisons | `vpvla compare` needs `--exploratory` and then claims no significance. For a test of two old runs, use their commit |
 | Selectors and resume | `vpvla selector train`, `vpvla selector eval` and `--resume` refuse it. Use its commit |
 
-`run.json` now has the whole resolved run file under `spec`, and the place, revision and SHA-256 of every model file under `inputs`. The detector is one input `sam` instead of `vp_sam` and `planner_sam`.
+`run.json` now has the whole resolved run file under `spec`, and the place, revision and SHA-256 of the model files under `inputs`. [For mimic-video](architecture.md#a-run-on-disk) it does not have all of them. The detector is one input `sam` instead of `vp_sam` and `planner_sam`.
 
 A script that reads `episodes.jsonl` must follow record format 3:
 
@@ -149,7 +155,7 @@ A script that reads `episodes.jsonl` must follow record format 3:
 ## Running and comparing
 
 - A resume compares the settings, the bytes of every model file, the packages and the source files, and names what differs. Files and checkouts may move.
-- `vpvla compare` rejects two runs unless both record the same source, simulator and packages from unmodified checkouts. Model files may differ only when a setting names other ones, and instructions only when `instructions` is the only change. With `--unit index` it stops when tasks have different numbers of episodes, unless `--allow-partial` is given.
+- `vpvla compare` rejects two runs unless both record the same source, simulator and packages from unmodified checkouts. New files outside the packages do not count as a modification. Model files may differ only when a setting names other ones, and instructions only when `instructions` is the only change. With `--unit index` it stops when tasks have different numbers of episodes, unless `--allow-partial` is given.
 - Nothing survives the launcher, also after SIGKILL. SIGTERM and SIGHUP end the launcher itself, and a shell sees the same status as before.
 - A server that is lost stops the run at once, and the error names it. Before, the workers failed and the error named them.
 - `run.json` appears when all servers are ready. A launch that fails before needs no `--resume` the next time.

@@ -14,7 +14,7 @@ from vpvla.codec import differences, flat
 from vpvla.controllers.selector import TwoModelASM, first_look
 from vpvla.scenes import TASKS
 from vpvla.schema import EpisodeRecord, load_episodes, matched_keys, read_manifest
-from vpvla.spec import Manifest
+from vpvla.spec import Manifest, VpVla
 
 from .stats import bootstrap_interval, cluster_bootstrap_interval, sign_flip, unit_sums
 
@@ -186,11 +186,18 @@ def compare_arms(
 
 
 def _choice(run: Manifest, role: str) -> Any:
-    """The settings that name an input. The lab names all others, whose bytes must therefore be the same in both runs."""
-    if role.startswith("policy"):
-        settings = flat(run.spec.policy)
-        return {name: value for name, value in settings.items() if name == "kind" or isinstance(value, Path)}
-    return run.spec.controller.model if role == "selector" else None
+    """What names an input. The host names all others, whose bytes must therefore be the same in both runs."""
+    policy = run.spec.policy
+    if role == "selector":
+        return run.spec.controller.model
+    if role == "policy_base":  # the config.yaml of the checkpoint names it
+        config = run.inputs.get("policy_config")
+        return config and config.sha256
+    if role in ("policy", "policy_config", "policy_stats"):
+        if isinstance(policy, VpVla):  # the other two files belong to the checkpoint
+            return policy.ckpt
+        return policy.weights and (policy.weights.action_model if role == "policy" else policy.weights.stats)
+    return None
 
 
 def confounds(new: Manifest, base: Manifest, reworded: int = 0) -> Iterator[str]:

@@ -28,8 +28,10 @@ from starVLA.training.trainer_utils.trainer_tools import (
     build_param_lr_groups,
 )
 from vpvla.processes import exit_with_launcher
+from vpvla.store import REPO_ROOT
 
 logger = get_logger(__name__)
+DEEPSPEED_CONFIG = REPO_ROOT / "starVLA/config/deepseeds/ds_config.yaml"
 
 
 def validate_config(cfg) -> None:
@@ -38,6 +40,9 @@ def validate_config(cfg) -> None:
         raise ValueError("trainer.is_resume is not supported; training only starts from trainer.pretrained_checkpoint")
     if (steps := cfg.trainer.get("gradient_accumulation_steps", 1)) != 1:
         raise ValueError(f"trainer.gradient_accumulation_steps must be 1, got {steps}")
+    limit = json.loads(DEEPSPEED_CONFIG.read_text())["gradient_clipping"]
+    if (asked := cfg.trainer.get("gradient_clipping", limit)) != limit:
+        raise ValueError(f"trainer.gradient_clipping must be {limit}, as in {DEEPSPEED_CONFIG}, got {asked}")
     dataset_py = cfg.datasets.vla_data.dataset_py
     if not cfg.get("use_inline_vp", True) or dataset_py != "visual_prompt_datasets_inline_vp":
         raise ValueError(
@@ -221,8 +226,6 @@ class VisualPromptTrainer(TrainerUtils):
                     raise RuntimeError("The visual-prompt loss reaches no trainable parameter; set its loss_scale to 0")
                 self._backward(vp_loss, last=True)
 
-            if self.config.trainer.gradient_clipping is not None:
-                self.accelerator.clip_grad_norm_(self.model.parameters(), self.config.trainer.gradient_clipping)
             self.optimizer.step()
             if self.accelerator.sync_gradients:
                 self.lr_scheduler.step()

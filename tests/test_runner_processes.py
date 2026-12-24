@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -233,6 +234,11 @@ def test_worker_threads_keep_explicit_settings(monkeypatch) -> None:
     monkeypatch.delenv("MKL_NUM_THREADS", raising=False)
     env = servers.child_env(0, worker=True)
     assert (env["OMP_NUM_THREADS"], env["MKL_NUM_THREADS"]) == ("7", "2")
+    # Four workers share the processors of the host, and the queue script sets the same limits.
+    assert servers.WORKER_THREADS == {"OMP_NUM_THREADS": "2", "OPENBLAS_NUM_THREADS": "1", "MKL_NUM_THREADS": "2"}
+    script = (REPO_ROOT / "scripts/gpu0.sh").read_text()
+    for name, limit in servers.WORKER_THREADS.items():
+        assert re.search(rf"\b{name}=(\"\$\{{{name}:-)?{limit}\b", script), name
 
 
 def test_failed_worker_lets_siblings_finish_and_resume_keeps_its_log(host, monkeypatch) -> None:

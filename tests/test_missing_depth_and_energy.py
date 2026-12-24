@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import subprocess
 import sys
 from pathlib import Path
@@ -22,6 +23,7 @@ from helpers import (
     play,
 )
 
+from vpvla.__main__ import main
 from vpvla.controllers.base import DepthImage, Episode, Frame, Move, Ref, SimTruth, StepAction
 from vpvla.controllers.geometry import CameraView, pose_to_mat
 from vpvla.controllers.perception import ObjectLocalizer
@@ -128,7 +130,7 @@ def test_paired_depth_perturbs_destination_without_changing_source_or_original_f
         assert np.all(original.depth == 0.5)
 
 
-def test_gpu_energy_null_controller_and_evaluator_recording(tmp_path) -> None:
+def test_gpu_energy_null_controller_and_evaluator_recording(tmp_path, monkeypatch) -> None:
     lib = _FakeNvmlLib([10_000, 12_500, 20_000, 25_000])
     meter = GPUEnergy(0, lib=lib)
     assert meter.joules() == pytest.approx(10.0)
@@ -140,6 +142,14 @@ def test_gpu_energy_null_controller_and_evaluator_recording(tmp_path) -> None:
     assert slept == [2.0, 10.0]
     assert idle["joules"] == pytest.approx(5.0)
     assert idle["watts"] == pytest.approx(0.5)
+
+    measured = []
+    monkeypatch.setattr("vpvla.sim.energy.GPUEnergy", lambda index: index)
+    monkeypatch.setattr("vpvla.sim.energy.measure_idle_power", lambda *args, **kw: measured.append((args, kw)) or idle)
+    main(["energy-idle"])
+    main(["energy-idle", "--gpu", "3", "--seconds", "20", "--settle", "4.5", "--out", str(tmp_path / "e/idle.json")])
+    assert measured == [((0,), {"seconds": 60.0, "settle": 10.0}), ((3,), {"seconds": 20.0, "settle": 4.5})]
+    assert json.loads((tmp_path / "e/idle.json").read_text()) == idle
 
     with pytest.raises(RuntimeError, match="nvmlInit_v2"):
         GPUEnergy(0, lib=_FakeNvmlLib([], fail_code=3))

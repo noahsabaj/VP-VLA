@@ -29,7 +29,7 @@ from vpvla.codec import SpecError, differences, dump, load
 from vpvla.environment import difference, inventory
 from vpvla.machine import Machine
 from vpvla.policy_io import CONFIG_FILE, STATISTICS_FILE
-from vpvla.provenance import file_digest, read_source, run_lock
+from vpvla.provenance import changed_files, file_digest, read_source, run_lock
 from vpvla.resolve import find_inputs, read_inputs
 from vpvla.runner import orchestrator
 from vpvla.schema import EpisodeRecord, append_episode, matched_keys, read_manifest
@@ -89,21 +89,97 @@ def test_a_source_is_the_bytes_of_its_packages(tmp_path, monkeypatch) -> None:
     assert {(source.commit, source.dirty) for source in found} == {("unknown", None)}  # not a git checkout
 
 
-def test_only_identified_unmodified_checkouts_are_clean(tmp_path) -> None:
-    def git(*command: str) -> str:
-        options = ["-c", "user.name=Tester", "-c", "user.email=test@example.invalid", "-c", "commit.gpgSign=false"]
-        return subprocess.check_output(["git", *options, *command], cwd=tmp_path, text=True)
+def git(folder: Path, *command: str) -> str:
+    settings = ("user.name=Tester", "user.email=test@example.invalid", "commit.gpgSign=false")
+    options = [word for setting in (*settings, "protocol.file.allow=always") for word in ("-c", setting)]
+    return subprocess.check_output(["git", *options, *command], cwd=folder, text=True)
 
-    git("init")
-    (tmp_path / "a.py").touch()
-    git("add", ".")
-    git("commit", "-m", "v1")
-    source = read_source(tmp_path, ["."])
-    assert source.clean and source.commit == git("rev-parse", "HEAD").strip()
-    (tmp_path / "new.txt").touch()
-    changed = read_source(tmp_path, ["."])
-    assert changed == replace(source, dirty=True) and not changed.clean
-    assert not replace(source, dirty=None).clean and not replace(source, commit="unknown").clean
+
+def commit(folder: Path, *files: str) -> Path:
+    """A new checkout with these files."""
+    for name in files:
+        (folder / name).parent.mkdir(parents=True, exist_ok=True)
+        (folder / name).touch()
+    git(folder, "init", "--quiet")
+    git(folder, "add", ".")
+    git(folder, "commit", "--quiet", "-m", "v1")
+    return folder
+
+
+def test_a_checkout_is_modified_by_a_tracked_file_or_a_new_one_in_its_packages(tmp_path) -> None:
+    """The second package is in a submodule, as in SimplerEnv."""
+    inner = commit(tmp_path / "inner", "sim/b.py", "notes.md")
+    root = commit(tmp_path / "root", "pkg/a.py", "README.md", "configs/a.json")
+    (root / ".gitignore").write_text("*.log\n__pycache__/\n")
+    git(root, "submodule", "--quiet", "add", str(inner), "sub")
+    git(root, "add", ".")
+    git(root, "commit", "--quiet", "-m", "v2")
+
+    def read() -> Source:
+        return read_source(root, ["pkg", "sub/sim"])
+
+    clean = read()
+    assert clean.clean and clean.commit == git(root, "rev-parse", "HEAD").strip()
+    for name in ("configs/my_run.json", "models/asm.json", "machine.json", "sub/new.txt", "pkg/a.log"):
+        (root / name).parent.mkdir(exist_ok=True)
+        (root / name).write_text("{}")
+        assert read() == clean, name
+    for name, shown in (("pkg/new.txt", "pkg/new.txt"), ("pkg/deep/new.py", "pkg/deep/new.py"), ("sub/sim/n", "sim/n")):
+        (root / name).parent.mkdir(exist_ok=True)
+        (root / name).touch()
+        assert changed_files(root, ["pkg", "sub/sim"]) == [shown] and read().dirty is True
+        (root / name).unlink()
+    for name in ("README.md", "configs/a.json", "pkg/a.py", "sub/notes.md", "sub/sim/b.py"):
+        (root / name).write_text("edited")
+        assert read().dirty is True and not read().clean, name
+        (root / name).write_text("")
+    assert read() == clean
+    assert not replace(clean, dirty=None).clean and not replace(clean, commit="unknown").clean
+
+
+@pytest.mark.parametrize("dry_run", [True, False])
+def test_a_new_run_from_a_modified_checkout_starts_with_a_warning(dry_run, host, tmp_path, monkeypatch, capsys) -> None:
+    code = commit(tmp_path / "code", "vpvla/a.py", "starVLA/b.py", "README.md")
+    simulator = commit(tmp_path / "simpler", *(f"{package}/c.py" for package in resolve.SIMULATOR))
+    host = replace(host, simplerenv_path=simulator)
+    monkeypatch.setattr(orchestrator, "REPO_ROOT", code)
+    monkeypatch.setattr(resolve, "REPO_ROOT", code)
+    monkeypatch.setattr(orchestrator, "_run_attempt", lambda run, *_: started.append(run))
+    started: list[Manifest] = []
+    spec = make_spec(Idle(), name="demo")
+
+    def warning(**options: Any) -> str:
+        if dry_run:
+            orchestrator.run_eval(spec, host, dry_run=True, **options)
+        else:
+            with pytest.raises(RuntimeError, match="requested episodes missing"):  # no worker ran
+                orchestrator.run_eval(spec, host, **options)
+        return capsys.readouterr().err
+
+    (code / "my_run.json").touch()
+    assert warning() == ""
+    start = "Warning: `vpvla compare` will need --exploratory for this run, because "
+    (code / "README.md").write_text("edited")
+    assert warning() == f"{start}{code} has uncommitted changes in README.md\n"
+    for name in ("vpvla/n1.py", "vpvla/n2.py", "vpvla/n3.py"):
+        (code / name).touch()
+    (simulator / "simpler_env/c.py").write_text("edited")
+    both = f"{code} has uncommitted changes in README.md, vpvla/n1.py, vpvla/n2.py and 1 more; "
+    both += f"{simulator} has uncommitted changes in simpler_env/c.py\n"
+    assert warning() == start + both
+    # A comparison reads the run.json of the first launch.
+    write_run(host.runs_dir / "demo", make_manifest(spec), [])
+    if dry_run:
+        assert warning(resume=True) == ""
+    else:
+        monkeypatch.setattr(orchestrator, "_check_same_run", lambda *_: None)
+        assert warning(resume=True) == ""
+        assert [run.code.dirty for run in started] == [False, True, True, True]
+        assert [run.simulator_code.dirty for run in started] == [False, False, True, True]
+    (simulator / ".git").rename(simulator / "git")
+    monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path))
+    spec = replace(spec, name="unknown")
+    assert warning().endswith(f"; git cannot tell the state of {simulator}\n")
 
 
 def test_run_lock_is_exclusive_and_recovers(tmp_path) -> None:
@@ -335,8 +411,11 @@ def test_the_identity_of_a_run_is_its_settings_code_inputs_and_packages() -> Non
     ):
         assert changed(same) == []
     assert changed(replace(old, code=Source(commit="c" * 40, dirty=False, sha256="n"))) == ["code.sha256 c -> n"]
-    simulator = replace(old.simulator_code, sha256="n")
-    assert changed(replace(old, simulator_code=simulator)) == ["simulator_code.sha256 d -> n"]
+    # The digest of the simulator leaves its assets out, so its commit and its state count too.
+    for name, value in (("sha256", "n"), ("commit", "n" * 40), ("dirty", True)):
+        simulator = replace(old.simulator_code, **{name: value})
+        was = getattr(old.simulator_code, name)
+        assert changed(replace(old, simulator_code=simulator)) == [f"simulator_code.{name} {was} -> {value}"]
     assert changed(replace(old, environment={"vlm": {"torch": "2.7"}})) == ["environment.vlm.torch 2.6 -> 2.7"]
     for role, digest in (("policy", "1"), ("vlm", "2")):
         inputs = {**old.inputs, role: replace(old.inputs[role], sha256={role: "n"})}
@@ -417,10 +496,16 @@ def test_orphan_stale_and_older_episodes_are_not_resumed(tmp_path) -> None:
 
 
 def test_matching_trials_requires_same_scene(tmp_path) -> None:
-    a = EpisodeRecord("a/iid16/0", "a", 0, 16, True, "lift", True, 1, 0.01, layout_truth={"source_xy": [1, 2]})
+    truth = {"source_xy": [1, 2], "target_xy": [3, 4], "source_yaw": 0.5, "objects_xy": [[1, 2], [3, 4], [5, 6]]}
+    a = EpisodeRecord("a/iid16/0", "a", 0, 16, True, "lift", True, 1, 0.01, layout_truth=truth)
     base = Run(tmp_path, None, [a])
-    for altered in (replace(a, layout_seed=17), replace(a, layout_truth={"source_xy": [0, 2]})):
-        with pytest.raises(ValueError, match="Layout"):
+    moved = {"source_xy": [0, 2], "target_xy": [3, 5], "source_yaw": 0.6, "objects_xy": [[1, 2], [3, 4], [5, 7]]}
+    assert moved.keys() == truth.keys()
+    for name, value in moved.items():
+        with pytest.raises(ValueError, match=f"Layout geometry mismatch for .* at {name}$"):
+            compare_runs(Run(tmp_path, None, [replace(a, layout_truth={**truth, name: value})]), base)
+    for altered in (replace(a, layout_seed=17), replace(a, layout_per_episode=False)):
+        with pytest.raises(ValueError, match="Layout seed or mode mismatch"):
             compare_runs(Run(tmp_path, None, [altered]), base)
     changed = Run(tmp_path, None, [replace(a, instruction="push")])
     with pytest.raises(ValueError, match="Instruction"):

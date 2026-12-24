@@ -386,12 +386,19 @@ def test_queue_job_requires_an_identified_clean_checkout(tmp_path):
             f'echo "$@" >> "{launched}"\necho "$CUDA_DEVICE_ORDER $CUDA_VISIBLE_DEVICES" >> "{root}/devices"\n'
             f'[[ "$*" != *gpu_guard* || ! -e "{root}/unguarded" ]]\n',
         ),
-        ("nvidia-smi", 'if [[ "$*" == *memory.used* ]]; then echo 0; fi\n'),
+        (
+            "nvidia-smi",
+            f'if [[ -e "{root}/edit" ]]; then echo edited > "{copy}/README.md"; fi\n'
+            'if [[ "$*" == *memory.used* ]]; then echo 0; fi\n',
+        ),
         ("flock", f'echo "$1" >> "{root}/locks"\n'),
         ("realpath", f'exec "{sys.executable}" -c "import os, sys; print(os.path.realpath(sys.argv[-1]))" "$@"\n'),
     ):
         (tools / name).write_text("#!/usr/bin/env bash\n" + body)
         (tools / name).chmod(0o700)
+    (copy / "vpvla").mkdir()
+    (copy / "vpvla/a.py").touch()
+    (copy / "README.md").touch()
     (root / "vpvla-env.sh").write_text(f'export SIMPLER_PYTHON="{tools}/python"\n')
     env = {
         "PATH": f"{tools}:{os.environ['PATH']}",
@@ -405,7 +412,7 @@ def test_queue_job_requires_an_identified_clean_checkout(tmp_path):
     assert not launched.exists()
 
     _command(["git", "init"], copy, env=env, check=True)
-    assert "clean revision" in _command(args, root, env=env).stderr
+    assert "fatal: Needed a single revision" in _command(args, root, env=env).stderr
     assert not launched.exists()
     identity = ["-c", "user.name=Tester", "-c", "user.email=test@example.invalid", "-c", "commit.gpgSign=false"]
     _command(["git", "add", "."], copy, env=env, check=True)
@@ -428,6 +435,25 @@ def test_queue_job_requires_an_identified_clean_checkout(tmp_path):
     locks = (root / "locks").read_text().split()
     assert locks == ["8", "9"] * (len(locks) // 2)
     before = launched.read_text()
+
+    # New files count only in the code. A modified checkout is refused before the wait, and again after it.
+    (root / "unguarded").unlink()
+    (copy / "my_run.json").touch()
+    assert _command(args, root, env=env).returncode == 0
+    waited, before = (root / "locks").read_text(), launched.read_text()
+    for name, undo in (("vpvla/new.py", ["clean", "-fq", "vpvla"]), ("README.md", ["checkout", "README.md"])):
+        (copy / name).write_text("edited")
+        refused = _command(args, root, env=env)
+        assert refused.returncode == 1 and "clean revision" in refused.stderr and name in refused.stderr
+        assert (root / "locks").read_text() == waited
+        _command(["git", *undo], copy, env=env, check=True)
+    (root / "edit").touch()
+    refused = _command(args, root, env=env)
+    assert refused.returncode == 1 and " M README.md" in refused.stderr and launched.read_text() == before
+    assert (root / "locks").read_text() != waited
+    (root / "edit").unlink()
+    (copy / "README.md").write_text("")
+
     (root / "gpu0_queue/STOP").touch()
     assert _command(args, root, env=env).returncode == 125
     assert launched.read_text() == before
@@ -512,13 +538,17 @@ def test_offline_model_verification_checks_bytes_and_scopes_symlinks(tmp_path):
 def test_the_lab_inventories_name_what_the_launcher_uses() -> None:
     import json
 
-    from vpvla.environment import ROLES
+    from vpvla.environment import PACKAGES, ROLES
 
     inputs = json.loads((REPO / "docs/yilab-inputs.json").read_text())
     sam = f"hf/hub/models--facebook--sam3.1/snapshots/{resolve.SAM_REVISION}/{resolve.SAM_FILE}"
     assert inputs[sam]["sha256"] == resolve.SAM_SHA256
     assert f"{resolve.VLM_MODEL}/config.json" in inputs
-    assert json.loads((REPO / "docs/yilab-stack.json").read_text()).keys() == set(ROLES)
+    stack = json.loads((REPO / "docs/yilab-stack.json").read_text())
+    assert stack.keys() == set(ROLES)
+    # run.json still records every package that the inventory of the lab has.
+    interpreter = {"python", "implementation", "architecture", "system"}
+    assert set().union(*stack.values()) - interpreter <= set(PACKAGES)
     vlapl = resolve.read_spec(REPO / "configs/t5_vla.json").policy.ckpt
     assert vlapl.relative_to("/data2/noah").as_posix() in inputs
 

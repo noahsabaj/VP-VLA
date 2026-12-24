@@ -358,6 +358,16 @@ def test_sam31_model_encodes_each_prompt_once_across_frames(monkeypatch) -> None
     assert encoded == [["spoon"], ["red towel"]]
 
 
+def test_a_mask_has_the_pixels_that_are_more_likely_than_not() -> None:
+    import torch
+
+    likely = torch.tensor([[[[0.0, 0.41, 0.499], [0.5, 0.501, 1.0]]], [[[0.45] * 3, [0.55] * 3]]])
+    state = {"masks_logits": likely, "boxes": torch.zeros(2, 4), "scores": torch.tensor([0.9, 0.8])}
+    found = sam31.state_to_result(state)
+    assert found["masks"].tolist() == [[[0, 0, 0], [0, 1, 1]], [[0, 0, 0], [1, 1, 1]]]
+    assert found["masks"].dtype == np.uint8 and found["num_masks"] == 2
+
+
 def test_sam31_handler_and_client() -> None:
     class FakeSAM:
         def __init__(self) -> None:

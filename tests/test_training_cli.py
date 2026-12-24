@@ -87,6 +87,23 @@ def test_demo_discovery(tmp_path) -> None:
     assert "PutSpoonOnTableClothInScene-v0" in "\n".join(summarize_demos(entries))
 
 
+@pytest.mark.parametrize(("options", "kept"), [([], 5), (["--per-task-limit", "1"], 2), (["--per-task-limit", "2"], 4)])
+def test_a_limit_keeps_the_first_demonstrations_of_each_task(tmp_path, monkeypatch, options, kept) -> None:
+    keys = [f"{task}/e11/{i}" for task, count in (("Carrot-v0", 2), ("Spoon-v0", 3)) for i in range(count)]
+    for key in keys:
+        folder = _record_sample_demo(tmp_path / "demos", key)
+        meta = json.loads((folder / "meta.json").read_text()) | {"env_name": key.split("/")[0]}
+        (folder / "meta.json").write_text(json.dumps(meta))
+    exported = []
+    monkeypatch.setattr(
+        "vpvla.training.export_lerobot.export_lerobot",
+        lambda entries, *_args, **_kw: exported.extend(entry.episode_key for entry in entries) or {},
+    )
+    cli_main(["demos", "export-lerobot", str(tmp_path / "demos"), "--out", str(tmp_path / "set"), *options])
+    limit = int(options[1]) if options else 5
+    assert exported == [key for key in keys if int(key[-1]) < limit] and len(exported) == kept
+
+
 class _TabletopAdapter:
     """Two objects under a camera with segmentation, as SimplerAdapter always records. The hand rises with each step."""
 
@@ -763,12 +780,18 @@ def test_the_options_of_a_launch_reach_the_launcher(tmp_path, monkeypatch, capsy
     assert given == {"gpu": 2, "allow_busy_gpu": True, "dry_run": True}
     for change, message in (
         ("lr=1", "There is no lr. Known: name, data_mix, "),
-        ("validation.data_root=/a", "There is no validation.data_root"),
+        (
+            "validation.data_root=/a",
+            "There is no validation.data_root, because validation is not set. "
+            'Set the whole object: validation=\'{"data_root": ..., "vp_dir": ...}\'',
+        ),
+        ("validation.name=a", "There is no validation.name, because validation is not set. Set the whole object: "),
+        ("base_vlm.ckpt=a", "There is no base_vlm.ckpt, because base_vlm is not set. It must be text or null"),
         ("batch_size=big", 'batch_size must be a whole number, not "big"'),
     ):
         with pytest.raises(SystemExit) as stopped:
             cli_main(["finetune", str(file), "--set", change])
-        assert stopped.value.code.startswith(f"vpvla finetune: {message}")
+        assert stopped.value.code.startswith(f"vpvla finetune: {message}") and "Did you mean" not in stopped.value.code
     with pytest.raises(SystemExit):
         cli_main(["finetune", "my_run", "vla_p", "--data-root", "d"])
     assert "unrecognized arguments: vla_p --data-root d" in capsys.readouterr().err

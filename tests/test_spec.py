@@ -243,6 +243,18 @@ def test_every_wrong_name_and_type_is_refused_by_its_place() -> None:
         (Planner(plan="rule"), "gpu=1", "There is no gpu. Known: name, controller, tasks, layouts,"),
         (Planner(plan="rule"), "name.x=1", "There is no name.x. Known: name,"),
         (Planner(plan="rule"), "controller.kind=VpVla", "Set the whole object: controller='{\"kind\": ...}'"),
+        # Below a setting that is null, where nothing else can be meant
+        (
+            MimicVideo(),
+            "controller.weights.stats=/s",
+            "There is no controller.weights.stats, because controller.weights is not set. "
+            'Set the whole object: controller.weights=\'{"experiment": ..., "action_model": ..., "stats": ...}\'',
+        ),
+        (
+            Planner(plan="rule"),
+            "episode_steps.seed=1",
+            "There is no episode_steps.seed, because episode_steps is not set. It must be a whole number or null",
+        ),
         # A wrong value
         (Planner(plan="rule"), "name", "Expected PATH=VALUE, not 'name'"),
         (Planner(plan="rule"), "save_videos=yes", 'save_videos must be true or false, not "yes"'),

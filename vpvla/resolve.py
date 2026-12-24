@@ -30,6 +30,9 @@ DEPTH_MODEL = "depth-anything/Depth-Anything-V2-Small-hf"
 # The detector of the YiLab replication. Never advance to a new main in the middle of a study.
 SAM_MODEL, SAM_REVISION = "facebook/sam3.1", "daa63191845a41281374e725f4c9e51c7a824460"
 SAM_FILE, SAM_SHA256 = "sam3.1_multiplex.pt", "0567debeec80ba4ac6369540c6c248025283cb3ff2b92827509e57e2b3541cb6"
+# The folders with the code of this repository and of the simulator
+CODE = ("vpvla", "starVLA")
+SIMULATOR = ("simpler_env", "ManiSkill2_real2sim/mani_skill2_real2sim")
 WEIGHTS = {".safetensors", ".bin"}
 MODEL_FILES = {*WEIGHTS, ".json", ".txt", ".model", ".jinja"}
 
@@ -122,7 +125,7 @@ def _not_cached(name: str, revision: str, cache: Path) -> SpecError:
 
 
 def find_inputs(spec: EvalSpec, machine: Machine) -> dict[str, tuple[Path, str | None]]:
-    """Every model file or folder that a process of the run loads, with its Hugging Face revision."""
+    """Every model file or folder that a process loads, except mimic-video's T5, with its Hugging Face revision."""
     policy, planner, found = spec.policy, spec.planner, {}
     if isinstance(policy, VpVla):
         found["policy"] = policy.ckpt, None
@@ -217,7 +220,6 @@ def make_manifest(spec: EvalSpec, machine: Machine, gpu: int) -> Manifest:
         raise SpecError(f"Interpreters that do not exist: {', '.join(missing)}")
     if not machine.simplerenv_path.is_dir():
         raise SpecError(f"simplerenv_path does not exist: {machine.simplerenv_path}")
-    simulator = ["simpler_env", "ManiSkill2_real2sim/mani_skill2_real2sim"]
     return Manifest(
         created=datetime.now(timezone.utc).isoformat(timespec="seconds"),
         spec=spec,
@@ -225,7 +227,7 @@ def make_manifest(spec: EvalSpec, machine: Machine, gpu: int) -> Manifest:
         simulator=machine.simplerenv_path,
         store=machine.store,
         inputs=read_inputs(spec, machine),
-        code=read_source(REPO_ROOT, ["vpvla", "starVLA"]),
-        simulator_code=read_source(machine.simplerenv_path, simulator),
+        code=read_source(REPO_ROOT, CODE),
+        simulator_code=read_source(machine.simplerenv_path, SIMULATOR),
         environment=environment,
     )

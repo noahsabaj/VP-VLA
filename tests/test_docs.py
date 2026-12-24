@@ -42,7 +42,7 @@ def launches() -> list[tuple[str, str, list[str]]]:
             words = words[2:] if words[:2] == ["-m", "vpvla"] else words
             if program in ("python", "vpvla", "scripts/yilab.sh", "scripts/gpu0.sh") and len(words) > 1:
                 words = [word for word in words if word != "--core"]
-                if words[0] in ("eval", "finetune") and (REPO_ROOT / words[1]).is_file():
+                if words[0] in ("eval", "finetune") and words[1].startswith("configs/"):
                     found.append((document.name, words[0], words[1:]))
     return found
 
@@ -115,6 +115,17 @@ def test_the_documented_launches_show_every_kind_of_run() -> None:
     documents = {"README.md", "yilab.md", "behavior-changes.md"}
     assert kinds == {*documents, "eval", "finetune", "noise", "energy", *controllers}
     assert options == {"--dry-run", "--resume", "--set", "--gpu"}
+
+
+def test_every_documented_run_file_exists() -> None:
+    """In commands, in links, and in the two tables that explain configs/."""
+    texts = {document.name: document.read_text(encoding="utf-8") for document in DOCUMENTS}
+    named = {name for text in texts.values() for name in re.findall(r"configs/[\w/-]+\.json", text)}
+    assert len(named) > 5 and sorted(name for name in named if not (REPO_ROOT / name).is_file()) == []
+    for folder, title in (("configs", "Run files"), ("configs/finetune", "Mixture")):
+        rows = re.search(rf"^\| {title} \|.*\n\|[-|]+\n((?:\|.*\n)+)", texts["README.md"], re.MULTILINE)[1]
+        listed = [name for row in rows.splitlines() for name in re.findall(r"`(\w+)`", row.split("|")[1])]
+        assert sorted(listed) == sorted(file.stem for file in (REPO_ROOT / folder).glob("*.json"))
 
 
 def _anchor(heading: str) -> str:

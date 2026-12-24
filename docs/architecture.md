@@ -37,6 +37,8 @@ A launcher, a model server, a simulator worker and the trainer run in different 
 
 Only a `MoveSelector` hands a move over to the policy after the planner has failed, on the frame on which the planner knows it. It tries the planner first unless the policy looks better by more than 0.25. `first_look(record.controller)` is what a selector may know, in training, in offline scores and in a run.
 
+`vpvla selector train` does not make the selector files with a guard for unknown requests (`support`) or with earlier outcomes of the policy (`calibration`), which come from the pinned studies `transfer` (`experiments.transfer.prepare`) and `online-calibration` (`experiments.transfer.online_setup`) in [the index](../evidence/INDEX.toml).
+
 ## Model servers
 
 - The policy, SAM 3.1, Qwen3-VL, Depth Anything V2 and mimic-video each have a server and a client in one module of `services/`. They share `rpc.py`: msgpack over WebSockets on a Unix socket, with shared memory for arrays of 32 KB and more.
@@ -62,12 +64,13 @@ Only a `MoveSelector` hands a move over to the policy after the planner has fail
 
 ## A run on disk
 
-- `resolve.make_manifest` turns a run file into `Manifest`, which is `run.json`: the settings with absolute paths, task names and defaults written out, and the path, SHA-256 and Hugging Face revision of every model file that a process loads. A hub model is the snapshot that `refs/main` names in the local cache, and SAM 3.1 a pinned one. It also has the commit and state of this code and of the simulator, digests of their source files, and the package versions of each interpreter.
+- `resolve.make_manifest` turns a run file into `Manifest`, which is `run.json`: the settings with absolute paths, task names and defaults written out, and the path, SHA-256 and Hugging Face revision of the model files that the processes load. A hub model is the snapshot that `refs/main` names in the local cache, and SAM 3.1 a pinned one. It also has the commit and state of this code and of the simulator, digests of their source files, and the package versions of each interpreter. A checkout counts as modified when a tracked file has changed, or when its packages have a new file that Git does not ignore.
+- For mimic-video, `run.json` does not have everything. The T5 encoder is not among its inputs, and neither the state of the mimic-video checkout nor [its patch](yilab.md#check-software-versions) is recorded. Two such runs can differ there, and neither `--resume` nor `vpvla compare` notices it.
 - Each launch writes a `run.json`, the episodes of each worker and all logs to a new `logs/attempt_NNN`. `<run>/run.json` is that of the first launch whose servers were ready, and never changes.
 - `episodes.jsonl` has one `EpisodeRecord` per episode. Its `controller.sessions` holds the results of all sessions in order, and a selector adds one entry in `routes` for each choice. A planner session with 0 `steps` only looked. `depth_faults` says what the simulated camera lost.
 - `Manifest.identity()` says what the launches of one run share, and `--resume` refuses any difference by name. It leaves out all paths, because inputs count by their bytes, and the commit, because only the source files matter. GPU and number of workers may change unless the run measures energy.
 - `run_lock` allows one writer per run folder. The workers hold the lock as well, so one that is inside a long library call when the launcher is killed blocks a resume until it ends.
-- `analysis/compare.py` pairs the trials of two runs and uses exact tests. It rejects a run whose code or simulator was modified or could not be identified, and model files that differ although the settings name the same ones.
+- `analysis/compare.py` pairs the trials of two runs and uses exact tests. It rejects a run whose code or simulator was modified or could not be identified, and model files that differ although the settings that name them are the same. The base model of VP-VLA is named by the `config.yaml` of the checkpoint, and the video model of mimic-video by no setting.
 
 ## One definition of what a policy sees and does
 

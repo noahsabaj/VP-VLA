@@ -69,7 +69,7 @@ Configure the five roles using environment variables or a machine file of JSON (
 | `SAM31_PYTHON` | `$CONDA_ENVS_ROOT/sam31/bin/python` | SAM 3.1 detector server (`scripts/build_env_sam31.sh`) |
 | `VLM_PYTHON` | `$CONDA_ENVS_ROOT/sam3/bin/python` | Qwen3-VL subtask / plan server, and the depth server |
 | `SIMPLER_PYTHON` | `$CONDA_ENVS_ROOT/simpler_env/bin/python` | SimplerEnv simulation workers & MPlib |
-| `MIMIC_PYTHON` | `$CONDA_ENVS_ROOT/mimic/bin/python` | mimic-video policy server & T5 exporter |
+| `MIMIC_PYTHON` | `$CONDA_ENVS_ROOT/mimic/bin/python` | mimic-video policy server, and `vpvla demos export-mimic` |
 | `MIMIC_CHECKPOINTS` | *(unset)* | Released mimic-video models |
 | `HF_HOME` | `~/.cache/huggingface` | Hugging Face cache with SAM 3.1 and Depth Anything |
 | `SAM31_CHECKPOINT` | *(unset)* | Another SAM 3.1 checkpoint than the pinned one in the cache |
@@ -132,6 +132,8 @@ python -m vpvla eval configs/t5_plan_clean.json --resume
 
 The launcher finds every model file, starts the servers and writes [`run.json`](docs/architecture.md#a-run-on-disk) with the settings and the inputs of the run. All processes end with the launcher, also when it is killed, and `--resume` then continues the run. It refuses a setting, model file, package or source file that has changed since, and names it.
 
+Commit changes before a run that counts. `vpvla compare` claims no significance for a run from a modified checkout, neither of this repository nor of the simulator, and a launch warns when that will happen. New files count only in `vpvla/` and `starVLA/`, or in the packages of the simulator. So run files, models and exports of your own can lie in the repository without a commit.
+
 On the Mac, `scripts/yilab.sh eval configs/t5_plan_clean.json --dry-run` checks the published revision and the lab packages and previews the pinned run. See the [YiLab workflow](docs/yilab.md) for longer jobs.
 
 ### 3. Summarize, Compare & Train Selectors
@@ -158,7 +160,8 @@ python -m vpvla eval configs/demos_train.json
 python -m vpvla demos inspect runs/demos_train/demos
 python -m vpvla demos export-lerobot runs/demos_train/demos --out data/planner_demos \
     --stats checkpoint/dataset_statistics.json --visual-prompts vp_data
-python -m vpvla demos export-mimic runs/demos_train/demos --out mimic_data/my_ds \
+# The second export loads T5 with the packages of mimic-video, so run it in that environment.
+"$MIMIC_PYTHON" -m vpvla demos export-mimic runs/demos_train/demos --out mimic_data/my_ds \
     --checkpoints "$MIMIC_CHECKPOINTS"
 
 # Fine-tune VP-VLA on the exported demonstrations. First check the files and show the training config.

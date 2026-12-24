@@ -20,6 +20,22 @@ def _git(root: Path, *command: str) -> str | None:
         return None
 
 
+def changed_files(root: Path, packages: Sequence[str]) -> list[str] | None:
+    """The modified files of a checkout and the new ones in its packages, or None when git cannot tell.
+
+    A new file elsewhere is no code of a run, but a run file, a model or a result. A package can be in a submodule.
+    """
+    if _git(root, "rev-parse", "--verify", "HEAD") is None:
+        return None
+    found: dict[str, None] = {}
+    for folder, new in ((root, "no"), *((root / package, "all") for package in packages)):
+        status = _git(folder, "status", "--porcelain", f"--untracked-files={new}", "--", ".")
+        if status is None:
+            return None
+        found |= dict.fromkeys(line[3:] for line in status.splitlines())
+    return list(found)
+
+
 def read_source(root: Path, packages: Sequence[str]) -> Source:
     """The commit of a checkout, and a digest of its source files with uncommitted edits but without results."""
     digest = hashlib.sha256()
@@ -28,11 +44,9 @@ def read_source(root: Path, packages: Sequence[str]) -> Source:
             if path.suffix in {".py", ".json", ".yaml", ".toml", ".yml"} and path.is_file():
                 digest.update(path.relative_to(root).as_posix().encode() + b"\0")
                 digest.update(file_digest(path).encode())
-    commit = _git(root, "rev-parse", "--verify", "HEAD")
-    status = _git(root, "status", "--porcelain", "--untracked-files=normal") if commit else None
-    return Source(
-        commit=(commit or "unknown").strip(), dirty=None if status is None else bool(status), sha256=digest.hexdigest()
-    )
+    commit, changed = _git(root, "rev-parse", "--verify", "HEAD"), changed_files(root, packages)
+    dirty = None if changed is None else bool(changed)
+    return Source(commit=(commit or "unknown").strip(), dirty=dirty, sha256=digest.hexdigest())
 
 
 @contextmanager

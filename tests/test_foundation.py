@@ -57,6 +57,9 @@ def test_task_registry_completeness() -> None:
     assert eggplant.scene_type == "sink"
     assert eggplant.robot == "widowx_sink_camera_setup"
     assert eggplant.overlay == "bridge_sink.png"
+    # Where the robot stands in SimplerEnv's own scenes
+    stands = {(t.scene_type, t.robot_init_xy) for t in TASKS.values()}
+    assert stands == {("table", (0.147, 0.028)), ("sink", (0.127, 0.06))}
 
     three = get_task("NovelThreeStep-v0")
     assert three.default_steps == 360

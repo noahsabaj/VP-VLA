@@ -22,6 +22,13 @@ def _digest(array) -> str:
     return hashlib.sha256(np.asarray(array).tobytes()).hexdigest()[:16]
 
 
+def _overlaps(old: int, new: int) -> np.ndarray:
+    """The share of each old pixel in each new one, along one side of a picture."""
+    edges, scale = np.arange(old + 1.0), old / new
+    low, high = scale * np.arange(new)[:, None], scale * np.arange(1, new + 1)[:, None]
+    return (np.minimum(high, edges[1:]) - np.maximum(low, edges[:-1])).clip(0) / scale
+
+
 def test_it_imports_with_numpy_alone():
     """The simulator, mimic-video, policy-server and training environments have only NumPy in common."""
     code = (
@@ -57,7 +64,11 @@ def test_text_and_pixels_are_those_of_the_published_checkpoints():
     large = np.random.default_rng(0).integers(0, 256, (480, 640, 3), np.uint8)
     bicubic, area = policy_io.resize_for_training(large), policy_io.resize_for_serving(large)
     assert bicubic.size == area.shape[1::-1] == policy_io.IMAGE_SIZE
-    assert (_digest(bicubic), _digest(area)) == ("cd2218b7a2f12c10", "162b5d38d6855830")  # different on purpose
+    assert _digest(bicubic) == "cd2218b7a2f12c10"
+    # OpenCV rounds some pixels the other way on another processor, so compare with the exact mean over each area.
+    rows, columns = (_overlaps(old, new) for old, new in zip(large.shape[:2], area.shape[:2], strict=True))
+    exact = np.einsum("ij,kl,jlc->ikc", rows, columns, large.astype(float), optimize=True)
+    assert np.abs(area - exact).max() <= 1 < np.abs(area - np.asarray(bicubic, float)).max()  # different on purpose
 
 
 def test_serving_undoes_what_a_label_and_its_normalization_do():

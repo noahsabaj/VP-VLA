@@ -83,7 +83,10 @@ def record_demonstrations(root: Path) -> None:
 
 
 def described(value: Any, root: Path) -> Any:
-    """Text and small arrays as they are, and a digest of large ones."""
+    """Text and small arrays as they are, and a digest of large ones.
+
+    Computed numbers need their values, because their last digit depends on the processor.
+    """
     if isinstance(value, bytes):
         value = np.frombuffer(value, np.uint8)
     if not isinstance(value, np.ndarray):
@@ -91,7 +94,7 @@ def described(value: Any, root: Path) -> Any:
     if value.dtype.kind == "U":
         text = str(value)
         return json.loads(text) if text.startswith("[") else text
-    if value.size > 400:
+    if value.size > (4000 if value.dtype.kind == "f" else 400):
         found = hashlib.sha256(np.ascontiguousarray(value).tobytes()).hexdigest()
         return {"dtype": str(value.dtype), "shape": list(value.shape), "sha256": found}
     return {"dtype": str(value.dtype), "values": value.tolist()}

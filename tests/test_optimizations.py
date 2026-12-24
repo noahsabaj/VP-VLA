@@ -10,7 +10,6 @@
 from __future__ import annotations
 
 import asyncio
-import collections
 import gc
 import json
 import os
@@ -45,6 +44,7 @@ from vpvla.controllers.perception import ObjectLocalizer
 from vpvla.controllers.selector import first_look, fit_two_model
 from vpvla.controllers.task_planners import parse_vlm_plan, vlm_plan_prompt
 from vpvla.schema import EpisodeRecord
+from vpvla.services.cache import LruCache
 from vpvla.services.depth import align_monocular_depth
 from vpvla.services.policy import make_policy_handlers
 from vpvla.services.rpc import SHM_NAME_MAX, RpcServer, ShmRecvCache, ShmSendPool, packb, unpackb
@@ -192,7 +192,7 @@ def test_policy_and_vlm_batch_handlers() -> None:
         def __init__(self) -> None:
             self.batch_sizes: list[int] = []
 
-        def predict_action(self, examples, **kwargs):
+        def predict_action(self, examples):
             self.batch_sizes.append(len(examples))
             b = len(examples)
             arr = np.arange(b * 7 * 7, dtype=np.float32).reshape(b, 7, 7)
@@ -200,28 +200,11 @@ def test_policy_and_vlm_batch_handlers() -> None:
 
     pol = FakePolicy()
     pol_one, pol_batch = make_policy_handlers(pol)
-    replies = pol_batch(
-        [
-            {"examples": [{"image": [], "lang": "a"}], "do_sample": False},
-            {"examples": [{"image": [], "lang": "b"}], "do_sample": False, "type": "infer", "request_id": "r1"},
-        ]
-    )
+    first, second = pol_batch([{"example": {"image": [], "lang": lang}} for lang in "ab"])
     assert pol.batch_sizes == [2]
-    assert replies[0]["data"]["normalized_actions"].shape == (1, 7, 7)
-    assert replies[1]["data"]["normalized_actions"].shape == (1, 7, 7)
-    assert replies[0]["data"]["normalized_actions"][0, 0, 0] == 0.0
-    assert replies[1]["data"]["normalized_actions"][0, 0, 0] == 49.0
-
-    # A single request takes the same path, and one without examples is refused either way
-    assert replies[0] == {**pol_one({"examples": [{}], "do_sample": False}), "data": replies[0]["data"]}
-    np.testing.assert_array_equal(
-        pol_one({"examples": [{}]})["data"]["normalized_actions"], replies[0]["data"]["normalized_actions"]
-    )
-    for handler in (pol_one, lambda req: pol_batch([req, req])):
-        with pytest.raises(ValueError, match="examples"):
-            handler({"type": "infer"})
-        with pytest.raises(ValueError, match="Unsupported policy RPC type"):
-            handler({"type": "ping", "examples": [{}]})
+    assert first["normalized_actions"].shape == second["normalized_actions"].shape == (7, 7)
+    assert (first["normalized_actions"][0, 0], second["normalized_actions"][0, 0]) == (0.0, 49.0)
+    np.testing.assert_array_equal(pol_one({"example": {}})["normalized_actions"], first["normalized_actions"])
 
     # 2. VLM batch handler batches greedy generate() calls together
     img = np.zeros((16, 16, 3), dtype=np.uint8)
@@ -296,8 +279,7 @@ def test_vlm_batch_failures_stay_with_their_own_request() -> None:
 
 def test_vlm_decompose_task_lru_cache() -> None:
     vlm = object.__new__(VLMModel)
-    vlm._decompose_cache_size = 4
-    vlm._decompose_cache = collections.OrderedDict()
+    vlm._subtasks = LruCache(4)
     calls = 0
 
     def fake_run_chat(images, prompt, *, max_new_tokens, greedy=False):
@@ -473,18 +455,13 @@ def test_mimic_video_patcher(tmp_path: Path) -> None:
     assert vam_file.read_text(encoding="utf-8") == vam_orig
     assert "NOT PATCHED" in revert_patches(tmp_path)[0]
 
-    # An upstream update between two applies survives the revert, also beside a backup from the earlier script.
+    # An upstream update between two applies survives the revert.
     apply_patches(tmp_path)
-    backup = v2w_file.with_name(v2w_file.name + ".vpvla_orig")
-    backup.write_text(v2w_orig, encoding="utf-8")
     v2w_updated = v2w_orig.replace("header", "header v2")
     v2w_file.write_text(v2w_updated, encoding="utf-8")
     apply_patches(tmp_path)
-    assert any("KEPT" in message for message in revert_patches(tmp_path))
-    assert v2w_file.read_text(encoding="utf-8") == v2w_updated and backup.is_file()
-    backup.write_text(v2w_updated, encoding="utf-8")
     revert_patches(tmp_path)
-    assert not backup.exists()
+    assert v2w_file.read_text(encoding="utf-8") == v2w_updated
 
     # One changed upstream file stops the command before either file is written.
     vam_changed = vam_orig.replace("Resize((480, 640))", "Resize((224, 224))")
@@ -493,7 +470,6 @@ def test_mimic_video_patcher(tmp_path: Path) -> None:
         apply_patches(tmp_path)
     assert v2w_file.read_text(encoding="utf-8") == v2w_updated
     assert vam_file.read_text(encoding="utf-8") == vam_changed
-    assert not list(tmp_path.rglob("*.vpvla_orig"))
 
     # The fast image branch is within one float32 rounding step of the original scaling.
     namespace = {"np": np}

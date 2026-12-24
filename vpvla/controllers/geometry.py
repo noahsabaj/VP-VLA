@@ -168,8 +168,8 @@ def _in_box(pts: np.ndarray, lo: np.ndarray, hi: np.ndarray) -> np.ndarray:
     )
 
 
-def valid_depth(z: np.ndarray, max_depth: float = MAX_DEPTH_M) -> np.ndarray:
-    return (z > MIN_DEPTH_M) & (z < max_depth)
+def valid_depth(z: np.ndarray) -> np.ndarray:
+    return (z > MIN_DEPTH_M) & (z < MAX_DEPTH_M)
 
 
 def _points_in_spheres(pts: np.ndarray, spheres: np.ndarray) -> np.ndarray:
@@ -232,8 +232,8 @@ class CameraView:
         m = np.asarray(mask).astype(bool)
         return float((m & valid_depth(self.depth)).sum() / max(int(m.sum()), 1))
 
-    def points(self, mask: np.ndarray | None = None, max_depth: float = MAX_DEPTH_M) -> np.ndarray:
-        valid = valid_depth(self.depth, max_depth)
+    def points(self, mask: np.ndarray | None = None) -> np.ndarray:
+        valid = valid_depth(self.depth)
         if mask is not None:
             valid &= mask.astype(bool)
         return self.pixel_points()[valid]
@@ -275,16 +275,17 @@ class CameraView:
         return cloud
 
     @staticmethod
-    def object_mask(mask: np.ndarray, erode_px: int = 2) -> np.ndarray:
+    def object_mask(mask: np.ndarray) -> np.ndarray:
+        """The mask without its outer two pixels, whose depth may be that of the background."""
         mask_u8 = mask.astype(np.uint8)
-        if erode_px > 0 and mask_u8.sum() > 50:
+        if mask_u8.sum() > 50:
             import cv2
 
-            mask_u8 = cv2.erode(mask_u8, np.ones((2 * erode_px + 1,) * 2, np.uint8))
+            mask_u8 = cv2.erode(mask_u8, np.ones((5, 5), np.uint8))
         return mask_u8
 
-    def object_points(self, mask: np.ndarray, erode_px: int = 2) -> np.ndarray:
-        pts = self.points(self.object_mask(mask, erode_px))
+    def object_points(self, mask: np.ndarray) -> np.ndarray:
+        pts = self.points(self.object_mask(mask))
         if len(pts) < 5:
             return pts
         dist = np.linalg.norm(pts - np.median(pts, axis=0), axis=1)
@@ -335,9 +336,8 @@ def short_width(points_xy: np.ndarray) -> float:
     return float(np.percentile(proj, 95) - np.percentile(proj, 5))
 
 
-def corridor_points(
-    cloud: np.ndarray, start: np.ndarray, end: np.ndarray, radius: float = 0.03, skip: float = 0.05
-) -> int:
+def corridor_points(cloud: np.ndarray, start: np.ndarray, end: np.ndarray) -> int:
+    """How many points lie within 3 cm of the straight way, not counting its first 5 cm."""
     d = np.asarray(end, float) - np.asarray(start, float)
     length = float(np.linalg.norm(d))
     if length < 1e-6 or len(cloud) == 0:
@@ -345,7 +345,7 @@ def corridor_points(
     u, rel = d / length, cloud - np.asarray(start, float)
     t = rel @ u
     perp = np.linalg.norm(rel - np.outer(t, u), axis=1)
-    return int(((t > skip) & (t < length) & (perp < radius)).sum())
+    return int(((t > 0.05) & (t < length) & (perp < 0.03)).sum())
 
 
 def voxel_downsample(points: np.ndarray, voxel: float) -> np.ndarray:

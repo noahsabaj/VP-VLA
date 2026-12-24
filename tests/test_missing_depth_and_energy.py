@@ -165,7 +165,7 @@ def test_gpu_energy_null_controller_and_evaluator_recording(tmp_path) -> None:
     reloaded = load_episodes(tmp_path)
     assert reloaded[0].gpu_energy_joules == pytest.approx(3.25)
 
-    # Backward compatibility when gpu_energy_joules is absent in legacy JSON
+    # `vpvla summarize` reads records of older runs, which have fewer fields.
     legacy_rec = EpisodeRecord.from_dict(
         {
             "episode_key": "k",

@@ -49,6 +49,7 @@ def load_visual_prompt_data(visual_prompt_dir: Path | None, task_name: str, epis
 
 
 def format_visual_prompt_instruction(subtask: str, has_target_object: bool, has_target_location: bool) -> str:
+    """The question to the visual-prompt answer. At least one of the two marks is there."""
     inst = f"Your task is: {subtask}. "
     if has_target_object and has_target_location:
         return (
@@ -64,14 +65,12 @@ def format_visual_prompt_instruction(subtask: str, has_target_object: bool, has_
             + "Locate the target object (marked with crosshair). "
             + 'Report the point coordinates in JSON format like: [{"point_2d": [x, y], "label": "target_object"}]'
         )
-    if has_target_location:
-        return (
-            inst
-            + "Locate the target location (marked with bounding box). "
-            + "Report the bbox coordinates in JSON format like: "
-            + '[{"bbox_2d": [x1, y1, x2, y2], "label": "target_location"}]'
-        )
-    return inst
+    return (
+        inst
+        + "Locate the target location (marked with bounding box). "
+        + "Report the bbox coordinates in JSON format like: "
+        + '[{"bbox_2d": [x1, y1, x2, y2], "label": "target_location"}]'
+    )
 
 
 def format_visual_prompt_answer(
@@ -100,12 +99,11 @@ class VisualPromptMixtureDataset(LeRobotMixtureDataset):
         mode: str,
         chunk_len: int,
         *,
-        balance_dataset_weights: bool = True,
-        seed: int = 42,
-        visual_prompt_dir: str | None = None,
-        allow_missing_visual_prompts: bool = False,
+        seed: int,
+        visual_prompt_dir: str | None,
+        allow_missing_visual_prompts: bool,
     ):
-        super().__init__(data_mixture, mode, balance_dataset_weights=balance_dataset_weights, seed=seed)
+        super().__init__(data_mixture, mode, seed)
         self.chunk_len = chunk_len
         self.visual_prompt_dir = Path(visual_prompt_dir) if visual_prompt_dir else None
         self._check_episode_files(allow_missing_visual_prompts and mode == "train")
@@ -193,7 +191,6 @@ def get_vla_dataset(
         [(LeRobotSingleDataset(root / name, backend, store), weight) for name, weight in weights.items()],
         mode,
         chunk_len,
-        balance_dataset_weights=False,
         seed=seed,
         visual_prompt_dir=data_cfg.get("visual_prompt_dir", None),
         allow_missing_visual_prompts=data_cfg.get("allow_missing_visual_prompts", False),

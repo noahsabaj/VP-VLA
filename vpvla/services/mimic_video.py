@@ -33,7 +33,7 @@ CONTROL_MODE = "arm_pd_ee_target_delta_pose_align2_gripper_pd_joint_pos"
 
 def use_checkpoints(folder: Path) -> None:
     """Tell the vendor's packages where the released models are, T5 included. They read their arguments from here."""
-    os.environ["COSMOS_PREDICT2_ARGS"] = f"--checkpoints {shlex.quote(str(folder))}"
+    os.environ["COSMOS_PREDICT2_ARGS"] = f"--checkpoints {shlex.quote(str(folder))}"  # noqa: TID251 - only for them
 
 
 def cache_prompts(video_model: Any, max_entries: int = 256) -> None:

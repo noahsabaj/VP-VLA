@@ -1,244 +1,163 @@
-"""Pure-Python 1-GPU VP-VLA fine-tuning launcher (replaces legacy `run_finetune_1gpu.sh`)."""
+"""Fine-tune VP-VLA on one GPU: one resolved config.yaml, the training contract, and then the training."""
 
 from __future__ import annotations
 
-import importlib.util
 import json
-import os
+import re
+import runpy
 import shlex
 import subprocess
-from dataclasses import dataclass, replace
 from pathlib import Path
+from typing import TYPE_CHECKING
 
-import yaml
-
+from vpvla.codec import SpecError, encode
 from vpvla.machine import Machine
-from vpvla.policy_io import CONFIG_FILE, check_config, run_file
+from vpvla.policy_io import CONFIG_FILE
 from vpvla.processes import Processes
 from vpvla.provenance import read_source
+from vpvla.resolve import model_folder, policy_config
 from vpvla.runner.servers import child_env
+from vpvla.spec import TrainSpec
 from vpvla.store import REPO_ROOT
 
+if TYPE_CHECKING:
+    from omegaconf import DictConfig
+
+MIXTURES = "starVLA/dataloader/gr00t_lerobot/mixtures.py"
 ACCELERATE_CONFIG = "starVLA/config/deepseeds/deepspeed_zero2.yaml"
+TRAINER = "starVLA/training/train_starvla_visual_prompt.py"
+PORT = 29517
+LANGUAGE_MODEL = "qwen_vl_interface.model.model.language_model"
 
 
-@dataclass
-class FinetuneConfig:
-    run_id: str
-    data_mix: str
-    data_root: str
-    vp_dir: str
-    ckpt: str
-    config_yaml: str = ""
-    run_root: str = ""
-    base_vlm: str | None = None
-    gpu: int = 0
-    batch_size: int = 16
-    frozen_layers: int = 24
-    max_steps: int = 20000
-    warmup_steps: int = 1000
-    save_interval: int | None = None
-    workers: int = 4
-    port: int = 29517
-    lr_action: float | None = None
-    lr_vlm: float | None = None
-    allow_busy_gpu: bool = False
-    validation_root: str | None = None
-    validation_vp_dir: str | None = None
-    eval_interval: int | None = None
+def mixture_datasets(data_mix: str) -> list[str]:
+    known = runpy.run_path(str(REPO_ROOT / MIXTURES))["DATASET_NAMED_MIXTURES"]  # its package would load torch
+    if data_mix not in known:
+        raise SpecError(f"data_mix has no {data_mix!r}. Known: {', '.join(known)}")
+    return [name for name, _ in known[data_mix]]
 
 
-def lookup_mixture_datasets(data_mix: str) -> list[str]:
-    """Load `starVLA/dataloader/gr00t_lerobot/mixtures.py` without importing heavy training deps."""
-    mix_path = REPO_ROOT / "starVLA" / "dataloader" / "gr00t_lerobot" / "mixtures.py"
-    spec = importlib.util.spec_from_file_location("_vpvla_mixtures", str(mix_path))
-    assert spec is not None and spec.loader is not None
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    mix = mod.DATASET_NAMED_MIXTURES.get(data_mix)
-    if mix is None:
-        raise ValueError(f"Mixture {data_mix!r} not found in {mix_path}")
-    return [str(name) for name, _ in mix]
+def training_config(spec: TrainSpec, run_dir: Path, machine: Machine) -> DictConfig:
+    """Everything that the trainer reads: the config.yaml of `ckpt` with the settings of `spec`.
 
-
-def with_absolute_paths(cfg: FinetuneConfig) -> FinetuneConfig:
-    """Fill in the default paths and make every path absolute, because the trainer runs from the repository root.
-
-    Symlinks are kept: a checkpoint linked into a run folder must still find the config.yaml of that folder.
+    It is saved as <run_dir>/config.yaml, where an evaluation or another fine-tune of the new checkpoint finds it.
     """
+    from omegaconf import OmegaConf
 
-    def absolute(path: str | Path) -> str:
-        return str(Path(path).expanduser().absolute())
+    if "${" in json.dumps(encode(TrainSpec, spec)):
+        raise SpecError("No setting may have ${, which stands for another setting in config.yaml")
+    config = policy_config(spec.ckpt)
+    config.pop("run_root_dir", None)  # of the run that made the checkpoint
+    base = spec.base_vlm or config.framework.qwenvl.base_vlm
+    try:
+        folder, revision = model_folder(base, machine)
+    except SpecError as exc:
+        raise SpecError(f"base_vlm: {exc}") from exc
+    frozen = ["qwen_vl_interface.model.model.visual", f"{LANGUAGE_MODEL}.embed_tokens"]
+    frozen += [f"{LANGUAGE_MODEL}.layers.{i}" for i in range(spec.frozen_layers)]
+    held_out = spec.validation
+    settings = {
+        "run_id": spec.name,
+        "output_dir": str(run_dir),
+        "wandb_entity": None,
+        "use_inline_vp": True,
+        "framework": {"qwenvl": {"base_vlm": str(folder) if revision else base}},
+        "datasets": {
+            "vla_data": {
+                "dataset_py": "visual_prompt_datasets_inline_vp",
+                "data_root_dir": str(spec.data_root),
+                "visual_prompt_dir": str(spec.vp_dir),
+                "data_mix": spec.data_mix,
+                "per_device_batch_size": spec.batch_size,
+                "num_workers": spec.loader_workers,
+                "store": str(machine.store),
+            }
+        },
+        "trainer": {
+            "pretrained_checkpoint": str(spec.ckpt),
+            "freeze_modules": ",".join(frozen),
+            "max_train_steps": spec.max_steps,
+            "num_warmup_steps": spec.warmup_steps,
+            "save_interval": spec.max_steps,
+            "validation_root": str(held_out.data_root) if held_out else None,
+            "validation_vp_dir": str(held_out.vp_dir) if held_out else None,
+        },
+    }
+    return OmegaConf.merge(config, settings)
 
-    ckpt = absolute(cfg.ckpt)
-    return replace(
-        cfg,
-        ckpt=ckpt,
-        config_yaml=absolute(cfg.config_yaml or run_file(ckpt, CONFIG_FILE)),
-        run_root=absolute(cfg.run_root or REPO_ROOT / "playground" / "Checkpoints"),
-        data_root=absolute(cfg.data_root),
-        vp_dir=absolute(cfg.vp_dir),
-        validation_root=absolute(cfg.validation_root) if cfg.validation_root else None,
-        validation_vp_dir=absolute(cfg.validation_vp_dir) if cfg.validation_vp_dir else None,
+
+def _layout_groups(dataset: Path) -> set[tuple[str, int]]:
+    """The layouts of a dataset, by seed and index. All wordings, controllers and tasks of one layout are one group."""
+    groups: dict[int, tuple[str, int]] = {}
+    sources, episodes = (
+        [json.loads(line) for line in (dataset / "meta" / name).read_text(encoding="utf-8").splitlines()]
+        for name in ("sources.jsonl", "episodes.jsonl")
     )
+    for source in sources:
+        match = re.fullmatch(r"[^/]+/(e?[0-9]+|None)/([0-9]+)", source["episode_key"])
+        if match is None or source["episode_index"] in groups:
+            raise SpecError(f"Invalid or repeated episode in {dataset}/meta/sources.jsonl: {source}")
+        groups[source["episode_index"]] = match[1], int(match[2])
+    if not groups or sorted(groups) != sorted(episode["episode_index"] for episode in episodes):
+        raise SpecError(f"sources.jsonl and episodes.jsonl in {dataset}/meta list other episodes")
+    return set(groups.values())
 
 
-def check_accelerate_config(path: Path) -> None:
-    """The accelerate config names its DeepSpeed config relative to the repository root."""
-    if not path.is_file():
-        raise FileNotFoundError(f"Accelerate config not found: {path}")
-    deepspeed = REPO_ROOT / yaml.safe_load(path.read_text(encoding="utf-8"))["deepspeed_config"]["deepspeed_config_file"]
-    if not deepspeed.is_file():
-        raise FileNotFoundError(f"DeepSpeed config not found: {deepspeed}")
+def _check_files(spec: TrainSpec, datasets: list[str], accelerate: Path) -> None:
+    """Find now what would otherwise stop the trainer after minutes, or make its validation meaningless."""
+    held_out = spec.validation
+    needed = [accelerate]
+    for part in filter(None, (spec, held_out)):
+        for name in datasets:
+            needed += [part.data_root / name / "meta" / "info.json", part.vp_dir / name]
+            needed += [part.data_root / name / "meta" / "sources.jsonl"] if held_out else []
+    if missing := [str(path) for path in needed if not path.exists()]:
+        raise SpecError(f"Files or folders that do not exist: {', '.join(missing)}")
+    if held_out is None:
+        return
+    if any((held_out.vp_dir / name).samefile(spec.vp_dir / name) for name in datasets):
+        raise SpecError("validation.vp_dir must have other visual prompts than vp_dir")
+    train, probe = (
+        set().union(*(_layout_groups(part.data_root / name) for name in datasets)) for part in (spec, held_out)
+    )
+    if shared := train & probe:
+        raise SpecError(f"The training and validation data share {len(shared)} layouts")
 
 
-def build_finetune_command(cfg: FinetuneConfig, machine: Machine) -> tuple[list[str], Path, list[str]]:
-    """Validate settings and assemble the `accelerate launch` command without side effects."""
-    save_interval = cfg.save_interval if cfg.save_interval is not None else cfg.max_steps
-    if cfg.max_steps <= 0 or save_interval <= 0 or cfg.max_steps % save_interval != 0:
-        raise ValueError(f"max_steps ({cfg.max_steps}) must be a positive multiple of save_interval ({save_interval})")
-    if not 0 <= cfg.frozen_layers <= 36:
-        raise ValueError(f"frozen_layers must be 0..36 (Qwen3-VL-4B has 36), got {cfg.frozen_layers}")
-    machine.check_gpu(cfg.gpu)
-    if bool(cfg.validation_root) != bool(cfg.validation_vp_dir):
-        raise ValueError("Supply --validation-root and --validation-vp-dir together")
-    if cfg.eval_interval is not None and cfg.eval_interval <= 0:
-        raise ValueError("eval_interval must be positive")
-    if cfg.run_id in ("", ".", "..") or "/" in cfg.run_id or "\\" in cfg.run_id or "${" in cfg.run_id:
-        raise ValueError(f"run_id must be a plain folder name, got {cfg.run_id!r}")
+def launch_finetune(
+    spec: TrainSpec, machine: Machine, *, gpu: int = 0, allow_busy_gpu: bool = False, dry_run: bool = False
+) -> Path:
+    """Run the fine-tune, or check its settings and files and show what would run."""
+    from omegaconf import OmegaConf
 
-    cfg = with_absolute_paths(cfg)
-    run_dir = Path(cfg.run_root) / cfg.run_id
+    machine.check_gpu(gpu)
+    run_dir, datasets = machine.run_dir(spec.name), mixture_datasets(spec.data_mix)
     if run_dir.exists():
-        raise FileExistsError(f"Fine-tune output {run_dir} already exists; choose a new run_id")
+        raise SpecError(f"{run_dir} already exists. Choose a new name")
+    config = OmegaConf.to_yaml(training_config(spec, run_dir, machine))
+    accelerate = machine.python("starvla").parent / "accelerate"
+    _check_files(spec, datasets, accelerate)
 
-    datasets = lookup_mixture_datasets(cfg.data_mix)
-    lm = "qwen_vl_interface.model.model.language_model"
-    freeze_parts = ["qwen_vl_interface.model.model.visual", f"{lm}.embed_tokens"] + [
-        f"{lm}.layers.{i}" for i in range(cfg.frozen_layers)
-    ]
-
-    accelerate = str(machine.python("starvla").parent / "accelerate")
-    cmd = [
-        accelerate,
-        "launch",
-        "--config_file",
-        ACCELERATE_CONFIG,
-        "--num_processes",
-        "1",
-        "--main_process_port",
-        str(cfg.port),
-        "starVLA/training/train_starvla_visual_prompt.py",
-        "--config_yaml",
-        cfg.config_yaml,
-        "--is_debug",
-        "false",
-        "--run_root_dir",
-        cfg.run_root,
-        "--run_id",
-        json.dumps(cfg.run_id, ensure_ascii=False),  # the trainer parses values as YAML, where 001 or 1e3 is a number
-        "--wandb_entity",
-        "null",
-        "--use_inline_vp",
-        "true",
-        "--datasets.vla_data.dataset_py",
-        "visual_prompt_datasets_inline_vp",
-        "--datasets.vla_data.data_root_dir",
-        cfg.data_root,
-        "--datasets.vla_data.visual_prompt_dir",
-        cfg.vp_dir,
-        "--datasets.vla_data.store",
-        str(machine.store),
-        "--datasets.vla_data.data_mix",
-        cfg.data_mix,
-        "--datasets.vla_data.per_device_batch_size",
-        str(cfg.batch_size),
-        "--datasets.vla_data.num_workers",
-        str(cfg.workers),
-        "--trainer.pretrained_checkpoint",
-        cfg.ckpt,
-        "--trainer.reload_modules",
-        "qwen_vl_interface,action_model",
-        "--trainer.freeze_modules",
-        ",".join(freeze_parts),
-        "--trainer.max_train_steps",
-        str(cfg.max_steps),
-        "--trainer.num_warmup_steps",
-        str(cfg.warmup_steps),
-        "--trainer.save_interval",
-        str(save_interval),
-        "--trainer.validation_root",
-        cfg.validation_root or "null",
-        "--trainer.validation_vp_dir",
-        cfg.validation_vp_dir or "null",
-    ]
-    if cfg.eval_interval is not None:
-        cmd += ["--trainer.eval_interval", str(cfg.eval_interval)]
-    if cfg.base_vlm:
-        cmd += ["--framework.qwenvl.base_vlm", cfg.base_vlm]
-    if cfg.lr_action is not None:
-        cmd += ["--trainer.learning_rate.action_model", str(cfg.lr_action)]
-    if cfg.lr_vlm is not None:
-        cmd += ["--trainer.learning_rate.qwen_vl_interface", str(cfg.lr_vlm)]
-    return cmd, run_dir, datasets
-
-
-def _stages(cmd: list[str]) -> dict[str, list[str]]:
-    """The two trainer processes, in order. starVLA/training/contract.py says why the check is a process of its own."""
-    return {"contract": [*cmd, "--contract"], "train": cmd}
-
-
-def _command_line(cmd: list[str], gpu: int) -> str:
-    return f"CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES={gpu} {shlex.join(cmd)}"
-
-
-def launch_finetune(cfg: FinetuneConfig, machine: Machine, *, dry_run: bool = False) -> Path:
-    """Validate inputs, check GPU availability and the training contract, and run 1-GPU VP-VLA fine-tuning."""
-    cmd, run_dir, datasets = build_finetune_command(cfg, machine)
+    command = [accelerate, "launch", "--config_file", ACCELERATE_CONFIG, "--num_processes", "1"]
+    command = [*map(str, [*command, "--main_process_port", PORT, TRAINER, run_dir / CONFIG_FILE])]
+    # Two processes with one config. starVLA/training/contract.py says why the check is a process of its own.
+    stages = {"contract": [*command, "--contract"], "train": command}
+    launch = f"git {read_source(REPO_ROOT, []).commit}\nsets: {' '.join(datasets)}\n"
+    launch += f"off-limits GPUs: {', '.join(map(str, machine.off_limits_gpus)) or 'none'}\n"
+    for stage in stages.values():
+        launch += f"CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES={gpu} {shlex.join(stage)}\n"
     if dry_run:
-        print(f"DRY RUN finetune {cfg.run_id} (sets: {' '.join(datasets)})")
-        for stage in _stages(cmd).values():
-            print(_command_line(stage, cfg.gpu))
+        print(f"DRY RUN: {spec.name} -> {run_dir}\n{launch}\n{config}", end="")
         return run_dir
 
-    if not os.path.isfile(cmd[0]):
-        raise FileNotFoundError(f"accelerate executable not found next to STARVLA_PYTHON: {cmd[0]}")
-    check_accelerate_config(REPO_ROOT / ACCELERATE_CONFIG)
-    cfg = with_absolute_paths(cfg)
-    if not os.path.isfile(cfg.ckpt):
-        raise FileNotFoundError(f"Checkpoint not found: {cfg.ckpt}")
-    if not os.path.isfile(cfg.config_yaml):
-        raise FileNotFoundError(f"Training config.yaml not found: {cfg.config_yaml}")
-    check_config(yaml.safe_load(Path(cfg.config_yaml).read_text(encoding="utf-8")))
-    data_root, vp_dir = Path(cfg.data_root), Path(cfg.vp_dir)
-    for ds in datasets:
-        if not (data_root / ds / "meta" / "info.json").is_file():
-            raise FileNotFoundError(f"Missing LeRobot dataset {data_root / ds}")
-        if not (vp_dir / ds).is_dir():
-            raise FileNotFoundError(f"Missing visual prompts dir {vp_dir / ds}")
-    if cfg.validation_root and cfg.validation_vp_dir:
-        from starVLA.training.action_probe import validate_split
-
-        validate_split(data_root, Path(cfg.validation_root), datasets, vp_dir, Path(cfg.validation_vp_dir))
-
-    if not cfg.allow_busy_gpu:
-        pids = subprocess.check_output(
-            ["nvidia-smi", "-i", str(cfg.gpu), "--query-compute-apps=pid", "--format=csv,noheader"],
-            text=True,
-        ).strip()
-        if pids:
-            raise RuntimeError(f"GPU {cfg.gpu} is busy (PIDs: {pids}); pass --allow-busy-gpu to override")
-
-    stages = _stages(cmd)
-    lines = "\n".join(_command_line(stage, cfg.gpu) for stage in stages.values())
-    run_dir.mkdir(parents=True, exist_ok=False)
-    (run_dir / "launch.txt").write_text(
-        f"git {read_source(REPO_ROOT, []).commit}\nsets: {' '.join(datasets)}\n"
-        f"off-limits GPUs: {', '.join(map(str, machine.off_limits_gpus)) or 'none'}\n{lines}\n",
-        encoding="utf-8",
-    )
-    env = {**child_env(cfg.gpu), "WANDB_MODE": "offline"}
-
+    if not allow_busy_gpu:
+        query = ["nvidia-smi", "-i", str(gpu), "--query-compute-apps=pid", "--format=csv,noheader"]
+        if pids := subprocess.check_output(query, text=True).split():
+            raise SpecError(f"GPU {gpu} is busy (PIDs: {', '.join(pids)}). Pass --allow-busy-gpu to use it anyway")
+    run_dir.mkdir(parents=True)
+    (run_dir / CONFIG_FILE).write_text(config, encoding="utf-8")
+    (run_dir / "launch.txt").write_text(launch, encoding="utf-8")
+    env = {**child_env(gpu), "WANDB_MODE": "offline", "TOKENIZERS_PARALLELISM": "false"}
     with Processes(machine.off_limits_gpus) as children:
         for name, stage in stages.items():
             children.start(name, stage, run_dir / f"{name}.log", env)

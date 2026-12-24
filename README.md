@@ -11,18 +11,18 @@ This project studies when a robot should follow a motion plan and when it should
 - [A simple depth threshold](experiments/transfer/diagnostics/) and a [real-camera check](experiments/depth_audit/) of how often that rule accepts misleading returns
 - [Partial depth loss](experiments/transfer/PARTIAL.md), [reserving an extra camera view](experiments/transfer/SECOND_VIEW.md) and [online calibration](experiments/transfer/ONLINE_CALIBRATION.md) (protocol only, it is run and scored from its pinned commits)
 - [Counterfactual JEPA stress test](experiments/counterfactual_jepa/), an exploratory side study outside the paper with no reported result
-- [Behavior changes](docs/behavior-changes.md) that separate new runs from the recorded ones
+- [What changed since the recorded studies](docs/behavior-changes.md), with a table from the old commands to the new ones
 
 The archived routing study can be checked with Python 3.11 and NumPy 1.26.4. Python 3.10 also needs `tomli`. Run `python scripts/evidence.py --verify routing` to refit the four predictors and check all four U comparisons on CPU. GPU work on YiLab uses the [guarded launcher](docs/yilab.md).
 
-> **Code of finished studies:** It is not in this checkout. [evidence/INDEX.toml](evidence/INDEX.toml) names the commit and the commands of each study, and `scripts/evidence.py --show STUDY` prints them. Commit `175e6c0` holds the final live-imitation and Ark code, with the defects of the December 2026 audit fixed. Commit `2cfc3a9f47e6` holds the code before the v2 refactor, and [replay_legacy.sh](https://github.com/noahsabaj/VP-VLA/blob/97007ad85819b75459a0bde13d0353f04c86cc71/experiments/paper/replay_legacy.sh) runs it. Pruned upstream `starVLA`/`deployment` models and one-off paper bash runners are preserved in the tag `pre-delete-half-2026-12-07`. `python -m vpvla import-legacy` at commit `175e6c0` converts an old `$RUNS_DIR` folder into the v2 format.
+> **Code of finished studies:** It is not in this checkout. [evidence/INDEX.toml](evidence/INDEX.toml) names the commit and the commands of each study, and `scripts/evidence.py --show STUDY` prints them. Pruned upstream `starVLA`/`deployment` models and one-off paper bash runners are preserved in the tag `pre-delete-half-2026-12-07`.
 
 ---
 
 ## Package Layout
 
 ```text
-vpvla/               First-class platform package (`python -m vpvla ...`)
+vpvla/               Evaluation, planning, analysis and training (`python -m vpvla ...`)
   spec.py            What a run file and run.json can say. A setting exists only in the class that reads it
   codec.py           JSON to these classes and back, --set, and where two runs differ
   machine.py         Where this host keeps interpreters, models and runs: the machine file and its variables
@@ -33,23 +33,24 @@ vpvla/               First-class platform package (`python -m vpvla ...`)
   store.py           Files and folders that appear only when complete, and the store of derived data
   processes.py       Starts, watches and ends every child process of a launcher
   gpu_guard.py       Keeps a child process away from the off-limits GPUs (Linux Landlock)
-  scenes/            Single TaskSpec registry (21 tasks across 4 suites), layouts, noise, instructions
-  sim/               SimplerAdapter (observation and stepping boundary), evaluator loop, ModelMeter
+  scenes/            The 21 tasks in 4 suites, layouts, noise, instructions
+  sim/               The only code that steps the simulator, the episode loop, energy and timing
   services/          Model servers and their clients: policy, SAM 3.1, Qwen3-VL, depth, mimic-video. Visual prompts
   controllers/       One session for each episode: planner, VP-VLA, mimic-video and the TwoModelASM selector
   runner/            Evaluation launcher, the model servers of a run and its workers
   analysis/          Exact nonparametric stats, run summaries and paired comparisons
-  training/          DemoRecorder (with finger joints), LeRobot & mimic-video exporters, rewordings, 1-GPU finetune
-starVLA/             VP-VLA model & training framework (QwenOFT)
+  training/          Recording and export of demonstrations, rewordings, and the fine-tune launcher
+starVLA/             The VP-VLA model (QwenOFT), its data loader, trainer and training contract
 configs/             Run files for `vpvla eval`, most of them the settings of recorded runs
+  finetune/          Run files for `vpvla finetune`
 experiments/         Protocols, write-ups and recorded results of the studies, without their code
 evidence/            Index of the studies: commits, files and commands
 scripts/             Evidence check, host reconciliation, GPU queue guard, result snapshots, environment setup
-docs/                Architecture, behavior changes and the YiLab workflow
-tests/               CPU unit tests
+docs/                Architecture, changes since the recorded studies and the YiLab workflow
+tests/               CPU tests, with stand-ins for the simulator and the models
 ```
 
-See [docs/architecture.md](docs/architecture.md) for detailed design notes.
+[docs/architecture.md](docs/architecture.md) explains how these parts work together.
 
 ---
 
@@ -57,7 +58,7 @@ See [docs/architecture.md](docs/architecture.md) for detailed design notes.
 
 ### 1. Configure Host Environments
 
-`pip install -e .` installs the `vpvla` command with the few packages that the CLI and the RPC layer need. [pyproject.toml](pyproject.toml) has four extras. `eval` adds image prompts, `train` adds VP-VLA fine-tuning, `test` adds the packages of the CPU tests and `dev` adds ruff and IPython. The simulator, SAM 3.1, Qwen3-VL and mimic-video keep their own environments.
+`pip install -e .` installs the `vpvla` command with the few packages that the CLI and the RPC layer need. [pyproject.toml](pyproject.toml) has four extras. `eval` adds image prompts, `train` adds VP-VLA fine-tuning, `test` adds the packages of the CPU tests and `dev` adds ruff. The simulator, SAM 3.1, Qwen3-VL and mimic-video keep their own environments.
 
 Configure the five roles using environment variables or a machine file of JSON (`--machine-config machine.json` or `VPVLA_MACHINE_CONFIG`). The simulator and VP-VLA inference roles can share a compatible interpreter. YiLab has a [tested evaluation profile](docs/yilab.md#combine-the-simulator-and-policy-for-new-evaluations) for this. Existing runs and training use the original environments.
 
@@ -81,7 +82,7 @@ Configure the five roles using environment variables or a machine file of JSON (
 
 Environment variables take precedence over the machine file. Its keys are the lower-case names, such as `starvla_python`, and an unknown key is an error. A relative path in the environment or in the machine file starts at the repository root.
 
-An evaluation downloads nothing. A model that is missing is an error with the `hf download` command that fetches it. Qwen3-VL belongs in `playground/Pretrained_models/Qwen3-VL-4B-Instruct`.
+A launch downloads nothing. A model that is missing is an error with the `hf download` command that fetches it. Qwen3-VL belongs in `playground/Pretrained_models/Qwen3-VL-4B-Instruct`.
 
 ### 2. Run Evaluations
 
@@ -129,7 +130,7 @@ python -m vpvla eval configs/t5_plan_clean.json --resume
 | `route_moves_atomic`, `route_moves_episode` | `MoveSelector` | A choice before every move |
 | `idle` | `Idle` | The energy baseline |
 
-The launcher finds every model file, starts the servers and writes `run.json`: the settings with their defaults, and the revision and SHA-256 of each model file. The servers and workers read only that file. All processes end with the launcher, also when it is killed, and `--resume` then continues the run. It refuses a setting, model file, package or source file that has changed since, and names it.
+The launcher finds every model file, starts the servers and writes [`run.json`](docs/architecture.md#a-run-on-disk) with the settings and the inputs of the run. All processes end with the launcher, also when it is killed, and `--resume` then continues the run. It refuses a setting, model file, package or source file that has changed since, and names it.
 
 On the Mac, `scripts/yilab.sh eval configs/t5_plan_clean.json --dry-run` checks the published revision and the lab packages and previews the pinned run. See the [YiLab workflow](docs/yilab.md) for longer jobs.
 
@@ -147,7 +148,7 @@ OPENBLAS_NUM_THREADS=1 python -m vpvla selector train --pair runs/planner_train:
 python -m vpvla selector eval --model models/asm.json --planner-run runs/planner_test --policy-run runs/vla_test
 ```
 
-### 4. Demonstrations & Fine-Tuning
+### 4. Demonstrations and fine-tuning
 
 ```bash
 # Record demonstrations. `record_demos` works in any run file.
@@ -160,12 +161,30 @@ python -m vpvla demos export-lerobot runs/demos_train/demos --out data/planner_d
 python -m vpvla demos export-mimic runs/demos_train/demos --out mimic_data/my_ds \
     --checkpoints "$MIMIC_CHECKPOINTS"
 
-# Launch 1-GPU VP-VLA fine-tuning
-python -m vpvla finetune my_run vla_p --data-root data --vp-dir vp_data --gpu 0 \
-    --ckpt playground/Checkpoints/VP-VLA-OXE/checkpoints/steps_70000_pytorch_model.pt
+# Fine-tune VP-VLA on the exported demonstrations. First check the files and show the training config.
+python -m vpvla finetune configs/finetune/vla_p.json --set data_root=data --set vp_dir=vp_data --dry-run
+python -m vpvla finetune configs/finetune/vla_p.json --set data_root=data --set vp_dir=vp_data --gpu 0
+
+# Evaluate the result, or start the next fine-tune from it
+python -m vpvla eval configs/t5_vla.json --set name=my_vla \
+    --set controller.ckpt=runs/vla_p/checkpoints/steps_20000_pytorch_model.pt
+python -m vpvla finetune configs/finetune/vla_plt.json \
+    --set ckpt=runs/vla_p/checkpoints/steps_20000_pytorch_model.pt
 ```
 
-Relative paths in this command start at the current folder. The exception is `--base-vlm`, which takes a hub id or an absolute path. Every launch first checks a few real training steps in a separate process and stops with an error if they do not do what the config and dataset declare. The [training contract](docs/architecture.md#the-training-contract) lists the checks, and `contract.json` in the run folder holds the result. The last weights are in `playground/Checkpoints/my_run/checkpoints/steps_20000_pytorch_model.pt`, where 20000 is the default `--max-steps`. Use the [fixed validation probe](docs/architecture.md#measuring-learning-on-fixed-examples) to measure learning on separate demonstration layouts. The optional validation tree must have corresponding visual prompts.
+[configs/finetune/](configs/finetune/) has a run file for each mixture of data sets. It works like the run file of an evaluation, with `--set`, `--gpu`, `--machine-config` and `--dry-run`, and names the data, the visual prompts and the checkpoint to start from. The names of the data sets are fixed, so give an export the name in this table.
+
+| Mixture | Data set | Demonstrations |
+|---|---|---|
+| `vla_p` | `planner_demos` | Of the planner on random layouts, with the instructions of the tasks |
+| `vla_p450`, `vla_p1125` | `planner_demos_450`, `planner_demos_1125` | The first 50 and the first 125 of them for each task |
+| `vla_pl` | `planner_demos_reworded` | Those of `vla_p`, also with reworded instructions (`--reword`) |
+| `vla_plt` | `targeted_demos_reworded` | Of the planner on layouts that success predictors chose, with rewordings |
+| `vla_pltd` | `targeted_corrections_reworded` | Those of `vla_plt` and corrections of the policy by the planner, with rewordings |
+| `vla_s` | `vla_successes_reworded` | Successes of the policy itself, with rewordings |
+| `bridge` | `bridge_orig_1.0.0_lerobot` | The public Bridge data with visual prompts of your own |
+
+The defaults of `TrainSpec` in [spec.py](vpvla/spec.py) are those of the published fine-tunes. Everything that it does not set, such as the learning rates, is [as in the checkpoint](docs/architecture.md#fine-tuning). Every launch first checks a few real training steps, the [training contract](docs/architecture.md#the-training-contract). The run folder below `RUNS_DIR` then has the last weights in `checkpoints/`. Set `validation` to [measure learning](docs/architecture.md#measuring-learning-on-fixed-examples) on demonstrations of other layouts.
 
 ---
 
@@ -199,7 +218,7 @@ python paper/scripts/release.py
 python paper/scripts/release.py --build --zip output/VP-VLA-IROS-2027.zip
 ```
 
-For a full audit against the original snapshot, run `python -m experiments.paper.audit --data SNAPSHOT_ROOT` at commit `97007ad`. The [legacy scoring script](https://github.com/noahsabaj/VP-VLA/blob/97007ad85819b75459a0bde13d0353f04c86cc71/experiments/paper/replay_legacy.sh) reconstructs the earlier evaluations from their archived code. The lexical number checker is a final sanity check. The named tests and regenerated tables provide the comparison-specific checks.
+`python scripts/evidence.py --show paper-ledger` prints the commands for a full audit against the original snapshot and for scoring the earlier evaluations with their archived code. The lexical number checker is a final sanity check. The named tests and regenerated tables provide the comparison-specific checks.
 
 ## Upstream policy citation
 

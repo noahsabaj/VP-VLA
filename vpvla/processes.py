@@ -46,7 +46,7 @@ class Processes:
         off = ",".join(map(str, off_limits_gpus))
         # Each child restricts itself. The launcher must still see every GPU to tell which ones are forbidden.
         self._guard = [sys.executable, "-m", "vpvla.gpu_guard", off] if off else []
-        self._children: dict[str, tuple[subprocess.Popen[bytes], Path]] = {}
+        self._children: dict[str, tuple[subprocess.Popen[bytes], Path]] = {}  # noqa: TID251 - the only owner
 
     def __enter__(self) -> Processes:
         return self
@@ -55,7 +55,7 @@ class Processes:
         self, name: str, command: Sequence[str | Path], log: Path, env: Mapping[str, str], pass_fds: Collection[int] = ()
     ) -> None:
         with log.open("wb") as out:
-            process = subprocess.Popen(
+            process = subprocess.Popen(  # noqa: TID251 - the only owner
                 [*self._guard, *map(str, command)],
                 cwd=REPO_ROOT,
                 env=env,

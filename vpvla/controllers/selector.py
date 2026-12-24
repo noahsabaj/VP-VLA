@@ -24,6 +24,7 @@ PLANNER_FEATURES = ["plan_ok", "plan_path_ratio"]
 VLA_FEATURES = ["grasp_turn_rad", "grasp_reach_m"]
 FIRST_PLAN_FEATURES = ("plan_ok", "plan_time", "plan_ee_length", "plan_path_ratio")  # derived by extract_features
 DEFAULT_TASKS = list(suite_tasks("simpler"))
+FOLDS = 10  # of the cross-validation that chooses the features
 SUBTASK_POLICY_STEPS = 55  # of a policy that moves on to a later move
 OPTIMISTIC_MARGIN = 0.25  # a planned way is tried first unless the policy looks better by more than this
 
@@ -61,20 +62,19 @@ def vlm_plan_gate(controller_data: dict[str, Any]) -> dict[str, Any] | None:
 class LogisticRegression:
     """L2-regularized standardized logistic regression (pure NumPy)."""
 
-    def __init__(self, l2: float = 1.0) -> None:
-        self.l2 = l2
+    def __init__(self) -> None:
         self.mean = self.w = np.zeros(0, dtype=np.float64)
         self.std = np.ones(0, dtype=np.float64)
         self.b = 0.0
 
-    def fit(self, x: np.ndarray, y: np.ndarray, steps: int = 3000, lr: float = 0.1) -> LogisticRegression:
+    def fit(self, x: np.ndarray, y: np.ndarray) -> LogisticRegression:
         self.mean, self.std = x.mean(axis=0), x.std(axis=0) + 1e-6
         z = (x - self.mean) / self.std
         self.w, self.b, n = np.zeros(z.shape[1], dtype=np.float64), 0.0, float(len(y))
-        for _ in range(steps):
+        for _ in range(3000):
             err = sigmoid(z @ self.w + self.b) - y
-            self.w -= lr * (z.T @ err / n + self.l2 * self.w / n)
-            self.b -= lr * float(np.mean(err))
+            self.w -= 0.1 * (z.T @ err / n + self.w / n)  # with an L2 penalty of 1
+            self.b -= 0.1 * float(np.mean(err))
         return self
 
     def prob(self, x: np.ndarray) -> np.ndarray:
@@ -98,10 +98,10 @@ class LogisticRegression:
 class SuccessModel:
     """P(method succeeds) logistic regression over first-frame features + optional task one-hot columns."""
 
-    def __init__(self, features: list[str], tasks: list[str] | None = None, l2: float = 1.0) -> None:
+    def __init__(self, features: list[str], tasks: list[str] | None = None) -> None:
         self.features = list(features)
         self.tasks = list(DEFAULT_TASKS if tasks is None else tasks)
-        self.model = LogisticRegression(l2=l2)
+        self.model = LogisticRegression()
 
     def design_matrix(self, controller_records: list[dict[str, Any]], tasks: np.ndarray) -> np.ndarray:
         x = np.stack([extract_features(r, self.features) for r in controller_records])
@@ -262,9 +262,9 @@ def _layout_groups(records: list[EpisodeRecord]) -> np.ndarray:
     return np.array([mapping[k] for k in keys])
 
 
-def _grouped_folds(groups: np.ndarray, k: int = 10, seed: int = 0) -> np.ndarray:
-    order = np.random.default_rng(seed).permutation(sorted(set(groups.tolist())))
-    fold = {g: i % k for i, g in enumerate(order.tolist())}
+def _grouped_folds(groups: np.ndarray) -> np.ndarray:
+    order = np.random.default_rng(0).permutation(sorted(set(groups.tolist())))
+    fold = {g: i % FOLDS for i, g in enumerate(order.tolist())}
     return np.array([fold[g] for g in groups.tolist()])
 
 
@@ -274,14 +274,11 @@ def cv_logloss(
     y: np.ndarray,
     features: list[str],
     groups: np.ndarray,
-    *,
-    task_columns: list[str] | None = None,
-    k: int = 10,
-    seed: int = 0,
+    task_columns: list[str],
 ) -> float:
-    folds = _grouped_folds(groups, k=k, seed=seed)
+    folds = _grouped_folds(groups)
     p = np.zeros(len(y), dtype=np.float64)
-    for i in range(k):
+    for i in range(FOLDS):
         test = folds == i
         if test.any() and (~test).any():
             train_recs = [r for r, flag in zip(controller_records, ~test, strict=True) if flag]
@@ -315,9 +312,7 @@ def fit_two_model(
         if unknown := sorted(set().union(*planner_candidates) - known):
             raise ValueError(f"No training record has the candidate feature {', '.join(unknown)}")
         groups = _layout_groups(planner_records)
-        p_feats = min(
-            planner_candidates, key=lambda c: cv_logloss(ctrl_dicts, tasks, y_plan, c, groups, task_columns=cols)
-        )
+        p_feats = min(planner_candidates, key=lambda c: cv_logloss(ctrl_dicts, tasks, y_plan, c, groups, cols))
     return TwoModelASM(
         SuccessModel(p_feats, tasks=cols).fit(ctrl_dicts, tasks, y_plan),
         SuccessModel(VLA_FEATURES, tasks=cols).fit(ctrl_dicts, tasks, y_policy),
@@ -331,7 +326,7 @@ def train_two_model_from_runs(
     planner_candidates: list[list[str]] | None = None,
     task_columns: list[str] | None = None,
 ) -> TwoModelASM:
-    """Load unified run folders, pair on (task, episode_id), filter gated episodes, and train TwoModelASM."""
+    """Load run folders, pair on (task, episode_id), filter gated episodes, and train TwoModelASM."""
     matched_records: list[EpisodeRecord] = []
     matched_y_vla: list[float] = []
     for pair in pairs:

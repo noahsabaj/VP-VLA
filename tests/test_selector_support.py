@@ -5,7 +5,7 @@ from dataclasses import replace
 import numpy as np
 import pytest
 
-from vpvla.analysis import Run, offline_asm_eval
+from vpvla.analysis.compare import Run, offline_asm_eval
 from vpvla.controllers.selector import SuccessModel, TwoModelASM
 from vpvla.controllers.support import PolicyCalibration, TrainingSupport, geometric_choice
 from vpvla.schema import EpisodeRecord

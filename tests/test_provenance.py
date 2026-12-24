@@ -24,7 +24,7 @@ from helpers import (
 )
 
 from vpvla import resolve
-from vpvla.analysis import Run, compare_runs
+from vpvla.analysis.compare import Run, compare_runs
 from vpvla.codec import SpecError, differences, dump, load
 from vpvla.environment import difference, inventory
 from vpvla.machine import Machine

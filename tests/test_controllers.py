@@ -247,14 +247,14 @@ def test_vpvla_policy_asks_its_server() -> None:
     asked = []
 
     def answer(req: dict[str, Any]) -> dict[str, Any]:
-        asked.append([example["lang"] for example in req["examples"]])
-        return {"ok": True, "data": {"normalized_actions": np.zeros((1, 4, 7), dtype=np.float32)}}
+        asked.append(req["example"]["lang"])
+        return {"normalized_actions": np.zeros((4, 7), dtype=np.float32)}
 
     with rpc_server(answer) as path:
         policy = replace(PolicyServers(0.0).policy(), client=PolicyClient(path))
         (action,), _ = play(policy, Robot(), "put spoon on towel", steps=1)
     assert action.gripper == GRIPPER_CLOSED  # normalized 0.0 < 0.5 -> 0 -> -1.0
-    assert len(asked) == 1 and len(asked[0]) == 1 and asked[0][0].endswith("put spoon on towel")
+    assert len(asked) == 1 and asked[0].endswith("put spoon on towel")
 
 
 # ---- The selector's model ---------------------------------------------------

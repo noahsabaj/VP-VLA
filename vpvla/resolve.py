@@ -1,4 +1,4 @@
-"""Turn a run file into the manifest that every process of the run reads: rules, tasks, model files and revisions.
+"""Turn a run file into what the processes of the run read: rules, tasks, model files and revisions.
 
 Only launchers import this module. It downloads nothing.
 """
@@ -9,8 +9,7 @@ from collections.abc import Iterator, Sequence
 from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
-
-import yaml
+from typing import TYPE_CHECKING, Any
 
 from vpvla.codec import SpecError, decode, override, read_json
 from vpvla.environment import inventory
@@ -23,6 +22,9 @@ from vpvla.services.mimic_video import ACTION_ITERATION, EXPERIMENT, VIDEO_MODEL
 from vpvla.spec import EpisodeSelector, EvalSpec, Input, Manifest, MimicVideo, MoveSelector, PaperLayouts, VpVla
 from vpvla.store import REPO_ROOT, file_digest
 
+if TYPE_CHECKING:
+    from omegaconf import DictConfig
+
 VLM_MODEL, VLM_ID = "playground/Pretrained_models/Qwen3-VL-4B-Instruct", "Qwen/Qwen3-VL-4B-Instruct"
 DEPTH_MODEL = "depth-anything/Depth-Anything-V2-Small-hf"
 # The detector of the YiLab replication. Never advance to a new main in the middle of a study.
@@ -32,13 +34,21 @@ WEIGHTS = {".safetensors", ".bin"}
 MODEL_FILES = {*WEIGHTS, ".json", ".txt", ".model", ".jinja"}
 
 
-def read_spec(path: Path, overrides: Sequence[str] = ()) -> EvalSpec:
+def read_file(tp: Any, path: Path, overrides: Sequence[str]) -> Any:
     """A path in the file starts at the repository, and a path in an override at the current folder."""
     data = read_json(path)
     # An object comes before the settings in it, so the order on the command line does not matter.
     for assignment in sorted(overrides, key=lambda text: text.partition("=")[0].count(".")):
-        override(EvalSpec, data, assignment, Path.cwd())
-    spec = decode(EvalSpec, data, REPO_ROOT, at=str(path))
+        override(tp, data, assignment, Path.cwd())
+    spec = decode(tp, data, REPO_ROOT, at=str(path))
+    folder = Path(spec.name)
+    if not spec.name.strip() or folder.is_absolute() or {".", ".."} & {*folder.parts, spec.name}:
+        raise SpecError(f"name must be a folder below the runs folder, not {spec.name!r}")
+    return spec
+
+
+def read_spec(path: Path, overrides: Sequence[str] = ()) -> EvalSpec:
+    spec = read_file(EvalSpec, path, overrides)
     tasks = (suite_tasks(name) if name in SUITES else (name,) for name in spec.tasks)
     spec = replace(spec, tasks=tuple(task for group in tasks for task in group))
     if broken := list(broken_rules(spec)):
@@ -60,9 +70,6 @@ def broken_rules(spec: EvalSpec) -> Iterator[str]:
         yield f"{name} has no {value!r}. Known: {', '.join(names)}"
     if unknown:
         return
-    folder = Path(spec.name)
-    if not spec.name.strip() or folder.is_absolute() or {".", ".."} & {*folder.parts, spec.name}:
-        yield f"name must be a folder below the runs folder, not {spec.name!r}"
     if not spec.tasks or len(set(spec.tasks)) != len(spec.tasks):
         yield "tasks must name at least one task, and each only once"
     if isinstance(spec.layouts, PaperLayouts) and (free := [t for t in spec.tasks if TASKS[t].fixed_episodes is None]):
@@ -155,20 +162,31 @@ def find_inputs(spec: EvalSpec, machine: Machine) -> dict[str, tuple[Path, str |
     return found
 
 
-def _base_model(policy: VpVla, machine: Machine) -> tuple[Path, str | None]:
-    """The model whose tokenizer and settings a checkpoint of VP-VLA needs, once its config.yaml has been checked."""
-    path = run_file(policy.ckpt, CONFIG_FILE)
-    if missing := [str(file) for file in (policy.ckpt, path) if not file.is_file()]:
+def policy_config(ckpt: Path) -> DictConfig:
+    """The config.yaml that a checkpoint of VP-VLA was trained with, if `vpvla.policy_io` describes the same policy."""
+    from omegaconf import OmegaConf  # PyYAML alone would read 1e-05 as text
+
+    path = run_file(ckpt, CONFIG_FILE)
+    if missing := [str(file) for file in (ckpt, path) if not file.is_file()]:
         raise SpecError(f"VP-VLA needs files that do not exist: {', '.join(missing)}")
-    config = yaml.safe_load(path.read_text(encoding="utf-8"))
+    config = OmegaConf.load(path)
     try:
         check_config(config)
-        chunk = 1 + config["framework"]["action_model"]["future_action_window_size"]
-        if policy.action_stride > chunk:
-            raise SpecError(f"action_stride is {policy.action_stride}, but the policy predicts {chunk} actions")
-        return model_folder(config["framework"]["qwenvl"]["base_vlm"], machine)
     except ValueError as exc:
         raise SpecError(f"{path}: {exc}") from exc
+    return config
+
+
+def _base_model(policy: VpVla, machine: Machine) -> tuple[Path, str | None]:
+    """The model whose tokenizer and settings a checkpoint of VP-VLA needs."""
+    model = policy_config(policy.ckpt).framework
+    chunk = 1 + model.action_model.future_action_window_size
+    if policy.action_stride > chunk:
+        raise SpecError(f"action_stride is {policy.action_stride}, but the policy predicts {chunk} actions")
+    try:
+        return model_folder(model.qwenvl.base_vlm, machine)
+    except SpecError as exc:
+        raise SpecError(f"{run_file(policy.ckpt, CONFIG_FILE)}: {exc}") from exc
 
 
 def read_inputs(spec: EvalSpec, machine: Machine) -> dict[str, Input]:

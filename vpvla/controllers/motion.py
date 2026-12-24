@@ -36,7 +36,8 @@ def widowx_asset_dir(simulator: Path) -> Path:
     so parallel workers and interrupted runs never leave a partial one.
     """
     src = simulator / "ManiSkill2_real2sim/mani_skill2_real2sim/assets/descriptions/widowx_description"
-    cache = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "vpvla_planner"
+    # This cache moves to the store of the machine once the lab has compared the SRDF that MPlib writes.
+    cache = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "vpvla_planner"  # noqa: TID251
     dst = cache / f"widowx_description_{hashlib.sha256(str(src.resolve()).encode()).hexdigest()[:12]}"
     if not dst.exists():
         cache.mkdir(parents=True, exist_ok=True)

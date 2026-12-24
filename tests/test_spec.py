@@ -2,14 +2,9 @@
 
 from __future__ import annotations
 
-import ast
 import copy
 import json
-import os
 import re
-import shlex
-import subprocess
-import sys
 from collections import defaultdict
 from collections.abc import Iterator
 from dataclasses import MISSING, fields, is_dataclass, replace
@@ -17,18 +12,18 @@ from pathlib import Path
 from typing import Any, Literal, get_args, get_origin
 
 import pytest
-from helpers import SPOON_TASK, make_manifest, make_spec, write_run
+from helpers import SPOON_TASK, make_spec, write_checkpoint
 
+from starVLA.dataloader.gr00t_lerobot.mixtures import DATASET_NAMED_MIXTURES as MIXTURES
 from vpvla.__main__ import main
 from vpvla.codec import SpecError, _classes, _options, _types, decode, dump, encode, load
 from vpvla.machine import Machine
-from vpvla.resolve import read_spec
+from vpvla.resolve import read_file, read_spec
 from vpvla.scenes import SUITES, suite_tasks
 from vpvla.spec import (
     EpisodeSelector,
     EvalSpec,
     IidLayouts,
-    Manifest,
     MeasureEnergy,
     MimicVideo,
     MimicWeights,
@@ -36,13 +31,15 @@ from vpvla.spec import (
     PaperLayouts,
     Parallel,
     Planner,
+    TrainSpec,
     VpVla,
 )
 from vpvla.store import REPO_ROOT
 
 CONFIGS = sorted((REPO_ROOT / "configs").glob("*.json"))
-CKPT, ASM = Path("/a.pt"), Path("/asm.json")
-SELECTOR = EpisodeSelector(planner=Planner(plan="vlm"), policy=VpVla(ckpt=CKPT), model=ASM)
+FINE_TUNES = sorted((REPO_ROOT / "configs/finetune").glob("*.json"))
+WEIGHTS, ASM = Path("/a.pt"), Path("/asm.json")
+SELECTOR = EpisodeSelector(planner=Planner(plan="vlm"), policy=VpVla(ckpt=WEIGHTS), model=ASM)
 
 
 def run_file(folder: Path, spec: EvalSpec) -> Path:
@@ -66,6 +63,38 @@ def test_a_committed_run_file_reads_back_and_starts(file, tmp_path, monkeypatch,
     assert not list(tmp_path.iterdir())
 
 
+def fine_tune_host(root: Path) -> tuple[dict[str, str], list[str]]:
+    """Variables and overrides for a fine-tune from a file in configs/, whose paths are those of the lab."""
+    for path in (
+        "starVLA/bin/accelerate",
+        *(f"{name}/meta/info.json" for sets in MIXTURES.values() for name, _ in sets),
+    ):
+        (root / path).parent.mkdir(parents=True, exist_ok=True)
+        (root / path).touch()
+    checkpoint = root / "parent/checkpoints/steps_1_pytorch_model.pt"
+    if not checkpoint.exists():
+        write_checkpoint(root / "parent")
+    variables = {"RUNS_DIR": str(root / "runs"), "CONDA_ENVS_ROOT": str(root), "VPVLA_OUTPUT_ROOT": ""}
+    return variables, [f"ckpt={checkpoint}", f"data_root={root}", f"vp_dir={root}"]
+
+
+@pytest.mark.parametrize("file", FINE_TUNES, ids=lambda file: file.stem)
+def test_a_committed_fine_tune_reads_back_and_starts(file, tmp_path, monkeypatch, capsys) -> None:
+    spec = read_file(TrainSpec, file, [])
+    assert decode(TrainSpec, json.loads(dump(TrainSpec, spec))) == spec and spec.name == spec.data_mix == file.stem
+    variables, overrides = fine_tune_host(tmp_path)
+    for name, value in variables.items():
+        monkeypatch.setenv(name, value)
+    main(["finetune", str(file), "--dry-run", *(word for text in overrides for word in ("--set", text))])
+    (name, _), *_ = MIXTURES[spec.data_mix]
+    start = f"DRY RUN: {spec.name} -> {tmp_path}/runs/{spec.name}\ngit "
+    assert (out := capsys.readouterr().out).startswith(start) and f"\nsets: {name}\n" in out
+
+
+def test_each_mixture_has_a_fine_tune() -> None:
+    assert {file.stem for file in FINE_TUNES} == MIXTURES.keys()
+
+
 def test_defaults_are_those_of_the_recorded_runs() -> None:
     """A run file may leave them out, so another default would silently change every such run."""
     assert make_spec() == EvalSpec(
@@ -87,17 +116,29 @@ def test_defaults_are_those_of_the_recorded_runs() -> None:
         save_videos=True,
         record_demos=False,
     )
-    assert VpVla(ckpt=CKPT) == VpVla(ckpt=CKPT, action_stride=1, aggregation="legacy", sam_refresh_every=1)
+    assert VpVla(ckpt=WEIGHTS) == VpVla(ckpt=WEIGHTS, action_stride=1, aggregation="legacy", sam_refresh_every=1)
     assert MimicVideo() == MimicVideo(weights=None, execute=5, denoising_steps=None)
     assert SELECTOR == replace(SELECTOR, share_first_look=False)
     moves = MoveSelector(planner=SELECTOR.planner, policy=SELECTOR.policy, model=ASM)
     assert moves == replace(moves, prompt="atomic")
+    data = {"name": "x", "data_mix": "vla_p", "data_root": Path("/d"), "vp_dir": Path("/v"), "ckpt": WEIGHTS}
+    sizes = {"max_steps": 20000, "warmup_steps": 1000, "batch_size": 16, "frozen_layers": 24, "loader_workers": 4}
+    assert TrainSpec(**data) == TrainSpec(**data, base_vlm=None, validation=None, **sizes)
 
 
 # Options that no committed run file uses, with the reason. This list may only shrink.
 UNUSED = {
     "EvalSpec.rgb_noise": "the study of camera noise is older than run files",
     "EvalSpec.episode_steps": "the end-to-end runs use it to save time",
+    # All seven recorded fine-tunes had the same settings. These are the ones that another host or data set needs.
+    "TrainSpec.base_vlm": "a host without the folder that the config.yaml of the checkpoint names",
+    "TrainSpec.batch_size": "a GPU with another size",
+    "TrainSpec.frozen_layers": "a GPU with another size",
+    "TrainSpec.loader_workers": "a host with other processors",
+    "TrainSpec.max_steps": "a data set of another size",
+    "TrainSpec.warmup_steps": "a fine-tune with fewer steps",
+    "TrainSpec.validation": "demonstrations that are set aside",
+    "Validation": "demonstrations that are set aside",
 }
 
 
@@ -110,7 +151,7 @@ def _reachable(tp: Any, found: list[type]) -> list[type]:
     return found
 
 
-def unused_options(specs: list[EvalSpec]) -> set[str]:
+def unused_options(tp: type, specs: list[Any]) -> set[str]:
     """Variants and values of a choice that never occur, and settings with a default that always have one value."""
     values: dict[Any, set[Any]] = defaultdict(set)
 
@@ -125,7 +166,7 @@ def unused_options(specs: list[EvalSpec]) -> set[str]:
     for spec in specs:
         collect(spec)
     unused = set()
-    for cls in _reachable(EvalSpec, []):
+    for cls in _reachable(tp, []):
         unused |= {cls.__name__} if not values[cls] else set()
         for field in fields(cls):
             name, seen = f"{cls.__name__}.{field.name}", values[cls, field.name]
@@ -138,11 +179,11 @@ def unused_options(specs: list[EvalSpec]) -> set[str]:
 
 
 def test_every_option_is_used_by_a_committed_run_file() -> None:
-    """The other gate, for settings that nobody reads, is in tests/test_runner.py."""
-    specs = [load_spec(file) for file in CONFIGS]
-    assert unused_options(specs) == UNUSED.keys()
+    """The other gate, for settings that nobody reads, is in tests/test_runner.py and tests/test_training_cli.py."""
+    specs, fine_tunes = [load_spec(file) for file in CONFIGS], [read_file(TrainSpec, file, []) for file in FINE_TUNES]
+    assert unused_options(EvalSpec, specs) | unused_options(TrainSpec, fine_tunes) == UNUSED.keys()
     without = [spec for spec in specs if not isinstance(spec.controller, MoveSelector)]
-    assert {"MoveSelector", "MoveSelector.prompt=episode"} <= unused_options(without)
+    assert {"MoveSelector", "MoveSelector.prompt=episode"} <= unused_options(EvalSpec, without)
 
 
 def load_spec(file: Path) -> EvalSpec:
@@ -196,7 +237,7 @@ def test_every_wrong_name_and_type_is_refused_by_its_place() -> None:
         (Planner(plan="rule"), "save_video=false", "Did you mean save_videos?"),
         # A setting of another variant
         (Planner(plan="rule"), "controller.action_stride=2", "It is a setting of VpVla"),
-        (VpVla(ckpt=CKPT), "controller.depth_noise=harsh", "It is a setting of Planner"),
+        (VpVla(ckpt=WEIGHTS), "controller.depth_noise=harsh", "It is a setting of Planner"),
         (MimicVideo(), "controller.sam_refresh_every=2", "It is a setting of VpVla"),
         (SELECTOR, "controller.prompt=episode", "It is a setting of MoveSelector"),
         (Planner(plan="rule"), "gpu=1", "There is no gpu. Known: name, controller, tasks, layouts,"),
@@ -214,7 +255,7 @@ def test_every_wrong_name_and_type_is_refused_by_its_place() -> None:
         ),
         (Planner(plan="rule"), "controller.plan=llm", 'controller.plan must be one of rule, vlm, not "llm"'),
         (Planner(plan="rule"), "episode_steps=many", 'episode_steps must be a whole number or null, not "many"'),
-        (VpVla(ckpt=CKPT), "controller.ckpt=", 'controller.ckpt must be a path, not ""'),
+        (VpVla(ckpt=WEIGHTS), "controller.ckpt=", 'controller.ckpt must be a path, not ""'),
         (Planner(plan="rule"), "layouts=paper", "layouts must be an object with kind PaperLayouts or IidLayouts, not"),
         (Planner(plan="rule"), 'controller={"plan": "rule"}', "controller.kind must be one of Planner, VpVla,"),
         (Planner(plan="rule"), 'controller={"kind": "VpVla"}', "VpVla needs controller.ckpt"),
@@ -279,7 +320,7 @@ def test_overrides_are_read_by_the_type_of_their_setting(tmp_path) -> None:
 
 
 def test_paths_start_at_the_repository_in_a_file_and_at_the_current_folder_in_an_override(tmp_path, monkeypatch) -> None:
-    spec = make_spec(MoveSelector(planner=Planner(plan="vlm"), policy=VpVla(ckpt=CKPT), model=ASM))
+    spec = make_spec(MoveSelector(planner=Planner(plan="vlm"), policy=VpVla(ckpt=WEIGHTS), model=ASM))
     data = json.loads(run_file(tmp_path, spec).read_text())
     data["controller"]["policy"]["ckpt"], data["controller"]["model"] = "models/a.pt", "~/asm.json"
     file = tmp_path / "relative.json"
@@ -338,8 +379,14 @@ NOVEL = {"tasks": suite_tasks("novel")}
             make_spec(replace(SELECTOR, planner=SECOND)),
             "completion='second_view' needs a Planner run with missing_depth",
         ),
-        (make_spec(VpVla(ckpt=CKPT, action_stride=8, aggregation="aligned")), "aggregation='aligned' averages 7 steps"),
-        (make_spec(VpVla(ckpt=CKPT, action_stride=8, aggregation="gripper")), "aggregation='gripper' averages 7 steps"),
+        (
+            make_spec(VpVla(ckpt=WEIGHTS, action_stride=8, aggregation="aligned")),
+            "aggregation='aligned' averages 7 steps",
+        ),
+        (
+            make_spec(VpVla(ckpt=WEIGHTS, action_stride=8, aggregation="gripper")),
+            "aggregation='gripper' averages 7 steps",
+        ),
         (
             make_spec(replace(SELECTOR, planner=Planner(plan="rule"), share_first_look=True)),
             "it needs plan='vlm' and a VpVla",
@@ -359,8 +406,8 @@ def test_a_run_that_breaks_a_rule_is_refused(tmp_path, spec, message) -> None:
     "spec",
     [
         make_spec(SECOND),
-        make_spec(VpVla(ckpt=CKPT, action_stride=7, aggregation="aligned")),
-        make_spec(VpVla(ckpt=CKPT, action_stride=8, aggregation="direct")),
+        make_spec(VpVla(ckpt=WEIGHTS, action_stride=7, aggregation="aligned")),
+        make_spec(VpVla(ckpt=WEIGHTS, action_stride=8, aggregation="direct")),
         make_spec(replace(SELECTOR, share_first_look=True)),
         make_spec(replace(SELECTOR, policy=MimicVideo())),
         make_spec(tasks=tuple(SUITES)),
@@ -378,8 +425,8 @@ def test_a_run_beside_each_rule_is_accepted(tmp_path, spec) -> None:
     ("controller", "setting"),
     [
         (Planner(plan="rule"), "controller.planning_time"),
-        (VpVla(ckpt=CKPT), "controller.action_stride"),
-        (VpVla(ckpt=CKPT), "controller.sam_refresh_every"),
+        (VpVla(ckpt=WEIGHTS), "controller.action_stride"),
+        (VpVla(ckpt=WEIGHTS), "controller.sam_refresh_every"),
         (MimicVideo(), "controller.execute"),
         (MimicVideo(), "controller.denoising_steps"),
         (Planner(plan="rule"), "layouts.episodes"),
@@ -426,102 +473,7 @@ def test_combinations_that_cannot_be_written_down() -> None:
             decode(EvalSpec, {"controller": {"kind": "Planner", "plan": "rule"}, **trials, **change})
 
 
-# ---- Who reads what ---------------------------------------------------------
-
-
-def test_the_base_modules_need_only_the_standard_library(tmp_path) -> None:
-    """Every environment imports them, and a server starts before it knows its packages."""
-    code = """
-import sys
-from pathlib import Path
-sys.path.insert(0, sys.argv[1])
-from vpvla import codec, machine, processes, provenance, spec, store
-from vpvla.sim import timing
-for file in sorted(Path(sys.argv[1], "configs").glob("*.json")):
-    run = codec.decode(spec.EvalSpec, codec.read_json(file), Path("/repo"))
-    assert codec.decode(spec.EvalSpec, codec.encode(spec.EvalSpec, run)) == run
-codec.load(spec.Manifest, Path(sys.argv[2]))
-"""
-    manifest = tmp_path / "run.json"
-    manifest.write_text(dump(Manifest, make_manifest(make_spec())))
-    subprocess.run([sys.executable, "-S", "-c", code, REPO_ROOT, manifest], check=True, cwd=tmp_path)
-
-
-# Files that may read the environment, with the reason. This list may only shrink.
-ENVIRONMENT = {
-    "vpvla/machine.py": "where this host keeps things",
-    "vpvla/runner/servers.py": "what a child inherits",
-    "vpvla/environment.py": "what the inspected interpreters inherit",
-    "vpvla/services/mimic_video.py": "the vendor's packages read their arguments from it",
-    "vpvla/controllers/motion.py": "the cache folder of the arm, until it moves to the store",
-    "starVLA/training/train_starvla_visual_prompt.py": "a switch of the tokenizers",
-}
-LAUNCHER = {
-    "machine",
-    "resolve",
-    "provenance",
-    "environment",
-    "runner.orchestrator",
-    "runner.servers",
-    "training.finetune",
-}
-
-
-def test_only_the_launcher_reads_the_environment_and_the_machine_file() -> None:
-    readers, importers = set(), defaultdict(set)
-    for file in (*(REPO_ROOT / "vpvla").rglob("*.py"), *(REPO_ROOT / "starVLA").rglob("*.py")):
-        name = file.relative_to(REPO_ROOT).as_posix()
-        for node in ast.walk(ast.parse(file.read_text())):
-            names = [getattr(node, key, None) for key in ("attr", "id")] + [a.name for a in getattr(node, "names", [])]
-            if {"environ", "environb", "getenv", "getenvb"} & {str(n) for n in names}:
-                readers.add(name)
-            if isinstance(node, ast.ImportFrom) and (node.module or "").startswith("vpvla"):
-                found = {f"{node.module}.{alias.name}" for alias in node.names} | {node.module}
-                importers[name] |= {module for module in LAUNCHER if f"vpvla.{module}" in found}
-    assert readers == ENVIRONMENT.keys()
-    launchers = {f"vpvla/{module.replace('.', '/')}.py" for module in LAUNCHER} | {"vpvla/__main__.py"}
-    assert {name for name, modules in importers.items() if modules} <= launchers
-
-
 # ---- The command line -------------------------------------------------------
-
-
-def documented_commands() -> list[tuple[str, list[str]]]:
-    """Every `vpvla eval`, `yilab.sh eval` and `gpu0.sh eval` in the documentation, with its file."""
-    found = []
-    for path in (REPO_ROOT / "README.md", *(REPO_ROOT / "docs").glob("*.md")):
-        text = path.read_text(encoding="utf-8").replace("\\\n", " ")
-        for command in re.findall(r"(?:vpvla|yilab\.sh|gpu0\.sh) eval ((?:--core )?configs/[^\n`]*)", text):
-            words = shlex.split(command, comments=True)
-            found.append((path.name, words[1:] if words[0] == "--core" else words))
-    return found
-
-
-def test_every_documented_evaluation_runs_as_a_preview(tmp_path, monkeypatch) -> None:
-    """Through the real command line. A resume finds a run that was stopped."""
-    kinds, options = set(), set()
-    monkeypatch.chdir(REPO_ROOT)
-    for i, (document, words) in enumerate(documented_commands()):
-        spec = read_spec(Path(words[0]), [words[at + 1] for at, word in enumerate(words) if word == "--set"])
-        folder = tmp_path / str(i) / spec.name
-        if "--resume" in words:
-            write_run(folder, make_manifest(spec), [])
-        command = [sys.executable, "-m", "vpvla", "eval", *words, *([] if "--dry-run" in words else ["--dry-run"])]
-        environment = {**os.environ, "RUNS_DIR": str(folder.parent), "VPVLA_OUTPUT_ROOT": ""}
-        run = subprocess.run(command, cwd=REPO_ROOT, env=environment, capture_output=True, text=True)
-        assert run.returncode == 0, f"{document}: {shlex.join(words)}\n{run.stderr}"
-        assert run.stdout.startswith(f"DRY RUN: {spec.name} ({type(spec.controller).__name__}) -> {folder}\n")
-        kinds |= {document, type(spec.controller).__name__}
-        options |= {word for word in words if word.startswith("--")}
-        if spec.planner and spec.planner.depth_noise != "none":
-            kinds.add("noise")
-    assert kinds == {
-        "README.md",
-        "yilab.md",
-        "noise",
-        *(cls.__name__ for cls in get_args(_types(EvalSpec)["controller"])),
-    } - {"Idle"}
-    assert options == {"--dry-run", "--resume", "--set", "--gpu"}
 
 
 def test_the_launch_options_reach_the_launcher(tmp_path, monkeypatch) -> None:
@@ -544,7 +496,7 @@ def test_the_launch_options_reach_the_launcher(tmp_path, monkeypatch) -> None:
     assert given == {"gpu": 2, "resume": True, "episode_range": (3, 5), "dry_run": True}
 
 
-@pytest.mark.parametrize("option", ["--name=x", "--controller=planner", "--dry", "--config=a.json", "--workers=2"])
+@pytest.mark.parametrize("option", ["--name=x", "--controller=planner", "--dry", "--workers=2"])
 def test_there_are_no_other_options(tmp_path, capsys, option) -> None:
     with pytest.raises(SystemExit) as stopped:
         main(["eval", str(run_file(tmp_path, make_spec())), "--dry-run", option])

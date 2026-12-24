@@ -18,9 +18,9 @@ from .cache import LruCache, image_digest
 from .rpc import ServiceClient, enable_tf32, serve, service_args
 
 
-def state_to_result(state: dict[str, Any], mask_threshold: float) -> dict[str, Any]:
+def state_to_result(state: dict[str, Any]) -> dict[str, Any]:
     """Convert a Sam3Processor inference state into the server reply format."""
-    masks = (state["masks_logits"] > mask_threshold).squeeze(1)
+    masks = (state["masks_logits"] > 0.5).squeeze(1)
     return {
         "masks": masks.cpu().numpy().astype(np.uint8),
         "boxes": state["boxes"].float().cpu().numpy().astype(np.float32),
@@ -122,14 +122,10 @@ class SAM31Model:
             image_digest(image), lambda: self.processor.set_image(Image.fromarray(image).convert("RGB"))
         )
 
-    def segment(
-        self, image: np.ndarray, text_prompt: str, threshold: float = 0.5, mask_threshold: float = 0.5
-    ) -> dict[str, Any]:
-        return self.segment_many(image, [text_prompt], threshold, mask_threshold)[0]
+    def segment(self, image: np.ndarray, text_prompt: str, threshold: float = 0.5) -> dict[str, Any]:
+        return self.segment_many(image, [text_prompt], threshold)[0]
 
-    def segment_many(
-        self, image: np.ndarray, text_prompts: list[str], threshold: float = 0.5, mask_threshold: float = 0.5
-    ) -> list[dict[str, Any]]:
+    def segment_many(self, image: np.ndarray, text_prompts: list[str], threshold: float = 0.5) -> list[dict[str, Any]]:
         import torch
 
         self.processor.confidence_threshold = threshold
@@ -138,26 +134,15 @@ class SAM31Model:
             state = self._image_state(image)
             for prompt in text_prompts:
                 self.processor.reset_all_prompts(state)
-                results.append(
-                    state_to_result(self.processor.set_text_prompt(prompt=prompt, state=state), mask_threshold)
-                )
+                results.append(state_to_result(self.processor.set_text_prompt(prompt=prompt, state=state)))
         return results
 
 
-def make_sam_handler(model: Any):
-    """Build an RPC request handler wrapping any object implementing segment() / segment_many()."""
+def make_sam_handler(model: Any) -> Callable[[dict[str, Any]], dict[str, Any]]:
+    """Answer (image, text prompts, threshold) with the masks, boxes and scores for each prompt."""
 
     def handle(req: dict[str, Any]) -> dict[str, Any]:
-        image = req.get("image")
-        if image is None:
-            raise ValueError("Missing 'image' in SAM request")
-        threshold, mask_threshold = float(req.get("threshold", 0.5)), float(req.get("mask_threshold", 0.5))
-        prompts = req.get("text_prompts")
-        if prompts is not None:
-            return {
-                "results": model.segment_many(image, list(prompts), threshold=threshold, mask_threshold=mask_threshold)
-            }
-        return model.segment(image, str(req.get("text_prompt", "")), threshold=threshold, mask_threshold=mask_threshold)
+        return {"results": model.segment_many(req["image"], req["text_prompts"], req["threshold"])}
 
     return handle
 
@@ -166,31 +151,13 @@ class SAMClient(ServiceClient):
     """Thin RPC client for SAM 3.1 segmentation."""
 
     KIND = "sam"
-    model_name = "SAM31Model"  # as in the records
 
-    def segment(
-        self, image: np.ndarray, text_prompt: str, threshold: float = 0.5, mask_threshold: float = 0.5
-    ) -> dict[str, Any]:
-        return self._rpc.call(
-            {
-                "image": np.ascontiguousarray(image),
-                "text_prompt": text_prompt,
-                "threshold": threshold,
-                "mask_threshold": mask_threshold,
-            }
-        )
+    def segment(self, image: np.ndarray, text_prompt: str, threshold: float = 0.5) -> dict[str, Any]:
+        return self.segment_many(image, [text_prompt], threshold)[0]
 
-    def segment_many(
-        self, image: np.ndarray, text_prompts: list[str], threshold: float = 0.5, mask_threshold: float = 0.5
-    ) -> list[dict[str, Any]]:
-        return self._rpc.call(
-            {
-                "image": np.ascontiguousarray(image),
-                "text_prompts": list(text_prompts),
-                "threshold": threshold,
-                "mask_threshold": mask_threshold,
-            }
-        )["results"]
+    def segment_many(self, image: np.ndarray, text_prompts: list[str], threshold: float = 0.5) -> list[dict[str, Any]]:
+        request = {"image": np.ascontiguousarray(image), "text_prompts": text_prompts, "threshold": threshold}
+        return self._rpc.call(request)["results"]
 
 
 def main() -> None:

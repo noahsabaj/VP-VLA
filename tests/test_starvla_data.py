@@ -12,6 +12,7 @@ import json
 import multiprocessing
 import os
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -417,12 +418,8 @@ def test_every_rank_gets_the_same_step_list_or_failure(dataset, readable):
         )
 
 
-def test_unknown_and_ineffective_options_are_reported(dataset):
+def test_an_option_without_effect_is_reported(dataset):
     data = _build(dataset)
-    with pytest.raises(TypeError, match="balance_trajectory_weights"):
-        type(data)([(data.datasets[0], 1.0)], "train", CHUNK, balance_trajectory_weights=True)
-    with pytest.raises(TypeError, match="delete_pause_frame"):
-        type(data.datasets[0])(dataset, "pyav", dataset / "store", delete_pause_frame=True)
     with pytest.warns(UserWarning, match="delete_pause_frame has no effect"):
         assert _steps(_build(dataset, delete_pause_frame=True)) == _steps(data)
 
@@ -454,8 +451,10 @@ def test_validation_batch_uses_the_training_horizon_and_training_statistics(data
     config.trainer.validation_root = str(held_out / "data")
     config.trainer.validation_vp_dir = str(held_out / "prompts")
     train = build_dataloader(config, 8).dataset
+    train.action_range = SimpleNamespace(normalize=lambda chunk: np.full_like(chunk, 0.25))
     batch = validation_batch(config, train)
     assert [example["action"].shape for example in batch] == [(8, 7)] * 4
+    assert all((example["action"] == 0.25).all() for example in batch)
     _prompt_file(held_out, 0).unlink()
     config.datasets.vla_data.allow_missing_visual_prompts = True
     with pytest.raises(FileNotFoundError, match="1 of 1 visual prompts missing"):

@@ -66,7 +66,7 @@ print(json.dumps(result,sort_keys=True))
 def inspect_python(executable: Path) -> dict[str, str]:
     if not shutil.which(executable):
         return {}
-    env = dict(os.environ, CUDA_VISIBLE_DEVICES="")
+    env = dict(os.environ, CUDA_VISIBLE_DEVICES="")  # noqa: TID251 - what the inspected interpreter inherits
     process = subprocess.run(
         [executable, "-B", "-c", INSPECT, *PACKAGES], text=True, capture_output=True, env=env, check=True, timeout=45
     )

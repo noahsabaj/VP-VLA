@@ -1,9 +1,4 @@
-"""Composable Run loader, paired statistical comparisons, Holm families, and offline ASM scoring.
-
-Replaces the 18 one-off legacy `score_*.py` scripts: everyday comparisons run from the CLI
-(`vpvla summarize`, `vpvla compare`), while formal pre-registered studies take ~40 lines on
-top of `Run`, `compare_runs` and `offline_asm_eval`.
-"""
+"""Load runs, summarize them, compare two of them on their matched trials, and score a selector offline."""
 
 from __future__ import annotations
 
@@ -30,7 +25,7 @@ _TRIALS = ("name", "tasks", "layouts", "execution", "save_videos", "record_demos
 
 
 class Run:
-    """In-memory view of one unified run directory (`run.json` + `episodes.jsonl`)."""
+    """In-memory view of one run directory (`run.json` + `episodes.jsonl`)."""
 
     def __init__(self, path: str | Path, manifest: Manifest | None, records: list[EpisodeRecord]) -> None:
         self.path = Path(path)
@@ -152,7 +147,6 @@ def compare_arms(
     base_name: str = "base",
     unit_mode: UnitMode = "episode",
     draws: int = 10000,
-    seed: int = 0,
 ) -> PairComparison:
     """Compare two outcome dicts `{(task, episode_id): success_float}` with exact sign-flip + bootstrap CI.
 
@@ -166,11 +160,11 @@ def compare_arms(
     d = y_new - y_base
     if unit_mode == "episode":
         strata = np.array([k[0] for k in keys])
-        lo, hi = bootstrap_interval(d, strata, draws=draws, seed=seed)
+        lo, hi = bootstrap_interval(d, strata, draws=draws)
         per = d
     else:
         units = np.array([str(k[1]) for k in keys])
-        lo, hi = cluster_bootstrap_interval(d, units, draws=draws, seed=seed)
+        lo, hi = cluster_bootstrap_interval(d, units, draws=draws)
         per = unit_sums(d, units)
     p = sign_flip(per, scale=1)
     return PairComparison(
@@ -227,10 +221,8 @@ def compare_runs(
     new_run: Run,
     base_run: Run,
     *,
-    label: str | None = None,
     unit_mode: UnitMode = "episode",
     draws: int = 10000,
-    seed: int = 0,
     allow_partial: bool = False,
     exploratory: bool = False,
 ) -> PairComparison:
@@ -266,12 +258,11 @@ def compare_runs(
     comparison = compare_arms(
         new_map,
         base_map,
-        label=label or f"{new_run.name} vs {base_run.name}",
+        label=f"{new_run.name} vs {base_run.name}",
         new_name=new_run.name,
         base_name=base_run.name,
         unit_mode=unit_mode,
         draws=draws,
-        seed=seed,
     )
     return replace(comparison, n_dropped=dropped, exploratory=tuple(found) if exploratory else None)
 

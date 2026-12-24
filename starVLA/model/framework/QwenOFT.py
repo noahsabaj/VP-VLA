@@ -25,7 +25,7 @@ def as_pil(view: Any) -> Image.Image:
 class Qwenvl_OFT(baseframework):
     """Predict continuous future action chunks conditioned on visual-prompted images and language."""
 
-    def __init__(self, config: Any = None, **kwargs) -> None:
+    def __init__(self, config: Any) -> None:
         super().__init__()
         self.config = config
         self.qwen_vl_interface = get_vlm_model(config=self.config)
@@ -44,7 +44,7 @@ class Qwenvl_OFT(baseframework):
         suffix = f" Please predict the next {self.chunk_len} robot actions: <action>{tokens}<action>."
         return [inst + suffix for inst in instructions]
 
-    def forward(self, examples: list[dict] | None = None, **kwargs) -> dict[str, torch.Tensor]:
+    def forward(self, examples: list[dict]) -> dict[str, torch.Tensor]:
         batch_images = [ex["image"] for ex in examples]
         instructions = self._append_action_suffix([ex["lang"] for ex in examples])
         actions = [ex["action"] for ex in examples]
@@ -62,9 +62,7 @@ class Qwenvl_OFT(baseframework):
             last_hidden = qwenvl_outputs.hidden_states[-1]
 
         with torch.autocast("cuda", dtype=torch.float32):
-            queries = self._gather_action_token_embeddings(
-                last_hidden, qwen_inputs.get("input_ids"), self.action_token_id
-            )
+            queries = self._gather_action_token_embeddings(last_hidden, qwen_inputs.get("input_ids"))
             pred_actions = self.action_model.predict_action(queries)
             target = torch.tensor(np.array(actions), device=pred_actions.device, dtype=pred_actions.dtype)
             if target.shape[1] != self.chunk_len:
@@ -74,46 +72,32 @@ class Qwenvl_OFT(baseframework):
         return {"action_loss": action_loss}
 
     @torch.inference_mode()
-    def predict_action(self, examples: list[dict] | None = None, **kwargs: str) -> dict[str, np.ndarray]:
+    def predict_action(self, examples: list[dict]) -> dict[str, np.ndarray]:
         batch_images = [[as_pil(view) for view in ex["image"]] for ex in examples]
         instructions = self._append_action_suffix([ex["lang"] for ex in examples])
 
         qwen_inputs = self.qwen_vl_interface.build_qwenvl_inputs(images=batch_images, instructions=instructions)
         with torch.autocast("cuda", dtype=torch.bfloat16):
-            try:
-                qwenvl_outputs = self.qwen_vl_interface(
-                    **qwen_inputs,
-                    use_cache=False,
-                    logits_to_keep=1,
-                    output_attentions=False,
-                    output_hidden_states=True,
-                    return_dict=True,
-                )
-            except TypeError:
-                qwenvl_outputs = self.qwen_vl_interface(
-                    **qwen_inputs, use_cache=False, output_attentions=False, output_hidden_states=True, return_dict=True
-                )
+            qwenvl_outputs = self.qwen_vl_interface(
+                **qwen_inputs,
+                use_cache=False,
+                logits_to_keep=1,
+                output_attentions=False,
+                output_hidden_states=True,
+                return_dict=True,
+            )
             last_hidden = qwenvl_outputs.hidden_states[-1]
 
         with torch.autocast("cuda", dtype=torch.float32):
-            queries = self._gather_action_token_embeddings(
-                last_hidden, qwen_inputs.get("input_ids"), self.action_token_id
-            )
+            queries = self._gather_action_token_embeddings(last_hidden, qwen_inputs.get("input_ids"))
             pred_actions = self.action_model.predict_action(queries)
 
         return {"normalized_actions": pred_actions.detach().float().cpu().numpy()}
 
-    def _gather_action_token_embeddings(
-        self, last_hidden: torch.Tensor, input_ids: torch.Tensor, action_token_id=None
-    ) -> torch.Tensor:
-        if action_token_id is None:
-            raise ValueError("action_token_id cannot be None")
+    def _gather_action_token_embeddings(self, last_hidden: torch.Tensor, input_ids: torch.Tensor) -> torch.Tensor:
         device = input_ids.device
         B, L, H = last_hidden.shape
-        if isinstance(action_token_id, (list, tuple, set)):
-            mask = torch.isin(input_ids, torch.tensor(list(action_token_id), device=device, dtype=input_ids.dtype))
-        else:
-            mask = input_ids == action_token_id
+        mask = input_ids == self.action_token_id
 
         counts = mask.sum(dim=1)
         if (counts < self.chunk_len).any():

@@ -1,4 +1,4 @@
-"""Demonstration recording (including measured finger positions) and unified demo discovery/filtering.
+"""Demonstration recording (including measured finger positions) and demo discovery/filtering.
 
 Labels follow `vpvla.policy_io`.
 """
@@ -149,7 +149,7 @@ class DemoRecorder:
         return out
 
 
-# ---- Unified discovery & generic filtering/sampling -------------------------
+# ---- Discovery & generic filtering/sampling -------------------------
 
 
 @dataclass(frozen=True)

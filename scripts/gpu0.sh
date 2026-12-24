@@ -45,24 +45,16 @@ if [[ "${1:-}" == environment ]]; then
     export CUDA_VISIBLE_DEVICES=""
     exec "$SIMPLER_PYTHON" -m vpvla.environment "$@"
 fi
-if [[ "${1:-}" == eval ]]; then
-    for option in "$@"; do
-        if [[ "$option" == --dry-run ]]; then  # a preview needs no GPU and no lock
-            export CUDA_VISIBLE_DEVICES=""
-            exec "$SIMPLER_PYTHON" -m vpvla "$@"
-        fi
-    done
+if [[ "${1:-}" != eval && "${1:-}" != finetune ]]; then
+    echo 'Usage: scripts/gpu0.sh {environment|eval|finetune} [arguments]' >&2; exit 2
 fi
+for option in "$@"; do
+    if [[ "$option" == --dry-run ]]; then  # a preview needs no GPU and no lock
+        export CUDA_VISIBLE_DEVICES=""
+        exec "$SIMPLER_PYTHON" -m vpvla "$@"
+    fi
+done
 mkdir -p "$queue/paper" "$TMPDIR"
-
-# The launchers start each child through Landlock. Around a launcher it would hide the
-# forbidden device from the guards of its children, which must find it to block it.
-case "${1:-}" in
-    eval) command=("$SIMPLER_PYTHON" -m vpvla eval) ;;
-    finetune) command=("$SIMPLER_PYTHON" -m vpvla finetune) ;;
-    *) echo 'Usage: scripts/gpu0.sh {environment|eval|finetune} [arguments]' >&2; exit 2 ;;
-esac
-shift
 
 check_stop() {
     for stop in "$queue/STOP" "$queue/paper/STOP" "$runs/STOP"; do
@@ -90,4 +82,6 @@ head=$(git rev-parse HEAD)
 echo "$(date -u) $head $PWD"
 "$SIMPLER_PYTHON" -m vpvla.gpu_guard "$OFF_LIMITS_GPUS"
 check_stop
-"${command[@]}" "$@" 8>&- 9>&-
+# The launchers start each child through Landlock. Around a launcher it would hide the
+# forbidden device from the guards of its children, which must find it to block it.
+"$SIMPLER_PYTHON" -m vpvla "$@" 8>&- 9>&-

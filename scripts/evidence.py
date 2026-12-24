@@ -140,7 +140,8 @@ def verify(studies: dict) -> list[str]:
                 archive = subprocess.run(["git", "-C", str(ROOT), "archive", commit], check=True, capture_output=True)
                 subprocess.run(["tar", "-x", "-C", str(tree)], input=archive.stdout, check=True)
             # The pinned packages must win over an installed vpvla, also for scripts that are started by path.
-            env = {**os.environ, "PYTHONPATH": str(tree), "PYTHONDONTWRITEBYTECODE": "1", "OPENBLAS_NUM_THREADS": "1"}
+            env = {"PYTHONPATH": str(tree), "PYTHONDONTWRITEBYTECODE": "1", "OPENBLAS_NUM_THREADS": "1"}
+            env = {**os.environ, **env}  # noqa: TID251 - what the pinned command inherits
             program, *args = shlex.split(command)
             if program != "python":
                 raise ValueError(f"Verification commands start with python: {command}")

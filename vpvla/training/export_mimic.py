@@ -1,8 +1,4 @@
-"""Export recorded demonstrations into mimic-video `.safetensors` episodes with cached T5 embeddings.
-
-Folded from the `mimic-video-train` branch and unified on top of `vpvla.training.demos`
-(`discover_demos`, `filter_demos`).
-"""
+"""Export recorded demonstrations into mimic-video `.safetensors` episodes with cached T5 embeddings."""
 
 from __future__ import annotations
 

@@ -39,7 +39,7 @@ class Machine:
     off_limits_gpus: tuple[int, ...] = ()
 
     @classmethod
-    def load(cls, file: Path | None = None, env: Mapping[str, str] = os.environ) -> Machine:
+    def load(cls, file: Path | None = None, env: Mapping[str, str] = os.environ) -> Machine:  # noqa: TID251 - its place
         file = file or (Path(env["VPVLA_MACHINE_CONFIG"]) if env.get("VPVLA_MACHINE_CONFIG") else None)
         data = read_json(file) if file else {}
         for setting in fields(cls):

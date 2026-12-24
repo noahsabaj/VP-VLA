@@ -1,6 +1,6 @@
 """The checks that a fine-tune must pass on real training steps before it may start.
 
-`vpvla finetune` starts the trainer twice with the same arguments. The first process also gets `--contract`. It builds
+`vpvla finetune` starts the trainer twice with the same config.yaml. The first process also gets `--contract`. It builds
 the model, engine, optimizer, scheduler and loader as training does, takes three real `_train_step`s, runs the checks
 below, writes contract.json into the run folder and exits. The second process trains, and it refuses to start without a
 passed contract.json for the same config and the same code.
@@ -56,7 +56,7 @@ def config_digest(cfg) -> str:
 
 
 def _path(cfg) -> Path:
-    return Path(cfg.run_root_dir) / cfg.run_id / "contract.json"
+    return Path(cfg.output_dir) / "contract.json"
 
 
 def _sources() -> dict[str, str]:
@@ -135,21 +135,18 @@ def _prefixes(paths: str | None) -> tuple[str, ...]:
 
 def _check_weights(trainer, failures) -> dict:
     """The model starts from the weights of the declared checkpoint. The first values of each tensor tell."""
-    cfg = trainer.config.trainer
-    if not (path := cfg.get("pretrained_checkpoint")):
+    if not (path := trainer.config.trainer.get("pretrained_checkpoint")):
         return {"checkpoint": None}
     saved = torch.load(path, map_location="cpu", mmap=True)
-    parts = _prefixes(cfg.get("reload_modules"))
-    names = [name for name in saved if not parts or name.startswith(parts)]
     held = trainer.accelerator.unwrap_model(trainer.model).state_dict()
     other = []
-    for name in names:
+    for name, value in saved.items():
         found = held[name].flatten()[:PROBED_VALUES].cpu()
-        if not torch.equal(found, saved[name].flatten()[:PROBED_VALUES].to(found.dtype)):
+        if not torch.equal(found, value.flatten()[:PROBED_VALUES].to(found.dtype)):
             other.append(name)
-    if other or not names:
-        failures.append(f"{len(other)} of {len(names)} tensors do not come from {path}: {other[:3]}")
-    return {"checkpoint": str(path), "tensors": len(names)}
+    if other:
+        failures.append(f"{len(other)} of {len(saved)} tensors do not come from {path}: {other[:3]}")
+    return {"checkpoint": str(path), "tensors": len(saved)}
 
 
 def _sample_keys(dataset, indices) -> list[tuple]:

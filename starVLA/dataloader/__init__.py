@@ -14,10 +14,7 @@ def build_dataloader(cfg, chunk_len: int):
     from starVLA.dataloader.visual_prompt_datasets import collate_fn, get_vla_dataset
 
     data_cfg = cfg.datasets.vla_data
-    try:
-        num_workers = int(data_cfg.get("num_workers", 4))
-    except (AttributeError, TypeError):
-        num_workers = 4
+    num_workers = int(data_cfg.num_workers)
     dataset = get_vla_dataset(data_cfg, chunk_len, seed=int(cfg.get("seed", 42)))
     dl = DataLoader(
         dataset,

@@ -1,4 +1,4 @@
-"""Tests for vpvla v2 foundation: scenes, noise, instructions, machine file, schema, and timing."""
+"""Tests of the foundation: scenes, noise, instructions, machine file, schema, and timing."""
 
 from __future__ import annotations
 
@@ -207,8 +207,6 @@ def test_every_machine_setting_has_a_variable(tmp_path) -> None:
     assert Machine.load(file, env={"SIMPLERENV_PATH": "sim"}) == Machine(
         runs_dir=REPO_ROOT / "out", simplerenv_path=REPO_ROOT / "sim"
     )
-    for removed in ("CKPT", "SAM3_PYTHON", "HF_HUB_CACHE"):
-        assert Machine.load(env={removed: "/x"}) == Machine()
 
 
 @pytest.mark.parametrize(
@@ -216,7 +214,6 @@ def test_every_machine_setting_has_a_variable(tmp_path) -> None:
     [
         ('{"off_limit_gpus": [1]}', "There is no off_limit_gpus. Did you mean off_limits_gpus?"),
         ('{"SIMPLER_PYTHON": "/p"}', "There is no SIMPLER_PYTHON. "),
-        ('{"default_ckpt": "/p"}', "There is no default_ckpt. "),
         ('{"off_limits_gpus": ["one"]}', 'off_limits_gpus[0] must be a whole number, not "one"'),
         ('{"off_limits_gpus": 0}', "off_limits_gpus must be a list, not 0"),
         ('{"runs_dir": "/a", "runs_dir": "/b"}', "runs_dir is given twice"),
@@ -280,7 +277,7 @@ def test_model_meter(monkeypatch) -> None:
 
 def test_only_the_two_python_packages_are_installed() -> None:
     project = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text())
-    assert "pyyaml" in project["project"]["dependencies"]  # finetune reads its accelerate config without any extra
+    assert "omegaconf" in project["project"]["dependencies"]  # both launchers read the config.yaml of a checkpoint
     config = project["tool"]["setuptools"]
     find = config["packages"]["find"]
     # setuptools treats every folder as a namespace package and compares its dotted name with these patterns.

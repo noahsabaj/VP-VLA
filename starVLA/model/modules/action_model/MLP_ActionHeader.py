@@ -82,9 +82,6 @@ class L1RegressionActionHead(nn.Module):
         actions = x.view(batch_size, chunk_len, self.action_dim)
         return actions
 
-    def forward(self, actions_hidden_states):
-        return self.predict_action(actions_hidden_states)
-
 
 def get_action_model(config):
     """Build the L1 regression head from `config.framework.action_model`."""

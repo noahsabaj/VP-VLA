@@ -8,6 +8,3 @@ def build_framework(cfg):
     from starVLA.model.framework.QwenOFT import Qwenvl_OFT
 
     return Qwenvl_OFT(cfg)
-
-
-__all__ = ["build_framework"]

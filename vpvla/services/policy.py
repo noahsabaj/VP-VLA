@@ -1,4 +1,4 @@
-"""Unified dynamic-batching QwenOFT / starVLA policy RPC server."""
+"""VP-VLA policy server, which answers the waiting requests of several workers in one batch, and its client."""
 
 from __future__ import annotations
 
@@ -13,75 +13,17 @@ from vpvla.processes import exit_with_launcher
 
 from .rpc import ServiceClient, enable_tf32, serve, service_args
 
-_META_KEYS = frozenset({"type", "request_id"})
-
-
-def _parse(req: dict[str, Any]) -> tuple[list[dict[str, Any]], dict[str, Any]]:
-    """Split an inference request into its examples and the other `predict_action` arguments."""
-    mtype = req.get("type", "infer")
-    if mtype not in ("infer", "predict_action"):
-        raise ValueError(f"Unsupported policy RPC type: {mtype!r}")
-    examples = req.get("examples")
-    if not isinstance(examples, list) or not examples:
-        raise ValueError("A policy request needs a non-empty 'examples' list")
-    return examples, {k: v for k, v in req.items() if k not in _META_KEYS and k != "examples"}
-
-
-def _compat_key(kwargs: dict[str, Any]) -> tuple[tuple[str, Any], ...]:
-    return tuple(
-        (k, v if isinstance(v, (bool, int, float, str, type(None))) else repr(v)) for k, v in sorted(kwargs.items())
-    )
-
-
-def _ok_reply(data: dict[str, Any]) -> dict[str, Any]:
-    return {"status": "ok", "ok": True, "type": "inference_result", "data": data}
-
 
 def make_policy_handlers(
     policy: Any,
 ) -> tuple[Callable[[dict[str, Any]], dict[str, Any]], Callable[[list[dict[str, Any]]], list[dict[str, Any]]]]:
-    """Build `(handle_one, handle_batch)` RPC handlers wrapping a starVLA policy."""
+    """Answer one request, or a list of them in one batch, with the normalized actions for its example."""
 
     def handle_batch(reqs: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        results: list[dict[str, Any] | None] = [None] * len(reqs)
-        groups: dict[tuple[tuple[str, Any], ...], list[tuple[int, list[dict[str, Any]], dict[str, Any]]]] = {}
-        for idx, req in enumerate(reqs):
-            examples, kw = _parse(req)
-            groups.setdefault(_compat_key(kw), []).append((idx, examples, kw))
+        actions = policy.predict_action(examples=[req["example"] for req in reqs])["normalized_actions"]
+        return [{"normalized_actions": chunk} for chunk in actions]
 
-        for entries in groups.values():
-            if len(entries) == 1:
-                idx, examples, kw = entries[0]
-                results[idx] = _ok_reply(policy.predict_action(examples=examples, **kw))
-                continue
-
-            flat_examples: list[dict[str, Any]] = []
-            spans: list[tuple[int, int, int]] = []
-            for idx, examples, _ in entries:
-                start = len(flat_examples)
-                flat_examples.extend(examples)
-                spans.append((idx, start, len(flat_examples)))
-
-            batch_out = policy.predict_action(examples=flat_examples, **entries[0][2])
-            norm_actions = batch_out["normalized_actions"]
-            extra = {k: v for k, v in batch_out.items() if k != "normalized_actions"}
-            for idx, start, end in spans:
-                sliced: dict[str, Any] = {"normalized_actions": np.ascontiguousarray(norm_actions[start:end])}
-                for k, v in extra.items():
-                    sliced[k] = (
-                        np.ascontiguousarray(v[start:end])
-                        if isinstance(v, np.ndarray) and v.shape[:1] == (len(flat_examples),)
-                        else v
-                    )
-                results[idx] = _ok_reply(sliced)
-
-        assert all(r is not None for r in results)
-        return results
-
-    def handle_one(req: dict[str, Any]) -> dict[str, Any]:
-        return handle_batch([req])[0]
-
-    return handle_one, handle_batch
+    return lambda req: handle_batch([req])[0], handle_batch
 
 
 def _compile_vla(vla: Any, max_batch_size: int) -> None:
@@ -112,7 +54,7 @@ class PolicyClient(ServiceClient):
 
     def predict(self, example: dict[str, Any]) -> np.ndarray:
         """Normalized actions (steps, 7) for what `vpvla.policy_io.policy_input` returns."""
-        return self._rpc.call({"examples": [example]})["data"]["normalized_actions"][0]
+        return self._rpc.call({"example": example})["normalized_actions"]
 
 
 def main() -> None:

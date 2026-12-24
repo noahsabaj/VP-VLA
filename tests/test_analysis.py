@@ -13,13 +13,8 @@ import pytest
 from helpers import make_manifest, make_spec, make_trial, write_run
 
 from vpvla.__main__ import main
-from vpvla.analysis import (
-    Run,
-    compare_runs,
-    offline_asm_eval,
-    sign_flip,
-)
-from vpvla.analysis.compare import confounds
+from vpvla.analysis.compare import Run, compare_runs, confounds, offline_asm_eval
+from vpvla.analysis.stats import sign_flip
 from vpvla.controllers.selector import fit_two_model
 from vpvla.spec import (
     EpisodeSelector,

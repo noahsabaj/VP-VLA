@@ -97,10 +97,13 @@ def extract_frame(env: Any, raw_obs: dict[str, Any], step: int, last: Executed |
     )
 
 
-def side_pose(world_from_cv: np.ndarray, offset_m: float = 0.07):
-    """Parallel optical axes. SAPIEN uses forward/left/up and the RGB-D camera uses right/down/forward."""
+def side_pose(world_from_cv: np.ndarray):
+    """The pose of a camera 7 cm beside this one, with parallel optical axes.
+
+    SAPIEN uses forward/left/up and the RGB-D camera uses right/down/forward.
+    """
     cv = np.array(world_from_cv, dtype=float, copy=True)
-    cv[:3, 3] += cv[:3, 0] * offset_m
+    cv[:3, 3] += cv[:3, 0] * 0.07
     cv_from_sapien = np.array([[0, -1, 0, 0], [0, 0, -1, 0], [1, 0, 0, 0], [0, 0, 0, 1]], dtype=float)
     return cv, mat_to_pose(cv @ cv_from_sapien)
 

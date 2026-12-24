@@ -1,9 +1,4 @@
-"""Unified on-disk run schema: `run.json` (manifest) and `episodes.jsonl` (per-episode records).
-
-Replaces the 4 separate legacy JSONL schemas (episode_costs.jsonl, planner_stats.jsonl,
-agent_stats.jsonl, frames.jsonl) and .mp4-filename outcome parsing with one self-contained,
-schema-versioned format per run directory.
-"""
+"""A run on disk: `run.json` (its manifest) and `episodes.jsonl` (one record for each episode)."""
 
 from __future__ import annotations
 
@@ -31,7 +26,7 @@ def task_from_episode_key(key: str) -> str:
 
 @dataclass
 class EpisodeRecord:
-    """Unified per-episode record written as one JSON line to `<run_dir>/episodes.jsonl`."""
+    """One episode, written as one JSON line to `<run_dir>/episodes.jsonl`."""
 
     episode_key: str
     task: str
@@ -133,7 +128,7 @@ def matched_keys(
     """Pair identical physical trials, never just matching indices from different layout seeds.
 
     An instruction intervention is allowed for a general comparison. Training and replay
-    require the same prompt when both logs include it. Some legacy exports omit prompts.
+    require the same prompt, unless one of the logs has none.
     """
     if not allow_partial and left.keys() != right.keys():
         raise ValueError(

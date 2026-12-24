@@ -143,9 +143,6 @@ class LeRobotSingleDataset(Dataset):
     def __len__(self) -> int:
         return len(self.all_steps)
 
-    def __str__(self) -> str:
-        return f"{self.dataset_name} ({len(self)} steps)"
-
     def episode_length(self, trajectory_id: int) -> int:
         return int(self.trajectory_lengths[self._traj_id_to_idx[int(trajectory_id)]])
 
@@ -179,13 +176,7 @@ class LeRobotSingleDataset(Dataset):
 class LeRobotMixtureDataset(Dataset):
     """Weighted mixture of LeRobotSingleDatasets with merged normalization statistics."""
 
-    def __init__(
-        self,
-        data_mixture: Sequence[tuple[LeRobotSingleDataset, float]],
-        mode: str,
-        balance_dataset_weights: bool = True,
-        seed: int = 42,
-    ):
+    def __init__(self, data_mixture: Sequence[tuple[LeRobotSingleDataset, float]], mode: str, seed: int):
         pairs = [(d, w) for d, w in data_mixture if len(d) > 0]
         if not pairs:
             raise ValueError("No valid datasets found in the mixture. All datasets are empty.")
@@ -194,8 +185,7 @@ class LeRobotMixtureDataset(Dataset):
         self.seed, self.mode = seed, mode
         self.dataset_lengths = np.array([len(d) for d in self.datasets])
 
-        w = raw_weights * self.dataset_lengths if balance_dataset_weights else raw_weights.copy()
-        w = np.maximum(w, 1e-8)
+        w = np.maximum(raw_weights, 1e-8)
         self.dataset_sampling_weights = (
             np.ones(len(self.datasets)) / len(self.datasets) if (w.sum() == 0 or np.isnan(w.sum())) else w / w.sum()
         )
@@ -206,17 +196,6 @@ class LeRobotMixtureDataset(Dataset):
             name: self._overall_statistics([ds.statistics[name] for ds in self.datasets]) for name in _COLUMNS
         }
         self.action_range = ActionRange.of(self.statistics["action"])
-
-    def __str__(self) -> str:
-        return json.dumps(
-            {
-                "Mixture dataset": [
-                    {"Dataset": str(d), "Sampling weight": float(w)}
-                    for d, w in zip(self.datasets, self.dataset_sampling_weights, strict=True)
-                ]
-            },
-            indent=2,
-        )
 
     def set_epoch(self, epoch: int) -> None:
         self.epoch = epoch

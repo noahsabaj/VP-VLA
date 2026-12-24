@@ -91,22 +91,13 @@ class VisualPromptOverlay:
 
 
 def detect_visual_prompt(
-    sam_client: Any,
-    image: np.ndarray,
-    grasp_object: str,
-    place_target: str | None = None,
-    *,
-    threshold: float = 0.5,
-    mask_threshold: float = 0.5,
+    sam_client: Any, image: np.ndarray, grasp_object: str, place_target: str | None
 ) -> VisualPromptOverlay:
     """Query SAM for grasp object (+ optional place target) and return reusable overlay geometry."""
     if place_target:
-        grasp_res, place_res = sam_client.segment_many(
-            image, [grasp_object, place_target], threshold=threshold, mask_threshold=mask_threshold
-        )
+        grasp_res, place_res = sam_client.segment_many(image, [grasp_object, place_target])
     else:
-        grasp_res = sam_client.segment(image, grasp_object, threshold=threshold, mask_threshold=mask_threshold)
-        place_res = None
+        grasp_res, place_res = sam_client.segment(image, grasp_object), None
 
     g_masks = grasp_res.get("masks", np.zeros((0, *image.shape[:2]), dtype=np.uint8))
     g_boxes = grasp_res.get("boxes", np.zeros((0, 4), dtype=np.float32))

@@ -1,8 +1,9 @@
 """CPU tests of the fine-tuning trainer with small stand-ins for the VLM, DeepSpeed and wandb.
 
 The contract tests run the trainer's real `main()` on a real LeRobot export and a small random Qwen3-VL. Only the
-tokenizer, the pretrained weights, DeepSpeed and wandb are stand-ins there. Like the tests of the training data, they
-need the packages of the `test` extra. Without them they are skipped, or fail in CI.
+tokenizer, the pretrained weights, DeepSpeed and wandb are stand-ins there. The launch tests at the end start real
+fine-tunes, and one of them evaluates the result. Like the tests of the training data, they need the packages of the
+`test` extra. Without them they are skipped, or fail in CI.
 """
 
 from __future__ import annotations
@@ -25,6 +26,7 @@ from unittest.mock import Mock
 import accelerate.accelerator
 import numpy as np
 import pytest
+import test_end_to_end as end_to_end
 import torch
 import transformers
 from accelerate import Accelerator
@@ -52,9 +54,12 @@ from starVLA.training.train_starvla_visual_prompt import (
     setup_optimizer_and_scheduler,
 )
 from starVLA.training.trainer_utils.trainer_tools import TrainerUtils, build_param_lr_groups
+from vpvla.codec import flat
 from vpvla.machine import Machine
+from vpvla.policy_io import ActionRange
+from vpvla.spec import TrainSpec, Validation
 from vpvla.store import REPO_ROOT
-from vpvla.training.finetune import FinetuneConfig, launch_finetune
+from vpvla.training.finetune import launch_finetune
 
 ANSWERS = ('[{"point_2d": [12, 7], "label": "target_object"}]', '[{"bbox_2d": [3, 4, 50, 60], "label": "x"}]')
 PAD, IMAGE = "<pad>", "<image>"
@@ -288,7 +293,7 @@ def pretend_pretrained(set_attribute):
     set_attribute(transformers.AutoProcessor, "from_pretrained", lambda model_id: Processor())
 
 
-def run_as_accelerate(argv: list[str], *, contract_runs: bool) -> None:
+def run_as_accelerate(argv: list[str], *, contract_runs: bool = True) -> None:
     """Do what `accelerate launch` does for one CPU process: set the environment and run the real trainer script."""
     if not contract_runs:
         if "--contract" in argv:
@@ -498,8 +503,6 @@ def test_the_last_weights_are_saved_exactly_once(fresh_accelerate, tmp_path, ste
     )
     trainer = VisualPromptTrainer(cfg, None, SimpleNamespace(dataset=None), None, None, accelerator)
     trainer.vla_train_dataloader = [[{}]] * 5
-    trainer.checkpoint_dir = str(tmp_path / "checkpoints")
-    (tmp_path / "checkpoints").mkdir()
     trainer.probes["train_probe"] = []
     trainer.eval_action_model = lambda metrics: metrics
     trainer._train_step = lambda batch: {}
@@ -511,8 +514,6 @@ def test_the_last_weights_are_saved_exactly_once(fresh_accelerate, tmp_path, ste
     assert gathered == saved
     files = {p.name: int(torch.load(p)["step"]) for p in (tmp_path / "checkpoints").iterdir()}
     assert files == {f"steps_{n}_pytorch_model.pt": n for n in saved}
-    assert OmegaConf.load(tmp_path / "config.yaml") == cfg  # the policy server builds the model from it
-    assert not (tmp_path / "final_model").exists()
     assert [json.loads(line)["steps"] for line in (tmp_path / "summary.jsonl").read_text().splitlines()] == saved
 
 
@@ -532,10 +533,10 @@ def test_main_logs_steps_and_rejects_unsupported_settings(monkeypatch, caplog, s
     monkeypatch.setattr(training, "DeepSpeedPlugin", lambda: None)
     monkeypatch.setattr(training, "Accelerator", lambda deepspeed_plugin: accelerator)
     # The first call after the checks, before anything is seeded, created or loaded.
-    monkeypatch.setattr(training, "setup_directories", Mock(side_effect=ValueError("all checks passed")))
+    monkeypatch.setattr(training, "set_seed", Mock(side_effect=ValueError("all checks passed")))
     caplog.set_level(logging.WARNING)  # restores the level of the root logger afterwards
     monkeypatch.setattr(logging.getLogger(), "handlers", [])  # basicConfig does nothing beside pytest's handlers
-    cfg = OmegaConf.merge(_config(), {"is_debug": False}, OmegaConf.from_dotlist([setting]))
+    cfg = OmegaConf.merge(_config(), OmegaConf.from_dotlist([setting]))
     with pytest.raises(ValueError, match=message):
         training.main(cfg, contract=True)
     assert logging.getLogger().level == logging.INFO
@@ -544,28 +545,20 @@ def test_main_logs_steps_and_rejects_unsupported_settings(monkeypatch, caplog, s
 def test_missing_weights_and_module_paths_are_errors(tmp_path):
     source, path = Policy(), tmp_path / "model.pt"
     torch.nn.init.constant_(source.action_model.weight, 7.0)
-    modules = "qwen_vl_interface, action_model"
     torch.save(source.state_dict(), path)
-    for reload_modules in (modules, None):
-        model = TrainerUtils.load_pretrained_backbones(Policy(), path, reload_modules)
-        for name, value in source.state_dict().items():
-            assert torch.equal(model.state_dict()[name], value)
-    assert TrainerUtils.load_pretrained_backbones(model, "") is model
-
-    with pytest.raises(ValueError, match=r"'typo\.x' does not exist"):
-        TrainerUtils.load_pretrained_backbones(Policy(), path, "typo.x")
-    torch.save({k: v for k, v in source.state_dict().items() if not k.startswith("action_model")}, path)
-    with pytest.raises(ValueError, match="no parameters for module 'action_model'"):
-        TrainerUtils.load_pretrained_backbones(Policy(), path, modules)
-    with pytest.raises(RuntimeError, match="Missing key"):
-        TrainerUtils.load_pretrained_backbones(Policy(), path)
-    torch.save({f"module.{k}": v for k, v in source.state_dict().items()}, path)
-    with pytest.raises(ValueError, match="no parameters for module 'qwen_vl_interface'"):
-        TrainerUtils.load_pretrained_backbones(Policy(), path, modules)
-
-    # The mapped file can go away, because the weights were copied out of it.
-    path.unlink()
-    assert model.action_model.weight.item() == 7.0
+    model = TrainerUtils.load_pretrained_backbones(Policy(), path)
+    path.unlink()  # the mapped file can go away, because the weights were copied out of it
+    for name, value in source.state_dict().items():
+        assert torch.equal(model.state_dict()[name], value)
+    weights = source.state_dict()
+    for wrong, message in (
+        ({k: v for k, v in weights.items() if not k.startswith("action_model")}, "Missing key.*action_model.weight"),
+        ({**weights, "other": torch.zeros(1)}, 'Unexpected key.*"other"'),
+        ({f"module.{k}": v for k, v in weights.items()}, "Missing key"),
+    ):
+        torch.save(wrong, path)
+        with pytest.raises(RuntimeError, match=rf"(?s){message}"):
+            TrainerUtils.load_pretrained_backbones(Policy(), path)
 
     TrainerUtils.freeze_backbones(model, "qwen_vl_interface")
     TrainerUtils.print_trainable_parameters(model)
@@ -643,9 +636,8 @@ def _training_config(root: Path, **data):
         cfg,
         {
             "seed": 7,
-            "is_debug": False,
-            "run_root_dir": str(root / "runs"),
             "run_id": "run",
+            "output_dir": str(root / "runs/run"),
             "wandb_project": "p",
             "wandb_entity": None,
             "framework": {
@@ -682,14 +674,15 @@ def check(demonstrations, tmp_path, monkeypatch):
 
     def run(root: Path = demonstrations, changes: tuple[str, ...] = (), **data):
         cfg = OmegaConf.merge(_training_config(root, **data), OmegaConf.from_dotlist(list(changes)))
-        cfg.run_root_dir = str(tmp_path / "runs")
+        cfg.output_dir = str(tmp_path / "run")
+        Path(cfg.output_dir).mkdir(exist_ok=True)  # where the launcher has put the config
         try:
             training.main(cfg, contract=True)
         finally:
             if torch.distributed.is_initialized():
                 torch.distributed.destroy_process_group()
             AcceleratorState._reset_state(reset_partial_state=True)
-        return json.loads((tmp_path / "runs/run/contract.json").read_text())
+        return json.loads((tmp_path / "run/contract.json").read_text())
 
     yield run
     for name in [name for name in sys.modules if name.split(".")[0] in ("deepspeed", "wandb")]:
@@ -716,11 +709,7 @@ def test_the_contract_runs_real_steps_through_main(check, tmp_path):
     assert record["padding"]["deltas_where_the_last_motion_is_not_zero"] == 8
     assert "starVLA/training/train_starvla_visual_prompt.py" in record["sources"]
     # No tracker, probe or checkpoint: training writes those itself.
-    assert {p.name for p in (tmp_path / "runs/run").iterdir()} == {
-        "checkpoints",
-        "contract.json",
-        "dataset_statistics.json",
-    }
+    assert {p.name for p in (tmp_path / "run").iterdir()} == {"contract.json", "dataset_statistics.json"}
 
 
 def _update_after_every_loss(monkeypatch):
@@ -890,9 +879,9 @@ def test_the_contract_stops_a_defective_trainer(check, monkeypatch, tmp_path, de
     defect(monkeypatch)
     with pytest.raises(ContractError, match=message):
         check(num_workers=workers)
-    record = json.loads((tmp_path / "runs/run/contract.json").read_text())
+    record = json.loads((tmp_path / "run/contract.json").read_text())
     assert not record["passed"] and any(re.search(message, failure) for failure in record["failures"])
-    cfg = OmegaConf.create({"run_root_dir": str(tmp_path / "runs"), "run_id": "run"})
+    cfg = OmegaConf.create({"output_dir": str(tmp_path / "run")})
     with pytest.raises(ContractError, match="The training contract failed"):
         require_contract(cfg, record["config_sha256"])
 
@@ -910,16 +899,16 @@ def test_the_contract_stops_an_export_without_declared_padding(check, demonstrat
         path.write_text(json.dumps(modality))
         with pytest.raises(ValueError, match=r"describes action\.x as .*, not .*'absolute': False"):
             check(tmp_path)
-        assert not (tmp_path / "runs/run/contract.json").exists()
+        assert not (tmp_path / "run/contract.json").exists()
 
 
 def test_the_contract_needs_the_weights_of_the_declared_checkpoint(check, demonstrations, tmp_path, monkeypatch):
     path = tmp_path / "start.pt"
     weights = build_framework(_training_config(demonstrations)).state_dict()
     torch.save(weights, path)
-    changes = (f"trainer.pretrained_checkpoint={path}", "trainer.reload_modules='qwen_vl_interface, action_model'")
+    changes = (f"trainer.pretrained_checkpoint={path}",)
     assert check(changes=changes)["weights"] == {"checkpoint": str(path), "tensors": len(weights)}
-    monkeypatch.setattr(TrainerUtils, "load_pretrained_backbones", staticmethod(lambda model, *args, **options: model))
+    monkeypatch.setattr(TrainerUtils, "load_pretrained_backbones", staticmethod(lambda model, path: model))
     with pytest.raises(ContractError, match=r"tensors do not come from .*start\.pt: \['qwen_vl_interface"):
         check(changes=changes)
 
@@ -934,11 +923,10 @@ def test_the_contract_needs_a_prompt_for_a_weighted_prompt_loss(check, tmp_path)
 
 
 def test_training_needs_a_passed_contract_for_its_config_and_code(tmp_path):
-    cfg = OmegaConf.merge(_config(), {"is_debug": False, "run_root_dir": str(tmp_path), "run_id": "run"})
+    cfg = OmegaConf.merge(_config(), {"output_dir": str(tmp_path)})
     with pytest.raises(ContractError, match=r"contract\.json does not exist"):
         training.main(cfg)
-    path = tmp_path / "run/contract.json"
-    path.parent.mkdir()
+    path = tmp_path / "contract.json"
     record = {"passed": True, "failures": [], "config_sha256": config_digest(cfg), "sources": contract._sources()}
     assert "starVLA/training/contract.py" in record["sources"]
     path.write_text(json.dumps(record))
@@ -956,52 +944,63 @@ def test_training_needs_a_passed_contract_for_its_config_and_code(tmp_path):
         training.main(cfg)
 
 
-def _launch(root: Path, monkeypatch, *, contract_runs: bool) -> Path:
-    """Run `vpvla finetune` with an `accelerate` that starts the real trainer script on the CPU."""
+def _host(root: Path, *, contract_runs: bool = True) -> Machine:
+    """A host with demonstrations, a cached base model and an `accelerate` that starts the real trainer on the CPU."""
     _export_demonstrations(root)
+    write_fake_packages(root / "packages")
     accelerate = root / "accelerate"
     accelerate.write_text(
         f"#!{sys.executable}\nimport sys\nfrom test_trainer import run_as_accelerate\n"
         f"if __name__ == '__main__':\n    run_as_accelerate(sys.argv, contract_runs={contract_runs})\n"
     )
     accelerate.chmod(0o755)
-    packages = write_fake_packages(root / "packages")
-    monkeypatch.setenv("PYTHONPATH", f"{packages}:{Path(__file__).parent}")
-    for name, value in LAUNCH_ENV.items():
-        monkeypatch.setenv(name, value)
-    cfg = _training_config(root)
-    checkpoint = root / "published/checkpoints/steps_1_pytorch_model.pt"
+    cached = root / "hf/hub/models--Qwen--Qwen3-VL-4B-Instruct"
+    for name, text in (("refs/main", "abc"), ("snapshots/abc/config.json", "{}")):
+        (cached / name).parent.mkdir(parents=True)
+        (cached / name).write_text(text)
+    return Machine(starvla_python=root / "python", store=root / "store", hf_home=root / "hf", runs_dir=root / "runs")
+
+
+def _publish(root: Path) -> Path:
+    """A checkpoint with random weights, and the config that it was trained with."""
+    config, checkpoint = _training_config(root), root / "published/checkpoints/steps_1_pytorch_model.pt"
     checkpoint.parent.mkdir(parents=True)
-    OmegaConf.save(cfg, root / "published/config.yaml")
-    with monkeypatch.context() as patch:
+    OmegaConf.save(config, root / "published/config.yaml")
+    with pytest.MonkeyPatch.context() as patch:
         pretend_pretrained(patch.setattr)
         torch.manual_seed(3)
-        torch.save(build_framework(cfg).state_dict(), checkpoint)
-    return launch_finetune(
-        FinetuneConfig(
-            "run",
-            "vla_p",
-            str(root / "data"),
-            str(root / "prompts"),
-            ckpt=str(checkpoint),
-            run_root=str(root / "runs"),
-            batch_size=30,
-            frozen_layers=1,
-            max_steps=5,
-            workers=1,
-            allow_busy_gpu=True,
-        ),
-        Machine(starvla_python=root / "python", store=root / "store"),
-    )
+        torch.save(build_framework(config).state_dict(), checkpoint)
+    return checkpoint
 
 
-def test_a_launch_trains_exactly_as_without_its_contract(demonstrations, tmp_path, monkeypatch):
+def _launch(machine: Machine, checkpoint: Path, name: str = "run", **settings) -> Path:
+    """Run `vpvla finetune`, both processes included."""
+    root = machine.runs_dir.parent
+    data = {"data_mix": "vla_p", "data_root": root / "data", "vp_dir": root / "prompts"}
+    size = {"batch_size": 30, "frozen_layers": 1, "max_steps": 5, "loader_workers": 1}
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setenv("PYTHONPATH", f"{root}/packages:{Path(__file__).parent}")
+        for variable, value in LAUNCH_ENV.items():
+            patch.setenv(variable, value)
+        spec = TrainSpec(name=name, ckpt=checkpoint, **data, **size, **settings)
+        return launch_finetune(spec, machine, allow_busy_gpu=True)
+
+
+@pytest.fixture(scope="module")
+def fine_tuned(tmp_path_factory):
+    """The host and the run folder of a launch with its contract."""
+    _require("av", "pandas", "pyarrow")
+    root = tmp_path_factory.mktemp("checked")
+    machine = _host(root)
+    return machine, _launch(machine, _publish(root))
+
+
+def test_a_launch_trains_exactly_as_without_its_contract(fine_tuned, tmp_path):
     """Five steps of 30 samples pass the end of the first epoch, so this also covers the second one."""
-    checked = _launch(tmp_path / "checked", monkeypatch, contract_runs=True)
-    alone = _launch(tmp_path / "alone", monkeypatch, contract_runs=False)
+    _, checked = fine_tuned
+    alone = _launch(_host(tmp_path, contract_runs=False), _publish(tmp_path))
     assert json.loads((checked / "contract.json").read_text())["passed"]
     assert not (alone / "contract.json").exists()
-    assert len([line for line in (checked / "launch.txt").read_text().splitlines() if "accelerate launch" in line]) == 2
 
     # The first row holds the weights and random states at the start, and the last row the random states at the end.
     steps = (checked / "wandb/steps.jsonl").read_text()
@@ -1009,6 +1008,8 @@ def test_a_launch_trains_exactly_as_without_its_contract(demonstrations, tmp_pat
     rows = [json.loads(line) for line in steps.splitlines()]
     assert [row.get("step") for row in rows] == [None, 1, 2, 3, 4, 5, None]
     assert len({row["action_dit_loss"] for row in rows[1:-1]}) == 5
+    # The first 5 of 1000 warm-up steps to the learning rate of the checkpoint's config
+    assert [row["learning_rate"] for row in rows[1:-1]] == pytest.approx([1e-5, 2e-5, 3e-5, 4e-5, 5e-5])
     for name in ("action_probes.jsonl", "dataset_statistics.json"):
         assert (checked / name).read_text() == (alone / name).read_text()
     first, second = (torch.load(run / "checkpoints/steps_5_pytorch_model.pt") for run in (checked, alone))
@@ -1016,18 +1017,82 @@ def test_a_launch_trains_exactly_as_without_its_contract(demonstrations, tmp_pat
     assert all(torch.equal(value, second[name]) for name, value in first.items())
 
 
-def test_a_launch_stops_when_the_contract_fails(tmp_path, monkeypatch):
+def test_a_checkpoint_is_the_start_of_the_next_fine_tune(fine_tuned, tmp_path):
+    machine, first = fine_tuned
+    checkpoint, before = first / "checkpoints/steps_5_pytorch_model.pt", (first / "config.yaml").read_text()
+    _export(tmp_path, seed="17", episodes=1)
+    held_out = Validation(data_root=tmp_path / "data", vp_dir=tmp_path / "prompts")
+    second = _launch(machine, checkpoint, "second", validation=held_out)
+    weights = torch.load(checkpoint)
+    contract = json.loads((second / "contract.json").read_text())
+    assert contract["passed"] and contract["weights"] == {"checkpoint": str(checkpoint), "tensors": len(weights)}
+    start = json.loads((second / "wandb/steps.jsonl").read_text().splitlines()[0])
+    assert start["weights"] == _digest(weights)
+    # Nothing else changes from one generation to the next.
+    configs = [flat(OmegaConf.to_container(OmegaConf.load(run / "config.yaml"))) for run in (first, second)]
+    changed = {name for name in configs[0] | configs[1] if configs[0].get(name) != configs[1].get(name)}
+    names = {"run_id", "output_dir", "trainer.pretrained_checkpoint"}
+    assert changed == names | {"trainer.validation_root", "trainer.validation_vp_dir"}
+    assert (first / "config.yaml").read_text() == before
+    # The probe on the validation data is measured before the first step and after the last, on the same examples.
+    probes = [json.loads(line) for line in (second / "action_probes.jsonl").read_text().splitlines()]
+    assert [probe["step"] for probe in probes] == [0, 5] and probes[0]["probe_sha256"] == probes[1]["probe_sha256"]
+    assert probes[0]["validation_action_mse"] != probes[1]["validation_action_mse"]
+    assert not any("validation_action_mse" in line for line in (first / "action_probes.jsonl").read_text().splitlines())
+
+
+# Read by the Python of the policy server when it starts
+SMALL_POLICY = """
+import sys
+if "vpvla.services.policy" in sys.orig_argv:
+    import torch
+    from test_trainer import pretend_pretrained
+    pretend_pretrained(setattr)
+    move = torch.nn.Module.to
+    torch.nn.Module.to = lambda model, target: model if target == "cuda" else move(model, target)
+"""
+
+
+def test_a_checkpoint_is_evaluated(fine_tuned, tmp_path, monkeypatch):
+    """`vpvla eval` with all its processes. The simulator, SAM and the VLM are the stand-ins of the end-to-end runs."""
+    _, trained = fine_tuned
+    checkpoint = trained / "checkpoints/steps_5_pytorch_model.pt"
+    run = {"controller": {"kind": "VpVla", "ckpt": str(checkpoint)}, "tasks": [end_to_end.CARROT], "episode_steps": 3}
+    monkeypatch.setitem(end_to_end.RUNS, "tuned", {**run, "layouts": end_to_end.layouts(28, 1)})
+    (tmp_path / "sitecustomize.py").write_text(SMALL_POLICY)
+    with end_to_end.temporary_folder() as temporary:
+        lab = end_to_end.Lab(tmp_path / "lab", Path(temporary), follow_golden=False)
+        folders = f"$PYTHONPATH:{tmp_path}:{Path(__file__).parent}"
+        end_to_end.write_script(lab.root / "envs/starvla/python", f'PYTHONPATH={folders} exec {sys.executable} "$@"')
+        with end_to_end.running(lab.start("tuned"), Path(temporary) / "tuned") as process:
+            assert process.wait(end_to_end.TIMEOUT) == 0, lab._logs("tuned")
+            lab._check_cleanup("tuned")
+    manifest = json.loads((lab.root / "runs/tuned/run.json").read_text())
+    base = OmegaConf.load(trained / "config.yaml").framework.qwenvl.base_vlm
+    expected = {"policy": checkpoint, "policy_config": trained / "config.yaml", "policy_base": Path(base)}
+    expected["policy_stats"] = trained / "dataset_statistics.json"
+    assert {role: Path(manifest["inputs"][role]["path"]) for role in expected} == expected
+    (record,) = map(json.loads, (lab.root / "runs/tuned/episodes.jsonl").read_text().splitlines())
+    assert (record["steps"], record["model_calls"]["vla"]["calls"]) == (3, 3)
+    # Motions of the trained policy, in the units of its demonstrations
+    executed = np.fromfile(lab.root / f"traces/tuned/{end_to_end.CARROT.split('-')[0]}.0.f32", np.float32).reshape(3, 7)
+    actions = ActionRange.load(trained / "dataset_statistics.json")
+    assert executed[:, :3].any(axis=1).all()
+    assert (executed[:, :3] >= actions.low[:3] - 1e-6).all() and (executed[:, :3] <= actions.high[:3] + 1e-6).all()
+
+
+def test_a_launch_stops_when_the_contract_fails(tmp_path):
     accelerate = tmp_path / "accelerate"
     accelerate.write_text(f"#!{sys.executable}\nimport sys\nprint(sys.argv[-1])\nsys.exit('--contract' in sys.argv)\n")
     accelerate.chmod(0o755)
     for path in ("data/planner_demos/meta/info.json", "vp/planner_demos/x"):
         (tmp_path / path).parent.mkdir(parents=True)
         (tmp_path / path).touch()
-    data, prompts, ckpt = (
-        str(path) for path in (tmp_path / "data", tmp_path / "vp", write_checkpoint(tmp_path / "run"))
-    )
-    cfg = FinetuneConfig("ft", "vla_p", data, prompts, ckpt, run_root=str(tmp_path / "runs"), allow_busy_gpu=True)
+    data = {"data_mix": "vla_p", "data_root": tmp_path / "data", "vp_dir": tmp_path / "vp"}
+    spec = TrainSpec(name="ft", ckpt=write_checkpoint(tmp_path / "run"), **data)
     with pytest.raises(RuntimeError, match=r"contract exited with code 1, see .*/ft/contract\.log$"):
-        launch_finetune(cfg, Machine(starvla_python=tmp_path / "python"))
+        launch_finetune(
+            spec, Machine(starvla_python=tmp_path / "python", runs_dir=tmp_path / "runs"), allow_busy_gpu=True
+        )
     assert (tmp_path / "runs/ft/contract.log").read_text() == "--contract\n"
     assert not (tmp_path / "runs/ft/train.log").exists()

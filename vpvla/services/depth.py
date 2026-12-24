@@ -15,14 +15,14 @@ from vpvla.processes import exit_with_launcher
 from .cache import LruCache, image_digest
 from .rpc import ServiceClient, enable_tf32, serve, service_args
 
+MIN_DEPTH_M, MAX_DEPTH_M = 0.05, 2.0
+
 
 def align_monocular_depth(
     sensor_depth: np.ndarray,
     mono_pred: np.ndarray,
     *,
     fill_mask: np.ndarray | None = None,
-    min_depth: float = 0.05,
-    max_depth: float = 2.0,
 ) -> np.ndarray:
     """Fill missing `sensor_depth` from `mono_pred` with a trimmed least-squares fit, depth = a * pred + b.
 
@@ -39,7 +39,7 @@ def align_monocular_depth(
             mono.astype(np.float32), (sensor.shape[1], sensor.shape[0]), interpolation=cv2.INTER_LINEAR
         ).astype(np.float64)
 
-    valid = np.isfinite(sensor) & (sensor > min_depth) & (sensor < max_depth) & np.isfinite(mono)
+    valid = np.isfinite(sensor) & (sensor > MIN_DEPTH_M) & (sensor < MAX_DEPTH_M) & np.isfinite(mono)
     out = sensor.copy()
     target_fill = (sensor <= 1e-3) if fill_mask is None else (np.asarray(fill_mask, dtype=bool) & (sensor <= 1e-3))
     if not target_fill.any() or valid.sum() < 20:
@@ -71,18 +71,18 @@ def align_monocular_depth(
     if inliers.sum() >= 20:
         a, b = fit_linear(x[inliers], y[inliers])
 
-    out[target_fill] = np.clip(a * mono[target_fill] + b, min_depth, max_depth)
+    out[target_fill] = np.clip(a * mono[target_fill] + b, MIN_DEPTH_M, MAX_DEPTH_M)
     return out
 
 
 class DepthModel:
     """HuggingFace monocular depth estimator with LRU frame cache and bf16 inference."""
 
-    def __init__(self, folder: str, cache_size: int = 16) -> None:
+    def __init__(self, folder: str) -> None:
         import torch
         from transformers import AutoImageProcessor, AutoModelForDepthEstimation
 
-        self._cache = LruCache(cache_size)
+        self._cache = LruCache(16)
         logging.info("Loading monocular depth model %s", folder)
         self.processor = AutoImageProcessor.from_pretrained(folder)
         self.model = AutoModelForDepthEstimation.from_pretrained(folder).to("cuda").eval()

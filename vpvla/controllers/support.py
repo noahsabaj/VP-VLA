@@ -22,13 +22,13 @@ def _move(data: dict[str, Any]) -> tuple[str, str] | None:
     return (pick, place) if pick and place else None
 
 
-def geometric_choice(data: dict[str, Any], threshold: float = 0.30) -> str:
+def geometric_choice(data: dict[str, Any]) -> str:
     """Use only the first pregrasp and the observed valid-pixel fraction, never the noise label."""
     plans = data.get("plans") or []
     valid = (data.get("features") or {}).get("place_valid_depth_frac")
     if not data.get("vlm_plan_feasible") or not plans or not plans[0].get("success") or valid is None:
         return "vla"
-    return "planner" if threshold <= float(valid) <= 1.0 else "vla"
+    return "planner" if 0.30 <= float(valid) <= 1.0 else "vla"
 
 
 @dataclass(frozen=True)

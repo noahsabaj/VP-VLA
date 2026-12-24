@@ -1,4 +1,4 @@
-"""What one evaluation does, and what its launcher resolved for it. Standard library only.
+"""What one evaluation or fine-tune does, and what the launcher of an evaluation resolved. Standard library only.
 
 A setting exists only in the class that reads it. A name that a registry defines, such as a task or a noise level, is
 a plain string here, and `vpvla.resolve` checks it against that registry.
@@ -20,6 +20,12 @@ def _positive(owner: Any, *names: str) -> None:
         value = getattr(owner, name)
         if value is not None and value <= 0:
             raise ValueError(f"{name} must be positive, got {value}")
+
+
+def _not_negative(owner: Any, *names: str) -> None:
+    for name in names:
+        if (value := getattr(owner, name)) < 0:
+            raise ValueError(f"{name} must not be negative, got {value}")
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -110,8 +116,7 @@ class IidLayouts:
 
     def __post_init__(self) -> None:
         _positive(self, "episodes")
-        if self.seed < 0:
-            raise ValueError(f"seed must not be negative, got {self.seed}")
+        _not_negative(self, "seed")
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -200,3 +205,35 @@ class Manifest:
         if isinstance(self.spec.execution, Parallel):
             free |= {"gpu", "spec.execution.workers"}
         return {name: value for name, value in flat(self).items() if name not in free and not isinstance(value, Path)}
+
+
+@dataclass(frozen=True, kw_only=True)
+class Validation:
+    """Demonstrations on other layouts, in folders of the same names, for a probe that no training step uses."""
+
+    data_root: Path
+    vp_dir: Path
+
+
+@dataclass(frozen=True, kw_only=True)
+class TrainSpec:
+    """A fine-tune of VP-VLA from `ckpt`, whose config.yaml has all other settings, such as the learning rates."""
+
+    name: str  # run folder below the machine's runs_dir
+    data_mix: str  # which folders of `data_root` and `vp_dir`, see starVLA/dataloader/gr00t_lerobot/mixtures.py
+    data_root: Path
+    vp_dir: Path  # visual prompts
+    ckpt: Path
+    base_vlm: str | None = None  # hub id or folder, instead of the one in the config.yaml of `ckpt`
+    validation: Validation | None = None
+    max_steps: int = 20000
+    warmup_steps: int = 1000
+    batch_size: int = 16
+    frozen_layers: int = 24  # the lowest of the 36 language-model layers
+    loader_workers: int = 4
+
+    def __post_init__(self) -> None:
+        _positive(self, "max_steps", "batch_size")
+        _not_negative(self, "warmup_steps", "loader_workers")
+        if not 0 <= self.frozen_layers <= 36:
+            raise ValueError(f"frozen_layers must be 0 to 36, got {self.frozen_layers}")

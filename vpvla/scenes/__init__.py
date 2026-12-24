@@ -1,4 +1,4 @@
-"""Unified task registry, layout generators, instruction sets, and camera noise models."""
+"""Task registry, layout generators, instruction sets, and camera noise models."""
 
 from .instructions import (
     CONTROL_SETS,

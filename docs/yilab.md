@@ -72,7 +72,7 @@ Sync fetches the exact published revision and advances clean lab main by fast-fo
 
 Run `scripts/yilab.sh env` on the Mac after synchronizing main. This reads package metadata on the lab with CUDA hidden. It compares the simulator, action policy, SAM, language model and mimic-video environments against the [December 20 inventory](yilab-stack.json). A nonzero exit indicates a changed checkout, an unavailable host or a list of version differences. Different services deliberately use different interpreters.
 
-New evaluation manifests record the versions for the services they use. A resumed job checks those versions against its own original manifest. Older pinned runs do not acquire this information retroactively. The inventory covers selected dependencies, Python and the host architecture. It cannot establish identical driver versions, binary builds or rendering behavior.
+`run.json` of an evaluation records the same versions for the services that it uses. The inventory covers selected dependencies, Python and the host architecture. It cannot establish identical driver versions, binary builds or rendering behavior.
 
 To review a deliberate environment change, run `scripts/gpu0.sh environment` on the lab and compare its JSON with the inventory in Git. Keep older environments available for reproducing their jobs. Record a new baseline only after running the relevant validation checks. Neither command installs or upgrades anything.
 
@@ -82,7 +82,7 @@ A patch in the mimic-video checkout makes each action chunk faster, and the pack
 
 Run `scripts/yilab.sh inputs` on the Mac when deploying or reproducing a study. It reads the [input inventory](yilab-inputs.json) and checks the size and SHA-256 of 22 existing files under the personal lab directory. This reads about 27 GB on the server, including the SAM checkpoint, Qwen weights and tokenizer, the trained policy and its statistics, the released video model and three routing files. No model data cross the VPN. The check fails for missing files, unexpected ownership and links outside the account. It never downloads replacements.
 
-The inventory records files as checked on December 21. Older manifests cover fewer inputs. In particular, the original video timing runs recorded their model directory without fingerprints of the individual weight files. A current checksum cannot prove what was installed in an earlier run. For new runs the manifest checks the inputs actually selected by that run, which may include a deliberate override.
+The inventory records files as checked on December 21. A current checksum cannot prove what an earlier run used. The original video timing runs, for example, recorded their model directory without fingerprints of the weight files. `run.json` of a new run has the checksums of the files that it selected.
 
 ## Combine the simulator and policy for new evaluations
 
@@ -123,15 +123,15 @@ RUNS_DIR=/data2/noah/runs scripts/gpu0.sh eval configs/t5_plan_clean.json --set 
   --set layouts.seed=30 --set layouts.episodes=8 --resume
 ```
 
-The command above runs in the foreground. With `--resume` the same command starts the run and continues it. For long jobs, run it in a persistent terminal session. Start a job in its pinned directory. Use a distinct run name for every changed scientific condition. The guard uses both lab queue locks, observes stop flags before launch, waits for a free GPU 0 and starts model processes with the off-limits GPU blocked. The lock only coordinates cooperating jobs. Energy experiments also need a separate log of GPU utilization. The guard resolves NVIDIA indices to device nodes, which can have different numbers.
+The command above runs in the foreground. With `--resume` the same command starts the run and continues it. For long jobs, run it in a persistent terminal session. Start a job in its pinned directory, and keep that worktree until the job and its retries are done. Use a distinct run name for every changed scientific condition. The guard uses both lab queue locks, observes stop flags before launch, waits for a free GPU 0 and starts model processes with the off-limits GPU blocked. The lock only coordinates cooperating jobs. Energy experiments also need a separate log of GPU utilization. The guard resolves NVIDIA indices to device nodes, which can have different numbers.
 
-The `eval` and `finetune` modes accept the arguments of the same `vpvla` command. The modes of finished studies are in the `scripts/gpu0.sh` of their pinned commit. Default lab paths expect a preconfigured environment file at `/data2/noah/vpvla-env.sh`. Run `scripts/gpu0.sh` directly from the selected worktree. Keep GPUs and credentials out of Git configuration.
+`scripts/gpu0.sh finetune configs/finetune/vla_pl.json` starts a fine-tune in the same way, for any of the [mixtures](../README.md#4-demonstrations-and-fine-tuning). With `--dry-run` neither mode waits for the GPU. Default lab paths expect a preconfigured environment file at `/data2/noah/vpvla-env.sh`. Run `scripts/gpu0.sh` directly from the selected worktree. Keep GPUs and credentials out of Git configuration.
 
-## Resume and verify
+## Stop, resume and verify
 
-- Keep the original worktree while a job or its retries are active. Use the same run file, the same `--set` and `--resume`. A setting that differs stops the launch and is named. Ordinary evaluation writes a manifest, takes a directory lock and skips completed keys. Each launch writes its service and worker logs to a new `logs/attempt_NNN`, so `--resume` keeps the earlier ones. When the launcher ends for any reason, its servers, workers and MPS daemon end too. To stop a job, end the `vpvla` process itself, not `gpu0.sh`.
-- Fingerprints of the runtime source, the simulator, the packages and every model file protect a resume. `run.json` has the place, the SHA-256 and the Hugging Face revision of each: the checkpoint of VP-VLA with its `config.yaml`, statistics and base model, the main mimic-video weights and statistics, the SAM detector, Qwen3-VL, the depth model, the camera archive and the selector. The T5 encoder of mimic-video is not identified. Hardware and drivers can still differ, so a single run manifest cannot establish identical numerical behavior.
-- Keep raw logs, videos, demonstration archives and weights on the lab. Transfer the allowlisted metadata of a completed evaluation, study or fine-tuning run into a new, content-addressed snapshot. Run these commands on the Mac.
+To stop a job, end the `vpvla` process itself, not `gpu0.sh`. Its servers, workers and MPS daemon end with it. To continue, repeat the command with `--resume`. [A run on disk](architecture.md#a-run-on-disk) says what must be the same and what each launch leaves behind. `run.json` does not identify the T5 encoder of mimic-video, the hardware or the drivers, so it cannot establish identical numerical behavior.
+
+Keep raw logs, videos, demonstration archives and weights on the lab. Transfer the allowlisted metadata of a completed evaluation, study or fine-tune into a new, content-addressed snapshot. Run these commands on the Mac.
 
 ```bash
 snapshot=$(python scripts/snapshot.py fetch runs/planner_iid30) || exit 1

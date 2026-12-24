@@ -20,7 +20,7 @@ classifiers = [
 dependencies = [
     "msgpack",
     "numpy",
-    "pyyaml",
+    "omegaconf",
     "websockets>=15",
 ]
 
@@ -42,7 +42,6 @@ train = [
     "decord==0.6.0",
     "deepspeed==0.16.9",
     "numpy==1.26.4",
-    "omegaconf",
     "pandas==2.2.3",
     "pyarrow==14.0.1",
     "torch==2.6.0",
@@ -58,7 +57,6 @@ test = [
     "av==12.3.0",
     "decord==0.6.0; sys_platform == 'linux' and platform_machine == 'x86_64'",
     "numpy==1.26.4",
-    "omegaconf",
     "pandas==2.2.3",
     "pyarrow==14.0.1",
     "pytest",
@@ -66,10 +64,7 @@ test = [
     "transformers==4.57.0",
     "websockets==16.1.1",
 ]
-dev = [
-    "ipython",
-    "ruff==0.15.8",
-]
+dev = ["ruff==0.15.8"]
 
 [tool.setuptools.dynamic]
 version = {attr = "vpvla.__version__"}
@@ -88,12 +83,17 @@ target-version = "py310"
 [tool.ruff.lint]
 select = ["A", "B", "E", "F", "I", "RUF", "TID251", "W"]
 
+# An exception has `# noqa: TID251` and its reason in the line. Ruff reports one that is no longer needed.
 [tool.ruff.lint.flake8-tidy-imports.banned-api]
 "subprocess.Popen".msg = "Use vpvla.processes.Processes, whose children end with their launcher"
+"os.environ".msg = "Only launchers read the environment, in vpvla/machine.py. Pass what they found on in a run file"
+"os.environb".msg = "See os.environ"
+"os.getenv".msg = "See os.environ"
+"os.getenvb".msg = "See os.environ"
+"os.putenv".msg = "See os.environ"
 
 [tool.ruff.lint.per-file-ignores]
-"__init__.py" = ["E402", "F401"]
-"{vpvla/processes,scripts/snapshot,tests/*}.py" = ["TID251"]
+"{tests,paper}/**" = ["TID251"]  # the scripts of the paper are frozen with it
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

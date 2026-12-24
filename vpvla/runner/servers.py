@@ -38,10 +38,11 @@ if [ -n "$2" ]; then echo quit | nvidia-cuda-mps-control; sleep 1; fi
 
 def child_env(gpu: int, *, worker: bool = False) -> dict[str, str]:
     """Environment of a child. `gpu` is an nvidia-smi index, and an explicit thread limit of the caller stays."""
-    paths = [str(REPO_ROOT), *filter(None, [os.environ.get("PYTHONPATH")])]
+    inherited = os.environ  # noqa: TID251 - what a child inherits
+    paths = [str(REPO_ROOT), *filter(None, [inherited.get("PYTHONPATH")])]
     return {
         **(WORKER_THREADS if worker else {}),
-        **os.environ,
+        **inherited,
         **(HEADLESS if worker else {}),
         "PYTHONPATH": os.pathsep.join(paths),
         # CUDA otherwise numbers the fastest GPU first, unlike nvidia-smi, NVML and the off-limits list.

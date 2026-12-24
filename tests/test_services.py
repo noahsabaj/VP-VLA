@@ -363,10 +363,7 @@ def test_sam31_handler_and_client() -> None:
         def __init__(self) -> None:
             self.calls: list[tuple[list[str], float]] = []
 
-        def segment(self, image, text_prompt, threshold=0.5, mask_threshold=0.5):
-            return self.segment_many(image, [text_prompt], threshold, mask_threshold)[0]
-
-        def segment_many(self, image, text_prompts, threshold=0.5, mask_threshold=0.5):
+        def segment_many(self, image, text_prompts, threshold):
             self.calls.append((list(text_prompts), threshold))
             h, w = image.shape[:2]
             out = []

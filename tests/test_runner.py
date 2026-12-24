@@ -70,7 +70,7 @@ from vpvla.spec import (
 )
 from vpvla.store import REPO_ROOT
 
-CKPT, ASM = Path("/run/checkpoints/a.pt"), Path("/asm.json")
+WEIGHTS, ASM = Path("/run/checkpoints/a.pt"), Path("/asm.json")
 RULE, VLM = Planner(plan="rule"), Planner(plan="vlm")
 POLICY = ("starvla", "vpvla.services.policy")
 MIMIC = ("mimic", "vpvla.services.mimic_video")
@@ -85,12 +85,12 @@ DEPTH = ("vlm", "vpvla.services.depth")
         (Idle(), {}),
         (RULE, {"sam": SAM}),
         (Planner(plan="vlm", completion="monocular"), {"sam": SAM, "vlm": QWEN, "depth": DEPTH}),
-        (VpVla(ckpt=CKPT), {"policy": POLICY, "sam": SAM, "vlm": QWEN}),
+        (VpVla(ckpt=WEIGHTS), {"policy": POLICY, "sam": SAM, "vlm": QWEN}),
         (MimicVideo(), {"policy": MIMIC}),
         (EpisodeSelector(planner=RULE, policy=MimicVideo(), model=ASM), {"policy": MIMIC, "sam": SAM}),
         (EpisodeSelector(planner=VLM, policy=MimicVideo(), model=ASM), {"policy": MIMIC, "sam": SAM, "vlm": QWEN}),
         # The planner and VP-VLA share one detector and one language model.
-        (MoveSelector(planner=VLM, policy=VpVla(ckpt=CKPT), model=ASM), {"policy": POLICY, "sam": SAM, "vlm": QWEN}),
+        (MoveSelector(planner=VLM, policy=VpVla(ckpt=WEIGHTS), model=ASM), {"policy": POLICY, "sam": SAM, "vlm": QWEN}),
     ],
 )
 def test_each_run_starts_the_servers_it_needs(controller, expected) -> None:
@@ -101,10 +101,10 @@ def test_each_run_starts_the_servers_it_needs(controller, expected) -> None:
     "controller",
     [
         VLM,
-        VpVla(ckpt=CKPT),
+        VpVla(ckpt=WEIGHTS),
         MimicVideo(),
-        EpisodeSelector(planner=VLM, policy=VpVla(ckpt=CKPT), model=ASM),
-        MoveSelector(planner=VLM, policy=VpVla(ckpt=CKPT), model=ASM),
+        EpisodeSelector(planner=VLM, policy=VpVla(ckpt=WEIGHTS), model=ASM),
+        MoveSelector(planner=VLM, policy=VpVla(ckpt=WEIGHTS), model=ASM),
         Idle(),
     ],
     ids=lambda controller: type(controller).__name__,
@@ -211,7 +211,7 @@ def test_each_server_loads_its_models_with_the_options_of_the_run(serve, tmp_pat
         return serve(["python", "-m", f"vpvla.services.{module}", "--run", run_file, "--socket", socket])
 
     files = [Path("/models", role) for role in ("policy", "policy_config", "policy_base")]
-    assert start("policy", VpVla(ckpt=CKPT)) == [["VP-VLA", *files, {}], ["compiled", 3], ["serve", socket, 3]]
+    assert start("policy", VpVla(ckpt=WEIGHTS)) == [["VP-VLA", *files, {}], ["compiled", 3], ["serve", socket, 3]]
     assert start("vlm", VLM) == [["VLM", "/models/vlm", {}], ["serve", socket, 3]]
     assert start("sam31", RULE) == [["SAM", Path("/models/sam"), {}], ["serve", socket]]
     assert start("depth", RULE) == [["depth", "/models/depth", {}], ["serve", socket]]

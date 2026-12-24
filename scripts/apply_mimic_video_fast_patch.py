@@ -186,13 +186,6 @@ def revert_patches(mimic_root: Path) -> list[str]:
         messages.append(f"{'NOT PATCHED' if original == text else 'REVERTED'}: {rel}")
     for target, original in originals.items():
         target.write_text(original, encoding="utf-8")
-        # Earlier versions of this script kept a copy of the original file.
-        backup = target.with_name(target.name + ".vpvla_orig")
-        if backup.is_file():
-            if backup.read_text(encoding="utf-8") == original:
-                backup.unlink()
-            else:
-                messages.append(f"KEPT {backup}: it differs from the reverted file")
     return messages
 
 

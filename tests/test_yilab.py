@@ -217,6 +217,7 @@ def test_snapshot_holds_only_metadata_and_detects_changes(tmp_path, fetch):
     lab = tmp_path / "lab"
     evaluation = ["run.json", "episodes.jsonl"]
     training = ["action_probes.jsonl", "summary.jsonl", "dataset_statistics.json", "config.yaml", "launch.txt"]
+    training += ["contract.json"]
     _write_files(lab / "study", *evaluation, "video.mp4", "weights.pt", "logs/config.json")
     (lab / "study/config.json").symlink_to(lab / "study/run.json")
     _write_files(lab / "tuned", *training, "train.log", "checkpoints/steps_9_pytorch_model.pt", "final_model/model.pt")
@@ -355,6 +356,10 @@ def test_guarded_preview_stays_local_without_occupying_gpu(tmp_path):
     core.chmod(0o700)
     assert "DRY RUN: pre view" in _command(merged, root, env=env, check=True).stdout
     assert _command(["bash", str(script), "finetune", "--core"], root, env=env).returncode != 0
+    preview = ["finetune", "configs/finetune/vla_p.json", "--dry-run", "--set", "ckpt=/none/checkpoints/a.pt"]
+    missing = "vpvla finetune: VP-VLA needs files that do not exist: /none/checkpoints/a.pt, /none/config.yaml\n"
+    assert _command(["bash", str(script), *preview], root, env=env).stderr == missing
+    assert "Usage" in _command(["bash", str(script), "serve", "--dry-run"], root, env=env).stderr
     assert not (root / "gpu0_queue").exists() and not (root / "runs").exists()
     (root / "runs").symlink_to(tmp_path, target_is_directory=True)
     assert _command(args, root, env=env).returncode != 0
@@ -435,7 +440,7 @@ def test_combined_evaluation_pilot_matches_published_counts():
     import json
     from statistics import mean, median
 
-    from vpvla.analysis import compare_arms
+    from vpvla.analysis.compare import compare_arms
     from vpvla.provenance import file_digest
     from vpvla.scenes import suite_tasks
 

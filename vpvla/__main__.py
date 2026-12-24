@@ -1,23 +1,23 @@
-"""Unified CLI entry point (`python -m vpvla <command>` or `vpvla <command>`)."""
+"""The command line: `python -m vpvla <command>`, or `vpvla <command>` where the package is installed."""
 
 from __future__ import annotations
 
 import argparse
 import json
-from dataclasses import fields
 from pathlib import Path
 from typing import Any
 
-from vpvla.analysis import Run, compare_runs, offline_asm_eval
+from vpvla.analysis.compare import Run, compare_runs, offline_asm_eval
 from vpvla.codec import SpecError
 from vpvla.controllers.selector import TrainingPair, TwoModelASM, train_two_model_from_runs
 from vpvla.machine import Machine
-from vpvla.resolve import read_spec
+from vpvla.resolve import read_file, read_spec
 from vpvla.runner.orchestrator import run_eval
+from vpvla.spec import TrainSpec
 from vpvla.training.demos import discover_demos, summarize_demos
 from vpvla.training.export_lerobot import export_lerobot_from_roots
 from vpvla.training.export_mimic import export_mimic_from_roots
-from vpvla.training.finetune import FinetuneConfig, launch_finetune
+from vpvla.training.finetune import launch_finetune
 
 
 def _add_args(parser: argparse.ArgumentParser, specs: list[tuple[Any, ...]]) -> None:
@@ -27,17 +27,24 @@ def _add_args(parser: argparse.ArgumentParser, specs: list[tuple[Any, ...]]) -> 
 
 
 def _cmd_eval(args: argparse.Namespace) -> None:
-    try:
-        run_eval(
-            read_spec(args.run, args.set),
-            Machine.load(args.machine_config),
-            gpu=args.gpu,
-            resume=args.resume,
-            episode_range=tuple(args.episode_range) if args.episode_range else None,
-            dry_run=args.dry_run,
-        )
-    except SpecError as exc:
-        raise SystemExit(f"vpvla eval: {exc}") from None
+    run_eval(
+        read_spec(args.run, args.set),
+        Machine.load(args.machine_config),
+        gpu=args.gpu,
+        resume=args.resume,
+        episode_range=tuple(args.episode_range) if args.episode_range else None,
+        dry_run=args.dry_run,
+    )
+
+
+def _cmd_finetune(args: argparse.Namespace) -> None:
+    launch_finetune(
+        read_file(TrainSpec, args.run, args.set),
+        Machine.load(args.machine_config),
+        gpu=args.gpu,
+        allow_busy_gpu=args.allow_busy_gpu,
+        dry_run=args.dry_run,
+    )
 
 
 def _cmd_energy_idle(args: argparse.Namespace) -> None:
@@ -116,12 +123,21 @@ def _cmd_demos(args: argparse.Namespace) -> None:
         print(json.dumps(summary, indent=2))
 
 
-def _cmd_finetune(args: argparse.Namespace) -> None:
-    kw = {
-        f.name: (getattr(args, f.name) or "") if f.name in ("config_yaml", "run_root") else getattr(args, f.name)
-        for f in fields(FinetuneConfig)
-    }
-    launch_finetune(FinetuneConfig(**kw), Machine.load(args.machine_config), dry_run=args.dry_run)
+# What `vpvla eval` and `vpvla finetune` share
+LAUNCH = [
+    (
+        "--set",
+        {
+            "action": "append",
+            "default": [],
+            "metavar": "PATH=VALUE",
+            "help": "Change one setting of the run file, by its place in the file. Can be repeated",
+        },
+    ),
+    ("--machine-config", {"type": Path, "default": None, "metavar": "FILE"}),
+    ("--gpu", {"type": int, "default": 0, "metavar": "N", "help": "nvidia-smi index (default 0)"}),
+    ("--dry-run", {"action": "store_true", "help": "Check the settings, show the work and start nothing"}),
+]
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -133,20 +149,9 @@ def build_parser() -> argparse.ArgumentParser:
         pe,
         [
             ("run", {"type": Path, "metavar": "RUN.json", "help": "Run file, such as the ones in configs/"}),
-            (
-                "--set",
-                {
-                    "action": "append",
-                    "default": [],
-                    "metavar": "PATH=VALUE",
-                    "help": "Change one setting of the run file, for example layouts.seed=31. Can be repeated",
-                },
-            ),
-            ("--machine-config", {"type": Path, "default": None, "metavar": "FILE"}),
-            ("--gpu", {"type": int, "default": 0, "metavar": "N", "help": "nvidia-smi index (default 0)"}),
+            *LAUNCH,
             ("--resume", {"action": "store_true", "help": "Run the episodes that this run does not have yet"}),
             ("--episode-range", {"type": int, "nargs": 2, "default": None, "metavar": ("START", "END")}),
-            ("--dry-run", {"action": "store_true", "help": "Check the settings, show the work and start nothing"}),
         ],
     )
     pe.set_defaults(func=_cmd_eval)
@@ -227,34 +232,13 @@ def build_parser() -> argparse.ArgumentParser:
     )
     pdm.set_defaults(func=_cmd_demos)
 
-    pft = sub.add_parser("finetune", help="Launch 1-GPU VP-VLA fine-tuning via accelerate/DeepSpeed")
+    pft = sub.add_parser("finetune", help="Fine-tune VP-VLA on one GPU from a run file", allow_abbrev=False)
     _add_args(
         pft,
         [
-            ("run_id", {}),
-            ("data_mix", {}),
-            ("--data-root", {"required": True}),
-            ("--vp-dir", {"required": True}),
-            ("--machine-config", {"type": Path, "default": None}),
-            ("--ckpt", {"required": True, "help": "VP-VLA checkpoint that the training starts from"}),
-            ("--config-yaml", {"default": None}),
-            ("--run-root", {"default": None}),
-            ("--base-vlm", {"default": None, "help": "Hub id or absolute path of the Qwen3-VL base model"}),
-            ("--gpu", {"type": int, "default": 0}),
-            ("--batch-size", {"type": int, "default": 16}),
-            ("--frozen-layers", {"type": int, "default": 24}),
-            ("--max-steps", {"type": int, "default": 20000}),
-            ("--warmup-steps", {"type": int, "default": 1000}),
-            ("--save-interval", {"type": int, "default": None}),
-            ("--eval-interval", {"type": int, "default": None}),
-            ("--validation-root", {"help": "LeRobot root for a layout-disjoint validation probe"}),
-            ("--validation-vp-dir", {"help": "Matching validation visual prompt root"}),
-            ("--workers", {"type": int, "default": 4}),
-            ("--port", {"type": int, "default": 29517}),
-            ("--lr-action", {"type": float, "default": None}),
-            ("--lr-vlm", {"type": float, "default": None}),
-            ("--allow-busy-gpu", {"action": "store_true"}),
-            ("--dry-run", {"action": "store_true"}),
+            ("run", {"type": Path, "metavar": "RUN.json", "help": "Run file, such as the ones in configs/finetune/"}),
+            *LAUNCH,
+            ("--allow-busy-gpu", {"action": "store_true", "help": "Start beside other processes on the GPU"}),
         ],
     )
     pft.set_defaults(func=_cmd_finetune)
@@ -276,7 +260,10 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> None:
     args = build_parser().parse_args(argv)
-    args.func(args)
+    try:
+        args.func(args)
+    except SpecError as exc:
+        raise SystemExit(f"vpvla {args.command}: {exc}") from None
 
 
 if __name__ == "__main__":

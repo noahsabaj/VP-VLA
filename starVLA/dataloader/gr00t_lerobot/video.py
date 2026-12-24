@@ -41,18 +41,13 @@ def _closest_frame(container: av.container.InputContainer, stream, timestamp: fl
     return best
 
 
-def get_frames_by_timestamps(
-    video_path: str,
-    timestamps: list[float] | np.ndarray,
-    video_backend: str = "decord",
-    video_backend_kwargs: dict | None = None,
-) -> np.ndarray:
+def get_frames_by_timestamps(video_path: str, timestamps: list[float] | np.ndarray, video_backend: str) -> np.ndarray:
     """Return the RGB frames closest to `timestamps` (seconds)."""
     check_video_backend(video_backend)
     if video_backend == "decord":
         import decord
 
-        reader = decord.VideoReader(video_path, **(video_backend_kwargs or {}))
+        reader = decord.VideoReader(video_path)
         starts = reader.get_frame_timestamp(range(len(reader)))[:, :1]
         return reader.get_batch(np.abs(starts - timestamps).argmin(axis=0)).asnumpy()
     with av.open(video_path) as container:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import json
 import os
 import re
@@ -10,30 +11,30 @@ import socket
 import subprocess
 import sys
 import time
-from dataclasses import replace
+from dataclasses import fields, replace
 from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
 import pytest
 import torch
-import yaml
 from accelerate.utils.deepspeed import HfDeepSpeedConfig
 from helpers import make_frame, make_spec, make_trial, policy_config, write_checkpoint, write_run
 from omegaconf import OmegaConf
 
-from starVLA.training.trainer_utils.trainer_tools import normalize_dotlist_args
 from vpvla.__main__ import main as cli_main
-from vpvla.codec import encode
+from vpvla.codec import SpecError, differences, dump, encode, flat
 from vpvla.controllers.base import GRIPPER_CLOSED, GRIPPER_OPEN, Episode, Frame, StepAction
 from vpvla.machine import Machine
+from vpvla.resolve import read_file
 from vpvla.scenes import get_task
 from vpvla.schema import load_episodes
 from vpvla.services.visual_prompts import split_subtasks
 from vpvla.sim.adapter import CAMERA_NAME
 from vpvla.sim.evaluator import evaluate_episode
-from vpvla.spec import IidLayouts
+from vpvla.spec import IidLayouts, TrainSpec, Validation
 from vpvla.store import REPO_ROOT
+from vpvla.training import finetune
 from vpvla.training.demos import DemoRecorder, discover_demos, filter_demos, summarize_demos
 from vpvla.training.export_lerobot import CLAUSE_SPLIT, _prompt_masks, episode_visual_prompts, export_lerobot
 from vpvla.training.export_mimic import (
@@ -44,12 +45,7 @@ from vpvla.training.export_mimic import (
     gripper_state_series,
     t5_embeddings,
 )
-from vpvla.training.finetune import (
-    FinetuneConfig,
-    build_finetune_command,
-    check_accelerate_config,
-    launch_finetune,
-)
+from vpvla.training.finetune import launch_finetune, training_config
 from vpvla.training.rewordings import FAMILIES, REWORDINGS, TEST_INSTRUCTIONS, exclusions
 
 
@@ -407,132 +403,270 @@ def test_prompts_are_encoded_once_for_each_encoder(tmp_path, monkeypatch) -> Non
     assert embed(["bb"]) == [2] and encoded == ["load on cpu", "bb"]
 
 
-def _argument(cmd: list[str], name: str) -> str:
-    return cmd[cmd.index(name) + 1]
+def _finetune(folder: Path, **settings) -> tuple[TrainSpec, Machine]:
+    """A fine-tune whose files exist, with the `accelerate` beside `folder`/python."""
+    for path in ("data/planner_demos/meta/info.json", "vp/planner_demos/x", "accelerate"):
+        (folder / path).parent.mkdir(parents=True, exist_ok=True)
+        (folder / path).touch()
+    data = {"data_mix": "vla_p", "data_root": folder / "data", "vp_dir": folder / "vp"}
+    spec = TrainSpec(**{"name": "ft", "ckpt": write_checkpoint(folder / "parent"), **data, **settings})
+    return spec, Machine(starvla_python=folder / "python", runs_dir=folder / "runs", store=folder / "store")
 
 
-def test_finetune_command_names_files_that_exist(tmp_path, monkeypatch) -> None:
-    machine = Machine(starvla_python=tmp_path / "python")
-    cfg = FinetuneConfig("run", "vla_p", "data", "vp", "run/checkpoints/a.pt", run_root=str(tmp_path / "runs"))
-    cmd, run_dir, _ = build_finetune_command(cfg, machine)
-    assert (REPO_ROOT / "starVLA/training/train_starvla_visual_prompt.py").is_file()
-    assert "starVLA/training/train_starvla_visual_prompt.py" in cmd
-    accelerate_config = REPO_ROOT / _argument(cmd, "--config_file")
-    check_accelerate_config(accelerate_config)
-    referenced = yaml.safe_load(accelerate_config.read_text())["deepspeed_config"]["deepspeed_config_file"]
-    deepspeed = HfDeepSpeedConfig(str(REPO_ROOT / referenced))
+def test_a_fine_tune_uses_files_that_exist() -> None:
+    assert (REPO_ROOT / finetune.TRAINER).is_file()
+    accelerate = OmegaConf.load(REPO_ROOT / finetune.ACCELERATE_CONFIG)  # it names a file from the repository's root
+    deepspeed = HfDeepSpeedConfig(str(REPO_ROOT / accelerate.deepspeed_config.deepspeed_config_file))
     assert deepspeed.is_zero2() and deepspeed.is_true("bf16.enabled")
     assert deepspeed.get_value("gradient_clipping") == 1.0
     assert deepspeed.get_value("gradient_accumulation_steps") == 1
 
-    # A missing file is reported before the run folder is made, so the same run_id can be used again.
-    broken = tmp_path / "broken.yaml"
-    broken.write_text("deepspeed_config: {deepspeed_config_file: missing.json}")
-    (tmp_path / "accelerate").touch()
-    monkeypatch.setattr("vpvla.training.finetune.ACCELERATE_CONFIG", str(broken))
-    with pytest.raises(FileNotFoundError, match=r"DeepSpeed config not found: .*missing\.json"):
-        launch_finetune(cfg, machine)
-    assert not run_dir.exists()
 
-
-def test_finetune_paths_are_relative_to_the_caller(tmp_path, monkeypatch) -> None:
-    monkeypatch.chdir(tmp_path)
-    (tmp_path / "blobs").mkdir()
-    (tmp_path / "blobs" / "abc").touch()
-    (tmp_path / "run" / "checkpoints").mkdir(parents=True)
-    (tmp_path / "run" / "checkpoints" / "a.pt").symlink_to(tmp_path / "blobs" / "abc")
-    cfg = FinetuneConfig(
-        "ft",
-        "vla_p",
-        "data",
-        "vp",
-        ckpt="run/checkpoints/a.pt",
-        run_root="out",
-        base_vlm="Qwen/Qwen3-VL-4B-Instruct",
-        validation_root="val",
-        validation_vp_dir="val_vp",
+def test_the_trainer_gets_the_config_of_the_checkpoint_with_the_settings_of_the_run_file(tmp_path) -> None:
+    spec, machine = _finetune(tmp_path)
+    parent = tmp_path / "parent/config.yaml"
+    published = policy_config({"framework.qwenvl.base_vlm": str(tmp_path / "parent/Qwen3-VL-base")})
+    published |= {"seed": 7, "run_root_dir": "/old/runs", "output_dir": "/old/runs/parent", "run_id": "parent"}
+    # PyYAML reads 1e-05 as text, and the optimizer needs the order of the rates.
+    rates = "learning_rate: {base: 3e-05, qwen_vl_interface: 1e-05, action_model: 0.0001}, eval_interval: 100"
+    trainer = "{save_interval: 10000, validation_root: /old, " + rates + "}"
+    parent.write_text(
+        "".join(f"{key}: {json.dumps(value)}\n" for key, value in published.items()) + f"trainer: {trainer}"
     )
-    cmd, run_dir, _ = build_finetune_command(cfg, Machine(store=Path("/derived")))
-    assert _argument(cmd, "--datasets.vla_data.store") == "/derived"
+
+    def config(**settings) -> dict:
+        made = training_config(replace(spec, **settings), tmp_path / "runs/ft", machine)
+        return OmegaConf.to_container(OmegaConf.create(OmegaConf.to_yaml(made)))
+
+    usual, model = config(), "qwen_vl_interface.model.model"
+    layers = [f"{model}.{part}" for part in ("visual", "language_model.embed_tokens")]
+    layers += [f"{model}.language_model.layers.{i}" for i in range(24)]
+    expected = copy.deepcopy(published) | {"run_id": "ft", "output_dir": str(tmp_path / "runs/ft")}
+    del expected["run_root_dir"]
+    expected |= {"use_inline_vp": True, "wandb_entity": None}
+    expected["datasets"]["vla_data"] |= {
+        "dataset_py": "visual_prompt_datasets_inline_vp",
+        "data_root_dir": str(tmp_path / "data"),
+        "visual_prompt_dir": str(tmp_path / "vp"),
+        "data_mix": "vla_p",
+        "per_device_batch_size": 16,
+        "num_workers": 4,
+        "store": str(tmp_path / "store"),
+    }
+    expected["trainer"] = {
+        "learning_rate": {"base": 3e-05, "qwen_vl_interface": 1e-05, "action_model": 1e-4},
+        "eval_interval": 100,
+        "pretrained_checkpoint": str(spec.ckpt),
+        "freeze_modules": ",".join(layers),
+        "max_train_steps": 20000,
+        "num_warmup_steps": 1000,
+        "save_interval": 20000,
+        "validation_root": None,
+        "validation_vp_dir": None,
+    }
+    assert usual == expected and list(usual["trainer"]["learning_rate"]) == list(expected["trainer"]["learning_rate"])
+
+    # Every setting changes what the trainer reads, and nothing else.
+    (tmp_path / "other").mkdir()
+    changes = {
+        "name": ("new", {"run_id": "new"}),
+        "data_mix": ("vla_pl", {"datasets.vla_data.data_mix": "vla_pl"}),
+        "data_root": (Path("/d"), {"datasets.vla_data.data_root_dir": "/d"}),
+        "vp_dir": (Path("/v"), {"datasets.vla_data.visual_prompt_dir": "/v"}),
+        "ckpt": (
+            parent.parent / "checkpoints/b.pt",
+            {"trainer.pretrained_checkpoint": f"{parent.parent}/checkpoints/b.pt"},
+        ),
+        "base_vlm": (str(tmp_path / "other"), {"framework.qwenvl.base_vlm": str(tmp_path / "other")}),
+        "validation": (
+            Validation(data_root=Path("/a"), vp_dir=Path("/b")),
+            {"trainer.validation_root": "/a", "trainer.validation_vp_dir": "/b"},
+        ),
+        "max_steps": (400, {"trainer.max_train_steps": 400, "trainer.save_interval": 400}),
+        "warmup_steps": (0, {"trainer.num_warmup_steps": 0}),
+        "batch_size": (30, {"datasets.vla_data.per_device_batch_size": 30}),
+        "frozen_layers": (0, {"trainer.freeze_modules": ",".join(layers[:2])}),
+        "loader_workers": (0, {"datasets.vla_data.num_workers": 0}),
+    }
+    assert changes.keys() == {field.name for field in fields(TrainSpec)}
+    (parent.parent / "checkpoints/b.pt").touch()
+    for name, (value, changed) in changes.items():
+        want, got = flat(expected) | changed, flat(config(**{name: value}))
+        assert differences(want, got) == [], name
+
+
+@pytest.mark.parametrize("name", ["001", "20261223", "1e3", "null", "true", "1_000", "0x10", "~", "[x]", "über", "a/b"])
+def test_the_name_of_a_run_reaches_the_trainer_unchanged(name: str, tmp_path) -> None:
+    spec, machine = _finetune(tmp_path)
+    file = tmp_path / "train.json"
+    file.write_text(dump(TrainSpec, spec))
+    named = read_file(TrainSpec, file, [f"name={name}"])
+    made = OmegaConf.create(OmegaConf.to_yaml(training_config(named, machine.run_dir(name), machine)))
+    assert (made.run_id, made.output_dir) == (name, str(tmp_path / "runs" / name))
+
+
+def test_a_base_model_becomes_a_folder(tmp_path) -> None:
+    """A hub id would let the trainer download, and could mean other files on another day."""
+    spec, machine = _finetune(tmp_path)
+    parent = tmp_path / "parent/config.yaml"
+    parent.write_text(json.dumps(policy_config({"framework.qwenvl.base_vlm": "Qwen/Qwen3-VL-4B-Instruct"})))
+    machine = replace(machine, hf_home=tmp_path / "hf")
+    cached = tmp_path / "hf/hub/models--Qwen--Qwen3-VL-4B-Instruct"
+    with pytest.raises(
+        SpecError, match=r"base_vlm: .* is not in .*hf/hub\. Fetch it with: hf download Qwen/Qwen3-VL-4B"
+    ):
+        training_config(spec, tmp_path / "runs/ft", machine)
+    (cached / "snapshots/abc").mkdir(parents=True)
+    (cached / "refs").mkdir()
+    (cached / "refs/main").write_text("abc\n")
+    for setting in (None, "Qwen/Qwen3-VL-4B-Instruct"):
+        config = training_config(replace(spec, base_vlm=setting), tmp_path / "runs/ft", machine)
+        assert config.framework.qwenvl.base_vlm == str(cached / "snapshots/abc")
+    # A folder keeps its name, so a relative one stays right in another checkout.
+    config = training_config(replace(spec, base_vlm="./vpvla"), tmp_path / "runs/ft", machine)
+    assert config.framework.qwenvl.base_vlm == "./vpvla"
+
+
+def test_paths_of_a_fine_tune_and_a_linked_checkpoint(tmp_path, monkeypatch) -> None:
+    """A checkpoint that is linked into another folder uses the config.yaml of that folder, maybe an edited one."""
+    spec, machine = _finetune(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    linked = tmp_path / "edited/checkpoints/a.pt"
+    linked.parent.mkdir(parents=True)
+    linked.symlink_to(spec.ckpt)
+    edited = policy_config({"framework.qwenvl.base_vlm": str(tmp_path / "parent/Qwen3-VL-base"), "seed": 1})
+    (tmp_path / "edited/config.yaml").write_text(json.dumps(edited))
+    file = tmp_path / "train.json"
+    file.write_text(json.dumps({**json.loads(dump(TrainSpec, spec)), "data_root": "data", "vp_dir": "~/vp"}))
+    held_out = 'validation={"data_root": "val", "vp_dir": "/val_vp"}'
+    read = read_file(TrainSpec, file, ["ckpt=edited/checkpoints/a.pt", held_out])
     here = Path.cwd()
-    assert run_dir == here / "out" / "ft"
-    for name, expected in {
-        "--trainer.pretrained_checkpoint": "run/checkpoints/a.pt",
-        "--config_yaml": "run/config.yaml",
-        "--run_root_dir": "out",
-        "--datasets.vla_data.data_root_dir": "data",
-        "--datasets.vla_data.visual_prompt_dir": "vp",
-        "--trainer.validation_root": "val",
-        "--trainer.validation_vp_dir": "val_vp",
-    }.items():
-        assert _argument(cmd, name) == str(here / expected)
-    assert _argument(cmd, "--framework.qwenvl.base_vlm") == cfg.base_vlm
-
-    cfg.max_steps, cfg.warmup_steps, cfg.save_interval, cfg.eval_interval = 400, 30, 200, 50
-    cfg.batch_size, cfg.workers, cfg.frozen_layers, cfg.lr_action, cfg.lr_vlm = 3, 5, 2, 2e-5, 3e-6
-    cmd, _, _ = build_finetune_command(cfg, Machine())
-    model = "qwen_vl_interface.model.model"
-    frozen = ["visual", "language_model.embed_tokens", "language_model.layers.0", "language_model.layers.1"]
-    for name, expected in {
-        "--trainer.max_train_steps": "400",
-        "--trainer.num_warmup_steps": "30",
-        "--trainer.save_interval": "200",
-        "--trainer.eval_interval": "50",
-        "--datasets.vla_data.per_device_batch_size": "3",
-        "--datasets.vla_data.num_workers": "5",
-        "--trainer.freeze_modules": ",".join(f"{model}.{part}" for part in frozen),
-        "--trainer.reload_modules": "qwen_vl_interface,action_model",
-        "--trainer.learning_rate.action_model": "2e-05",
-        "--trainer.learning_rate.qwen_vl_interface": "3e-06",
-    }.items():
-        assert _argument(cmd, name) == expected
+    assert (read.data_root, read.vp_dir) == (REPO_ROOT / "data", Path.home() / "vp")
+    assert read.validation == Validation(data_root=here / "val", vp_dir=Path("/val_vp"))
+    config = training_config(read, tmp_path / "runs/ft", machine)
+    assert (config.seed, config.trainer.pretrained_checkpoint) == (1, str(here / "edited/checkpoints/a.pt"))
 
 
-def test_finetune_launches_from_any_folder(tmp_path, monkeypatch, capsys) -> None:
-    monkeypatch.chdir(tmp_path)
-    accelerate = tmp_path / "accelerate"
-    accelerate.write_text(
-        f"#!{sys.executable}\nimport json, os, sys\n"
-        "keys = ('CUDA_VISIBLE_DEVICES', 'CUDA_DEVICE_ORDER', 'WANDB_MODE')\n"
-        "print(json.dumps([os.getcwd(), *map(os.environ.get, keys), *sys.argv[1:]]))\n"
+def test_a_fine_tune_that_cannot_work_is_refused_before_it_leaves_anything(tmp_path, monkeypatch) -> None:
+    spec, machine = _finetune(tmp_path)
+    config = (tmp_path / "parent/config.yaml").read_text()
+
+    def refused(message: str, *changes: str, machine: Machine = machine, **options) -> None:
+        (tmp_path / "train.json").write_text(dump(TrainSpec, spec))
+        with pytest.raises(SpecError, match=message):
+            launch_finetune(read_file(TrainSpec, tmp_path / "train.json", changes), machine, **options)
+        assert not (tmp_path / "runs").exists()
+
+    for name in ("", ".", "..", "a/../b", "/abs"):
+        refused("name must be a folder below the runs folder", f"name={name}")
+    refused(r"No setting may have \$\{", "name=${seed}")
+    refused(r"No setting may have \$\{", "data_root=/${seed}")
+    refused("data_mix has no 'vla'. Known: bridge, vla_p, ", "data_mix=vla")
+    refused("max_steps must be positive, got 0", "max_steps=0")
+    refused("batch_size must be positive, got 0", "batch_size=0")
+    refused("warmup_steps must not be negative, got -1", "warmup_steps=-1")
+    refused("loader_workers must not be negative, got -1", "loader_workers=-1")
+    refused("frozen_layers must be 0 to 36, got 37", "frozen_layers=37")
+    refused("Validation needs validation.vp_dir", 'validation={"data_root": "/a"}')
+    refused("GPU 3 is unavailable or off limits", machine=replace(machine, off_limits_gpus=(3,)), gpu=3)
+    refused("Choose a run directory below", machine=replace(machine, output_root=tmp_path / "elsewhere"))
+    refused(
+        rf"VP-VLA needs files that do not exist: {tmp_path}/c/checkpoints/a\.pt, .*config\.yaml",
+        f"ckpt={tmp_path}/c/checkpoints/a.pt",
     )
-    accelerate.chmod(0o755)
-    ckpt = write_checkpoint(Path("run"))
-    info = tmp_path / "data/planner_demos/meta/info.json"
-    info.parent.mkdir(parents=True)
-    info.touch()
-    machine = Machine(starvla_python=tmp_path / "python")
-    cfg = FinetuneConfig("001", "vla_p", "data", "vp", ckpt=str(ckpt), run_root="out", gpu=2)
-    cfg.allow_busy_gpu = True
-    settings = Path("run/config.yaml")
-    agreed = settings.read_text()
+    refused(r"base_vlm: The model folder /nowhere does not exist", "base_vlm=/nowhere")
     for name, value in (
         ("datasets.vla_data.feed_both_images", False),
         ("framework.action_model.past_action_window_size", 4),  # chunks that start in the past
     ):
-        settings.write_text(json.dumps(policy_config({name: value})))
-        with pytest.raises(ValueError, match=rf"{re.escape(name)} to .*, not {value}"):
-            launch_finetune(cfg, machine)
-        assert not Path("out").exists()
-    settings.write_text(agreed)
-    with pytest.raises(FileNotFoundError, match="Missing visual prompts dir"):
-        launch_finetune(cfg, machine)
-    (tmp_path / "vp" / "planner_demos").mkdir(parents=True)
-    run_dir = launch_finetune(cfg, machine)
-    assert run_dir == Path.cwd() / "out" / "001"
+        (tmp_path / "parent/config.yaml").write_text(json.dumps(policy_config({name: value})))
+        refused(rf"parent/config\.yaml: config\.yaml must set {re.escape(name)} to .*, not {value}")
+    (tmp_path / "parent/config.yaml").write_text(config)
+    for path in ("accelerate", "data/planner_demos/meta/info.json", "vp/planner_demos"):
+        (tmp_path / path).rename(tmp_path / "hidden")
+        refused(rf"Files or folders that do not exist: {tmp_path / path}$", dry_run=True)
+        (tmp_path / "hidden").rename(tmp_path / path)
+
+    asked = []
+    monkeypatch.setattr("subprocess.check_output", lambda command, **options: asked.append(command) or "12\n34\n")
+    refused(r"GPU 2 is busy \(PIDs: 12, 34\)\. Pass --allow-busy-gpu", gpu=2)
+    assert asked[0][:3] == ["nvidia-smi", "-i", "2"]
+    (tmp_path / "runs/ft").mkdir(parents=True)
+    with pytest.raises(SpecError, match=r"runs/ft already exists\. Choose a new name"):
+        launch_finetune(spec, machine, allow_busy_gpu=True)
+
+
+def test_validation_data_must_have_layouts_and_prompts_of_its_own(tmp_path) -> None:
+    spec, machine = _finetune(tmp_path)
+
+    def demonstrations(root: str, key: str, listed: int = 0) -> None:
+        meta = tmp_path / root / "planner_demos/meta"
+        meta.mkdir(parents=True, exist_ok=True)
+        (meta / "info.json").touch()
+        (meta / "sources.jsonl").write_text(json.dumps({"episode_index": 0, "episode_key": key}) + "\n")
+        (meta / "episodes.jsonl").write_text(json.dumps({"episode_index": listed}) + "\n")
+
+    def launch(vp_dir: str = "val_vp") -> Path:
+        held_out = Validation(data_root=tmp_path / "val", vp_dir=tmp_path / vp_dir)
+        return launch_finetune(replace(spec, validation=held_out), machine, dry_run=True)
+
+    demonstrations("data", "Spoon/e11/4")
+    with pytest.raises(SpecError, match=r"do not exist: .*val/planner_demos/meta/info\.json, .*val_vp/planner_demos"):
+        launch()
+    (tmp_path / "val_vp/planner_demos").mkdir(parents=True)
+    demonstrations("val", "Carrot/e11/4")  # another task on the same layout
+    with pytest.raises(SpecError, match="share 1 layouts"):
+        launch()
+    demonstrations("val", "Carrot/e17/4")
+    launch()
+    with pytest.raises(SpecError, match="must have other visual prompts"):
+        launch("vp")
+    demonstrations("val", "Carrot/e17/4", listed=1)
+    with pytest.raises(SpecError, match=r"val/planner_demos/meta list other episodes"):
+        launch()
+    demonstrations("val", "Carrot/17")
+    with pytest.raises(SpecError, match="Invalid or repeated episode in"):
+        launch()
+
+
+ECHO = """
+import json, os, sys
+keys = ("CUDA_VISIBLE_DEVICES", "CUDA_DEVICE_ORDER", "WANDB_MODE", "TOKENIZERS_PARALLELISM")
+print(json.dumps([os.getcwd(), *map(os.environ.get, keys), *sys.argv[1:]]))
+"""
+
+
+def test_a_fine_tune_checks_its_contract_and_then_trains(tmp_path, monkeypatch, capsys) -> None:
+    spec, machine = _finetune(tmp_path, name="001")
+    accelerate = tmp_path / "accelerate"
+    accelerate.write_text(f"#!{sys.executable}\n{ECHO}")
+    accelerate.chmod(0o755)
+    monkeypatch.chdir(tmp_path)  # the folder of the caller does not matter
+    run_dir = tmp_path / "runs/001"
+    assert launch_finetune(spec, machine, gpu=2, dry_run=True) == run_dir and not (tmp_path / "runs").exists()
+    preview = capsys.readouterr().out
+    assert launch_finetune(spec, machine, gpu=2, allow_busy_gpu=True) == run_dir
     contract, training = (json.loads((run_dir / log).read_text()) for log in ("contract.log", "train.log"))
     assert [json.loads(line) for line in capsys.readouterr().out.splitlines()] == [contract, training]
     assert contract == [*training, "--contract"]
-    cwd, gpu, order, wandb, *args = training
-    assert (Path(cwd), gpu, order, wandb) == (REPO_ROOT, "2", "PCI_BUS_ID", "offline")
-    command = f"CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=2 {shlex.join([str(accelerate), *args])}"
-    launched = ["off-limits GPUs: none", f"{command} --contract", command]
-    assert (run_dir / "launch.txt").read_text().splitlines()[2:] == launched
-    with pytest.raises(FileExistsError, match="choose a new run_id"):
-        launch_finetune(cfg, machine)
+    assert training[:5] == [str(REPO_ROOT), "2", "PCI_BUS_ID", "offline", "false"]
+    options = ["--config_file", finetune.ACCELERATE_CONFIG, "--num_processes", "1", "--main_process_port", "29517"]
+    # The trainer has one argument, and it is all that the launcher wrote.
+    assert training[5:] == ["launch", *options, finetune.TRAINER, f"{run_dir}/config.yaml"]
+    made = OmegaConf.load(run_dir / "config.yaml")
+    assert made == training_config(spec, run_dir, machine) and made.run_id == "001"
+    assert {p.name for p in run_dir.iterdir()} == {"config.yaml", "launch.txt", "contract.log", "train.log"}
+
+    command = f"CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=2 {shlex.join([str(accelerate), *training[5:]])}"
+    text = (run_dir / "launch.txt").read_text()
+    commit, sets, *launched = text.splitlines()
+    assert re.fullmatch(r"git [0-9a-f]{40}|git unknown", commit) and sets == "sets: planner_demos"
+    assert launched == ["off-limits GPUs: none", f"{command} --contract", command]
+    assert preview == f"DRY RUN: 001 -> {run_dir}\n{text}\n{(run_dir / 'config.yaml').read_text()}"
 
 
 def test_both_stages_of_a_fine_tune_are_guarded(tmp_path, monkeypatch) -> None:
+    spec, machine = _finetune(tmp_path)
     accelerate = tmp_path / "accelerate"
     accelerate.write_text('#!/bin/sh\necho "guarded: $GUARDED"\n')
     # Stands in for this interpreter, which starts the guard: python -m vpvla.gpu_guard LIST COMMAND ...
@@ -540,27 +674,10 @@ def test_both_stages_of_a_fine_tune_are_guarded(tmp_path, monkeypatch) -> None:
     guard.write_text('#!/bin/sh\n[ "$2" = vpvla.gpu_guard ] || exit 9\nexport GUARDED="$3"\nshift 3\nexec "$@"\n')
     for script in (accelerate, guard):
         script.chmod(0o755)
-    cfg, machine = _finetune(tmp_path)
-    machine = replace(machine, off_limits_gpus=(1, 3))
     monkeypatch.setattr(sys, "executable", str(guard))
-    run_dir = launch_finetune(cfg, machine)
+    run_dir = launch_finetune(spec, replace(machine, off_limits_gpus=(1, 3)), allow_busy_gpu=True)
     assert [(run_dir / log).read_text() for log in ("contract.log", "train.log")] == ["guarded: 1,3\n"] * 2
     assert "off-limits GPUs: 1, 3" in (run_dir / "launch.txt").read_text()
-
-    cfg.run_id, cfg.gpu = "forbidden", 3
-    with pytest.raises(ValueError, match="GPU 3 is unavailable or off limits"):
-        launch_finetune(cfg, machine)
-
-
-def _finetune(folder: Path) -> tuple[FinetuneConfig, Machine]:
-    """A fine-tune whose files exist, with the `accelerate` beside `folder`/python."""
-    for path in ("data/planner_demos/meta/info.json", "vp/planner_demos/x"):
-        (folder / path).parent.mkdir(parents=True)
-        (folder / path).touch()
-    ckpt = str(write_checkpoint(folder / "run"))
-    cfg = FinetuneConfig("ft", "vla_p", str(folder / "data"), str(folder / "vp"), ckpt, run_root=str(folder / "runs"))
-    cfg.allow_busy_gpu = True
-    return cfg, Machine(starvla_python=folder / "python")
 
 
 # The trainer waits here for the other ranks, with a loader worker beside it.
@@ -578,16 +695,18 @@ LAUNCH = """
 import json, sys
 from vpvla.codec import decode
 from vpvla.machine import Machine
-from vpvla.training.finetune import FinetuneConfig, launch_finetune
-cfg, machine = json.loads(sys.argv[1])
-launch_finetune(FinetuneConfig(**cfg), decode(Machine, machine))
+from vpvla.spec import TrainSpec
+from vpvla.training import finetune
+spec, machine, finetune.PORT = json.loads(sys.argv[1])
+finetune.launch_finetune(decode(TrainSpec, spec), decode(Machine, machine), allow_busy_gpu=True)
 """
 
 
 @pytest.mark.parametrize("phase", ["starting", "training"])
 def test_a_killed_launcher_leaves_no_trainer_behind(phase, tmp_path) -> None:
     """The real accelerate, torchrun and trainer. torchrun starts the trainer in a session of its own."""
-    cfg, machine = _finetune(tmp_path)
+    spec, machine = _finetune(tmp_path)
+    (tmp_path / "accelerate").unlink()
     (tmp_path / "accelerate").symlink_to(Path(sys.executable).parent / "accelerate")
     packages = tmp_path / "packages"
     for name, text in {
@@ -600,16 +719,16 @@ def test_a_killed_launcher_leaves_no_trainer_behind(phase, tmp_path) -> None:
         (packages / name).write_text(text)
     with socket.socket() as free:
         free.bind(("127.0.0.1", 0))
-        cfg.port = free.getsockname()[1]
+        port = free.getsockname()[1]
     reached = tmp_path / "reached"
     env = {**os.environ, "PYTHONPATH": str(packages), "REACHED": str(reached)}
-    job = json.dumps([vars(cfg), encode(Machine, machine)])
+    job = json.dumps([encode(TrainSpec, spec), encode(Machine, machine), port])
     launcher = subprocess.Popen([sys.executable, "-c", LAUNCH, job], cwd=REPO_ROOT, env=env)
 
     def running() -> list[str]:
         """accelerate and the trainer get the folder of the run as an argument."""
         listed = subprocess.check_output(["ps", "-Awwo", "pid=,stat=,args="], text=True).splitlines()
-        marked = [line for line in listed if f"--run_root_dir {tmp_path}/runs" in line]
+        marked = [line for line in listed if f"{tmp_path}/runs/ft/config.yaml" in line]
         return [line for line in marked if "Z" not in line.split()[1]]
 
     def wait_until(condition) -> None:
@@ -629,50 +748,34 @@ def test_a_killed_launcher_leaves_no_trainer_behind(phase, tmp_path) -> None:
     wait_until(lambda: not running())
 
 
-@pytest.mark.parametrize("run_id", ["001", "20261223", "1e3", "null", "true", "1_000", "0x10", "~", "[x]", "über"])
-def test_finetune_run_id_reaches_the_trainer_unchanged(run_id: str, tmp_path) -> None:
-    cfg = FinetuneConfig(run_id, "vla_p", "data", "vp", "run/checkpoints/a.pt", run_root=str(tmp_path))
-    cmd, run_dir, _ = build_finetune_command(cfg, Machine())
-    trainer_args = cmd[cmd.index("--config_yaml") :]
-    assert OmegaConf.from_dotlist(normalize_dotlist_args(trainer_args)).run_id == run_id == run_dir.name
-
-
-@pytest.mark.parametrize("run_id", ["", ".", "..", "a/b", "/abs", "${seed}"])
-def test_finetune_rejects_a_run_id_that_is_not_a_folder_name(run_id: str, tmp_path) -> None:
-    with pytest.raises(ValueError, match="plain folder name"):
-        build_finetune_command(FinetuneConfig(run_id, "vla_p", "d", "v", "c", run_root=str(tmp_path)), Machine())
-
-
-def test_finetune_command_and_cli_subcommands(tmp_path, capsys, monkeypatch) -> None:
-    machine = Machine(starvla_python=Path("/envs/starVLA/bin/python"))
-    ft_cfg = FinetuneConfig(
-        run_id="ft_test",
-        data_mix="vla_p",
-        data_root=str(tmp_path / "data"),
-        vp_dir=str(tmp_path / "vp"),
-        ckpt=str(tmp_path / "run" / "checkpoints" / "step.pt"),
-        run_root=str(tmp_path / "out_runs"),
-    )
-    cmd, run_dir, datasets = build_finetune_command(ft_cfg, machine)
-    assert datasets == ["planner_demos"]
-    assert _argument(cmd, "--datasets.vla_data.data_mix") == "vla_p"
-    defaults = ("trainer.max_train_steps", "trainer.num_warmup_steps", "datasets.vla_data.per_device_batch_size")
-    assert [_argument(cmd, f"--{name}") for name in defaults] == ["20000", "1000", "16"]
-    assert _argument(cmd, "--trainer.freeze_modules").endswith("language_model.layers.23")
-    assert launch_finetune(ft_cfg, machine, dry_run=True) == run_dir
-
-    with pytest.raises(ValueError, match="multiple of save_interval"):
-        build_finetune_command(FinetuneConfig("x", "vla_p", "/d", "/v", "/c", max_steps=100, save_interval=30), machine)
-
-    # A checkpoint is always named. CKPT once chose one without a word.
-    monkeypatch.setenv("CKPT", "/other.pt")
-    launch = ["finetune", "x", "vla_p", "--data-root", "d", "--vp-dir", "v", "--dry-run"]
+def test_the_options_of_a_launch_reach_the_launcher(tmp_path, monkeypatch, capsys) -> None:
+    asked: list = []
+    monkeypatch.setattr("vpvla.__main__.launch_finetune", lambda *args, **options: asked.append((*args, options)))
+    spec, _ = _finetune(tmp_path)
+    file, machine_file = tmp_path / "train.json", tmp_path / "machine.json"
+    file.write_text(dump(TrainSpec, spec))
+    machine_file.write_text('{"runs_dir": "/data/runs"}')
+    cli_main(["finetune", str(file)])
+    options = ["--gpu", "2", "--allow-busy-gpu", "--dry-run", "--machine-config", str(machine_file)]
+    cli_main(["finetune", str(file), *options, "--set", "name=a b", "--set", "max_steps=7"])
+    (first, _, usual), (own, machine, given) = asked
+    assert first == spec and usual == {"gpu": 0, "allow_busy_gpu": False, "dry_run": False}
+    assert own == replace(spec, name="a b", max_steps=7) and machine.runs_dir == Path("/data/runs")
+    assert given == {"gpu": 2, "allow_busy_gpu": True, "dry_run": True}
+    for change, message in (
+        ("lr=1", "There is no lr. Known: name, data_mix, "),
+        ("validation.data_root=/a", "There is no validation.data_root"),
+        ("batch_size=big", 'batch_size must be a whole number, not "big"'),
+    ):
+        with pytest.raises(SystemExit) as stopped:
+            cli_main(["finetune", str(file), "--set", change])
+        assert stopped.value.code.startswith(f"vpvla finetune: {message}")
     with pytest.raises(SystemExit):
-        cli_main(launch)
-    assert "the following arguments are required: --ckpt" in capsys.readouterr().err
-    cli_main([*launch, "--ckpt", str(tmp_path / "run/checkpoints/a.pt"), "--run-root", str(tmp_path)])
-    assert f"--trainer.pretrained_checkpoint {tmp_path}/run/checkpoints/a.pt" in capsys.readouterr().out
+        cli_main(["finetune", "my_run", "vla_p", "--data-root", "d"])
+    assert "unrecognized arguments: vla_p --data-root d" in capsys.readouterr().err
 
+
+def test_cli_subcommands(tmp_path, capsys, monkeypatch) -> None:
     task = "PutSpoonOnTableClothInScene-v0"
     r1, r2 = (
         write_run(tmp_path / name, None, [make_trial(task, i, 16, success=ok) for i in range(4)])

@@ -5,7 +5,6 @@ from __future__ import annotations
 import argparse
 import json
 import logging
-import os
 import random
 import time
 from pathlib import Path
@@ -27,12 +26,9 @@ from starVLA.training.trainer_utils.trainer_tools import (
     IGNORE_INDEX,
     TrainerUtils,
     build_param_lr_groups,
-    is_main_process,
-    normalize_dotlist_args,
 )
 from vpvla.processes import exit_with_launcher
 
-os.environ["TOKENIZERS_PARALLELISM"] = "false"
 logger = get_logger(__name__)
 
 
@@ -71,16 +67,6 @@ def answer_labels(input_ids: torch.Tensor, attention_mask: torch.Tensor, answers
         span = positions[start:end]
         labels[row, span] = input_ids[row, span]
     return labels
-
-
-def setup_directories(cfg) -> Path:
-    cfg.output_dir = os.path.join(cfg.run_root_dir, cfg.run_id)
-    output_dir = Path(cfg.output_dir)
-    if is_main_process():
-        (output_dir / "checkpoints").mkdir(parents=True, exist_ok=True)
-    if dist.is_initialized():
-        dist.barrier()
-    return output_dir
 
 
 def setup_optimizer_and_scheduler(model, cfg):
@@ -138,9 +124,7 @@ class VisualPromptTrainer(TrainerUtils):
 
         pretrained = getattr(self.config.trainer, "pretrained_checkpoint", None)
         if pretrained:
-            self.model = self.load_pretrained_backbones(
-                self.model, pretrained, reload_modules=getattr(self.config.trainer, "reload_modules", None)
-            )
+            self.model = self.load_pretrained_backbones(self.model, pretrained)
         self.model = self.freeze_backbones(
             self.model, freeze_modules=getattr(self.config.trainer, "freeze_modules", None)
         )
@@ -149,9 +133,6 @@ class VisualPromptTrainer(TrainerUtils):
         self.model, self.optimizer, self.vla_train_dataloader = self.accelerator.prepare(
             self.model, self.optimizer, self.vla_train_dataloader
         )
-        self.checkpoint_dir = os.path.join(self.config.output_dir, "checkpoints")
-        if self.accelerator.is_main_process:
-            os.makedirs(self.checkpoint_dir, exist_ok=True)
         self.accelerator.wait_for_everyone()
 
     def start_tracking(self):
@@ -160,7 +141,7 @@ class VisualPromptTrainer(TrainerUtils):
 
             self.tracker = wandb.init(
                 name=self.config.run_id,
-                dir=os.path.join(self.config.output_dir, "wandb"),
+                dir=str(Path(self.config.output_dir) / "wandb"),
                 project=self.config.wandb_project,
                 entity=self.config.wandb_entity,
                 group="vla-visual-prompt-train",
@@ -171,12 +152,13 @@ class VisualPromptTrainer(TrainerUtils):
         try:
             state_dict = self.accelerator.get_state_dict(self.model)
             if self.accelerator.is_main_process:
-                ckpt_prefix = os.path.join(self.checkpoint_dir, f"steps_{self.completed_steps}")
-                torch.save(state_dict, ckpt_prefix + "_pytorch_model.pt")
-                with open(os.path.join(self.config.output_dir, "summary.jsonl"), "a") as f:
+                output_dir = Path(self.config.output_dir)
+                checkpoint = output_dir / "checkpoints" / f"steps_{self.completed_steps}_pytorch_model.pt"
+                checkpoint.parent.mkdir(exist_ok=True)
+                torch.save(state_dict, checkpoint)
+                with (output_dir / "summary.jsonl").open("a") as f:
                     f.write(json.dumps({"steps": self.completed_steps}) + "\n")
-                OmegaConf.save(self.config, Path(self.config.output_dir) / "config.yaml")
-                self.accelerator.print(f"Checkpoint saved at {ckpt_prefix}")
+                self.accelerator.print(f"Checkpoint saved at {checkpoint}")
         except Exception as exc:
             raise RuntimeError(f"Checkpoint saving failed at step {self.completed_steps}") from exc
         finally:
@@ -338,13 +320,7 @@ def main(cfg, *, contract: bool = False) -> None:
     accelerator = Accelerator(deepspeed_plugin=DeepSpeedPlugin())
     if accelerator.gradient_accumulation_steps != 1:
         raise ValueError(f"Gradient accumulation must be 1, got {accelerator.gradient_accumulation_steps}")
-    if cfg.is_debug and accelerator.is_main_process:
-        import debugpy
-
-        debugpy.listen(("127.0.0.1", 10092))
-        debugpy.wait_for_client()
     accelerator.print(accelerator.state)
-    setup_directories(cfg=cfg)
     set_seed(cfg.get("seed", 3047))
     vla = build_framework(cfg)
     vla_train_dataloader = build_dataloader(cfg, vla.chunk_len)
@@ -374,8 +350,7 @@ def main(cfg, *, contract: bool = False) -> None:
 if __name__ == "__main__":
     exit_with_launcher()
     parser = argparse.ArgumentParser()
-    parser.add_argument("--config_yaml", type=str, required=True, help="Path to YAML config")
+    parser.add_argument("config", type=Path, help="The config.yaml that `vpvla finetune` wrote into the run folder")
     parser.add_argument("--contract", action="store_true", help="Check the training steps, write contract.json and stop")
-    args, clipargs = parser.parse_known_args()
-    cfg = OmegaConf.merge(OmegaConf.load(args.config_yaml), OmegaConf.from_dotlist(normalize_dotlist_args(clipargs)))
-    main(cfg, contract=args.contract)
+    args = parser.parse_args()
+    main(OmegaConf.load(args.config), contract=args.contract)

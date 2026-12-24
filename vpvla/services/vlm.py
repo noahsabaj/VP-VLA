@@ -9,7 +9,6 @@ bit-for-bit from VP-VLA's SimplerEnv VLM server, accelerated with:
 
 from __future__ import annotations
 
-import collections
 import hashlib
 import json
 import logging
@@ -20,6 +19,7 @@ import numpy as np
 
 from vpvla.processes import exit_with_launcher
 
+from .cache import LruCache
 from .rpc import ServiceClient, enable_tf32, serve, service_args
 
 VLM_SYSTEM_MESSAGE = (
@@ -149,18 +149,12 @@ def clean_mark(name: Any) -> str | None:
 class VLMModel:
     """Qwen3-VL wrapper with deterministic decompose_task caching and batched greedy generation."""
 
-    def __init__(
-        self,
-        model_path: str,
-        decompose_cache_size: int = 256,
-    ) -> None:
+    def __init__(self, model_path: str) -> None:
         import torch
         from PIL import Image
         from transformers import AutoProcessor, Qwen3VLForConditionalGeneration
 
         self.Image = Image
-        self._decompose_cache_size = max(0, int(decompose_cache_size))
-        self._decompose_cache: collections.OrderedDict[tuple[str, int], dict[str, Any]] = collections.OrderedDict()
 
         logging.info("Loading Qwen3-VL model from %s", model_path)
         self.model = Qwen3VLForConditionalGeneration.from_pretrained(
@@ -173,6 +167,7 @@ class VLMModel:
         if hasattr(self.processor, "tokenizer"):
             self.processor.tokenizer.padding_side = "left"
         self.model.eval()
+        self._subtasks = LruCache(256)
         self._compile()
 
     def _compile(self) -> None:
@@ -191,7 +186,6 @@ class VLMModel:
                 None, np.zeros((480, 640, 3), dtype=np.uint8), "warm up", "warm up", None, "OPEN", max_new_tokens=8
             )
             self.decompose_task("warm up the compiled layers", max_new_tokens=8)
-            self._decompose_cache.clear()
         finally:
             logging.disable(logging.NOTSET)
             torch.set_rng_state(cpu_state)
@@ -296,23 +290,12 @@ class VLMModel:
         return parsed
 
     def decompose_task(self, task_description: str, max_new_tokens: int = 256) -> dict[str, Any]:
-        cache_key = (task_description, int(max_new_tokens))
-        if self._decompose_cache_size > 0 and cache_key in self._decompose_cache:
-            self._decompose_cache.move_to_end(cache_key)
-            cached = self._decompose_cache[cache_key]
-            return {"subtasks": list(cached["subtasks"]), "raw_response": cached["raw_response"]}
+        def ask() -> dict[str, Any]:
+            prompt = build_task_decomposition_prompt(task_description)
+            text = self._run_chat([], prompt, max_new_tokens=max_new_tokens, greedy=False)
+            return {"subtasks": parse_task_decomposition_response(text), "raw_response": text}
 
-        prompt = build_task_decomposition_prompt(task_description)
-        output_text = self._run_chat([], prompt, max_new_tokens=max_new_tokens, greedy=False)
-        result = {"subtasks": parse_task_decomposition_response(output_text), "raw_response": output_text}
-        if self._decompose_cache_size > 0:
-            self._decompose_cache[cache_key] = {
-                "subtasks": list(result["subtasks"]),
-                "raw_response": result["raw_response"],
-            }
-            while len(self._decompose_cache) > self._decompose_cache_size:
-                self._decompose_cache.popitem(last=False)
-        return result
+        return self._subtasks.get_or_compute((task_description, max_new_tokens), ask)
 
     def generate(self, images: list[np.ndarray], prompt: str, max_new_tokens: int = 384) -> dict[str, Any]:
         return {"text": self._run_chat(images, prompt, max_new_tokens=max_new_tokens, greedy=True)}

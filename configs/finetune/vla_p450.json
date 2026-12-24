@@ -1,0 +1,7 @@
+{
+  "name": "vla_p450",
+  "data_mix": "vla_p450",
+  "data_root": "/data2/noah/marriage/data",
+  "vp_dir": "/data2/noah/marriage/vp",
+  "ckpt": "playground/Checkpoints/VP-VLA-OXE/checkpoints/steps_70000_pytorch_model.pt"
+}

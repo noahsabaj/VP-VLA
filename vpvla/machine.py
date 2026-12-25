@@ -42,6 +42,8 @@ class Machine:
     def load(cls, file: Path | None = None, env: Mapping[str, str] = os.environ) -> Machine:  # noqa: TID251 - its place
         file = file or (Path(env["VPVLA_MACHINE_CONFIG"]) if env.get("VPVLA_MACHINE_CONFIG") else None)
         data = read_json(file) if file else {}
+        if cache := env.get("XDG_CACHE_HOME"):  # as huggingface_hub does it. The home disk of the lab is small
+            data = {"hf_home": f"{cache}/huggingface", "store": f"{cache}/vpvla", **data}
         for setting in fields(cls):
             if text := env.get(_VARIABLES.get(setting.name, setting.name.upper())):
                 override(cls, data, f"{setting.name}={text}", REPO_ROOT)

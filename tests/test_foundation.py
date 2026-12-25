@@ -186,6 +186,13 @@ def test_machine_file_variables_and_defaults(tmp_path) -> None:
     assert Machine.load(env={"VPVLA_MACHINE_CONFIG": str(file)}).runs_dir == Path("/data/runs")
     assert Machine.load(env={}) == Machine()
     assert (Machine().hf_home, Machine().store) == (home / ".cache/huggingface", home / ".cache/vpvla")
+    # The lab keeps every cache off its small home disk with this variable. An explicit setting still wins.
+    cache = {"XDG_CACHE_HOME": "/big/cache"}
+    assert Machine.load(env=cache) == Machine(hf_home=Path("/big/cache/huggingface"), store=Path("/big/cache/vpvla"))
+    assert Machine.load(file, env=cache).store == home / "derived"
+    assert Machine.load(env={**cache, "HF_HOME": "/hf", "VPVLA_STORE": "/s"}) == Machine(
+        hf_home=Path("/hf"), store=Path("/s")
+    )
 
 
 def test_every_machine_setting_has_a_variable(tmp_path) -> None:

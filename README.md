@@ -71,13 +71,13 @@ Configure the five roles using environment variables or a machine file of JSON (
 | `SIMPLER_PYTHON` | `$CONDA_ENVS_ROOT/simpler_env/bin/python` | SimplerEnv simulation workers & MPlib |
 | `MIMIC_PYTHON` | `$CONDA_ENVS_ROOT/mimic/bin/python` | mimic-video policy server, and `vpvla demos export-mimic` |
 | `MIMIC_CHECKPOINTS` | *(unset)* | Released mimic-video models |
-| `HF_HOME` | `~/.cache/huggingface` | Hugging Face cache with SAM 3.1 and Depth Anything |
+| `HF_HOME` | `$XDG_CACHE_HOME/huggingface`, or `~/.cache/huggingface` | Hugging Face cache with SAM 3.1 and Depth Anything |
 | `SAM31_CHECKPOINT` | *(unset)* | Another SAM 3.1 checkpoint than the pinned one in the cache |
 | `VPVLA_DEPTH_BANK` (file key `depth_bank`) | *(unset)* | Camera archive for `missing_depth` `paired_gaps` and `paired_signed` |
 | `SIMPLERENV_PATH` | `~/Development/SimplerEnv` | SimplerEnv checkout |
 | `RUNS_DIR` | `./runs` | Output root for run directories |
 | `VPVLA_OUTPUT_ROOT` (file key `output_root`) | *(unset)* | Refuse a run folder that is not below this one |
-| `VPVLA_STORE` (file key `store`) | `~/.cache/vpvla` | Derived data: step lists and statistics of datasets, T5 embeddings. Safe to delete while nothing runs |
+| `VPVLA_STORE` (file key `store`) | `$XDG_CACHE_HOME/vpvla`, or `~/.cache/vpvla` | Derived data: step lists and statistics of datasets, T5 embeddings. Safe to delete while nothing runs |
 | `OFF_LIMITS_GPUS` | *(unset)* | Comma-separated `nvidia-smi` GPU indices blocked via Linux Landlock |
 
 Environment variables take precedence over the machine file. Its keys are the lower-case names, such as `starvla_python`, and an unknown key is an error. A relative path in the environment or in the machine file starts at the repository root.

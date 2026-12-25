@@ -180,15 +180,13 @@ def serve(monkeypatch) -> Callable[[Sequence[Any]], list[Any]]:
     monkeypatch.setattr(sam31, "SAM31Model", record("SAM"))
     monkeypatch.setattr(vlm, "VLMModel", record("VLM"))
     monkeypatch.setattr(depth, "DepthModel", record("depth"))
-    monkeypatch.setattr(policy, "_compile_vla", lambda _vla, batch: seen.append(["compiled", batch]))
+    monkeypatch.setattr(policy, "_compile_vla", lambda _vla: seen.append(["compiled"]))
     monkeypatch.setattr(mimic_video, "configure_action_steps", lambda _loaded, steps: seen.append(["steps", steps]))
     monkeypatch.setattr(mimic_video, "use_checkpoints", lambda folder: seen.append(["released", folder]))
     monkeypatch.setattr(rpc.logging, "basicConfig", lambda **_: None)
     for module in (policy, mimic_video, sam31, vlm, depth):
         monkeypatch.setattr(module, "enable_tf32", lambda: None)
-        monkeypatch.setattr(
-            module, "serve", lambda socket, *how: seen.append(["serve", socket, *(x for x in how if not callable(x))])
-        )
+        monkeypatch.setattr(module, "serve", lambda socket, handler: seen.append(["serve", socket]))
 
     def run(command: Sequence[Any]) -> list[Any]:
         seen.clear()
@@ -203,16 +201,16 @@ def serve(monkeypatch) -> Callable[[Sequence[Any]], list[Any]]:
 def test_each_server_loads_its_models_with_the_options_of_the_run(serve, tmp_path) -> None:
     run_file, socket = tmp_path / "run.json", tmp_path / "x.sock"
 
-    def start(module: str, controller: Any, workers: int = 3) -> list[Any]:
+    def start(module: str, controller: Any) -> list[Any]:
         roles = ("policy", "policy_config", "policy_base", "policy_stats", "sam", "vlm", "depth")
-        run = make_manifest(make_spec(controller, execution=Parallel(workers=workers)), dict.fromkeys(roles, "1"))
+        run = make_manifest(make_spec(controller), dict.fromkeys(roles, "1"))
         video = Input(path=Path("/released/video_backbone/v.pt"), sha256={"v.pt": "1"})
         run_file.write_text(dump(Manifest, replace(run, inputs={**run.inputs, "policy_video": video})))
         return serve(["python", "-m", f"vpvla.services.{module}", "--run", run_file, "--socket", socket])
 
     files = [Path("/models", role) for role in ("policy", "policy_config", "policy_base")]
-    assert start("policy", VpVla(ckpt=WEIGHTS)) == [["VP-VLA", *files, {}], ["compiled", 3], ["serve", socket, 3]]
-    assert start("vlm", VLM) == [["VLM", "/models/vlm", {}], ["serve", socket, 3]]
+    assert start("policy", VpVla(ckpt=WEIGHTS)) == [["VP-VLA", *files, {}], ["compiled"], ["serve", socket]]
+    assert start("vlm", VLM) == [["VLM", "/models/vlm", {}], ["serve", socket]]
     assert start("sam31", RULE) == [["SAM", Path("/models/sam"), {}], ["serve", socket]]
     assert start("depth", RULE) == [["depth", "/models/depth", {}], ["serve", socket]]
     released = ["released", Path("/released")]

@@ -156,11 +156,11 @@ python -m vpvla selector eval --model models/asm.json --planner-run runs/planner
 # Record demonstrations. `record_demos` works in any run file.
 python -m vpvla eval configs/demos_train.json
 
-# Inspect and export demonstrations to LeRobot v2.0 (VP-VLA) or safetensors (mimic-video)
+# Inspect them, and export them to LeRobot v2.0 (VP-VLA) or safetensors (mimic-video).
+# Each export needs packages of the model that it is for, so run it in the environment of that model.
 python -m vpvla demos inspect runs/demos_train/demos
-python -m vpvla demos export-lerobot runs/demos_train/demos --out data/planner_demos \
+"$STARVLA_PYTHON" -m vpvla demos export-lerobot runs/demos_train/demos --out data/planner_demos \
     --stats checkpoint/dataset_statistics.json --visual-prompts vp_data
-# The second export loads T5 with the packages of mimic-video, so run it in that environment.
 "$MIMIC_PYTHON" -m vpvla demos export-mimic runs/demos_train/demos --out mimic_data/my_ds \
     --checkpoints "$MIMIC_CHECKPOINTS"
 

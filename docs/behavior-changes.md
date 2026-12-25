@@ -59,7 +59,8 @@ The options of `vpvla finetune` have the same names in its [run file](../README.
 
 - The machine file is JSON. `off_limits_gpus` is a list of numbers.
 - `SAM3_PYTHON` and `sam3_python` are gone. Set `VLM_PYTHON` or `vlm_python`.
-- The Hugging Face cache is `HF_HOME` or `hf_home`. `HF_HUB_CACHE` is not read.
+- The Hugging Face cache is `HF_HOME` or `hf_home`, or else `huggingface` below `XDG_CACHE_HOME`. `HF_HUB_CACHE` is not read.
+- The planner has no cache of its own. At older commits it copies the arm to `vpvla_planner/widowx_description` below `XDG_CACHE_HOME`, where MPlib makes a list of link pairs by random sampling. Keep that folder on the lab while a study at an older commit is pending, because without it the rest of the study gets another list.
 - Nothing is downloaded. A model that is missing is an error with the command that fetches it.
 - `COSMOS_PREDICT2_ARGS` in the environment has no effect. The mimic-video server and `vpvla demos export-mimic` set it from the folder of the models.
 

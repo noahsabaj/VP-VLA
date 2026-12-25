@@ -26,6 +26,7 @@ A launcher, a model server, a simulator worker and the trainer run in different 
 - `Episode` holds what is fixed when the simulator resets: the key, the instruction and the first frame, and with it the orientation of the hand that later moves return to.
 - `frame.holding` is the only test of whether the hand holds something: the last *executed* command closed the fingers, and they did not meet. A proposed command counts for nothing.
 - A plan is a tuple of `Move`s. Each names its object and target as a `Ref`, a phrase with maybe a point and the frame that the point was marked on. On its own frame a point is exact and lowers SAM's threshold. Later it only chooses between similar objects.
+- `controllers/widowx.srdf` lists the pairs of arm links that are never tested for a collision. MPlib would otherwise make this list on each host by random sampling, and write it beside the files of the simulator.
 - MPlib has one random stream per process. Each episode seeds it again, so two planner episodes at the same time in one process would share it.
 
 | Controller | What drives |

@@ -235,7 +235,7 @@ def test_a_manifest_names_every_model_file_with_its_revision_and_bytes(host, tmp
     for role, (path, _) in places.items():
         for name, digest in run.inputs[role].sha256.items():
             assert digest == file_digest(path / name if path.is_dir() else path)
-    assert (run.gpu, run.simulator, run.store) == (3, tmp_path / "simulator", tmp_path / "store")
+    assert (run.gpu, run.simulator) == (3, tmp_path / "simulator")
     assert set(run.environment) == {"simpler", "starvla", "sam31", "vlm"}
     (tmp_path / "run.json").write_text(dump(Manifest, run))
     assert load(Manifest, tmp_path / "run.json") == run
@@ -405,7 +405,7 @@ def test_the_identity_of_a_run_is_its_settings_code_inputs_and_packages() -> Non
     for same in (
         moved,
         replace(moved, spec=replace(old.spec, controller=VpVla(ckpt=Path("/moved/policy")))),
-        replace(old, created="later", gpu=3, store=Path("/s"), simulator=Path("/t")),
+        replace(old, created="later", gpu=3, simulator=Path("/t")),
         replace(old, code=replace(old.code, commit="docs only", dirty=True)),
         replace(old, spec=replace(old.spec, execution=Parallel(workers=1))),
     ):

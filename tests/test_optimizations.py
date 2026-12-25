@@ -13,10 +13,8 @@ import asyncio
 import gc
 import json
 import os
-import shutil
 import subprocess
 import sys
-import time
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -39,7 +37,7 @@ from scripts.apply_mimic_video_fast_patch import (
 )
 from vpvla.controllers.base import DepthImage, Frame, Ref
 from vpvla.controllers.geometry import CameraView, _points_in_spheres, voxel_downsample
-from vpvla.controllers.motion import SPHERES_JSON, MPlibPlanner, RobotSpheres, widowx_asset_dir
+from vpvla.controllers.motion import SPHERES_JSON, SRDF, URDF, MPlibPlanner, RobotSpheres
 from vpvla.controllers.perception import ObjectLocalizer
 from vpvla.controllers.selector import first_look, fit_two_model
 from vpvla.controllers.task_planners import parse_vlm_plan, vlm_plan_prompt
@@ -50,6 +48,7 @@ from vpvla.services.policy import make_policy_handlers
 from vpvla.services.rpc import SHM_NAME_MAX, RpcServer, ShmRecvCache, ShmSendPool, packb, unpackb
 from vpvla.services.vlm import VLMModel, make_vlm_batch_handler, make_vlm_handler
 from vpvla.spec import Planner as PlannerSettings
+from vpvla.store import file_digest
 
 
 def test_shm_pool_roundtrip_resize_and_cleanup() -> None:
@@ -321,8 +320,8 @@ def test_mplib_searches_for_a_way_only_without_a_straight_one(tmp_path, monkeypa
     searched = []
 
     class Planner:
-        def __init__(self, urdf: str, move_group: str) -> None:
-            assert Path(urdf).name == "wx250s.urdf"
+        def __init__(self, urdf: str, srdf: str, move_group: str) -> None:
+            assert (urdf, srdf) == (str(tmp_path / URDF), str(SRDF))
             self.user_link_names = [move_group, "wrist_link"]
             self.pinocchio_model = SimpleNamespace(
                 compute_forward_kinematics=lambda q: None, get_link_pose=lambda i: SimpleNamespace(p=q3, q=q4)
@@ -341,9 +340,8 @@ def test_mplib_searches_for_a_way_only_without_a_straight_one(tmp_path, monkeypa
     q3, q4 = np.array([0.1, 0.0, 0.2]), np.array([1.0, 0.0, 0.0, 0.0])
     mplib = SimpleNamespace(Planner=Planner, Pose=lambda p, q: (p, q), set_global_seed=lambda seed: None)
     monkeypatch.setitem(sys.modules, "mplib", mplib)
-    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
     settings = PlannerSettings(plan="rule", planning_time=0.5, screw_precheck=precheck)
-    planner = MPlibPlanner(settings, _fake_simulator(tmp_path / "sim", 1))
+    planner = MPlibPlanner(settings, tmp_path)
     found = planner.plan(np.zeros(8), np.r_[0.2, 0.0, 0.2, q4], _center_view())
     assert found.success and (found.status, len(found.path)) == (
         ("Screw", 3) if precheck and straight else ("Success", 5)
@@ -353,6 +351,11 @@ def test_mplib_searches_for_a_way_only_without_a_straight_one(tmp_path, monkeypa
     links = json.loads(SPHERES_JSON.read_text())["wrist_link"]
     expected = [[*(np.array(s["center"]) + q3), s["radius"] + 0.02] for s in links]
     np.testing.assert_allclose(RobotSpheres(planner.planner)(np.zeros(8)), expected)
+
+
+def test_the_collision_pairs_are_those_of_the_recorded_studies() -> None:
+    """MPlib found most of them by random sampling, so with another file the planner can find other paths."""
+    assert file_digest(SRDF) == "77da7523f7b883410adf1a86b7175ce027ee35023036a32407d5d4b6386a8fba"
 
 
 @pytest.mark.parametrize("dtype", [np.float32, np.float64])
@@ -373,65 +376,6 @@ def test_sphere_masking_equals_the_all_pairs_formula(dtype, shape) -> None:
     np.testing.assert_array_equal(inside, (d2 < sph[:, 3] ** 2).any(axis=-1))
     assert inside.any() == bool(pts.size)
     assert not _points_in_spheres(pts, np.zeros((0, 4))).any()
-
-
-def _fake_simulator(root: Path, files: int) -> Path:
-    urdf_dir = root / "ManiSkill2_real2sim" / "mani_skill2_real2sim" / "assets" / "descriptions" / "widowx_description"
-    urdf_dir.mkdir(parents=True)
-    for i in range(files):
-        (urdf_dir / f"{i}.stl").write_text(str(i))
-    return root
-
-
-def test_parallel_workers_share_one_complete_robot_description(tmp_path: Path) -> None:
-    simulator, env = _fake_simulator(tmp_path / "sim", 300), {**os.environ, "XDG_CACHE_HOME": str(tmp_path / "cache")}
-    code = (
-        "import sys, time\nfrom pathlib import Path\nfrom vpvla.controllers.motion import widowx_asset_dir\n"
-        "Path(sys.argv[1], f'ready{sys.argv[2]}').touch()\n"
-        "while not Path(sys.argv[1], 'go').exists(): time.sleep(0.001)\n"
-        "print(len(list(widowx_asset_dir(Path(sys.argv[3])).iterdir())))"
-    )
-    root = Path(__file__).resolve().parents[1]
-    workers = [
-        subprocess.Popen(
-            [sys.executable, "-c", code, str(tmp_path), str(i), str(simulator)],
-            cwd=root,
-            env=env,
-            text=True,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-        )
-        for i in range(4)
-    ]
-    try:
-        while len(list(tmp_path.glob("ready*"))) < 4 and all(w.poll() is None for w in workers):
-            time.sleep(0.01)
-        (tmp_path / "go").touch()
-        results = [w.communicate(timeout=60) for w in workers]
-    finally:
-        for w in workers:
-            w.kill()
-    assert [out.strip() for out, _ in results] == ["300"] * 4, [err for _, err in results]
-    assert len(list((tmp_path / "cache" / "vpvla_planner").iterdir())) == 1
-
-
-def test_interrupted_robot_description_copy_is_repaired(tmp_path: Path, monkeypatch) -> None:
-    simulator, other = _fake_simulator(tmp_path / "a", 3), _fake_simulator(tmp_path / "b", 5)
-    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
-    copytree = shutil.copytree
-
-    def interrupted(src, dst):
-        Path(dst).mkdir()
-        raise OSError("disk full")
-
-    monkeypatch.setattr(shutil, "copytree", interrupted)
-    with pytest.raises(OSError, match="disk full"):
-        widowx_asset_dir(simulator)
-    assert not list((tmp_path / "cache" / "vpvla_planner").iterdir())
-    monkeypatch.setattr(shutil, "copytree", copytree)
-    first = widowx_asset_dir(simulator)
-    assert len(list(first.iterdir())) == 3
-    assert widowx_asset_dir(other) != first and len(list(widowx_asset_dir(other).iterdir())) == 5
 
 
 def test_mimic_video_patcher(tmp_path: Path) -> None:

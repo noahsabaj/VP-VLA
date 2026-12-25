@@ -279,7 +279,7 @@ OTHER_STATS = MimicVideo(weights=replace(MIMIC[0].weights, stats=Path("/t")))
         ),
         # Only the new run uses this service.
         (_run(environment={**SOFTWARE, "mimic": {"numpy": "2.0"}}), replace(RUN, environment=SOFTWARE), None),
-        (_run(simulator=Path("/other"), store=Path("/other"), gpu=3, created="later"), RUN, None),
+        (_run(simulator=Path("/other"), gpu=3, created="later"), RUN, None),
         # Other weights are fine when they are what the runs compare, and a defect under one name.
         (_run(inputs={"policy": "other"}), RUN, "different policy files under the same settings"),
         (_run(inputs={"policy_config": "other"}), RUN, "different policy_config files under the same settings"),

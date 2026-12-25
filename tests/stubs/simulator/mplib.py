@@ -43,8 +43,8 @@ class _Model:
 
 
 class Planner:
-    def __init__(self, urdf, move_group):
-        assert Path(urdf).is_file() and move_group == "ee_gripper_link", (urdf, move_group)
+    def __init__(self, urdf, move_group, *, srdf):  # without one, MPlib writes it beside the urdf
+        assert Path(urdf).is_file() and Path(srdf).is_file() and move_group == "ee_gripper_link", (urdf, srdf)
         self.user_link_names, self.pinocchio_model = list(LINKS), _Model()
 
     def update_point_cloud(self, cloud, resolution):

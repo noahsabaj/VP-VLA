@@ -193,7 +193,6 @@ class Manifest:
     spec: EvalSpec
     gpu: int
     simulator: Path
-    store: Path  # derived data of this host
     inputs: dict[str, Input]
     code: Source
     simulator_code: Source

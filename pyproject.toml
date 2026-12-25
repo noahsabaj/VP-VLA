@@ -73,7 +73,7 @@ version = {attr = "vpvla.__version__"}
 include = ["vpvla", "vpvla.*", "starVLA", "starVLA.*"]
 
 [tool.setuptools.package-data]
-"vpvla" = ["controllers/widowx_spheres.json"]
+"vpvla" = ["controllers/widowx.srdf", "controllers/widowx_spheres.json"]
 "starVLA.config.deepseeds" = ["*.yaml"]
 
 [tool.ruff]

@@ -225,7 +225,6 @@ def make_manifest(spec: EvalSpec, machine: Machine, gpu: int) -> Manifest:
         spec=spec,
         gpu=gpu,
         simulator=machine.simplerenv_path,
-        store=machine.store,
         inputs=read_inputs(spec, machine),
         code=read_source(REPO_ROOT, CODE),
         simulator_code=read_source(machine.simplerenv_path, SIMULATOR),

@@ -2,11 +2,7 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
-import os
-import shutil
-import tempfile
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -27,28 +23,10 @@ CLOUD_VOXEL_M = 0.01
 SPHERE_MARGIN_M = 0.02
 MAX_STEP_POS, MAX_STEP_ROT = 0.02, 0.15  # meters and radians of one control step
 SPHERES_JSON = Path(__file__).with_name("widowx_spheres.json")
-
-
-def widowx_asset_dir(simulator: Path) -> Path:
-    """Writable cached copy of SimplerEnv's WidowX URDF directory (MPlib writes an SRDF beside it).
-
-    Each simulator checkout has its own copy. The copy is renamed into place when it is complete,
-    so parallel workers and interrupted runs never leave a partial one.
-    """
-    src = simulator / "ManiSkill2_real2sim/mani_skill2_real2sim/assets/descriptions/widowx_description"
-    # This cache moves to the store of the machine once the lab has compared the SRDF that MPlib writes.
-    cache = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "vpvla_planner"  # noqa: TID251
-    dst = cache / f"widowx_description_{hashlib.sha256(str(src.resolve()).encode()).hexdigest()[:12]}"
-    if not dst.exists():
-        cache.mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryDirectory(dir=cache, prefix=".widowx_") as tmp:
-            copy = shutil.copytree(src, Path(tmp) / "copy")
-            try:
-                os.rename(copy, dst)
-            except OSError:
-                if not dst.is_dir():  # otherwise another process published its copy first
-                    raise
-    return dst
+URDF = "ManiSkill2_real2sim/mani_skill2_real2sim/assets/descriptions/widowx_description/wx250s.urdf"
+# The pairs of links that are never tested for a collision. Without this file MPlib makes one beside the URDF, which
+# takes a minute, and it finds most pairs by random sampling. This is the file of every recorded study.
+SRDF = Path(__file__).with_name("widowx.srdf")
 
 
 class RobotSpheres:
@@ -92,8 +70,7 @@ class MPlibPlanner:
         import mplib
 
         self._mplib = mplib
-        urdf = widowx_asset_dir(simulator) / "wx250s.urdf"
-        self.planner = mplib.Planner(urdf=str(urdf), move_group=EE_LINK)
+        self.planner = mplib.Planner(urdf=str(simulator / URDF), srdf=str(SRDF), move_group=EE_LINK)
         self._ee_idx = self.planner.user_link_names.index(EE_LINK)
         self.settings = settings
 

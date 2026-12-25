@@ -318,7 +318,7 @@ def make_manifest(spec: EvalSpec, inputs: dict[str, str] | None = None, **change
     """The run.json of clean checkouts. `inputs` has a digest for each input."""
     code, simulator = (Source(commit=letter * 40, dirty=False, sha256=letter) for letter in "cd")
     found = {role: Input(path=Path("/models", role), sha256={role: digest}) for role, digest in (inputs or {}).items()}
-    values = {"created": "now", "gpu": 0, "simulator": Path("/sim"), "store": Path("/store"), "environment": {}}
+    values = {"created": "now", "gpu": 0, "simulator": Path("/sim"), "environment": {}}
     return Manifest(**{**values, "spec": spec, "inputs": found, "code": code, "simulator_code": simulator, **changes})
 
 

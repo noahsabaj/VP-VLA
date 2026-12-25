@@ -45,7 +45,8 @@ Only a `MoveSelector` hands a move over to the policy after the planner has fail
 - The policy, SAM 3.1, Qwen3-VL, Depth Anything V2 and mimic-video each have a server and a client in one module of `services/`. They share `rpc.py`: msgpack over WebSockets on a Unix socket, with shared memory for arrays of 32 KB and more.
 - A server first listens and then gives its socket its name, so the file means that the server accepts requests.
 - No server keeps anything that belongs to an episode. `MimicSession` keeps the last five pictures, the rest of the action chunk and the target of the hand, and the mimic-video server turns one request into one chunk.
-- The policy and VLM servers answer waiting requests of several workers in one batch. The others answer one at a time. The planner and VP-VLA share one SAM server.
+- Every server answers one request at a time. A model gives other numbers for the same request in a batch, so with batches an episode would depend on what the other workers ask at that moment. Now it is the same in every run and with any number of workers. Only a path search that reaches `planning_time` still depends on the load of the machine.
+- The planner and VP-VLA share one SAM server.
 - A server gets `--run <attempt>/run.json` and `--socket`, a worker also its episodes and the run folder. There is no other option, so a server that is started by hand with the same two arguments is the same server. Start it through `python -m vpvla.gpu_guard OFF_LIMITS`, because only the launcher does that by itself.
 - `ModelMeter` counts the requests of each kind and their round-trip time.
 

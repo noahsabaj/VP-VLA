@@ -1,7 +1,6 @@
 """Requests from the workers of one run to its model servers: msgpack over WebSockets on a Unix socket.
 
-NumPy arrays of 32 KB and more go through POSIX shared memory. A server can answer waiting requests of several workers
-in one batch, and it does not wait for others when only one worker is connected.
+NumPy arrays of 32 KB and more go through POSIX shared memory.
 """
 
 from __future__ import annotations
@@ -36,8 +35,6 @@ SHM_THRESHOLD_BYTES = 32_768
 SHM_NAME_MAX = 30
 _SHM_RANDOM_CHARS = 12
 _WS_OPTS: dict[str, Any] = {"compression": None, "max_size": None, "ping_interval": None}
-# How long a request waits for those of other workers.
-BATCH_WAIT_SECONDS = 0.006
 
 
 def _encode_inline(arr: np.ndarray) -> dict[bytes, Any]:
@@ -227,109 +224,21 @@ def unpackb(data: bytes, *, shm_cache: ShmRecvCache | None = None) -> Any:
 
 
 class RpcServer:
-    """Answers requests on a Unix socket. The socket file exists only while the server accepts connections."""
+    """Answers requests on a Unix socket, which exists only while the server accepts connections.
 
-    def __init__(
-        self,
-        handler: Callable[[dict[str, Any]], dict[str, Any]],
-        unix_socket: Path,
-        *,
-        batch_handler: Callable[[list[dict[str, Any]]], list[dict[str, Any] | Exception]] | None = None,
-        max_batch_size: int = 1,
-    ) -> None:
+    It answers one request at a time. A model gives other numbers for the same request in a batch, so with batches an
+    episode would depend on what the other workers ask at that moment.
+    """
+
+    def __init__(self, handler: Callable[[dict[str, Any]], dict[str, Any]], unix_socket: Path) -> None:
         self._handler_fn = handler
-        self._batch_handler = batch_handler
-        self._max_batch_size = max_batch_size
         self._unix_socket = unix_socket
-        self._active_connections = 0
-        self._batch_queue: asyncio.Queue[tuple[dict[str, Any], asyncio.Future[dict[str, Any]]] | None] | None = None
-
-    @property
-    def batching_enabled(self) -> bool:
-        return self._batch_handler is not None and self._max_batch_size > 1
 
     def serve_forever(self) -> None:
         asyncio.run(self.run())
 
-    def _dispatch_batch(self, reqs: list[dict[str, Any]]) -> list[tuple[bool, Any]]:
-        """Run `batch_handler`, falling back to per-item dispatch if the batch raises.
-
-        The fallback runs every request again, which is safe because no handler keeps state between requests.
-        """
-        assert self._batch_handler is not None
-        if len(reqs) == 1:
-            try:
-                return [(True, self._handler_fn(reqs[0]))]
-            except Exception as exc:
-                return [(False, (exc, traceback.format_exc()))]
-        try:
-            results = self._batch_handler(reqs)
-            if len(results) != len(reqs):
-                raise RuntimeError(f"batch_handler returned {len(results)} results for {len(reqs)} requests")
-            return [
-                (False, (r, "".join(traceback.format_exception(type(r), r, r.__traceback__))))
-                if isinstance(r, BaseException)
-                else (True, r)
-                for r in results
-            ]
-        except Exception as batch_exc:
-            logging.warning("Batch RPC call failed (%s); falling back to per-item dispatch", batch_exc)
-            out: list[tuple[bool, Any]] = []
-            for req in reqs:
-                try:
-                    out.append((True, self._handler_fn(req)))
-                except Exception as exc:
-                    out.append((False, (exc, traceback.format_exc())))
-            return out
-
-    async def _batch_loop(self) -> None:
-        assert self._batch_queue is not None
-        q = self._batch_queue
-        while (first := await q.get()) is not None:
-            items = [first]
-            while len(items) < self._max_batch_size:
-                try:
-                    nxt = q.get_nowait()
-                except asyncio.QueueEmpty:
-                    break
-                if nxt is None:
-                    q.put_nowait(None)
-                    break
-                items.append(nxt)
-
-            # Wait ONLY when more concurrent connections exist than items collected
-            target = min(self._max_batch_size, max(1, self._active_connections))
-            if len(items) < target:
-                deadline = time.monotonic() + BATCH_WAIT_SECONDS
-                while len(items) < target and (remaining := deadline - time.monotonic()) > 0.0:
-                    try:
-                        nxt = await asyncio.wait_for(q.get(), timeout=remaining)
-                    except asyncio.TimeoutError:
-                        break
-                    if nxt is None:
-                        q.put_nowait(None)
-                        break
-                    items.append(nxt)
-                    target = min(self._max_batch_size, max(1, self._active_connections))
-
-            outcomes = await asyncio.to_thread(self._dispatch_batch, [req for req, _ in items])
-            for (_, fut), (ok, payload) in zip(items, outcomes, strict=True):
-                if not ok:
-                    logging.error("RPC handler error: %s\n%s", *payload)
-                if not fut.cancelled():
-                    fut.set_result(
-                        payload
-                        if ok
-                        else {"error": f"{type(payload[0]).__name__}: {payload[0]}", "traceback": payload[1]}
-                    )
-
     async def run(self) -> None:
         import websockets.asyncio.server as ws_server
-
-        batch_task: asyncio.Task[None] | None = None
-        if self.batching_enabled:
-            self._batch_queue = asyncio.Queue()
-            batch_task = asyncio.create_task(self._batch_loop())
 
         # Listen first and name the socket afterwards, so that its file means that the server accepts connections.
         unnamed = self._unix_socket.with_suffix(".new")
@@ -338,31 +247,20 @@ class RpcServer:
                 os.rename(unnamed, self._unix_socket)
                 await server.serve_forever()
         finally:
-            if batch_task is not None and self._batch_queue is not None:
-                await self._batch_queue.put(None)
-                await batch_task
             self._unix_socket.unlink(missing_ok=True)
 
     async def _serve_connection(self, websocket: Any) -> None:
         import websockets.exceptions
         import websockets.frames
 
-        self._active_connections += 1
         shm_recv, shm_send = ShmRecvCache(), ShmSendPool(prefix="vpvla_srv")
-        loop = asyncio.get_running_loop()
         try:
             while True:
                 try:
                     raw = await websocket.recv()
                     req = unpackb(raw, shm_cache=shm_recv)
                     try:
-                        if self.batching_enabled and self._batch_queue is not None:
-                            fut: asyncio.Future[dict[str, Any]] = loop.create_future()
-                            await self._batch_queue.put((req, fut))
-                            result = await fut
-                        else:
-                            result = self._handler_fn(req)
-                        await websocket.send(packb(result, shm_pool=shm_send))
+                        await websocket.send(packb(self._handler_fn(req), shm_pool=shm_send))
                     except websockets.exceptions.ConnectionClosed:
                         raise
                     except Exception as exc:
@@ -379,7 +277,6 @@ class RpcServer:
                     )
                     return
         finally:
-            self._active_connections -= 1
             shm_recv.close()
             shm_send.close()
 
@@ -445,5 +342,5 @@ def enable_tf32() -> None:
     torch.backends.cudnn.allow_tf32 = True
 
 
-def serve(socket: Path, handler: Any, batch_handler: Any = None, max_batch: int = 1) -> None:
-    RpcServer(handler, socket, batch_handler=batch_handler, max_batch_size=max_batch).serve_forever()
+def serve(socket: Path, handler: Callable[[dict[str, Any]], dict[str, Any]]) -> None:
+    RpcServer(handler, socket).serve_forever()

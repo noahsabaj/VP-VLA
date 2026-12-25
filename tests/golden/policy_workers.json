@@ -82,9 +82,6 @@
   "start GPU-0",
   "quit"
  ],
- "batched": [
-  "vpvla.services.policy"
- ],
  "calls": {
   "vpvla.runner.worker": [
    {
@@ -115,22 +112,6 @@
     "count": 1,
     "event": "prompt",
     "text": "<user> warm up Please predict the next 8 robot actions: <action>🔍🔍🔍🔍🔍🔍🔍🔍<action>.",
-    "images": 2,
-    "weights": "VP-VLA narrow",
-    "attention": "sdpa"
-   },
-   {
-    "count": 1,
-    "event": "prompt",
-    "text": "<user> warm up batch Please predict the next 8 robot actions: <action>🔍🔍🔍🔍🔍🔍🔍🔍<action>.",
-    "images": 2,
-    "weights": "VP-VLA narrow",
-    "attention": "sdpa"
-   },
-   {
-    "count": 1,
-    "event": "prompt",
-    "text": "<user> warm up batch with a longer prompt Please predict the next 8 robot actions: <action>🔍🔍🔍🔍🔍🔍🔍🔍<action>.",
     "images": 2,
     "weights": "VP-VLA narrow",
     "attention": "sdpa"

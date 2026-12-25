@@ -121,7 +121,7 @@ class IidLayouts:
 
 @dataclass(frozen=True, kw_only=True)
 class Parallel:
-    """Workers that share the GPU. They change how long a trial takes, but not which trials there are."""
+    """Workers that share the GPU. They change how long a trial takes, but not its result."""
 
     workers: int = 4
     spread_tasks: bool = False  # balance each task over the workers

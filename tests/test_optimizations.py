@@ -1,7 +1,6 @@
 """Unit tests for the full optimization stack:
 - Shared-memory (SHM) NumPy IPC encode/decode + leak-free cleanup
-- Dynamic micro-batching RpcServer (policy, VLM) + error isolation
-- VLM deterministic `decompose_task` LRU cache & batched greedy `generate`
+- VLM deterministic `decompose_task` LRU cache
 - `RobotSpheres`, `MPlibPlanner` screw pre-check, fast float32 `CameraView` & `voxel_downsample`
 - Reversible patcher of the mimic-video checkout
 - Automated 64-ep Pareto sweep winner selection
@@ -9,7 +8,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import gc
 import json
 import os
@@ -44,9 +42,8 @@ from vpvla.controllers.task_planners import parse_vlm_plan, vlm_plan_prompt
 from vpvla.schema import EpisodeRecord
 from vpvla.services.cache import LruCache
 from vpvla.services.depth import align_monocular_depth
-from vpvla.services.policy import make_policy_handlers
-from vpvla.services.rpc import SHM_NAME_MAX, RpcServer, ShmRecvCache, ShmSendPool, packb, unpackb
-from vpvla.services.vlm import VLMModel, make_vlm_batch_handler, make_vlm_handler
+from vpvla.services.rpc import SHM_NAME_MAX, ShmRecvCache, ShmSendPool, packb, unpackb
+from vpvla.services.vlm import VLMModel
 from vpvla.spec import Planner as PlannerSettings
 from vpvla.store import file_digest
 
@@ -139,141 +136,6 @@ def test_shm_slot_names_fit_the_macos_limit() -> None:
         assert len(set(names)) == 3
     finally:
         pool.close()
-
-
-def test_rpc_server_dynamic_batching_and_error_isolation() -> None:
-    batch_sizes: list[int] = []
-
-    def batch_handler(reqs: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        batch_sizes.append(len(reqs))
-        if any(r.get("fail") for r in reqs):
-            raise RuntimeError("batch boom")
-        return [{"val": r["x"] * 2} for r in reqs]
-
-    def single_handler(req: dict[str, Any]) -> dict[str, Any]:
-        if req.get("fail"):
-            raise ValueError("single bad item")
-        return {"val": req["x"] * 2}
-
-    srv = RpcServer(single_handler, Path("unused"), batch_handler=batch_handler, max_batch_size=4)
-
-    async def exercise() -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-        srv._batch_queue = asyncio.Queue()
-        srv._active_connections = 3
-        task = asyncio.create_task(srv._batch_loop())
-        loop = asyncio.get_running_loop()
-        try:
-            futs = [loop.create_future() for _ in range(3)]
-            for i, f in enumerate(futs):
-                await srv._batch_queue.put(({"x": i + 1}, f))
-            ok_res = await asyncio.gather(*futs)
-
-            # Error in 1 item falls back cleanly so siblings succeed
-            futs2 = [loop.create_future() for _ in range(2)]
-            await srv._batch_queue.put(({"x": 10}, futs2[0]))
-            await srv._batch_queue.put(({"x": 20, "fail": True}, futs2[1]))
-            err_res = await asyncio.gather(*futs2)
-            return list(ok_res), list(err_res)
-        finally:
-            await srv._batch_queue.put(None)
-            await task
-
-    ok_res, err_res = asyncio.run(exercise())
-    assert ok_res == [{"val": 2}, {"val": 4}, {"val": 6}]
-    assert batch_sizes[0] == 3
-    assert err_res[0] == {"val": 20}
-    assert "single bad item" in err_res[1]["error"]
-
-
-def test_policy_and_vlm_batch_handlers() -> None:
-    # 1. Policy batch handler coalesces examples into one predict_action call
-    class FakePolicy:
-        def __init__(self) -> None:
-            self.batch_sizes: list[int] = []
-
-        def predict_action(self, examples):
-            self.batch_sizes.append(len(examples))
-            b = len(examples)
-            arr = np.arange(b * 7 * 7, dtype=np.float32).reshape(b, 7, 7)
-            return {"normalized_actions": arr}
-
-    pol = FakePolicy()
-    pol_one, pol_batch = make_policy_handlers(pol)
-    first, second = pol_batch([{"example": {"image": [], "lang": lang}} for lang in "ab"])
-    assert pol.batch_sizes == [2]
-    assert first["normalized_actions"].shape == second["normalized_actions"].shape == (7, 7)
-    assert (first["normalized_actions"][0, 0], second["normalized_actions"][0, 0]) == (0.0, 49.0)
-    np.testing.assert_array_equal(pol_one({"example": {}})["normalized_actions"], first["normalized_actions"])
-
-    # 2. VLM batch handler batches greedy generate() calls together
-    img = np.zeros((16, 16, 3), dtype=np.uint8)
-
-    class FakeVLM:
-        def __init__(self) -> None:
-            self.gen_batches: list[int] = []
-
-        def generate(self, images, prompt, max_new_tokens=384):
-            return {"text": f"single:{prompt}"}
-
-        def generate_batch(self, items):
-            self.gen_batches.append(len(items))
-            return [{"text": f"batched:{p}"} for _, p, _ in items]
-
-        def decompose_task(self, task_description, max_new_tokens=256):
-            return {"subtasks": [task_description], "raw_response": "{}"}
-
-    vlm = FakeVLM()
-    vlm_batch = make_vlm_batch_handler(vlm)
-    v_out = vlm_batch(
-        [
-            {"action": "generate", "images": [img], "prompt": "p1"},
-            {"action": "decompose_task", "task_description": "d1"},
-            {"action": "generate", "images": [img], "prompt": "p2"},
-        ]
-    )
-    assert vlm.gen_batches == [2]
-    assert v_out[0]["text"] == "batched:p1"
-    assert v_out[1]["subtasks"] == ["d1"]
-    assert v_out[2]["text"] == "batched:p2"
-
-
-def test_vlm_batch_failures_stay_with_their_own_request() -> None:
-    detected: list[str] = []
-
-    class FakeVLM:
-        def detect_subtask(self, **kwargs):
-            detected.append(kwargs["current_subtask"])
-            return {"decision": "continue"}
-
-        def decompose_task(self, task_description, max_new_tokens=256):
-            raise RuntimeError("CUDA out of memory")
-
-        def generate_batch(self, items):
-            raise RuntimeError("batch too large")
-
-        def generate(self, images, prompt, max_new_tokens=384):
-            if prompt == "bad":
-                raise RuntimeError("bad prompt")
-            return {"text": f"single:{prompt}"}
-
-    model = FakeVLM()
-    server = RpcServer(
-        make_vlm_handler(model), Path("unused"), batch_handler=make_vlm_batch_handler(model), max_batch_size=8
-    )
-    outcomes = server._dispatch_batch(
-        [
-            {"action": "detect_subtask", "current_image": None, "current_subtask": "pick"},
-            {"action": "generate", "prompt": "p1"},
-            {"action": "decompose_task"},
-            {"action": "generate", "prompt": "p2"},
-            {"action": "generate", "images": 5},
-            {"action": "generate", "prompt": "bad"},
-        ]
-    )
-    assert detected == ["pick"]
-    assert [ok for ok, _ in outcomes] == [True, True, False, True, False, False]
-    assert "CUDA out of memory" in str(outcomes[2][1][0])
-    assert outcomes[1][1] == {"text": "single:p1"} and outcomes[3][1] == {"text": "single:p2"}
 
 
 def test_vlm_decompose_task_lru_cache() -> None:

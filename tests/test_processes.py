@@ -149,6 +149,8 @@ def test_lost_server_is_named_and_not_the_workers_that_it_broke(worker, tmp_path
     with Processes() as children:
         children.start("server", ["sh", "-c", "sleep 1; exit 4"], tmp_path / "server.log", ENV)
         children.start("worker_0", [worker], tmp_path / "worker_0.log", ENV)
+        while worker == "false" and not children._ended(["worker_0"]):  # before the launcher looks for the first time
+            time.sleep(0.01)
         with pytest.raises(RuntimeError, match=r"^server exited with code 4, see .*server\.log$"):
             children.wait(["worker_0"], needs=["server"])
 

@@ -97,7 +97,7 @@ class Processes:
 
         With `echo`, their new output also goes to the terminal.
         """
-        needs, blame = tuple(needs), 0.0
+        needs, blame = tuple(needs), time.monotonic() + BLAME_SECONDS
         logs = [self._children[name][1].open("rb") for name in names] if echo else []
         while True:
             codes = self._ended(names)

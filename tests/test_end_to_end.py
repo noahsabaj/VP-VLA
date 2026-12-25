@@ -494,15 +494,15 @@ class Lab:
 
     def _collect(self, name: str) -> tuple[dict[str, Any], dict[str, np.ndarray]]:
         run_dir, events = self.root / "runs" / name, self._events(name)
-        processes, calls, pipes, batched = [], {}, set(), set()
+        processes, calls, pipes = [], {}, set()
         for start, *rest in events:
             pipes |= {start["mps"]} - {None}
             start["mps"] = start["mps"] is not None
             loaded = [event for event in rest if event["event"] in ("load", "to")]
             processes.append({**start, **({"loaded": loaded} if loaded else {})})
-            batches = [event for event in rest if event["event"] == "batch"]
-            batched |= {start["module"]} if batches else set()
-            calls.setdefault(start["module"], []).extend(e for e in rest if e not in loaded and e not in batches)
+            together = [event for event in rest if event["event"] == "batch"]
+            assert not together, f"{start['module']} answered several workers at once, which changes a model's answers"
+            calls.setdefault(start["module"], []).extend(e for e in rest if e not in loaded)
         records = [json.loads(line) for line in (run_dir / "episodes.jsonl").read_text().splitlines()]
         actions = {}
         for record in records:
@@ -512,7 +512,6 @@ class Lab:
             "inputs": self._inputs(run_dir / "run.json"),
             "processes": sorted(processes, key=json.dumps),
             **self._mps_daemon(name, pipes),
-            **({"batched": sorted(batched)} if batched else {}),
             "calls": {module: counted(events) for module, events in sorted(calls.items())},
             "episodes": {r["episode_key"]: without_timing(r) for r in sorted(records, key=lambda r: r["episode_key"])},
             "gripper": {key: gripper_changes(actions[key]) for key in sorted(actions)},
@@ -632,33 +631,12 @@ def outcomes(request, tmp_path_factory):
 def test_run_matches_its_golden(outcomes, name) -> None:
     got, actions = outcomes[name].result()
     want, want_actions = load_golden(name)
-    batched = set(got.pop("batched", []))
-    assert batched >= set(want.pop("batched", [])), "these servers never ran requests of several workers together"
     found = list(differences(want, got))
     assert not found, "\n".join(found[:40])
     assert actions.keys() == want_actions.keys()
     for key, expected in want_actions.items():
         assert actions[key].shape == expected.shape, key
         np.testing.assert_allclose(actions[key], expected, rtol=0, atol=ACTION_TOLERANCE, err_msg=key)
-
-
-def test_answers_of_a_vlm_batch_belong_to_their_prompts(tmp_path) -> None:
-    """Whether two planner workers ask at the same time is chance, so this calls the model of the VLM server itself."""
-    (tmp_path / "ask.py").write_text(
-        "import json\n"
-        "from vpvla.services.vlm import VLMModel, build_task_decomposition_prompt\n"
-        "tasks = ('put carrot on plate', 'put the spoon on the towel and the carrot on the plate')\n"
-        "items = [([], build_task_decomposition_prompt(task), 256) for task in tasks]\n"
-        "model = VLMModel('.')\n"
-        "print(json.dumps([model.generate_batch(items), [model.generate(*item) for item in items]]))\n"
-    )
-    write_json(tmp_path / "config.json", {"_name_or_path": "Qwen3-VL-4B-Instruct"})
-    folders = [tmp_path, ROOT, ROOT / "tests" / "stubs" / "qwen", ROOT / "tests" / "stubs" / "shared"]
-    env = {**os.environ, "PYTHONPATH": os.pathsep.join(map(str, folders)), "E2E_TRACE": str(tmp_path)}
-    env |= {"E2E_ENVIRONMENT": "vlm", "TORCHDYNAMO_DISABLE": "1"}  # torch.compile would need a C compiler
-    out = subprocess.run([sys.executable, "-m", "ask"], cwd=tmp_path, env=env, check=True, capture_output=True).stdout
-    together, alone = json.loads(out.splitlines()[-1])
-    assert together == alone and together[0] != together[1]
 
 
 def test_golden_runs_cover_the_situations_they_are_for() -> None:
@@ -712,7 +690,6 @@ def test_golden_runs_cover_the_situations_they_are_for() -> None:
     assert max(map(sum, retries)) == 2 and max(map(max, retries)) == 1  # each move may have one
     second_views = [*controllers("second_view"), *controllers("second_view_clear")]
     assert all(c["sessions"][0]["side_view"]["filled"] for c in second_views)
-    assert load_golden("policy_workers")[0]["batched"] == ["vpvla.services.policy"]
     assert {e["depth_faults"]["target_depth_missing"] for e in episodes["depth_noise"]} == {True, False}
     assert any(s.get("grasp_retries") for s in looks(controllers("depth_noise")))
     assert any("depth" in e["model_calls"] for e in episodes["depth_noise"])

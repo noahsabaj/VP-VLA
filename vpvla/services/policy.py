@@ -1,4 +1,4 @@
-"""VP-VLA policy server, which answers the waiting requests of several workers in one batch, and its client."""
+"""VP-VLA policy server and its client."""
 
 from __future__ import annotations
 
@@ -14,39 +14,25 @@ from vpvla.processes import exit_with_launcher
 from .rpc import ServiceClient, enable_tf32, serve, service_args
 
 
-def make_policy_handlers(
-    policy: Any,
-) -> tuple[Callable[[dict[str, Any]], dict[str, Any]], Callable[[list[dict[str, Any]]], list[dict[str, Any]]]]:
-    """Answer one request, or a list of them in one batch, with the normalized actions for its example."""
-
-    def handle_batch(reqs: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        actions = policy.predict_action(examples=[req["example"] for req in reqs])["normalized_actions"]
-        return [{"normalized_actions": chunk} for chunk in actions]
-
-    return lambda req: handle_batch([req])[0], handle_batch
+def make_policy_handler(policy: Any) -> Callable[[dict[str, Any]], dict[str, Any]]:
+    """Answer a request with the normalized actions for its example."""
+    return lambda req: {"normalized_actions": policy.predict_action(examples=[req["example"]])["normalized_actions"][0]}
 
 
-def _compile_vla(vla: Any, max_batch_size: int) -> None:
+def _compile_vla(vla: Any) -> None:
     import torch
 
     torch._dynamo.config.cache_size_limit = max(torch._dynamo.config.cache_size_limit, 128)
     for name, layers in vla.qwen_vl_interface.model.named_modules():
         if isinstance(layers, torch.nn.ModuleList) and name.endswith(("layers", "blocks")):
-            dynamic = True if (name.endswith("layers") or max_batch_size > 1) else None
+            dynamic = True if name.endswith("layers") else None  # only the length of the prompt varies
             for layer in layers:
                 layer.forward = torch.compile(layer.forward, dynamic=dynamic)
 
     image = np.zeros((*IMAGE_SIZE[::-1], 3), dtype=np.uint8)
     for lang in ("warm up", "warm up the compiled layers with a longer prompt"):
         vla.predict_action(examples=[{"image": [image, image], "lang": lang}])
-    if max_batch_size > 1:
-        vla.predict_action(
-            examples=[
-                {"image": [image, image], "lang": "warm up batch"},
-                {"image": [image, image], "lang": "warm up batch with a longer prompt"},
-            ]
-        )
-    logging.info("Compiled QwenOFT VLM layers (max_batch_size=%d)", max_batch_size)
+    logging.info("Compiled QwenOFT VLM layers")
 
 
 class PolicyClient(ServiceClient):
@@ -59,7 +45,6 @@ class PolicyClient(ServiceClient):
 
 def main() -> None:
     run, socket = service_args()
-    batch = run.spec.execution.workers  # each worker has one request at a time
 
     import torch
 
@@ -72,8 +57,8 @@ def main() -> None:
     for cfg in (hf_config, getattr(hf_config, "text_config", None), getattr(hf_config, "vision_config", None)):
         if cfg is not None:
             cfg._attn_implementation = "sdpa"
-    _compile_vla(vla, batch)
-    serve(socket, *make_policy_handlers(vla), batch)
+    _compile_vla(vla)
+    serve(socket, make_policy_handler(vla))
 
 
 if __name__ == "__main__":

@@ -3,7 +3,6 @@
 Prompts, response parsing, per-query seeding, and generation parameters are preserved
 bit-for-bit from VP-VLA's SimplerEnv VLM server, accelerated with:
 - Deterministic LRU caching for text-only `decompose_task(instruction)` queries.
-- Dynamic micro-batching for concurrent greedy `generate()` calls across K workers.
 - `torch.inference_mode()`, TF32, compiled layers, Unix domain sockets, and POSIX shared memory.
 """
 
@@ -147,7 +146,7 @@ def clean_mark(name: Any) -> str | None:
 
 
 class VLMModel:
-    """Qwen3-VL wrapper with deterministic decompose_task caching and batched greedy generation."""
+    """Qwen3-VL wrapper with deterministic decompose_task caching."""
 
     def __init__(self, model_path: str) -> None:
         import torch
@@ -164,8 +163,6 @@ class VLMModel:
             device_map="auto",
         )
         self.processor = AutoProcessor.from_pretrained(model_path)
-        if hasattr(self.processor, "tokenizer"):
-            self.processor.tokenizer.padding_side = "left"
         self.model.eval()
         self._subtasks = LruCache(256)
         self._compile()
@@ -237,32 +234,6 @@ class VLMModel:
         trimmed = generated[:, inputs.input_ids.shape[1] :]
         return self.processor.batch_decode(trimmed, skip_special_tokens=True, clean_up_tokenization_spaces=False)[0]
 
-    def generate_batch(self, items: list[tuple[list[np.ndarray], str, int]]) -> list[dict[str, Any]]:
-        """Batch concurrent greedy `generate()` calls into one left-padded forward pass."""
-        if len(items) <= 1:
-            return [self.generate(imgs, prompt, max_new_tokens=mnt) for imgs, prompt, mnt in items]
-
-        import torch
-
-        conversations = [self._build_messages(imgs, prompt) for imgs, prompt, _ in items]
-        max_new_tokens = max(mnt for _, _, mnt in items)
-        inputs = self.processor.apply_chat_template(
-            conversations,
-            tokenize=True,
-            padding=True,
-            add_generation_prompt=True,
-            return_dict=True,
-            return_tensors="pt",
-        )
-        inputs = inputs.to(self.model.device)
-        with torch.inference_mode():
-            generated = self.model.generate(**inputs, max_new_tokens=max_new_tokens, do_sample=False)
-        prompt_len = inputs.input_ids.shape[1]
-        texts = self.processor.batch_decode(
-            generated[:, prompt_len:], skip_special_tokens=True, clean_up_tokenization_spaces=False
-        )
-        return [{"text": text} for text in texts]
-
     def detect_subtask(
         self,
         reference_image: np.ndarray | None,
@@ -301,10 +272,6 @@ class VLMModel:
         return {"text": self._run_chat(images, prompt, max_new_tokens=max_new_tokens, greedy=True)}
 
 
-def _generate_args(req: dict[str, Any]) -> tuple[list[np.ndarray], str, int]:
-    return list(req.get("images") or []), str(req.get("prompt", "")), int(req.get("max_new_tokens", 384))
-
-
 def make_vlm_handler(model: Any):
     """Build an RPC request handler wrapping a VLMModel (or fake in tests)."""
 
@@ -316,8 +283,11 @@ def make_vlm_handler(model: Any):
                 max_new_tokens=int(req.get("max_new_tokens", 256)),
             )
         if action == "generate":
-            images, prompt, max_new_tokens = _generate_args(req)
-            return model.generate(images=images, prompt=prompt, max_new_tokens=max_new_tokens)
+            return model.generate(
+                images=list(req.get("images") or []),
+                prompt=str(req.get("prompt", "")),
+                max_new_tokens=int(req.get("max_new_tokens", 384)),
+            )
         if action == "detect_subtask":
             return model.detect_subtask(
                 reference_image=req.get("reference_image"),
@@ -333,52 +303,6 @@ def make_vlm_handler(model: Any):
         raise ValueError(f"Unknown VLM RPC action {action!r}")
 
     return handle
-
-
-def make_vlm_batch_handler(model: Any):
-    """Batch concurrent greedy `generate` calls while preserving exact RNG seeding on `detect_subtask`.
-
-    A failure is returned as the result of its own request. If it were raised, `RpcServer` would run the whole
-    batch again, and an unseeded `detect_subtask` would be sampled twice.
-    """
-    single = make_vlm_handler(model)
-
-    def single_or_error(req: dict[str, Any]) -> dict[str, Any] | Exception:
-        try:
-            return single(req)
-        except Exception as exc:
-            return exc
-
-    def handle_batch(reqs: list[dict[str, Any]]) -> list[dict[str, Any] | Exception]:
-        results: list[dict[str, Any] | Exception | None] = [None] * len(reqs)
-        # Group by image count so image-free and single-image prompts batch cleanly without padding mismatch
-        by_n_imgs: dict[int, list[tuple[int, tuple[list[np.ndarray], str, int]]]] = {}
-        for idx, req in enumerate(reqs):
-            if req.get("action") != "generate":
-                results[idx] = single_or_error(req)
-                continue
-            try:
-                args = _generate_args(req)
-                by_n_imgs.setdefault(len(args[0]), []).append((idx, args))
-            except Exception as exc:
-                results[idx] = exc
-
-        for group in by_n_imgs.values():
-            if len(group) > 1:
-                try:
-                    outs = model.generate_batch([args for _, args in group])
-                    for (idx, _), out in zip(group, outs, strict=True):
-                        results[idx] = out
-                    continue
-                except Exception as exc:
-                    logging.warning("Batched VLM generation failed (%s); generating one at a time", exc)
-            for idx, _ in group:
-                results[idx] = single_or_error(reqs[idx])
-
-        assert all(r is not None for r in results)
-        return results
-
-    return handle_batch
 
 
 class VLMClient(ServiceClient):
@@ -434,7 +358,7 @@ def main() -> None:
     run, socket = service_args()
     enable_tf32()
     model = VLMModel(str(run.inputs["vlm"].path))
-    serve(socket, make_vlm_handler(model), make_vlm_batch_handler(model), run.spec.execution.workers)
+    serve(socket, make_vlm_handler(model))
 
 
 if __name__ == "__main__":

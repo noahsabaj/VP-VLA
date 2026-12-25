@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import socket
 import sys
+import threading
 import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
@@ -97,19 +98,10 @@ def _echo(req: dict[str, Any]) -> dict[str, Any]:
     return {"image": req.get("image", LARGE)}
 
 
-@pytest.mark.parametrize("max_batch_size", [1, 4])
-def test_rpc_transport_round_trip_and_errors(max_batch_size, caplog, monkeypatch) -> None:
-    monkeypatch.setattr("vpvla.services.rpc.BATCH_WAIT_SECONDS", 0.5)
+def test_rpc_transport_round_trip_and_errors(caplog, monkeypatch) -> None:
     monkeypatch.setenv("ALL_PROXY", "http://127.0.0.1:9")  # of no use to a Unix socket
-    batch_sizes: list[int] = []
-
-    def echo_batch(reqs: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        batch_sizes.append(len(reqs))
-        return [_echo(r) for r in reqs]
-
     with socket_path() as path:
-        server = RpcServer(_echo, path, batch_handler=echo_batch, max_batch_size=max_batch_size)
-        with serve_in_thread(server):
+        with serve_in_thread(RpcServer(_echo, path)):
             client = RpcClient(path, "sam")
             np.testing.assert_array_equal(client.call({"image": LARGE[::-1]})["image"], LARGE[::-1])
 
@@ -123,21 +115,41 @@ def test_rpc_transport_round_trip_and_errors(max_batch_size, caplog, monkeypatch
             assert "deep failure" in caplog.text and "in _echo" in caplog.text
             np.testing.assert_array_equal(client.call({})["image"], LARGE)  # the connection survives
 
-            other = RpcClient(path, "sam")
-            pictures = (LARGE + 1, LARGE + 2)
-            with ThreadPoolExecutor(2) as pool:
-                replies = list(pool.map(lambda c, image: c.call({"image": image}), (client, other), pictures))
-            assert all(np.array_equal(r["image"], image) for r, image in zip(replies, pictures, strict=True))
-            assert batch_sizes == ([] if max_batch_size == 1 else [2])
-
-            sent = client._shm_send._slots[0].name
+            names = [client._shm_send._slots[0].name, msgpack.unpackb(raw)["image"][b"name"]]
             client.close()
-            other.close()
-            _wait_until(lambda: server._active_connections == 0)
-            for name in (sent, msgpack.unpackb(raw)["image"][b"name"]):
-                with pytest.raises(FileNotFoundError):
-                    _attach_reader(name)
+            _wait_until(lambda: not any(map(_shared, names)))
         assert not list(path.parent.iterdir())
+
+
+def _shared(name: str) -> bool:
+    try:
+        _attach_reader(name)
+    except FileNotFoundError:
+        return False
+    return True
+
+
+def test_requests_of_several_workers_are_answered_one_at_a_time() -> None:
+    """A model gives other numbers for the same request in a batch, so no handler may see what another worker asks."""
+    running, start = [], threading.Barrier(4)
+
+    def handler(req: dict[str, Any]) -> dict[str, Any]:
+        running.append(req["image"][0, 0, 0])
+        time.sleep(0.01)
+        assert running == [req["image"][0, 0, 0]]
+        return {"image": req["image"][::-1], "seen": running.pop()}
+
+    def ask(number: int) -> list[dict[str, Any]]:
+        client = RpcClient(path, "sam")
+        start.wait()
+        try:
+            return [client.call({"image": np.full_like(LARGE, number)}) for _ in range(5)]
+        finally:
+            client.close()
+
+    with rpc_server(handler) as path, ThreadPoolExecutor(4) as workers:
+        for number, replies in enumerate(workers.map(ask, range(4))):
+            assert all(reply["seen"] == number and (reply["image"] == number).all() for reply in replies)
 
 
 def test_the_name_of_a_socket_means_that_its_server_listens(monkeypatch) -> None:
@@ -161,16 +173,21 @@ def _wait_until(condition: Callable[[], bool], timeout: float = 5.0) -> None:
     assert condition()
 
 
-@pytest.mark.parametrize("max_batch_size", [1, 4])
-def test_client_that_leaves_during_a_call_is_not_a_handler_error(max_batch_size, caplog) -> None:
-    with socket_path() as path:
-        batch = lambda reqs: [_echo(r) for r in reqs]  # noqa: E731
-        server = RpcServer(_echo, path, batch_handler=batch, max_batch_size=max_batch_size)
-        with serve_in_thread(server):
-            client = RpcClient(path, "sam")
-            client._ws.send(packb({"sleep": 0.3}))
-            client._ws.socket.shutdown(socket.SHUT_RDWR)
-            _wait_until(lambda: server._active_connections == 0)
+def test_client_that_leaves_during_a_call_is_not_a_handler_error(caplog) -> None:
+    answered = threading.Event()
+
+    def handler(req: dict[str, Any]) -> dict[str, Any]:
+        reply = _echo(req)
+        answered.set()
+        return reply
+
+    with rpc_server(handler) as path:
+        client, other = RpcClient(path, "sam"), RpcClient(path, "sam")
+        client._ws.send(packb({"sleep": 0.3}))
+        client._ws.socket.shutdown(socket.SHUT_RDWR)
+        assert answered.wait(5)
+        other.call({})  # by now the server has tried to send the first reply
+        other.close()
     assert "RPC handler error" not in caplog.text
 
 

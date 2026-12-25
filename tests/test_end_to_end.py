@@ -217,6 +217,8 @@ RUNS: dict[str, dict[str, Any]] = {
         "layouts": layouts(5),
     },
 }
+# The same episodes in one worker, one after the other
+RUNS["policy_one_worker"] = {**RUNS["policy_workers"], "execution": workers(1)}
 OPTIONS: dict[str, list[str]] = {
     "planner_rule": ["--gpu", "1"],
     "planner_stack": ["--episode-range", "1", "3"],
@@ -691,6 +693,9 @@ def test_golden_runs_cover_the_situations_they_are_for() -> None:
     second_views = [*controllers("second_view"), *controllers("second_view_clear")]
     assert all(c["sessions"][0]["side_view"]["filled"] for c in second_views)
     assert {e["depth_faults"]["target_depth_missing"] for e in episodes["depth_noise"]} == {True, False}
+    (one, one_actions), (two, two_actions) = map(load_golden, ("policy_one_worker", "policy_workers"))
+    assert one["episodes"] == two["episodes"] and one_actions.keys() == two_actions.keys()
+    assert all(np.array_equal(actions, two_actions[key]) for key, actions in one_actions.items())
     assert any(s.get("grasp_retries") for s in looks(controllers("depth_noise")))
     assert any("depth" in e["model_calls"] for e in episodes["depth_noise"])
 

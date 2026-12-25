@@ -1,7 +1,4 @@
-"""SAM 3.1 segmentation backend, RPC server, and client.
-
-Requests run one at a time. Concurrent workers hold different frames, so a batch would only delay the replies.
-"""
+"""SAM 3.1 segmentation backend, RPC server, and client."""
 
 from __future__ import annotations
 

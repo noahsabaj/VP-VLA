@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -179,17 +180,23 @@ class DemoEntry:
 
 
 def discover_demos(roots: list[str | Path]) -> list[DemoEntry]:
-    """Find every recorded demonstration folder (containing meta.json + episode.npz) under `roots`, sorted."""
-    found: set[str] = set()
+    """Every recorded demonstration below `roots`, in the order of `roots` and then by name, with 2 before 10.
+
+    So a limit for each task takes its first episodes, as in the published training sets.
+    """
+
+    def by_number(folder: str) -> list[tuple[int, str]]:
+        return [(int(part), "") if part.isdigit() else (-1, part) for part in re.split(r"(\d+)", folder)]
+
+    found: dict[str, None] = {}
     for root in roots:
-        for dirpath, _, files in os.walk(root):
-            if "meta.json" in files and "episode.npz" in files:
-                found.add(os.path.normpath(dirpath))
-    entries = []
-    for folder in sorted(found):
-        p = Path(folder)
-        entries.append(DemoEntry(folder=p, meta=json.loads((p / "meta.json").read_text(encoding="utf-8"))))
-    return entries
+        folders = [
+            os.path.normpath(folder)
+            for folder, _, files in os.walk(root)
+            if "meta.json" in files and "episode.npz" in files
+        ]
+        found.update(dict.fromkeys(sorted(folders, key=by_number)))
+    return [DemoEntry(p, json.loads((p / "meta.json").read_text(encoding="utf-8"))) for p in map(Path, found)]
 
 
 def filter_demos(

@@ -105,6 +105,7 @@ Do not mix timing or energy from before and after `97007ad`.
 | Action error of the probes | `eval_vla_mse` was a vector norm divided by the number of coordinates, on another batch. | `*_action_mse` is a mean over a fixed batch. |
 | Padding past the end of an episode | Repeated the last motion. | No motion. The gripper still repeats. |
 | Reworded instructions | Five single-goal phrases with "and" were split in the middle. | They stay whole, so their prompts differ from the published sets. |
+| `--per-task-limit N` of the export | The first N names in text order, with episode 10 before episode 2. | The first N episodes by number, in the order of the folders given, as in the published sets. |
 | Base model that is not on the host | Downloaded by transformers. | An error. |
 | Start | Trained at once. | First passes the [training contract](architecture.md#the-training-contract). |
 | Settings in `config.yaml` | `include_state`, `reload_modules` and `is_debug` were read. | They have no effect. No model read the state, and a checkpoint is always loaded as a whole. |

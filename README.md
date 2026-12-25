@@ -187,6 +187,8 @@ python -m vpvla finetune configs/finetune/vla_plt.json \
 | `vla_s` | `vla_successes_reworded` | Successes of the policy itself, with rewordings |
 | `bridge` | `bridge_orig_1.0.0_lerobot` | The public Bridge data with visual prompts of your own |
 
+`--per-task-limit N` keeps the first N successes of each task by episode number, in the order of the folders given. The published `planner_demos` and `planner_demos_reworded` have 250. To build them again, name the folder of each task in the order of their `meta/sources.jsonl`.
+
 The defaults of `TrainSpec` in [spec.py](vpvla/spec.py) are those of the published fine-tunes. Everything that it does not set, such as the learning rates, is [as in the checkpoint](docs/architecture.md#fine-tuning). Every launch first checks a few real training steps, the [training contract](docs/architecture.md#the-training-contract). The run folder below `RUNS_DIR` then has the last weights in `checkpoints/`. Set `validation` to [measure learning](docs/architecture.md#measuring-learning-on-fixed-examples) on demonstrations of other layouts.
 
 ---

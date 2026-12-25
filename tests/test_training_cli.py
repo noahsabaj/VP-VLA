@@ -87,21 +87,22 @@ def test_demo_discovery(tmp_path) -> None:
     assert "PutSpoonOnTableClothInScene-v0" in "\n".join(summarize_demos(entries))
 
 
-@pytest.mark.parametrize(("options", "kept"), [([], 5), (["--per-task-limit", "1"], 2), (["--per-task-limit", "2"], 4)])
+@pytest.mark.parametrize(("options", "kept"), [([], 3), (["--per-task-limit", "1"], 1), (["--per-task-limit", "2"], 2)])
 def test_a_limit_keeps_the_first_demonstrations_of_each_task(tmp_path, monkeypatch, options, kept) -> None:
-    keys = [f"{task}/e11/{i}" for task, count in (("Carrot-v0", 2), ("Spoon-v0", 3)) for i in range(count)]
-    for key in keys:
-        folder = _record_sample_demo(tmp_path / "demos", key)
-        meta = json.loads((folder / "meta.json").read_text()) | {"env_name": key.split("/")[0]}
-        (folder / "meta.json").write_text(json.dumps(meta))
+    """In the order of the folders given, and with 2 before 10, as in the published training sets."""
+    for task in ("Carrot-v0", "Spoon-v0"):
+        for number in (10, 1, 2):
+            folder = _record_sample_demo(tmp_path / task, f"{task}/e11/{number}")
+            meta = json.loads((folder / "meta.json").read_text()) | {"env_name": task}
+            (folder / "meta.json").write_text(json.dumps(meta))
     exported = []
     monkeypatch.setattr(
         "vpvla.training.export_lerobot.export_lerobot",
         lambda entries, *_args, **_kw: exported.extend(entry.episode_key for entry in entries) or {},
     )
-    cli_main(["demos", "export-lerobot", str(tmp_path / "demos"), "--out", str(tmp_path / "set"), *options])
-    limit = int(options[1]) if options else 5
-    assert exported == [key for key in keys if int(key[-1]) < limit] and len(exported) == kept
+    roots = [str(tmp_path / task) for task in ("Spoon-v0", "Carrot-v0", "Spoon-v0")]
+    cli_main(["demos", "export-lerobot", *roots, "--out", str(tmp_path / "set"), *options])
+    assert exported == [f"{task}/e11/{i}" for task in ("Spoon-v0", "Carrot-v0") for i in (1, 2, 10)[:kept]]
 
 
 class _TabletopAdapter:

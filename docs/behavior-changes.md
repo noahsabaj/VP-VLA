@@ -90,7 +90,7 @@ For scripts that used them, `holm` and `holm_report` of `vpvla.analysis` are gon
 | Missed grasp with a choice before every move | An empty close followed by a reopening counted as a finished move. | A grasp counts only after the fingers were measured around something. The policy keeps its move until a real release or 55 steps. Do not rescore the archived per-move T5 runs with the new rule. |
 | `"null"` and `"none"` from the VLM | Went to SAM as object names. | Count as absent, and a VLM plan with one is not feasible. None of the 24,668 recorded moves that were checked has one. |
 | `action_stride` longer than the chunk | Meant the whole chunk. | Refused, also `execute` of mimic-video. |
-| Text prompts of SAM | Encoded for every request. | Encoded once. Masks should not change, but this was not checked on a GPU. |
+| Text prompts of SAM | Encoded for every request. | Encoded once. The masks do not change: 396 of 396 were identical on the lab's GPU. |
 
 Do not mix timing or energy from before and after `97007ad`.
 

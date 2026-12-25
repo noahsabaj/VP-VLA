@@ -4,13 +4,11 @@ Prompts, response parsing, per-query seeding, and generation parameters are pres
 bit-for-bit from VP-VLA's SimplerEnv VLM server, accelerated with:
 - Deterministic LRU caching for text-only `decompose_task(instruction)` queries.
 - Dynamic micro-batching for concurrent greedy `generate()` calls across K workers.
-- `torch.inference_mode()` + optional TF32, Unix domain sockets, and POSIX shared memory.
+- `torch.inference_mode()`, TF32, compiled layers, Unix domain sockets, and POSIX shared memory.
 """
 
 from __future__ import annotations
 
-import argparse
-import collections
 import hashlib
 import json
 import logging
@@ -19,9 +17,10 @@ from typing import Any
 
 import numpy as np
 
-from .rpc import ServiceClient, add_rpc_args, enable_tf32, serve_rpc
+from vpvla.processes import exit_with_launcher
 
-DEFAULT_VLM_PATH = "./playground/Pretrained_models/Qwen3-VL-4B-Instruct"
+from .cache import LruCache
+from .rpc import ServiceClient, enable_tf32, serve, service_args
 
 VLM_SYSTEM_MESSAGE = (
     "You are a robotic manipulation reasoning assistant. Follow all rules strictly. Output VALID JSON ONLY."
@@ -150,39 +149,26 @@ def clean_mark(name: Any) -> str | None:
 class VLMModel:
     """Qwen3-VL wrapper with deterministic decompose_task caching and batched greedy generation."""
 
-    def __init__(
-        self,
-        model_path: str = DEFAULT_VLM_PATH,
-        device: str = "auto",
-        attn_implementation: str = "sdpa",
-        seed_per_query: bool = True,
-        compile_layers: bool = False,
-        seed_offset: int = 0,
-        decompose_cache_size: int = 256,
-    ) -> None:
+    def __init__(self, model_path: str) -> None:
         import torch
         from PIL import Image
         from transformers import AutoProcessor, Qwen3VLForConditionalGeneration
 
         self.Image = Image
-        self.seed_per_query = seed_per_query
-        self.seed_offset = seed_offset
-        self._decompose_cache_size = max(0, int(decompose_cache_size))
-        self._decompose_cache: collections.OrderedDict[tuple[str, int], dict[str, Any]] = collections.OrderedDict()
 
         logging.info("Loading Qwen3-VL model from %s", model_path)
         self.model = Qwen3VLForConditionalGeneration.from_pretrained(
             model_path,
             torch_dtype=torch.bfloat16,
-            attn_implementation=attn_implementation,
-            device_map=device,
+            attn_implementation="sdpa",
+            device_map="auto",
         )
         self.processor = AutoProcessor.from_pretrained(model_path)
         if hasattr(self.processor, "tokenizer"):
             self.processor.tokenizer.padding_side = "left"
         self.model.eval()
-        if compile_layers:
-            self._compile()
+        self._subtasks = LruCache(256)
+        self._compile()
 
     def _compile(self) -> None:
         import torch
@@ -200,20 +186,15 @@ class VLMModel:
                 None, np.zeros((480, 640, 3), dtype=np.uint8), "warm up", "warm up", None, "OPEN", max_new_tokens=8
             )
             self.decompose_task("warm up the compiled layers", max_new_tokens=8)
-            self._decompose_cache.clear()
         finally:
             logging.disable(logging.NOTSET)
             torch.set_rng_state(cpu_state)
             torch.cuda.set_rng_state_all(cuda_state)
 
     def _seed(self, inputs: dict[str, Any]) -> None:
-        if not self.seed_per_query:
-            return
         import torch
 
         h = hashlib.blake2b(digest_size=8)
-        if self.seed_offset:
-            h.update(f"seed offset {self.seed_offset}".encode())
         for key in sorted(inputs.keys()):
             value = inputs[key]
             if torch.is_tensor(value):
@@ -309,23 +290,12 @@ class VLMModel:
         return parsed
 
     def decompose_task(self, task_description: str, max_new_tokens: int = 256) -> dict[str, Any]:
-        cache_key = (task_description, int(max_new_tokens))
-        if self.seed_per_query and self._decompose_cache_size > 0 and cache_key in self._decompose_cache:
-            self._decompose_cache.move_to_end(cache_key)
-            cached = self._decompose_cache[cache_key]
-            return {"subtasks": list(cached["subtasks"]), "raw_response": cached["raw_response"]}
+        def ask() -> dict[str, Any]:
+            prompt = build_task_decomposition_prompt(task_description)
+            text = self._run_chat([], prompt, max_new_tokens=max_new_tokens, greedy=False)
+            return {"subtasks": parse_task_decomposition_response(text), "raw_response": text}
 
-        prompt = build_task_decomposition_prompt(task_description)
-        output_text = self._run_chat([], prompt, max_new_tokens=max_new_tokens, greedy=False)
-        result = {"subtasks": parse_task_decomposition_response(output_text), "raw_response": output_text}
-        if self.seed_per_query and self._decompose_cache_size > 0:
-            self._decompose_cache[cache_key] = {
-                "subtasks": list(result["subtasks"]),
-                "raw_response": result["raw_response"],
-            }
-            while len(self._decompose_cache) > self._decompose_cache_size:
-                self._decompose_cache.popitem(last=False)
-        return result
+        return self._subtasks.get_or_compute((task_description, max_new_tokens), ask)
 
     def generate(self, images: list[np.ndarray], prompt: str, max_new_tokens: int = 384) -> dict[str, Any]:
         return {"text": self._run_chat(images, prompt, max_new_tokens=max_new_tokens, greedy=True)}
@@ -414,8 +384,7 @@ def make_vlm_batch_handler(model: Any):
 class VLMClient(ServiceClient):
     """Thin RPC client for Qwen3-VL subtask detection, task decomposition, and greedy generation."""
 
-    _DEFAULT_PORT = 10095
-    _METER_KIND = "vlm"
+    KIND = "vlm"
 
     def detect_subtask(
         self,
@@ -461,37 +430,13 @@ class VLMClient(ServiceClient):
         )
 
 
-def main(argv: list[str] | None = None) -> None:
-    parser = add_rpc_args(
-        argparse.ArgumentParser(description="Qwen3-VL RPC server"), default_port=VLMClient._DEFAULT_PORT
-    )
-    parser.add_argument("--model-path", type=str, default=DEFAULT_VLM_PATH)
-    parser.add_argument("--device", type=str, default="auto", help="Device map passed to from_pretrained")
-    parser.add_argument("--attn", type=str, default="sdpa", choices=["flash_attention_2", "sdpa"])
-    parser.add_argument("--seed-per-query", action="store_true", default=False)
-    parser.add_argument("--seed-offset", type=int, default=0)
-    parser.add_argument("--compile", action="store_true", default=False)
-    args = parser.parse_args(argv)
-    if args.seed_offset and not args.seed_per_query:
-        parser.error("--seed-offset requires --seed-per-query")
-
-    logging.basicConfig(level=logging.INFO, force=True)
-    enable_tf32(args.tf32)
-    model = VLMModel(
-        model_path=args.model_path,
-        device=args.device,
-        attn_implementation=args.attn,
-        seed_per_query=args.seed_per_query,
-        compile_layers=args.compile,
-        seed_offset=args.seed_offset,
-    )
-    serve_rpc(
-        args,
-        handler=make_vlm_handler(model),
-        batch_handler=make_vlm_batch_handler(model),
-        metadata={"service": "vlm", "model": "Qwen3-VL"},
-    )
+def main() -> None:
+    run, socket = service_args()
+    enable_tf32()
+    model = VLMModel(str(run.inputs["vlm"].path))
+    serve(socket, make_vlm_handler(model), make_vlm_batch_handler(model), run.spec.execution.workers)
 
 
 if __name__ == "__main__":
+    exit_with_launcher()
     main()

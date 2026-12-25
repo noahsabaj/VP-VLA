@@ -3,14 +3,12 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Sequence
 
 import numpy as np
 
-from vpvla.scenes.noise import DepthNoise
 from vpvla.scenes.specs import quat_mul
 
-from .base import CameraObservation
+from .base import DepthImage
 
 MIN_DEPTH_M = 1e-3
 MAX_DEPTH_M = 2.0
@@ -64,28 +62,6 @@ def mat_to_rotvec(r: np.ndarray) -> np.ndarray:
         norm = float(np.linalg.norm(axis))
         return (axis / norm * theta) if norm > 1e-12 else np.zeros(3, dtype=np.float64)
     return (theta / (2.0 * math.sin(theta))) * skew_vec
-
-
-def euler_to_matrix(rpy: np.ndarray | list[float]) -> np.ndarray:
-    """Intrinsic/extrinsic sxyz roll, pitch, yaw -> 3x3 rotation matrix (Rz Ry Rx)."""
-    r, p, y = (float(a) for a in rpy)
-    cr, sr, cp, sp, cy, sy = np.cos(r), np.sin(r), np.cos(p), np.sin(p), np.cos(y), np.sin(y)
-    return np.array(
-        [
-            [cy * cp, cy * sp * sr - sy * cr, cy * sp * cr + sy * sr],
-            [sy * cp, sy * sp * sr + cy * cr, sy * sp * cr - cy * sr],
-            [-sp, cp * sr, cp * cr],
-        ],
-        dtype=np.float64,
-    )
-
-
-def matrix_to_euler(m: np.ndarray) -> np.ndarray:
-    """Inverse of `euler_to_matrix` with pitch in [-pi/2, pi/2]."""
-    return np.array(
-        [np.arctan2(m[2, 1], m[2, 2]), np.arctan2(-m[2, 0], np.hypot(m[0, 0], m[1, 0])), np.arctan2(m[1, 0], m[0, 0])],
-        dtype=np.float64,
-    )
 
 
 def pose_to_mat(pose: np.ndarray) -> np.ndarray:
@@ -192,8 +168,8 @@ def _in_box(pts: np.ndarray, lo: np.ndarray, hi: np.ndarray) -> np.ndarray:
     )
 
 
-def valid_depth(z: np.ndarray, max_depth: float = MAX_DEPTH_M) -> np.ndarray:
-    return (z > MIN_DEPTH_M) & (z < max_depth)
+def valid_depth(z: np.ndarray) -> np.ndarray:
+    return (z > MIN_DEPTH_M) & (z < MAX_DEPTH_M)
 
 
 def _points_in_spheres(pts: np.ndarray, spheres: np.ndarray) -> np.ndarray:
@@ -214,24 +190,15 @@ def _points_in_spheres(pts: np.ndarray, spheres: np.ndarray) -> np.ndarray:
 
 
 class CameraView:
-    """Depth camera frame projected into 3D robot-base coordinates, with sphere-based robot masking."""
+    """Depth picture projected into 3D robot-base coordinates, with sphere-based robot masking."""
 
     def __init__(
         self,
-        cam: CameraObservation,
-        noise: DepthNoise | None = None,
+        image: DepthImage,
         robot_spheres: np.ndarray | None = None,
         ignore_sphere: tuple[np.ndarray, float] | None = None,
-        no_depth_ids: Sequence[int] = (),
     ) -> None:
-        self.depth = np.asarray(cam.depth, dtype=np.float64).copy()
-        self.intrinsic = np.asarray(cam.intrinsic, dtype=np.float64)
-        self.base_from_cam = np.asarray(cam.base_from_cam, dtype=np.float64)
-        if noise is not None and noise.active:
-            self.depth = noise.apply(self.depth)
-            self.base_from_cam = self.base_from_cam @ noise.pose_error
-        if len(no_depth_ids) and cam.actor_seg is not None:
-            self.depth[np.isin(cam.actor_seg, np.asarray(list(no_depth_ids)))] = 0.0
+        self.depth, self.intrinsic, self.base_from_cam = image.depth, image.intrinsic, image.base_from_cam
         self.robot_spheres = robot_spheres
         self.ignore_sphere = ignore_sphere
         self._pixel_points_cache: np.ndarray | None = None
@@ -265,8 +232,8 @@ class CameraView:
         m = np.asarray(mask).astype(bool)
         return float((m & valid_depth(self.depth)).sum() / max(int(m.sum()), 1))
 
-    def points(self, mask: np.ndarray | None = None, max_depth: float = MAX_DEPTH_M) -> np.ndarray:
-        valid = valid_depth(self.depth, max_depth)
+    def points(self, mask: np.ndarray | None = None) -> np.ndarray:
+        valid = valid_depth(self.depth)
         if mask is not None:
             valid &= mask.astype(bool)
         return self.pixel_points()[valid]
@@ -308,16 +275,17 @@ class CameraView:
         return cloud
 
     @staticmethod
-    def object_mask(mask: np.ndarray, erode_px: int = 2) -> np.ndarray:
+    def object_mask(mask: np.ndarray) -> np.ndarray:
+        """The mask without its outer two pixels, whose depth may be that of the background."""
         mask_u8 = mask.astype(np.uint8)
-        if erode_px > 0 and mask_u8.sum() > 50:
+        if mask_u8.sum() > 50:
             import cv2
 
-            mask_u8 = cv2.erode(mask_u8, np.ones((2 * erode_px + 1,) * 2, np.uint8))
+            mask_u8 = cv2.erode(mask_u8, np.ones((5, 5), np.uint8))
         return mask_u8
 
-    def object_points(self, mask: np.ndarray, erode_px: int = 2) -> np.ndarray:
-        pts = self.points(self.object_mask(mask, erode_px))
+    def object_points(self, mask: np.ndarray) -> np.ndarray:
+        pts = self.points(self.object_mask(mask))
         if len(pts) < 5:
             return pts
         dist = np.linalg.norm(pts - np.median(pts, axis=0), axis=1)
@@ -368,9 +336,8 @@ def short_width(points_xy: np.ndarray) -> float:
     return float(np.percentile(proj, 95) - np.percentile(proj, 5))
 
 
-def corridor_points(
-    cloud: np.ndarray, start: np.ndarray, end: np.ndarray, radius: float = 0.03, skip: float = 0.05
-) -> int:
+def corridor_points(cloud: np.ndarray, start: np.ndarray, end: np.ndarray) -> int:
+    """How many points lie within 3 cm of the straight way, not counting its first 5 cm."""
     d = np.asarray(end, float) - np.asarray(start, float)
     length = float(np.linalg.norm(d))
     if length < 1e-6 or len(cloud) == 0:
@@ -378,7 +345,7 @@ def corridor_points(
     u, rel = d / length, cloud - np.asarray(start, float)
     t = rel @ u
     perp = np.linalg.norm(rel - np.outer(t, u), axis=1)
-    return int(((t > skip) & (t < length) & (perp < radius)).sum())
+    return int(((t > 0.05) & (t < length) & (perp < 0.03)).sum())
 
 
 def voxel_downsample(points: np.ndarray, voxel: float) -> np.ndarray:

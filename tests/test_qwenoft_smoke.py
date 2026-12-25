@@ -28,8 +28,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 HIDDEN_SIZE = 32
 ACTION_DIM = 7
 FUTURE_WINDOW = 7
-PAST_WINDOW = 0
-CHUNK_LEN = PAST_WINDOW + 1 + FUTURE_WINDOW
+CHUNK_LEN = 1 + FUTURE_WINDOW
 VOCAB_SIZE = 256
 ACTION_TOKEN = "🔍"
 ACTION_TOKEN_ID = VOCAB_SIZE - 1
@@ -77,11 +76,12 @@ class _StubVLInterface(nn.Module):
             input_ids[i, max_len - len(ids) :] = torch.tensor(ids)
             attention_mask[i, max_len - len(ids) :] = 1
 
-        # mean RGB over every view of each sample, so the images actually condition the output
+        # mean RGB of each sample, with a weight for the place of each view, so the images condition the output
         pixel_values = []
         for views in images:
             assert all(isinstance(img, Image.Image) for img in views)
-            pixel_values.append(np.stack([np.asarray(img, dtype=np.float32) / 255.0 for img in views]).mean((0, 1, 2)))
+            means = [(i + 1) * np.asarray(img, dtype=np.float32).mean((0, 1)) / 255.0 for i, img in enumerate(views)]
+            pixel_values.append(np.mean(means, axis=0))
         pixel_values = torch.tensor(np.stack(pixel_values))
 
         weight = self.model.embed.weight
@@ -98,7 +98,7 @@ class _StubVLInterface(nn.Module):
         return SimpleNamespace(hidden_states=(h0, h1))
 
 
-def _make_config(future=FUTURE_WINDOW, past=PAST_WINDOW):
+def _make_config(future=FUTURE_WINDOW):
     return OmegaConf.create(
         {
             "framework": {
@@ -108,10 +108,9 @@ def _make_config(future=FUTURE_WINDOW, past=PAST_WINDOW):
                     "action_model_type": "MLP",
                     "action_dim": ACTION_DIM,
                     "future_action_window_size": future,
-                    "past_action_window_size": past,
                 },
             },
-            "datasets": {"vla_data": {"image_size": [64, 64]}},
+            "datasets": {"vla_data": {}},
         }
     )
 
@@ -122,7 +121,7 @@ def _make_examples(batch_size, num_views=2):
     return [
         {
             # raw uint8 HWC arrays, as the websocket policy server hands them over
-            "image": [rng.integers(0, 256, size=(48, 48, 3), dtype=np.uint8) for _ in range(num_views)],
+            "image": [rng.integers(0, 256, size=(224, 224, 3), dtype=np.uint8) for _ in range(num_views)],
             "lang": langs[i % len(langs)],
             "action": rng.uniform(-1, 1, size=(CHUNK_LEN, ACTION_DIM)).astype(np.float32),
         }
@@ -143,6 +142,15 @@ def test_builds_qwenoft_with_stub_vlm(model):
     assert model.chunk_len == CHUNK_LEN
 
 
+def test_the_loss_compares_the_actions_that_the_policy_serves(model):
+    examples = _make_examples(3)
+    for example in examples:
+        example["image"] = [Image.fromarray(image) for image in example["image"]]  # as in training
+    served = model.predict_action(examples=examples)["normalized_actions"]
+    distance = np.abs(served - np.stack([example["action"] for example in examples])).mean()
+    assert model(examples)["action_loss"].item() == pytest.approx(distance, rel=1e-5)
+
+
 @pytest.mark.parametrize("batch_size", [1, 3])
 # bfloat16 weights stand in for GPU autocast: numpy has no bfloat16, so predict_action must upcast before returning
 @pytest.mark.parametrize("model_dtype", [torch.float32, torch.bfloat16])
@@ -156,6 +164,13 @@ def test_predict_action_dtype_and_shape(model, batch_size, model_dtype):
     assert actions.dtype == np.float32
     assert actions.shape == (batch_size, CHUNK_LEN, ACTION_DIM)
     assert np.isfinite(actions).all()
+
+
+def test_the_policy_never_resizes_a_view_itself(model):
+    (example,) = _make_examples(1)
+    example["image"][1] = example["image"][1][:-2]
+    with pytest.raises(ValueError, match=r"must have \(224, 224\) pixels, got \(224, 222\)"):
+        model.predict_action(examples=[example])
 
 
 def test_forward_returns_finite_scalar_loss(model):
@@ -174,10 +189,10 @@ def test_forward_returns_finite_scalar_loss(model):
     assert model.action_model.model.fc2.weight.grad is not None
 
 
-@pytest.mark.parametrize(("past", "future", "rows", "accepted"), [(0, 7, 16, False), (0, 7, 8, True), (4, 15, 20, True)])
-def test_forward_needs_one_target_per_predicted_action(monkeypatch, past, future, rows, accepted):
+@pytest.mark.parametrize(("future", "rows", "accepted"), [(7, 16, False), (7, 8, True)])
+def test_forward_needs_one_target_per_predicted_action(monkeypatch, future, rows, accepted):
     monkeypatch.setattr(qwen_oft, "get_vlm_model", lambda config: _StubVLInterface())
-    model = build_framework(_make_config(future, past))
+    model = build_framework(_make_config(future))
     example = {"image": [Image.new("RGB", (8, 8))], "lang": "move", "action": np.zeros((rows, ACTION_DIM))}
     if accepted:
         assert torch.isfinite(model([example])["action_loss"])

@@ -1,0 +1,21 @@
+{
+  "name": "sweep_mimic_e8_st10",
+  "controller": {
+    "kind": "MimicVideo",
+    "execute": 8,
+    "denoising_steps": 10
+  },
+  "tasks": [
+    "simpler"
+  ],
+  "layouts": {
+    "kind": "IidLayouts",
+    "seed": 16,
+    "episodes": 100
+  },
+  "execution": {
+    "kind": "Parallel",
+    "workers": 1
+  },
+  "save_videos": false
+}

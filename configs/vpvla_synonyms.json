@@ -1,0 +1,14 @@
+{
+  "name": "vpvla_synonyms",
+  "controller": {
+    "kind": "VpVla",
+    "ckpt": "playground/Checkpoints/VP-VLA-OXE/checkpoints/steps_70000_pytorch_model.pt"
+  },
+  "tasks": [
+    "simpler"
+  ],
+  "layouts": {
+    "kind": "PaperLayouts"
+  },
+  "instructions": "synonyms"
+}

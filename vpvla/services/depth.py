@@ -5,16 +5,17 @@ The simulator worker fits the prediction to its sensor depth on the client side 
 
 from __future__ import annotations
 
-import argparse
 import logging
 from typing import Any
 
 import numpy as np
 
-from vpvla.config import DEFAULT_DEPTH_MODEL
+from vpvla.processes import exit_with_launcher
 
 from .cache import LruCache, image_digest
-from .rpc import ServiceClient, add_rpc_args, enable_tf32, serve_rpc
+from .rpc import ServiceClient, enable_tf32, serve, service_args
+
+MIN_DEPTH_M, MAX_DEPTH_M = 0.05, 2.0
 
 
 def align_monocular_depth(
@@ -22,8 +23,6 @@ def align_monocular_depth(
     mono_pred: np.ndarray,
     *,
     fill_mask: np.ndarray | None = None,
-    min_depth: float = 0.05,
-    max_depth: float = 2.0,
 ) -> np.ndarray:
     """Fill missing `sensor_depth` from `mono_pred` with a trimmed least-squares fit, depth = a * pred + b.
 
@@ -40,7 +39,7 @@ def align_monocular_depth(
             mono.astype(np.float32), (sensor.shape[1], sensor.shape[0]), interpolation=cv2.INTER_LINEAR
         ).astype(np.float64)
 
-    valid = np.isfinite(sensor) & (sensor > min_depth) & (sensor < max_depth) & np.isfinite(mono)
+    valid = np.isfinite(sensor) & (sensor > MIN_DEPTH_M) & (sensor < MAX_DEPTH_M) & np.isfinite(mono)
     out = sensor.copy()
     target_fill = (sensor <= 1e-3) if fill_mask is None else (np.asarray(fill_mask, dtype=bool) & (sensor <= 1e-3))
     if not target_fill.any() or valid.sum() < 20:
@@ -72,23 +71,22 @@ def align_monocular_depth(
     if inliers.sum() >= 20:
         a, b = fit_linear(x[inliers], y[inliers])
 
-    out[target_fill] = np.clip(a * mono[target_fill] + b, min_depth, max_depth)
+    out[target_fill] = np.clip(a * mono[target_fill] + b, MIN_DEPTH_M, MAX_DEPTH_M)
     return out
 
 
 class DepthModel:
     """HuggingFace monocular depth estimator with LRU frame cache and bf16 inference."""
 
-    def __init__(self, model_id: str = DEFAULT_DEPTH_MODEL, device: str = "cuda", cache_size: int = 16) -> None:
+    def __init__(self, folder: str) -> None:
         import torch
         from transformers import AutoImageProcessor, AutoModelForDepthEstimation
 
-        self.model_id, self.device = model_id, device
-        self._cache = LruCache(cache_size)
-        logging.info("Loading monocular depth model %s on %s", model_id, device)
-        self.processor = AutoImageProcessor.from_pretrained(model_id)
-        self.model = AutoModelForDepthEstimation.from_pretrained(model_id).to(device).eval()
-        self._use_bf16 = str(device).startswith("cuda") and torch.cuda.is_available()
+        self._cache = LruCache(16)
+        logging.info("Loading monocular depth model %s", folder)
+        self.processor = AutoImageProcessor.from_pretrained(folder)
+        self.model = AutoModelForDepthEstimation.from_pretrained(folder).to("cuda").eval()
+        self._use_bf16 = torch.cuda.is_available()
 
     def predict(self, image: np.ndarray) -> np.ndarray:
         return self._cache.get_or_compute(image_digest(image), lambda: self._predict(image))
@@ -100,7 +98,7 @@ class DepthModel:
 
         arr = np.ascontiguousarray(image)
         inputs = {
-            k: v.to(self.device)
+            k: v.to("cuda")
             for k, v in self.processor(images=Image.fromarray(arr).convert("RGB"), return_tensors="pt").items()
         }
         with torch.inference_mode():
@@ -127,27 +125,18 @@ def make_depth_handler(model: Any):
 class DepthClient(ServiceClient):
     """Thin RPC client for monocular depth prediction."""
 
-    _DEFAULT_PORT = 10096
-    _METER_KIND = "depth"
+    KIND = "depth"
 
     def predict(self, image: np.ndarray) -> np.ndarray:
         return np.asarray(self._rpc.call({"image": np.ascontiguousarray(image)})["depth"], dtype=np.float32)
 
 
-def main(argv: list[str] | None = None) -> None:
-    parser = add_rpc_args(
-        argparse.ArgumentParser(description="Monocular depth prediction RPC server"),
-        default_port=DepthClient._DEFAULT_PORT,
-        batch=False,
-    )
-    parser.add_argument("--model-id", type=str, default=DEFAULT_DEPTH_MODEL)
-    parser.add_argument("--device", type=str, default="cuda")
-    args = parser.parse_args(argv)
-    logging.basicConfig(level=logging.INFO, force=True)
-    enable_tf32(args.tf32)
-    model = DepthModel(model_id=args.model_id, device=args.device)
-    serve_rpc(args, handler=make_depth_handler(model), metadata={"service": "depth", "model": args.model_id})
+def main() -> None:
+    run, socket = service_args()
+    enable_tf32()
+    serve(socket, make_depth_handler(DepthModel(str(run.inputs["depth"].path))))
 
 
 if __name__ == "__main__":
+    exit_with_launcher()
     main()

@@ -1,5 +1,7 @@
 # Is one depth threshold sufficient?
 
+> The code of this study is not in this checkout. Run the commands on this page at the commits that `scripts/evidence.py --show depth-threshold` prints.
+
 This is an exploratory check motivated by the original missing-depth result. Switch to the RGB policy if the estimated destination has less than 30% valid depth. As in the original feature extractor, a missing measurement is coded as zero. Read no language gate, model score or planner feasibility flag for this decision. The threshold was already used in the depth-completion protocol. We added this comparison after seeing the original results and the first iid27 planner cell. It is outside the four planned tests.
 
 ## Historical paired replay

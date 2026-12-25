@@ -1,0 +1,17 @@
+{
+  "name": "idle",
+  "controller": {
+    "kind": "Idle"
+  },
+  "tasks": [
+    "simpler"
+  ],
+  "layouts": {
+    "kind": "IidLayouts",
+    "seed": 11,
+    "episodes": 8
+  },
+  "execution": {
+    "kind": "MeasureEnergy"
+  }
+}

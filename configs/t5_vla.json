@@ -1,0 +1,16 @@
+{
+  "name": "t5_vla",
+  "controller": {
+    "kind": "VpVla",
+    "ckpt": "/data2/noah/marriage/runs/vlapl/checkpoints/steps_20000_pytorch_model.pt"
+  },
+  "tasks": [
+    "novel"
+  ],
+  "layouts": {
+    "kind": "IidLayouts",
+    "seed": 27,
+    "episodes": 32
+  },
+  "save_videos": false
+}

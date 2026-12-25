@@ -1,13 +1,13 @@
-"""Demonstration recording (including measured finger positions) and unified demo discovery/filtering.
+"""Demonstration recording (including measured finger positions) and demo discovery/filtering.
 
-Reuses `vpvla.controllers.labels` for action and state labels and replaces the marriage-study-specific
-`select_demos.py` + duplicated `find_episodes` helpers across exporters with one generic API.
+Labels follow `vpvla.policy_io`.
 """
 
 from __future__ import annotations
 
 import json
 import os
+import re
 from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -16,11 +16,17 @@ from typing import Any
 
 import numpy as np
 
-from vpvla.controllers.base import Observation, StepAction
-from vpvla.controllers.labels import label_from_action, state_from_ee_pose
+from vpvla.controllers.base import Frame, StepAction
+from vpvla.controllers.geometry import pose_to_mat
+from vpvla.policy_io import ACTION, FPS, STATE, encode_action, matrix_to_euler
 from vpvla.schema import task_from_episode_key
+from vpvla.sim.adapter import CAMERA_NAME
 
-FPS = 5
+
+def state_label(ee_pose: np.ndarray, gripper_open: float) -> np.ndarray:
+    """The recorded state of a hand pose in the robot base frame. Its pad column is always 0."""
+    mat = pose_to_mat(ee_pose)
+    return np.concatenate([mat[:3, 3], matrix_to_euler(mat[:3, :3]), [0.0, gripper_open]])
 
 
 def scene_objects_from_env(env: Any) -> dict[str, Any]:
@@ -34,9 +40,7 @@ def scene_objects_from_env(env: Any) -> dict[str, Any]:
     return {"objects": [obj.name for obj in u.episode_objs], "goals": goals}
 
 
-def scene_object_map(actor_seg: np.ndarray | None, env: Any) -> np.ndarray | None:
-    if actor_seg is None:
-        return None
+def scene_object_map(actor_seg: np.ndarray, env: Any) -> np.ndarray:
     out = np.zeros(actor_seg.shape, dtype=np.uint8)
     for k, obj in enumerate(env.unwrapped.episode_objs):
         out[actor_seg == obj.id] = k + 1
@@ -62,7 +66,6 @@ class DemoRecorder:
         self.root = Path(root)
         self._write_video = write_video or _write_mp4
         self._episode: dict[str, Any] | None = None
-        self._open = 1.0
 
     def start(self, episode_key: str, **info: Any) -> None:
         self._episode = {
@@ -76,101 +79,78 @@ class DemoRecorder:
             "object_maps": [],
             "object_xyz": [],
         }
-        self._open = 1.0
 
     def start_from_adapter(self, episode_key: str, adapter: Any, **info: Any) -> None:
-        scene_info = scene_objects_from_env(adapter.env) if hasattr(adapter, "env") else {}
-        self.start(episode_key, **info, **scene_info)
+        self.start(episode_key, **info, **scene_objects_from_env(adapter.env))
 
     def add(
         self,
-        image: np.ndarray,
-        ee_pose: np.ndarray,
-        action: StepAction | dict[str, Any],
+        frame: Frame,
+        action: StepAction,
         instruction: str,
         *,
-        fingers: np.ndarray | None = None,
         object_map: np.ndarray | None = None,
         object_xyz: np.ndarray | None = None,
     ) -> None:
         assert self._episode is not None
         e = self._episode
-        e["frames"].append(np.asarray(image, dtype=np.uint8))
-        e["states"].append(state_from_ee_pose(ee_pose, self._open))
-        if fingers is not None:
-            e["fingers"].append(np.asarray(fingers, dtype=np.float32).reshape(2))
-        label = label_from_action(action)
-        e["actions"].append(label)
+        opened = frame.last is None or frame.last.action.gripper > 0.0
+        e["frames"].append(np.asarray(frame.rgb, dtype=np.uint8))
+        e["states"].append(state_label(frame.robot.ee_pose, float(opened)))
+        e["fingers"].append(np.asarray(frame.robot.qpos[-2:], dtype=np.float32))
+        e["actions"].append(encode_action(action.world_vector, action.rot_axangle, action.gripper))
         e["instructions"].append(instruction)
         if object_map is not None:
             e["object_maps"].append(np.asarray(object_map, dtype=np.uint8))
         if object_xyz is not None:
             e["object_xyz"].append(np.asarray(object_xyz, dtype=np.float32))
-        self._open = float(label[6])
 
-    def add_from_adapter(self, obs: Observation, action: StepAction, adapter: Any) -> None:
-        obj_map = scene_object_map(obs.camera.actor_seg, adapter.env) if hasattr(adapter, "env") else None
-        obj_xyz = scene_object_xyz(adapter.env) if hasattr(adapter, "env") else None
-        fingers = obs.robot.qpos[-2:] if len(obs.robot.qpos) >= 8 else None
-        self.add(
-            obs.rgb,
-            obs.robot.ee_pose,
-            action,
-            obs.instruction,
-            fingers=fingers,
-            object_map=obj_map,
-            object_xyz=obj_xyz,
-        )
+    def add_from_adapter(self, frame: Frame, action: StepAction, instruction: str, adapter: Any) -> None:
+        actor_seg = adapter.raw_obs["image"][CAMERA_NAME]["Segmentation"][..., 1]
+        object_map, object_xyz = scene_object_map(actor_seg, adapter.env), scene_object_xyz(adapter.env)
+        self.add(frame, action, instruction, object_map=object_map, object_xyz=object_xyz)
 
-    def finish(self, success: bool, first_step: int | None = 0, **info: Any) -> Path:
+    def finish(self, success: bool, **info: Any) -> Path:
         assert self._episode is not None
         e, self._episode = self._episode, None
         out = self.root / Path(*e["key"].split("/"))
         out.mkdir(parents=True, exist_ok=True)
         total = len(e["actions"])
-        for name in ("fingers", "object_maps", "object_xyz"):
+        for name in ("object_maps", "object_xyz"):
             if e[name] and len(e[name]) != total:
                 raise ValueError(f"{e['key']}: {len(e[name])} {name} entries for {total} steps")
-        start = total if first_step is None else first_step
-        if not 0 <= start <= total:
-            raise ValueError(f"{e['key']}: invalid first_step {first_step} for {total} steps")
-
-        frames = e["frames"][start:]
-        steps = total - start
         arrays: dict[str, np.ndarray] = {
-            "actions": np.array(e["actions"][start:], dtype=np.float32).reshape(steps, 7),
-            "states": np.array(e["states"][start:], dtype=np.float32).reshape(steps, 8),
+            "actions": np.array(e["actions"], dtype=np.float32).reshape(total, len(ACTION)),
+            "states": np.array(e["states"], dtype=np.float32).reshape(total, len(STATE)),
+            "fingers": np.array(e["fingers"], dtype=np.float32).reshape(total, 2),
         }
-        if e["fingers"]:
-            arrays["fingers"] = np.array(e["fingers"][start:], dtype=np.float32).reshape(steps, 2)
-        if e["object_maps"][start:]:
-            arrays["object_map"] = np.stack(e["object_maps"][start:])
-        if e["object_xyz"][start:]:
-            arrays["object_xyz"] = np.stack(e["object_xyz"][start:])
+        if e["object_maps"]:
+            arrays["object_map"] = np.stack(e["object_maps"])
+        if e["object_xyz"]:
+            arrays["object_xyz"] = np.stack(e["object_xyz"])
         np.savez_compressed(out / "episode.npz", **arrays)
 
-        height, width = frames[0].shape[:2] if steps else (0, 0)
-        if steps:
-            self._write_video(str(out / "frames.mp4"), frames, FPS)
+        height, width = e["frames"][0].shape[:2]
+        self._write_video(str(out / "frames.mp4"), e["frames"], FPS)
 
         meta = {
             **e["info"],
             **info,
             "episode_key": e["key"],
             "success": bool(success),
-            "steps": steps,
-            "first_step": first_step,
+            "steps": total,
+            "first_step": 0,
             "episode_steps": total,
             "fps": FPS,
             "height": int(height),
             "width": int(width),
-            "instructions": e["instructions"][start:],
+            "instructions": e["instructions"],
         }
         (out / "meta.json").write_text(json.dumps(meta, indent=1) + "\n", encoding="utf-8")
         return out
 
 
-# ---- Unified discovery & generic filtering/sampling -------------------------
+# ---- Discovery & generic filtering/sampling -------------------------
 
 
 @dataclass(frozen=True)
@@ -200,36 +180,39 @@ class DemoEntry:
 
 
 def discover_demos(roots: list[str | Path]) -> list[DemoEntry]:
-    """Find every recorded demonstration folder (containing meta.json + episode.npz) under `roots`, sorted."""
-    found: set[str] = set()
+    """Every recorded demonstration below `roots`, in the order of `roots` and then by name, with 2 before 10.
+
+    So a limit for each task takes its first episodes, as in the published training sets.
+    """
+
+    def by_number(folder: str) -> list[tuple[int, str]]:
+        return [(int(part), "") if part.isdigit() else (-1, part) for part in re.split(r"(\d+)", folder)]
+
+    found: dict[str, None] = {}
     for root in roots:
-        for dirpath, _, files in os.walk(root):
-            if "meta.json" in files and "episode.npz" in files:
-                found.add(os.path.normpath(dirpath))
-    entries = []
-    for folder in sorted(found):
-        p = Path(folder)
-        entries.append(DemoEntry(folder=p, meta=json.loads((p / "meta.json").read_text(encoding="utf-8"))))
-    return entries
+        folders = [
+            os.path.normpath(folder)
+            for folder, _, files in os.walk(root)
+            if "meta.json" in files and "episode.npz" in files
+        ]
+        found.update(dict.fromkeys(sorted(folders, key=by_number)))
+    return [DemoEntry(p, json.loads((p / "meta.json").read_text(encoding="utf-8"))) for p in map(Path, found)]
 
 
 def filter_demos(
     entries: list[DemoEntry],
     *,
-    success_only: bool = True,
     whole_only: bool = False,
     min_steps: int = 1,
-    tasks: set[str] | None = None,
     per_task_limit: int | None = None,
-    total_limit: int | None = None,
 ) -> tuple[list[DemoEntry], dict[str, int]]:
-    """Generic filter/sampler shared by LeRobot and mimic-video exporters. Returns (kept, skipped_counts)."""
+    """The successful demonstrations that an exporter can use. Returns (kept, skipped_counts)."""
     kept: list[DemoEntry] = []
     skipped: Counter[str] = Counter()
     per_task: Counter[str] = Counter()
 
     for entry in entries:
-        if success_only and not entry.success:
+        if not entry.success:
             skipped["not successful"] += 1
             continue
         if whole_only and not entry.is_whole:
@@ -238,14 +221,8 @@ def filter_demos(
         if entry.steps < min_steps:
             skipped[f"fewer than {min_steps} steps"] += 1
             continue
-        if tasks is not None and entry.task not in tasks:
-            skipped["task excluded"] += 1
-            continue
         if per_task_limit is not None and per_task[entry.task] >= per_task_limit:
             skipped["per-task limit"] += 1
-            continue
-        if total_limit is not None and len(kept) >= total_limit:
-            skipped["total limit"] += 1
             continue
         kept.append(entry)
         per_task[entry.task] += 1

@@ -34,6 +34,7 @@ FILES = {
     "dataset_statistics.json",
     "config.yaml",
     "launch.txt",
+    "contract.json",
 }
 MANIFEST = "checksums.json"
 
@@ -161,7 +162,7 @@ def main() -> None:
             stage = Path(tmp) / "data"
             with (
                 Path(__file__).open("rb") as code,
-                subprocess.Popen(
+                subprocess.Popen(  # noqa: TID251 - this script runs without vpvla
                     ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", "--", args.host, command],
                     stdin=code,
                     stdout=subprocess.PIPE,

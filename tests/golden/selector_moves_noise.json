@@ -1,0 +1,969 @@
+{
+ "inputs": {
+  "policy": "models/policy/checkpoints/steps_1_pytorch_model.pt",
+  "policy_base/config.json": "models/Qwen3-VL-policy-base/config.json",
+  "policy_config": "models/policy/config.yaml",
+  "policy_stats": "models/policy/dataset_statistics.json",
+  "sam": "models/sam/detector.pt",
+  "selector": "models/trusting.json",
+  "vlm/config.json": "playground/Pretrained_models/Qwen3-VL-4B-Instruct/config.json"
+ },
+ "processes": [
+  {
+   "module": "vpvla.runner.worker",
+   "environment": "simpler",
+   "gpu": "0",
+   "gpu_order": "PCI_BUS_ID",
+   "mps": false
+  },
+  {
+   "module": "vpvla.services.policy",
+   "environment": "starvla",
+   "gpu": "0",
+   "gpu_order": "PCI_BUS_ID",
+   "mps": true,
+   "loaded": [
+    {
+     "event": "load",
+     "model": "Qwen3-VL-policy-base",
+     "attention": "flash_attention_2",
+     "dtype": "torch.bfloat16",
+     "tf32": true
+    },
+    {
+     "event": "to",
+     "target": "torch.bfloat16"
+    },
+    {
+     "event": "to",
+     "target": "cuda"
+    }
+   ]
+  },
+  {
+   "module": "vpvla.services.sam31",
+   "environment": "sam31",
+   "gpu": "0",
+   "gpu_order": "PCI_BUS_ID",
+   "mps": true,
+   "loaded": [
+    {
+     "event": "load",
+     "model": "SAM 3.1 detector",
+     "device": "cuda",
+     "tf32": true
+    }
+   ]
+  },
+  {
+   "module": "vpvla.services.vlm",
+   "environment": "vlm",
+   "gpu": "0",
+   "gpu_order": "PCI_BUS_ID",
+   "mps": true,
+   "loaded": [
+    {
+     "event": "load",
+     "model": "Qwen3-VL-4B-Instruct",
+     "attention": "sdpa",
+     "dtype": "torch.bfloat16",
+     "tf32": true
+    }
+   ]
+  }
+ ],
+ "mps_daemon": [
+  "start GPU-0",
+  "quit"
+ ],
+ "calls": {
+  "vpvla.runner.worker": [
+   {
+    "count": 1,
+    "event": "mplib",
+    "call": "plan_pose",
+    "status": "RRT Failed. Timeout",
+    "resolution": 0.01,
+    "time_step": 0.1,
+    "planning_time": 2.0
+   },
+   {
+    "count": 1,
+    "event": "mplib",
+    "call": "plan_pose",
+    "status": "Success",
+    "resolution": 0.01,
+    "time_step": 0.1,
+    "planning_time": 2.0
+   },
+   {
+    "count": 2,
+    "event": "mplib",
+    "call": "plan_screw",
+    "status": "Success",
+    "resolution": 0.01,
+    "time_step": 0.1
+   },
+   {
+    "count": 2,
+    "event": "mplib",
+    "call": "plan_screw",
+    "status": "screw plan failed",
+    "resolution": 0.01,
+    "time_step": 0.1
+   },
+   {
+    "count": 1,
+    "event": "mplib",
+    "call": "set_global_seed",
+    "seed": 1138518300
+   },
+   {
+    "count": 1,
+    "event": "mplib",
+    "call": "set_global_seed",
+    "seed": 886790542
+   },
+   {
+    "count": 1,
+    "event": "simulator",
+    "env": "TwoStepSpoonAndCarrot-v0",
+    "max_episode_steps": 115,
+    "obs_mode": "rgbd",
+    "robot": "widowx",
+    "sim_freq": 500,
+    "control_freq": 5,
+    "scene_name": "bridge_table_1_v1",
+    "camera_cfgs": {
+     "add_segmentation": true
+    }
+   },
+   {
+    "count": 1,
+    "event": "video",
+    "name": "TwoStepSpoonAndCarrot-v0/ep_0070_failure.mp4",
+    "frames": 116,
+    "fps": 5
+   },
+   {
+    "count": 1,
+    "event": "video",
+    "name": "TwoStepSpoonAndCarrot-v0/ep_0071_success.mp4",
+    "frames": 116,
+    "fps": 5
+   }
+  ],
+  "vpvla.services.policy": [
+   {
+    "count": 45,
+    "event": "prompt",
+    "text": "<user> You are given two images: the first is the original robot observation, and the second has visual prompts overlaid highlighting the target object and target location. put the carrot on the plate Please predict the next 8 robot actions: <action>🔍🔍🔍🔍🔍🔍🔍🔍<action>.",
+    "images": 2,
+    "weights": "VP-VLA",
+    "attention": "sdpa"
+   },
+   {
+    "count": 36,
+    "event": "prompt",
+    "text": "<user> You are given two images: the first is the original robot observation, and the second has visual prompts overlaid highlighting the target object and target location. put the spoon on the towel Please predict the next 8 robot actions: <action>🔍🔍🔍🔍🔍🔍🔍🔍<action>.",
+    "images": 2,
+    "weights": "VP-VLA",
+    "attention": "sdpa"
+   },
+   {
+    "count": 1,
+    "event": "prompt",
+    "text": "<user> warm up Please predict the next 8 robot actions: <action>🔍🔍🔍🔍🔍🔍🔍🔍<action>.",
+    "images": 2,
+    "weights": "VP-VLA",
+    "attention": "sdpa"
+   },
+   {
+    "count": 1,
+    "event": "prompt",
+    "text": "<user> warm up the compiled layers with a longer prompt Please predict the next 8 robot actions: <action>🔍🔍🔍🔍🔍🔍🔍🔍<action>.",
+    "images": 2,
+    "weights": "VP-VLA",
+    "attention": "sdpa"
+   }
+  ],
+  "vpvla.services.sam31": [
+   {
+    "count": 27,
+    "event": "prompt",
+    "text": "carrot",
+    "threshold": 0.5
+   },
+   {
+    "count": 27,
+    "event": "prompt",
+    "text": "plate",
+    "threshold": 0.5
+   },
+   {
+    "count": 25,
+    "event": "prompt",
+    "text": "spoon",
+    "threshold": 0.5
+   },
+   {
+    "count": 25,
+    "event": "prompt",
+    "text": "towel",
+    "threshold": 0.5
+   }
+  ],
+  "vpvla.services.vlm": [
+   {
+    "count": 1,
+    "event": "prompt",
+    "text": "<system> You are a robotic manipulation reasoning assistant. Follow all rules strictly. Output VALID JSON ONLY.\n<user> TASK DESCRIPTION:\nwarm up the compiled layers\n\nDecompose this robotic manipulation task into sequential atomic subtasks.\nEach subtask should be one of:\n- A \"pick\" action (e.g., \"pick up the cup\")\n- A \"place\" action (e.g., \"place the cup on the table\")\n- A manipulation action (e.g., \"close the drawer\", \"open the microwave\")\n\nRules:\n- Keep subtask descriptions short and clear.\n- Preserve the object and location names from the original task description.\n- Output 2-4 subtasks at most.\n\nOUTPUT JSON ONLY:\n{\n  \"subtasks\": [\"subtask 1\", \"subtask 2\", ...]\n}",
+    "images": [],
+    "sampled": true,
+    "seed": 8867686256974183973
+   },
+   {
+    "count": 1,
+    "event": "prompt",
+    "text": "<system> You are a robotic manipulation reasoning assistant. Follow all rules strictly. Output VALID JSON ONLY.\n<user> TASK:\nput the carrot on the plate\n\nCURRENT SUBTASK:\npick up the carrot\nNEXT SUBTASK: place the carrot on the plate\n\nVISUAL CONTEXT:\n- Image A (if provided): the frame when the CURRENT subtask started\n- Image B: the current frame\n\nUse visual differences between Image A and Image B to judge whether the current subtask has been completed.\n\nGRIPPER STATE (GROUND TRUTH):\nGRIPPER = CLOSED\n\nGRIPPER STATE CHANGE DETECTED:\nGRIPPER: OPEN -> CLOSED\n\nThis gripper state change may indicate that the current subtask has been completed. \nConsider both the visual evidence and this gripper state change when deciding whether to proceed to the next subtask.\n\n\nYOUR RESPONSIBILITY:\nDecide whether to:\n- CONTINUE with the current subtask \"pick up the carrot\" (if it's still in progress)\n- PROCEED to the next subtask (if the current subtask is completed)\n\nIMPORTANT:\n- Only proceed to the next subtask if the current subtask appears to be COMPLETED based on visual evidence.\n- If the current subtask is still in progress, continue with it.\n- Consider the gripper state change (if any) as additional evidence.\n\nOUTPUT FORMAT RULES:\n- target_object: Must be a NOUN only (e.g., \"bottle\", \"drawer\", \"door\", \"cabinet\")\n- target_location: NOUN or NOUN PHRASE with spatial descriptors if applicable (e.g., \"drawer interior\", \"cabinet shelf\", \"countertop surface\")\n- For PICKING tasks: Only specify target_object (the object being picked)\n- For PLACING tasks: Specify both target_object (the object being placed) and target_location (where it's being placed). \n- For OTHER tasks (e.g., close, open, push): Only specify target_object (the object being manipulated)\n\nOUTPUT JSON ONLY:\n{\n  \"reasoning\": \"explain your judgment based on visual evidence\",\n  \"decision\": \"continue\" or \"proceed\",\n  \"target_object\": \"<noun only>\",\n  \"target_location\": \"<location for placing tasks, or null>\"\n}",
+    "images": [
+     "fingers 100%, height 1.7 cm",
+     "fingers 73%, height 2.6 cm"
+    ],
+    "sampled": true,
+    "seeded": true
+   },
+   {
+    "count": 1,
+    "event": "prompt",
+    "text": "<system> You are a robotic manipulation reasoning assistant. Follow all rules strictly. Output VALID JSON ONLY.\n<user> TASK:\nput the carrot on the plate\n\nCURRENT SUBTASK:\npick up the carrot\nNEXT SUBTASK: place the carrot on the plate\n\nVISUAL CONTEXT:\n- Image A (if provided): the frame when the CURRENT subtask started\n- Image B: the current frame\n\nUse visual differences between Image A and Image B to judge whether the current subtask has been completed.\n\nGRIPPER STATE (GROUND TRUTH):\nGRIPPER = CLOSED\n\nGRIPPER STATE CHANGE DETECTED:\nGRIPPER: OPEN -> CLOSED\n\nThis gripper state change may indicate that the current subtask has been completed. \nConsider both the visual evidence and this gripper state change when deciding whether to proceed to the next subtask.\n\n\nYOUR RESPONSIBILITY:\nDecide whether to:\n- CONTINUE with the current subtask \"pick up the carrot\" (if it's still in progress)\n- PROCEED to the next subtask (if the current subtask is completed)\n\nIMPORTANT:\n- Only proceed to the next subtask if the current subtask appears to be COMPLETED based on visual evidence.\n- If the current subtask is still in progress, continue with it.\n- Consider the gripper state change (if any) as additional evidence.\n\nOUTPUT FORMAT RULES:\n- target_object: Must be a NOUN only (e.g., \"bottle\", \"drawer\", \"door\", \"cabinet\")\n- target_location: NOUN or NOUN PHRASE with spatial descriptors if applicable (e.g., \"drawer interior\", \"cabinet shelf\", \"countertop surface\")\n- For PICKING tasks: Only specify target_object (the object being picked)\n- For PLACING tasks: Specify both target_object (the object being placed) and target_location (where it's being placed). \n- For OTHER tasks (e.g., close, open, push): Only specify target_object (the object being manipulated)\n\nOUTPUT JSON ONLY:\n{\n  \"reasoning\": \"explain your judgment based on visual evidence\",\n  \"decision\": \"continue\" or \"proceed\",\n  \"target_object\": \"<noun only>\",\n  \"target_location\": \"<location for placing tasks, or null>\"\n}",
+    "images": [
+     "fingers 100%, height 7.3 cm",
+     "fingers 73%, height 1.9 cm"
+    ],
+    "sampled": true,
+    "seeded": true
+   },
+   {
+    "count": 1,
+    "event": "prompt",
+    "text": "<system> You are a robotic manipulation reasoning assistant. Follow all rules strictly. Output VALID JSON ONLY.\n<user> TASK:\nput the carrot on the plate\n\nCURRENT SUBTASK:\nplace the carrot on the plate\nNEXT SUBTASK: None (this is the last subtask)\n\nVISUAL CONTEXT:\n- Image A (if provided): the frame when the CURRENT subtask started\n- Image B: the current frame\n\nUse visual differences between Image A and Image B to judge whether the current subtask has been completed.\n\nGRIPPER STATE (GROUND TRUTH):\nGRIPPER = OPEN\n\nGRIPPER STATE CHANGE DETECTED:\nGRIPPER: CLOSED -> OPEN\n\nThis gripper state change may indicate that the current subtask has been completed. \nConsider both the visual evidence and this gripper state change when deciding whether to proceed to the next subtask.\n\n\nYOUR RESPONSIBILITY:\nDecide whether to:\n- CONTINUE with the current subtask \"place the carrot on the plate\" (if it's still in progress)\n- PROCEED to the next subtask (if the current subtask is completed)\n\nIMPORTANT:\n- Only proceed to the next subtask if the current subtask appears to be COMPLETED based on visual evidence.\n- If the current subtask is still in progress, continue with it.\n- Consider the gripper state change (if any) as additional evidence.\n\nOUTPUT FORMAT RULES:\n- target_object: Must be a NOUN only (e.g., \"bottle\", \"drawer\", \"door\", \"cabinet\")\n- target_location: NOUN or NOUN PHRASE with spatial descriptors if applicable (e.g., \"drawer interior\", \"cabinet shelf\", \"countertop surface\")\n- For PICKING tasks: Only specify target_object (the object being picked)\n- For PLACING tasks: Specify both target_object (the object being placed) and target_location (where it's being placed). \n- For OTHER tasks (e.g., close, open, push): Only specify target_object (the object being manipulated)\n\nOUTPUT JSON ONLY:\n{\n  \"reasoning\": \"explain your judgment based on visual evidence\",\n  \"decision\": \"continue\" or \"proceed\",\n  \"target_object\": \"<noun only>\",\n  \"target_location\": \"<location for placing tasks, or null>\"\n}",
+    "images": [
+     "fingers 73%, height 1.9 cm",
+     "fingers 100%, height 3.7 cm"
+    ],
+    "sampled": true,
+    "seeded": true
+   },
+   {
+    "count": 1,
+    "event": "prompt",
+    "text": "<system> You are a robotic manipulation reasoning assistant. Follow all rules strictly. Output VALID JSON ONLY.\n<user> TASK:\nput the carrot on the plate\n\nCURRENT SUBTASK:\nplace the carrot on the plate\nNEXT SUBTASK: None (this is the last subtask)\n\nVISUAL CONTEXT:\n- Image A (if provided): the frame when the CURRENT subtask started\n- Image B: the current frame\n\nUse visual differences between Image A and Image B to judge whether the current subtask has been completed.\n\nGRIPPER STATE (GROUND TRUTH):\nGRIPPER = OPEN\n\nGRIPPER STATE CHANGE DETECTED:\nGRIPPER: CLOSED -> OPEN\n\nThis gripper state change may indicate that the current subtask has been completed. \nConsider both the visual evidence and this gripper state change when deciding whether to proceed to the next subtask.\n\n\nYOUR RESPONSIBILITY:\nDecide whether to:\n- CONTINUE with the current subtask \"place the carrot on the plate\" (if it's still in progress)\n- PROCEED to the next subtask (if the current subtask is completed)\n\nIMPORTANT:\n- Only proceed to the next subtask if the current subtask appears to be COMPLETED based on visual evidence.\n- If the current subtask is still in progress, continue with it.\n- Consider the gripper state change (if any) as additional evidence.\n\nOUTPUT FORMAT RULES:\n- target_object: Must be a NOUN only (e.g., \"bottle\", \"drawer\", \"door\", \"cabinet\")\n- target_location: NOUN or NOUN PHRASE with spatial descriptors if applicable (e.g., \"drawer interior\", \"cabinet shelf\", \"countertop surface\")\n- For PICKING tasks: Only specify target_object (the object being picked)\n- For PLACING tasks: Specify both target_object (the object being placed) and target_location (where it's being placed). \n- For OTHER tasks (e.g., close, open, push): Only specify target_object (the object being manipulated)\n\nOUTPUT JSON ONLY:\n{\n  \"reasoning\": \"explain your judgment based on visual evidence\",\n  \"decision\": \"continue\" or \"proceed\",\n  \"target_object\": \"<noun only>\",\n  \"target_location\": \"<location for placing tasks, or null>\"\n}",
+    "images": [
+     "fingers 73%, height 2.6 cm",
+     "fingers 100%, height 4.0 cm"
+    ],
+    "sampled": true,
+    "seeded": true
+   },
+   {
+    "count": 1,
+    "event": "prompt",
+    "text": "<system> You are a robotic manipulation reasoning assistant. Follow all rules strictly. Output VALID JSON ONLY.\n<user> TASK:\nput the spoon on the towel\n\nCURRENT SUBTASK:\npick up the spoon\nNEXT SUBTASK: place the spoon on the towel\n\nVISUAL CONTEXT:\n- Image A (if provided): the frame when the CURRENT subtask started\n- Image B: the current frame\n\nUse visual differences between Image A and Image B to judge whether the current subtask has been completed.\n\nGRIPPER STATE (GROUND TRUTH):\nGRIPPER = CLOSED\n\nGRIPPER STATE CHANGE DETECTED:\nGRIPPER: OPEN -> CLOSED\n\nThis gripper state change may indicate that the current subtask has been completed. \nConsider both the visual evidence and this gripper state change when deciding whether to proceed to the next subtask.\n\n\nYOUR RESPONSIBILITY:\nDecide whether to:\n- CONTINUE with the current subtask \"pick up the spoon\" (if it's still in progress)\n- PROCEED to the next subtask (if the current subtask is completed)\n\nIMPORTANT:\n- Only proceed to the next subtask if the current subtask appears to be COMPLETED based on visual evidence.\n- If the current subtask is still in progress, continue with it.\n- Consider the gripper state change (if any) as additional evidence.\n\nOUTPUT FORMAT RULES:\n- target_object: Must be a NOUN only (e.g., \"bottle\", \"drawer\", \"door\", \"cabinet\")\n- target_location: NOUN or NOUN PHRASE with spatial descriptors if applicable (e.g., \"drawer interior\", \"cabinet shelf\", \"countertop surface\")\n- For PICKING tasks: Only specify target_object (the object being picked)\n- For PLACING tasks: Specify both target_object (the object being placed) and target_location (where it's being placed). \n- For OTHER tasks (e.g., close, open, push): Only specify target_object (the object being manipulated)\n\nOUTPUT JSON ONLY:\n{\n  \"reasoning\": \"explain your judgment based on visual evidence\",\n  \"decision\": \"continue\" or \"proceed\",\n  \"target_object\": \"<noun only>\",\n  \"target_location\": \"<location for placing tasks, or null>\"\n}",
+    "images": [
+     "fingers 100%, height 17.0 cm",
+     "fingers 64%, height 1.6 cm"
+    ],
+    "sampled": true,
+    "seeded": true
+   },
+   {
+    "count": 1,
+    "event": "prompt",
+    "text": "<system> You are a robotic manipulation reasoning assistant. Follow all rules strictly. Output VALID JSON ONLY.\n<user> TASK:\nput the spoon on the towel\n\nCURRENT SUBTASK:\npick up the spoon\nNEXT SUBTASK: place the spoon on the towel\n\nVISUAL CONTEXT:\n- Image A (if provided): the frame when the CURRENT subtask started\n- Image B: the current frame\n\nUse visual differences between Image A and Image B to judge whether the current subtask has been completed.\n\nGRIPPER STATE (GROUND TRUTH):\nGRIPPER = CLOSED\n\nGRIPPER STATE CHANGE DETECTED:\nGRIPPER: OPEN -> CLOSED\n\nThis gripper state change may indicate that the current subtask has been completed. \nConsider both the visual evidence and this gripper state change when deciding whether to proceed to the next subtask.\n\n\nYOUR RESPONSIBILITY:\nDecide whether to:\n- CONTINUE with the current subtask \"pick up the spoon\" (if it's still in progress)\n- PROCEED to the next subtask (if the current subtask is completed)\n\nIMPORTANT:\n- Only proceed to the next subtask if the current subtask appears to be COMPLETED based on visual evidence.\n- If the current subtask is still in progress, continue with it.\n- Consider the gripper state change (if any) as additional evidence.\n\nOUTPUT FORMAT RULES:\n- target_object: Must be a NOUN only (e.g., \"bottle\", \"drawer\", \"door\", \"cabinet\")\n- target_location: NOUN or NOUN PHRASE with spatial descriptors if applicable (e.g., \"drawer interior\", \"cabinet shelf\", \"countertop surface\")\n- For PICKING tasks: Only specify target_object (the object being picked)\n- For PLACING tasks: Specify both target_object (the object being placed) and target_location (where it's being placed). \n- For OTHER tasks (e.g., close, open, push): Only specify target_object (the object being manipulated)\n\nOUTPUT JSON ONLY:\n{\n  \"reasoning\": \"explain your judgment based on visual evidence\",\n  \"decision\": \"continue\" or \"proceed\",\n  \"target_object\": \"<noun only>\",\n  \"target_location\": \"<location for placing tasks, or null>\"\n}",
+    "images": [
+     "fingers 100%, height 17.0 cm",
+     "fingers 64%, height 3.5 cm"
+    ],
+    "sampled": true,
+    "seeded": true
+   },
+   {
+    "count": 1,
+    "event": "prompt",
+    "text": "<system> You are a robotic manipulation reasoning assistant. Follow all rules strictly. Output VALID JSON ONLY.\n<user> TASK:\nput the spoon on the towel\n\nCURRENT SUBTASK:\nplace the spoon on the towel\nNEXT SUBTASK: None (this is the last subtask)\n\nVISUAL CONTEXT:\n- Image A (if provided): the frame when the CURRENT subtask started\n- Image B: the current frame\n\nUse visual differences between Image A and Image B to judge whether the current subtask has been completed.\n\nGRIPPER STATE (GROUND TRUTH):\nGRIPPER = CLOSED\n\nGRIPPER STATE CHANGE DETECTED:\nGRIPPER: OPEN -> CLOSED\n\nThis gripper state change may indicate that the current subtask has been completed. \nConsider both the visual evidence and this gripper state change when deciding whether to proceed to the next subtask.\n\n\nYOUR RESPONSIBILITY:\nDecide whether to:\n- CONTINUE with the current subtask \"place the spoon on the towel\" (if it's still in progress)\n- PROCEED to the next subtask (if the current subtask is completed)\n\nIMPORTANT:\n- Only proceed to the next subtask if the current subtask appears to be COMPLETED based on visual evidence.\n- If the current subtask is still in progress, continue with it.\n- Consider the gripper state change (if any) as additional evidence.\n\nOUTPUT FORMAT RULES:\n- target_object: Must be a NOUN only (e.g., \"bottle\", \"drawer\", \"door\", \"cabinet\")\n- target_location: NOUN or NOUN PHRASE with spatial descriptors if applicable (e.g., \"drawer interior\", \"cabinet shelf\", \"countertop surface\")\n- For PICKING tasks: Only specify target_object (the object being picked)\n- For PLACING tasks: Specify both target_object (the object being placed) and target_location (where it's being placed). \n- For OTHER tasks (e.g., close, open, push): Only specify target_object (the object being manipulated)\n\nOUTPUT JSON ONLY:\n{\n  \"reasoning\": \"explain your judgment based on visual evidence\",\n  \"decision\": \"continue\" or \"proceed\",\n  \"target_object\": \"<noun only>\",\n  \"target_location\": \"<location for placing tasks, or null>\"\n}",
+    "images": [
+     "fingers 64%, height 1.6 cm",
+     "fingers 64%, height 2.8 cm"
+    ],
+    "sampled": true,
+    "seeded": true
+   },
+   {
+    "count": 1,
+    "event": "prompt",
+    "text": "<system> You are a robotic manipulation reasoning assistant. Follow all rules strictly. Output VALID JSON ONLY.\n<user> TASK:\nput the spoon on the towel\n\nCURRENT SUBTASK:\nplace the spoon on the towel\nNEXT SUBTASK: None (this is the last subtask)\n\nVISUAL CONTEXT:\n- Image A (if provided): the frame when the CURRENT subtask started\n- Image B: the current frame\n\nUse visual differences between Image A and Image B to judge whether the current subtask has been completed.\n\nGRIPPER STATE (GROUND TRUTH):\nGRIPPER = CLOSED\n\nGRIPPER STATE CHANGE DETECTED:\nGRIPPER: OPEN -> CLOSED\n\nThis gripper state change may indicate that the current subtask has been completed. \nConsider both the visual evidence and this gripper state change when deciding whether to proceed to the next subtask.\n\n\nYOUR RESPONSIBILITY:\nDecide whether to:\n- CONTINUE with the current subtask \"place the spoon on the towel\" (if it's still in progress)\n- PROCEED to the next subtask (if the current subtask is completed)\n\nIMPORTANT:\n- Only proceed to the next subtask if the current subtask appears to be COMPLETED based on visual evidence.\n- If the current subtask is still in progress, continue with it.\n- Consider the gripper state change (if any) as additional evidence.\n\nOUTPUT FORMAT RULES:\n- target_object: Must be a NOUN only (e.g., \"bottle\", \"drawer\", \"door\", \"cabinet\")\n- target_location: NOUN or NOUN PHRASE with spatial descriptors if applicable (e.g., \"drawer interior\", \"cabinet shelf\", \"countertop surface\")\n- For PICKING tasks: Only specify target_object (the object being picked)\n- For PLACING tasks: Specify both target_object (the object being placed) and target_location (where it's being placed). \n- For OTHER tasks (e.g., close, open, push): Only specify target_object (the object being manipulated)\n\nOUTPUT JSON ONLY:\n{\n  \"reasoning\": \"explain your judgment based on visual evidence\",\n  \"decision\": \"continue\" or \"proceed\",\n  \"target_object\": \"<noun only>\",\n  \"target_location\": \"<location for placing tasks, or null>\"\n}",
+    "images": [
+     "fingers 64%, height 3.5 cm",
+     "fingers 80%, height 2.8 cm"
+    ],
+    "sampled": true,
+    "seeded": true
+   },
+   {
+    "count": 1,
+    "event": "prompt",
+    "text": "<system> You are a robotic manipulation reasoning assistant. Follow all rules strictly. Output VALID JSON ONLY.\n<user> TASK:\nput the spoon on the towel\n\nCURRENT SUBTASK:\nplace the spoon on the towel\nNEXT SUBTASK: None (this is the last subtask)\n\nVISUAL CONTEXT:\n- Image A (if provided): the frame when the CURRENT subtask started\n- Image B: the current frame\n\nUse visual differences between Image A and Image B to judge whether the current subtask has been completed.\n\nGRIPPER STATE (GROUND TRUTH):\nGRIPPER = OPEN\n\nGRIPPER STATE CHANGE DETECTED:\nGRIPPER: CLOSED -> OPEN\n\nThis gripper state change may indicate that the current subtask has been completed. \nConsider both the visual evidence and this gripper state change when deciding whether to proceed to the next subtask.\n\n\nYOUR RESPONSIBILITY:\nDecide whether to:\n- CONTINUE with the current subtask \"place the spoon on the towel\" (if it's still in progress)\n- PROCEED to the next subtask (if the current subtask is completed)\n\nIMPORTANT:\n- Only proceed to the next subtask if the current subtask appears to be COMPLETED based on visual evidence.\n- If the current subtask is still in progress, continue with it.\n- Consider the gripper state change (if any) as additional evidence.\n\nOUTPUT FORMAT RULES:\n- target_object: Must be a NOUN only (e.g., \"bottle\", \"drawer\", \"door\", \"cabinet\")\n- target_location: NOUN or NOUN PHRASE with spatial descriptors if applicable (e.g., \"drawer interior\", \"cabinet shelf\", \"countertop surface\")\n- For PICKING tasks: Only specify target_object (the object being picked)\n- For PLACING tasks: Specify both target_object (the object being placed) and target_location (where it's being placed). \n- For OTHER tasks (e.g., close, open, push): Only specify target_object (the object being manipulated)\n\nOUTPUT JSON ONLY:\n{\n  \"reasoning\": \"explain your judgment based on visual evidence\",\n  \"decision\": \"continue\" or \"proceed\",\n  \"target_object\": \"<noun only>\",\n  \"target_location\": \"<location for placing tasks, or null>\"\n}",
+    "images": [
+     "fingers 64%, height 1.6 cm",
+     "fingers 36%, height 3.5 cm"
+    ],
+    "sampled": true,
+    "seeded": true
+   },
+   {
+    "count": 1,
+    "event": "prompt",
+    "text": "<system> You are a robotic manipulation reasoning assistant. Follow all rules strictly. Output VALID JSON ONLY.\n<user> TASK:\nput the spoon on the towel\n\nCURRENT SUBTASK:\nplace the spoon on the towel\nNEXT SUBTASK: None (this is the last subtask)\n\nVISUAL CONTEXT:\n- Image A (if provided): the frame when the CURRENT subtask started\n- Image B: the current frame\n\nUse visual differences between Image A and Image B to judge whether the current subtask has been completed.\n\nGRIPPER STATE (GROUND TRUTH):\nGRIPPER = OPEN\n\nGRIPPER STATE CHANGE DETECTED:\nGRIPPER: CLOSED -> OPEN\n\nThis gripper state change may indicate that the current subtask has been completed. \nConsider both the visual evidence and this gripper state change when deciding whether to proceed to the next subtask.\n\n\nYOUR RESPONSIBILITY:\nDecide whether to:\n- CONTINUE with the current subtask \"place the spoon on the towel\" (if it's still in progress)\n- PROCEED to the next subtask (if the current subtask is completed)\n\nIMPORTANT:\n- Only proceed to the next subtask if the current subtask appears to be COMPLETED based on visual evidence.\n- If the current subtask is still in progress, continue with it.\n- Consider the gripper state change (if any) as additional evidence.\n\nOUTPUT FORMAT RULES:\n- target_object: Must be a NOUN only (e.g., \"bottle\", \"drawer\", \"door\", \"cabinet\")\n- target_location: NOUN or NOUN PHRASE with spatial descriptors if applicable (e.g., \"drawer interior\", \"cabinet shelf\", \"countertop surface\")\n- For PICKING tasks: Only specify target_object (the object being picked)\n- For PLACING tasks: Specify both target_object (the object being placed) and target_location (where it's being placed). \n- For OTHER tasks (e.g., close, open, push): Only specify target_object (the object being manipulated)\n\nOUTPUT JSON ONLY:\n{\n  \"reasoning\": \"explain your judgment based on visual evidence\",\n  \"decision\": \"continue\" or \"proceed\",\n  \"target_object\": \"<noun only>\",\n  \"target_location\": \"<location for placing tasks, or null>\"\n}",
+    "images": [
+     "fingers 64%, height 1.6 cm",
+     "fingers 36%, height 3.7 cm"
+    ],
+    "sampled": true,
+    "seeded": true
+   },
+   {
+    "count": 1,
+    "event": "prompt",
+    "text": "<system> You are a robotic manipulation reasoning assistant. Follow all rules strictly. Output VALID JSON ONLY.\n<user> TASK:\nput the spoon on the towel\n\nCURRENT SUBTASK:\nplace the spoon on the towel\nNEXT SUBTASK: None (this is the last subtask)\n\nVISUAL CONTEXT:\n- Image A (if provided): the frame when the CURRENT subtask started\n- Image B: the current frame\n\nUse visual differences between Image A and Image B to judge whether the current subtask has been completed.\n\nGRIPPER STATE (GROUND TRUTH):\nGRIPPER = OPEN\n\nGRIPPER STATE CHANGE DETECTED:\nGRIPPER: CLOSED -> OPEN\n\nThis gripper state change may indicate that the current subtask has been completed. \nConsider both the visual evidence and this gripper state change when deciding whether to proceed to the next subtask.\n\n\nYOUR RESPONSIBILITY:\nDecide whether to:\n- CONTINUE with the current subtask \"place the spoon on the towel\" (if it's still in progress)\n- PROCEED to the next subtask (if the current subtask is completed)\n\nIMPORTANT:\n- Only proceed to the next subtask if the current subtask appears to be COMPLETED based on visual evidence.\n- If the current subtask is still in progress, continue with it.\n- Consider the gripper state change (if any) as additional evidence.\n\nOUTPUT FORMAT RULES:\n- target_object: Must be a NOUN only (e.g., \"bottle\", \"drawer\", \"door\", \"cabinet\")\n- target_location: NOUN or NOUN PHRASE with spatial descriptors if applicable (e.g., \"drawer interior\", \"cabinet shelf\", \"countertop surface\")\n- For PICKING tasks: Only specify target_object (the object being picked)\n- For PLACING tasks: Specify both target_object (the object being placed) and target_location (where it's being placed). \n- For OTHER tasks (e.g., close, open, push): Only specify target_object (the object being manipulated)\n\nOUTPUT JSON ONLY:\n{\n  \"reasoning\": \"explain your judgment based on visual evidence\",\n  \"decision\": \"continue\" or \"proceed\",\n  \"target_object\": \"<noun only>\",\n  \"target_location\": \"<location for placing tasks, or null>\"\n}",
+    "images": [
+     "fingers 64%, height 3.5 cm",
+     "fingers 100%, height 3.7 cm"
+    ],
+    "sampled": true,
+    "seeded": true
+   },
+   {
+    "count": 1,
+    "event": "prompt",
+    "text": "<system> You are a robotic manipulation reasoning assistant. Follow all rules strictly. Output VALID JSON ONLY.\n<user> TASK:\nput the spoon on the towel\n\nCURRENT SUBTASK:\nplace the spoon on the towel\nNEXT SUBTASK: None (this is the last subtask)\n\nVISUAL CONTEXT:\n- Image A (if provided): the frame when the CURRENT subtask started\n- Image B: the current frame\n\nUse visual differences between Image A and Image B to judge whether the current subtask has been completed.\n\nGRIPPER STATE (GROUND TRUTH):\nGRIPPER = OPEN\n\nGRIPPER STATE CHANGE DETECTED:\nGRIPPER: CLOSED -> OPEN\n\nThis gripper state change may indicate that the current subtask has been completed. \nConsider both the visual evidence and this gripper state change when deciding whether to proceed to the next subtask.\n\n\nYOUR RESPONSIBILITY:\nDecide whether to:\n- CONTINUE with the current subtask \"place the spoon on the towel\" (if it's still in progress)\n- PROCEED to the next subtask (if the current subtask is completed)\n\nIMPORTANT:\n- Only proceed to the next subtask if the current subtask appears to be COMPLETED based on visual evidence.\n- If the current subtask is still in progress, continue with it.\n- Consider the gripper state change (if any) as additional evidence.\n\nOUTPUT FORMAT RULES:\n- target_object: Must be a NOUN only (e.g., \"bottle\", \"drawer\", \"door\", \"cabinet\")\n- target_location: NOUN or NOUN PHRASE with spatial descriptors if applicable (e.g., \"drawer interior\", \"cabinet shelf\", \"countertop surface\")\n- For PICKING tasks: Only specify target_object (the object being picked)\n- For PLACING tasks: Specify both target_object (the object being placed) and target_location (where it's being placed). \n- For OTHER tasks (e.g., close, open, push): Only specify target_object (the object being manipulated)\n\nOUTPUT JSON ONLY:\n{\n  \"reasoning\": \"explain your judgment based on visual evidence\",\n  \"decision\": \"continue\" or \"proceed\",\n  \"target_object\": \"<noun only>\",\n  \"target_location\": \"<location for placing tasks, or null>\"\n}",
+    "images": [
+     "fingers 64%, height 3.5 cm",
+     "fingers 36%, height 3.7 cm"
+    ],
+    "sampled": true,
+    "seeded": true
+   },
+   {
+    "count": 1,
+    "event": "prompt",
+    "text": "<system> You are a robotic manipulation reasoning assistant. Follow all rules strictly. Output VALID JSON ONLY.\n<user> TASK:\nwarm up\n\nCURRENT SUBTASK:\nwarm up\nNEXT SUBTASK: None (this is the last subtask)\n\nVISUAL CONTEXT:\n- Image A (if provided): the frame when the CURRENT subtask started\n- Image B: the current frame\n\nUse visual differences between Image A and Image B to judge whether the current subtask has been completed.\n\nGRIPPER STATE (GROUND TRUTH):\nGRIPPER = OPEN\n\nYOUR RESPONSIBILITY:\nDecide whether to:\n- CONTINUE with the current subtask \"warm up\" (if it's still in progress)\n- PROCEED to the next subtask (if the current subtask is completed)\n\nIMPORTANT:\n- Only proceed to the next subtask if the current subtask appears to be COMPLETED based on visual evidence.\n- If the current subtask is still in progress, continue with it.\n- Consider the gripper state change (if any) as additional evidence.\n\nOUTPUT FORMAT RULES:\n- target_object: Must be a NOUN only (e.g., \"bottle\", \"drawer\", \"door\", \"cabinet\")\n- target_location: NOUN or NOUN PHRASE with spatial descriptors if applicable (e.g., \"drawer interior\", \"cabinet shelf\", \"countertop surface\")\n- For PICKING tasks: Only specify target_object (the object being picked)\n- For PLACING tasks: Specify both target_object (the object being placed) and target_location (where it's being placed). \n- For OTHER tasks (e.g., close, open, push): Only specify target_object (the object being manipulated)\n\nOUTPUT JSON ONLY:\n{\n  \"reasoning\": \"explain your judgment based on visual evidence\",\n  \"decision\": \"continue\" or \"proceed\",\n  \"target_object\": \"<noun only>\",\n  \"target_location\": \"<location for placing tasks, or null>\"\n}",
+    "images": [
+     "no hand"
+    ],
+    "sampled": true,
+    "seeded": true
+   },
+   {
+    "count": 2,
+    "event": "prompt",
+    "text": "<system> You are a robotic manipulation reasoning assistant. Follow all rules strictly. Output VALID JSON ONLY.\n<user> The robot arm can only do pick-and-place moves. One move: pick up one movable object, put it on or in one destination target, and let go.\n\nInstruction: \"put the spoon on the towel and the carrot on the plate\"\n\nRead the grammar carefully before choosing object vs. target: the destination is often mentioned BEFORE the object being moved (e.g., \"the plate should get the carrot\" means pick up \"carrot\" and put it on \"plate\"; \"A should end up under B\" means pick up \"B\" and put it on \"A\"). Always set \"object\" to the item that gets lifted and moved, and \"target\" to the surface, container, or base item where it should land.\n\nLook at the picture. Can the instruction be done with pick-and-place moves only, one after another? If yes, list the moves in order, at most 4. For each move give the object to pick up and the target to put it on or in: a short name (one or two words, such as \"carrot\" or \"yellow basket\") and a point on it in the picture, [x, y] in 0-1000 coordinates. When two objects look alike, the point tells them apart.\n\nIf the instruction cannot be done with pick-and-place moves only, answer {\"feasible\": false, \"steps\": []}.\n\nOUTPUT JSON ONLY:\n{\"feasible\": true, \"summary\": \"<moved object> -> <destination target>\", \"steps\": [{\"object\": \"<moved object>\", \"object_point\": [x, y], \"target\": \"<destination target>\", \"target_point\": [x, y]}]}",
+    "images": [
+     "fingers 100%, height 17.0 cm"
+    ],
+    "sampled": false
+   }
+  ]
+ },
+ "episodes": {
+  "TwoStepSpoonAndCarrot-v0/e22/70": {
+   "episode_key": "TwoStepSpoonAndCarrot-v0/e22/70",
+   "task": "TwoStepSpoonAndCarrot-v0",
+   "episode_id": 70,
+   "layout_seed": 22,
+   "layout_per_episode": true,
+   "instruction": "put the spoon on the towel and the carrot on the plate",
+   "success": false,
+   "steps": 115,
+   "gpu_energy_joules": null,
+   "model_calls": {
+    "sam": {
+     "calls": 31
+    },
+    "vla": {
+     "calls": 40
+    },
+    "vlm": {
+     "calls": 7
+    }
+   },
+   "episode_stats": {
+    "spoon_on_towel": false,
+    "carrot_on_plate": true,
+    "moved_other_obj": false
+   },
+   "layout_truth": {
+    "source_xy": [
+     -0.070764,
+     0.073448
+    ],
+    "target_xy": [
+     -0.06807,
+     -0.088431
+    ],
+    "source_yaw": -1.688187,
+    "objects_xy": [
+     [
+      -0.070764,
+      0.073448
+     ],
+     [
+      -0.06807,
+      -0.088431
+     ],
+     [
+      -0.240696,
+      -0.076625
+     ],
+     [
+      -0.234074,
+      0.090824
+     ]
+    ]
+   },
+   "depth_faults": {
+    "target_depth_missing": false
+   },
+   "controller": {
+    "task_source": "vlm",
+    "vlm_plan_feasible": true,
+    "vlm_plan": {
+     "feasible": true,
+     "steps": [
+      {
+       "object": "spoon",
+       "target": "towel",
+       "object_point": [
+        167.156,
+        165.388
+       ],
+       "target_point": [
+        89.001,
+        129.299
+       ]
+      },
+      {
+       "object": "carrot",
+       "target": "plate",
+       "object_point": [
+        145.783,
+        75.763
+       ],
+       "target_point": [
+        216.601,
+        110.418
+       ]
+      }
+     ],
+     "error": null
+    },
+    "vlm_plan_text": "{\"feasible\": true, \"summary\": \"put the spoon on the towel and the carrot on the plate\", \"steps\": [{\"object\": \"spoon\", \"object_point\": [524, 692], \"target\": \"towel\", \"target_point\": [279, 541]}, {\"object\": \"carrot\", \"object_point\": [457, 317], \"target\": \"plate\", \"target_point\": [679, 462]}]}",
+    "first_look": {
+     "model_calls": {
+      "sam": {
+       "calls": 2
+      },
+      "vlm": {
+       "calls": 1
+      }
+     }
+    },
+    "failure": "pregrasp plan failed: RRT Failed. Timeout",
+    "sessions": [
+     {
+      "driver": "planner",
+      "move": 0,
+      "first_step": 0,
+      "steps": 0,
+      "failure": null,
+      "plans": [
+       {
+        "label": "pregrasp",
+        "success": true,
+        "status": "Screw",
+        "joint_path_length": 1.636684,
+        "ee_path_length": 0.121842,
+        "ee_straight_length": 0.121842
+       }
+      ],
+      "features": {
+       "grasp_sam3_score": 0.924925,
+       "grasp_sam3_count": 1,
+       "grasp_sam3_ambiguity": 0.0,
+       "grasp_mask_px": 1848,
+       "grasp_points": 1244,
+       "grasp_valid_depth_frac": 0.883658,
+       "grasp_depth_roughness": 0.007019,
+       "grasp_height": 0.008783,
+       "grasp_extent_long": 0.131984,
+       "grasp_extent_short": 0.038118,
+       "grasp_depth_spread": 0.00269,
+       "grasp_width": 0.028415,
+       "grasp_depth_roughness_rel": 0.247017,
+       "grasp_grip_margin": 0.354206,
+       "place_sam3_score": 0.943375,
+       "place_sam3_count": 1,
+       "place_sam3_ambiguity": 0.0,
+       "place_mask_px": 2499,
+       "place_points": 1808,
+       "place_valid_depth_frac": 0.919968,
+       "place_depth_roughness": 0.009275,
+       "place_height": 0.007652,
+       "place_extent_long": 0.106578,
+       "place_extent_short": 0.105356,
+       "place_depth_spread": 0.002342,
+       "place_width": 0.088065,
+       "place_depth_roughness_rel": 0.105318,
+       "grasp_turn_rad": 1.447713,
+       "grasp_reach_m": 0.093788,
+       "pregrasp_corridor_points": 0
+      },
+      "sam": [
+       {
+        "which": "grasp",
+        "name": "spoon",
+        "score": 0.924925,
+        "covers_point": true
+       },
+       {
+        "which": "place",
+        "name": "towel",
+        "score": 0.943375,
+        "covers_point": true
+       }
+      ],
+      "grip_after_lift": [],
+      "transit_contact": false,
+      "placed": false,
+      "grasp_sam3_score": 0.924925,
+      "grasp_error_xy": 0.026356,
+      "grasp_error_3d": 0.03,
+      "place_sam3_score": 0.943375,
+      "place_error_xy": 0.024015,
+      "place_error_3d": 0.025715,
+      "initial_place_error_xy": 0.024015,
+      "ee_path_length": 0.0
+     },
+     {
+      "driver": "vpvla",
+      "move": 0,
+      "first_step": 0,
+      "steps": 55,
+      "instruction": "put the spoon on the towel",
+      "subtasks": [
+       "pick up the spoon",
+       "place the spoon on the towel"
+      ],
+      "subtasks_from_vlm": true,
+      "policy_queries": 19,
+      "sam_queries": 14
+     },
+     {
+      "driver": "planner",
+      "move": 1,
+      "first_step": 55,
+      "steps": 0,
+      "failure": "pregrasp plan failed: RRT Failed. Timeout",
+      "plans": [
+       {
+        "label": "pregrasp",
+        "success": false,
+        "status": "RRT Failed. Timeout"
+       }
+      ],
+      "features": {
+       "grasp_sam3_score": 0.850895,
+       "grasp_sam3_count": 1,
+       "grasp_sam3_ambiguity": 0.0,
+       "grasp_mask_px": 856,
+       "grasp_points": 520,
+       "grasp_valid_depth_frac": 0.844626,
+       "grasp_depth_roughness": 0.011454,
+       "grasp_height": 0.018837,
+       "grasp_extent_long": 0.133065,
+       "grasp_extent_short": 0.032956,
+       "grasp_depth_spread": 0.005697,
+       "grasp_width": 0.025381,
+       "grasp_depth_roughness_rel": 0.451297,
+       "grasp_grip_margin": 0.423157,
+       "place_sam3_score": 0.945926,
+       "place_sam3_count": 1,
+       "place_sam3_ambiguity": 0.0,
+       "place_mask_px": 2624,
+       "place_points": 1922,
+       "place_valid_depth_frac": 0.892149,
+       "place_depth_roughness": 0.009763,
+       "place_height": 0.008282,
+       "place_extent_long": 0.122207,
+       "place_extent_short": 0.116069,
+       "place_depth_spread": 0.002542,
+       "place_width": 0.090365,
+       "place_depth_roughness_rel": 0.108042,
+       "grasp_turn_rad": 0.290587,
+       "grasp_reach_m": 0.204487,
+       "pregrasp_corridor_points": 5
+      },
+      "sam": [
+       {
+        "which": "grasp",
+        "name": "carrot",
+        "score": 0.850895,
+        "covers_point": true
+       },
+       {
+        "which": "place",
+        "name": "plate",
+        "score": 0.945926,
+        "covers_point": true
+       }
+      ],
+      "grip_after_lift": [],
+      "transit_contact": false,
+      "placed": false,
+      "grasp_sam3_score": 0.850895,
+      "place_sam3_score": 0.945926,
+      "ee_path_length": 0.0
+     },
+     {
+      "driver": "vpvla",
+      "move": 1,
+      "first_step": 55,
+      "steps": 60,
+      "instruction": "put the carrot on the plate",
+      "subtasks": [
+       "pick up the carrot",
+       "place the carrot on the plate"
+      ],
+      "subtasks_from_vlm": true,
+      "policy_queries": 21,
+      "sam_queries": 13
+     }
+    ],
+    "routes": [
+     {
+      "p_planner": 0.622459,
+      "p_vla": 0.964529,
+      "choice": "vla",
+      "move": 0,
+      "end": "step_limit"
+     },
+     {
+      "p_planner": 0.182426,
+      "p_vla": 0.999678,
+      "choice": "vla",
+      "move": 1
+     }
+    ]
+   },
+   "schema_version": 3
+  },
+  "TwoStepSpoonAndCarrot-v0/e22/71": {
+   "episode_key": "TwoStepSpoonAndCarrot-v0/e22/71",
+   "task": "TwoStepSpoonAndCarrot-v0",
+   "episode_id": 71,
+   "layout_seed": 22,
+   "layout_per_episode": true,
+   "instruction": "put the spoon on the towel and the carrot on the plate",
+   "success": true,
+   "steps": 115,
+   "gpu_energy_joules": null,
+   "model_calls": {
+    "sam": {
+     "calls": 25
+    },
+    "vla": {
+     "calls": 41
+    },
+    "vlm": {
+     "calls": 7
+    }
+   },
+   "episode_stats": {
+    "spoon_on_towel": true,
+    "carrot_on_plate": true,
+    "moved_other_obj": false
+   },
+   "layout_truth": {
+    "source_xy": [
+     -0.2444,
+     -0.089423
+    ],
+    "target_xy": [
+     -0.089767,
+     -0.070634
+    ],
+    "source_yaw": -0.210881,
+    "objects_xy": [
+     [
+      -0.2444,
+      -0.089423
+     ],
+     [
+      -0.089767,
+      -0.070634
+     ],
+     [
+      -0.086695,
+      0.085328
+     ],
+     [
+      -0.240144,
+      0.07641
+     ]
+    ]
+   },
+   "depth_faults": {
+    "target_depth_missing": false
+   },
+   "controller": {
+    "task_source": "vlm",
+    "vlm_plan_feasible": true,
+    "vlm_plan": {
+     "feasible": true,
+     "steps": [
+      {
+       "object": "spoon",
+       "target": "towel",
+       "object_point": [
+        142.593,
+        73.851
+       ],
+       "target_point": [
+        103.994,
+        125.475
+       ]
+      },
+      {
+       "object": "carrot",
+       "target": "plate",
+       "object_point": [
+        176.088,
+        161.564
+       ],
+       "target_point": [
+        211.178,
+        105.638
+       ]
+      }
+     ],
+     "error": null
+    },
+    "vlm_plan_text": "{\"feasible\": true, \"summary\": \"put the spoon on the towel and the carrot on the plate\", \"steps\": [{\"object\": \"spoon\", \"object_point\": [447, 309], \"target\": \"towel\", \"target_point\": [326, 525]}, {\"object\": \"carrot\", \"object_point\": [552, 676], \"target\": \"plate\", \"target_point\": [662, 442]}]}",
+    "first_look": {
+     "model_calls": {
+      "sam": {
+       "calls": 2
+      },
+      "vlm": {
+       "calls": 1
+      }
+     }
+    },
+    "failure": null,
+    "sessions": [
+     {
+      "driver": "planner",
+      "move": 0,
+      "first_step": 0,
+      "steps": 0,
+      "failure": null,
+      "plans": [
+       {
+        "label": "pregrasp",
+        "success": true,
+        "status": "Screw",
+        "joint_path_length": 0.540357,
+        "ee_path_length": 0.220145,
+        "ee_straight_length": 0.220145
+       }
+      ],
+      "features": {
+       "grasp_sam3_score": 0.857007,
+       "grasp_sam3_count": 1,
+       "grasp_sam3_ambiguity": 0.0,
+       "grasp_mask_px": 899,
+       "grasp_points": 510,
+       "grasp_valid_depth_frac": 0.858732,
+       "grasp_depth_roughness": 0.01289,
+       "grasp_height": 0.013056,
+       "grasp_extent_long": 0.130355,
+       "grasp_extent_short": 0.03479,
+       "grasp_depth_spread": 0.004096,
+       "grasp_width": 0.026504,
+       "grasp_depth_roughness_rel": 0.486316,
+       "grasp_grip_margin": 0.397625,
+       "place_sam3_score": 0.941498,
+       "place_sam3_count": 1,
+       "place_sam3_ambiguity": 0.0,
+       "place_mask_px": 2414,
+       "place_points": 1738,
+       "place_valid_depth_frac": 0.917978,
+       "place_depth_roughness": 0.0094,
+       "place_height": 0.007729,
+       "place_extent_long": 0.106951,
+       "place_extent_short": 0.10597,
+       "place_depth_spread": 0.002372,
+       "place_width": 0.088593,
+       "place_depth_roughness_rel": 0.106103,
+       "grasp_turn_rad": 0.189036,
+       "grasp_reach_m": 0.204584,
+       "pregrasp_corridor_points": 0
+      },
+      "sam": [
+       {
+        "which": "grasp",
+        "name": "spoon",
+        "score": 0.857007,
+        "covers_point": true
+       },
+       {
+        "which": "place",
+        "name": "towel",
+        "score": 0.941498,
+        "covers_point": true
+       }
+      ],
+      "grip_after_lift": [],
+      "transit_contact": false,
+      "placed": false,
+      "grasp_sam3_score": 0.857007,
+      "grasp_error_xy": 0.015031,
+      "grasp_error_3d": 0.017355,
+      "place_sam3_score": 0.941498,
+      "place_error_xy": 0.012308,
+      "place_error_3d": 0.01399,
+      "initial_place_error_xy": 0.012308,
+      "ee_path_length": 0.0
+     },
+     {
+      "driver": "vpvla",
+      "move": 0,
+      "first_step": 0,
+      "steps": 47,
+      "instruction": "put the spoon on the towel",
+      "subtasks": [
+       "pick up the spoon",
+       "place the spoon on the towel"
+      ],
+      "subtasks_from_vlm": true,
+      "policy_queries": 17,
+      "sam_queries": 9
+     },
+     {
+      "driver": "planner",
+      "move": 1,
+      "first_step": 47,
+      "steps": 0,
+      "failure": null,
+      "plans": [
+       {
+        "label": "pregrasp",
+        "success": true,
+        "status": "Success",
+        "joint_path_length": 0.6451,
+        "ee_path_length": 0.215728,
+        "ee_straight_length": 0.18514
+       }
+      ],
+      "features": {
+       "grasp_sam3_score": 0.907121,
+       "grasp_sam3_count": 1,
+       "grasp_sam3_ambiguity": 0.0,
+       "grasp_mask_px": 1465,
+       "grasp_points": 970,
+       "grasp_valid_depth_frac": 0.812287,
+       "grasp_depth_roughness": 0.006271,
+       "grasp_height": 0.014167,
+       "grasp_extent_long": 0.134024,
+       "grasp_extent_short": 0.02969,
+       "grasp_depth_spread": 0.004272,
+       "grasp_width": 0.022933,
+       "grasp_depth_roughness_rel": 0.27345,
+       "grasp_grip_margin": 0.478803,
+       "place_sam3_score": 0.943736,
+       "place_sam3_count": 1,
+       "place_sam3_ambiguity": 0.0,
+       "place_mask_px": 2516,
+       "place_points": 1854,
+       "place_valid_depth_frac": 0.899046,
+       "place_depth_roughness": 0.010917,
+       "place_height": 0.008566,
+       "place_extent_long": 0.12146,
+       "place_extent_short": 0.115757,
+       "place_depth_spread": 0.002609,
+       "place_width": 0.089764,
+       "place_depth_roughness_rel": 0.121621,
+       "grasp_turn_rad": 0.324474,
+       "grasp_reach_m": 0.184778,
+       "pregrasp_corridor_points": 0
+      },
+      "sam": [
+       {
+        "which": "grasp",
+        "name": "carrot",
+        "score": 0.907121,
+        "covers_point": true
+       },
+       {
+        "which": "place",
+        "name": "plate",
+        "score": 0.943736,
+        "covers_point": true
+       }
+      ],
+      "grip_after_lift": [],
+      "transit_contact": false,
+      "placed": false,
+      "grasp_sam3_score": 0.907121,
+      "place_sam3_score": 0.943736,
+      "ee_path_length": 0.0
+     },
+     {
+      "driver": "vpvla",
+      "move": 1,
+      "first_step": 47,
+      "steps": 68,
+      "instruction": "put the carrot on the plate",
+      "subtasks": [
+       "pick up the carrot",
+       "place the carrot on the plate"
+      ],
+      "subtasks_from_vlm": true,
+      "policy_queries": 24,
+      "sam_queries": 12
+     }
+    ],
+    "routes": [
+     {
+      "p_planner": 0.622459,
+      "p_vla": 0.999786,
+      "choice": "vla",
+      "move": 0,
+      "end": "release"
+     },
+     {
+      "p_planner": 0.602859,
+      "p_vla": 0.999625,
+      "choice": "vla",
+      "move": 1
+     }
+    ]
+   },
+   "schema_version": 3
+  }
+ },
+ "gripper": {
+  "TwoStepSpoonAndCarrot-v0/e22/70": "0 open, 7 close, 19 open, 31 close, 43 open, 68 close, 79 open",
+  "TwoStepSpoonAndCarrot-v0/e22/71": "0 open, 11 close, 22 open, 32 close, 44 open, 56 close, 67 open"
+ }
+}

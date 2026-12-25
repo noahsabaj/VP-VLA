@@ -6,12 +6,17 @@ import os
 import shutil
 import subprocess
 import sys
+from hashlib import sha256
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from helpers import SPOON_TASK, make_manifest, make_spec, make_trial, write_run
 
 from scripts.snapshot import verify
+from vpvla import resolve
+from vpvla.__main__ import main
+from vpvla.machine import Machine
 
 REPO = Path(__file__).resolve().parents[1]
 RUN_REMOTE_COMMAND = 'exec bash -c "${!#}"'
@@ -142,7 +147,9 @@ def test_eval_runs_the_published_revision_with_checked_versions(checkouts):
     assert launch("inputs").splitlines() == ["--verify-inputs", str(lab.parent.resolve()), "docs/yilab-inputs.json"]
 
     sha = checkouts.publish("v2")
-    argv = ["--dry-run", "--name", "space ' $HOME ; $(exit 1)"]
+    # A run file on the lab, and values with spaces, quotes and JSON
+    argv = ["/data2/my runs/a.json", "--set", "name=space ' $HOME ; $(exit 1)", "--dry-run"]
+    argv += ["--set", 'execution={"kind": "Parallel", "workers": 2}', "--set", "controller.model=~/models/a b.json"]
     (lab / "source").write_text("new work")
     launch("eval", *argv, error="YiLab main is dirty")
     assert (lab / "source").read_text() == "new work"
@@ -171,8 +178,8 @@ def test_eval_runs_the_published_revision_with_checked_versions(checkouts):
     [
         (["sync", "unexpected"], "Unexpected arguments for sync"),
         (["env", "--unexpected"], "Expected env [--core]"),
-        (["eval"], "Pass evaluation arguments"),
-        (["eval", "--core"], "Pass evaluation arguments"),
+        (["eval"], "Pass a run file"),
+        (["eval", "--core"], "Pass a run file"),
         (["pin", "HEAD~1"], "Expected pin [COMMIT]"),
         (["pin", "--help"], "Expected pin [COMMIT]"),
         (["unknown"], "Usage:"),
@@ -210,6 +217,7 @@ def test_snapshot_holds_only_metadata_and_detects_changes(tmp_path, fetch):
     lab = tmp_path / "lab"
     evaluation = ["run.json", "episodes.jsonl"]
     training = ["action_probes.jsonl", "summary.jsonl", "dataset_statistics.json", "config.yaml", "launch.txt"]
+    training += ["contract.json"]
     _write_files(lab / "study", *evaluation, "video.mp4", "weights.pt", "logs/config.json")
     (lab / "study/config.json").symlink_to(lab / "study/run.json")
     _write_files(lab / "tuned", *training, "train.log", "checkpoints/steps_9_pytorch_model.pt", "final_model/model.pt")
@@ -270,24 +278,45 @@ def test_sam_setup_uses_the_pinned_checkpoint_and_requires_a_detection(tmp_path)
     snippets = tmp_path / "snippets.py"
     snippets.write_text(
         "import os, sys, types\n"
-        "sys.modules['huggingface_hub'] = None\n"
-        "for name in ('torch', 'vpvla', 'vpvla.services', 'vpvla.services.sam31'):\n"
+        "from vpvla import resolve\n"
+        "for name in ('torch', 'huggingface_hub', 'vpvla.services.sam31'):\n"
         "    sys.modules[name] = types.ModuleType(name)\n"
+        "def download(model, file, revision, cache_dir):\n"
+        "    folder = cache_dir / f'models--{model.replace(\"/\", \"--\")}' / 'snapshots' / revision\n"
+        "    folder.mkdir(parents=True, exist_ok=True)\n"
+        "    (folder / file).write_text(os.environ['WEIGHTS'])\n"
+        "    return str(folder / file)\n"
+        "sys.modules['huggingface_hub'].hf_hub_download = download\n"
+        "resolve.SAM_SHA256 = os.environ['PINNED']\n"
         "sys.modules['torch'].cuda = types.SimpleNamespace(is_available=lambda: False)\n"
         "result = {'num_masks': int(os.environ['DETECTIONS'])}\n"
         "model = types.SimpleNamespace(segment=lambda image, prompt: result)\n"
-        "sam31 = sys.modules['vpvla.services.sam31']\n"
-        "sam31.SAM31Model, sam31.default_checkpoint = lambda device: model, lambda: 'pinned checkpoint'\n"
-        "exec(sys.argv[2] if sys.argv[1] == '-c' else sys.stdin.read())\n"
+        "def load(checkpoint, device):\n"
+        "    print('loaded', open(checkpoint).read())\n"
+        "    return model\n"
+        "sys.modules['vpvla.services.sam31'].SAM31Model = load\n"
+        "del sys.argv[0]\n"  # as after `python -`
+        "exec(sys.stdin.read())\n"
     )
-    _tool(prefix / "bin/python", f'[[ "$1" == -m ]] || exec "{sys.executable}" "{snippets}" "$@"')
+    _tool(
+        prefix / "bin/python",
+        f'[[ "$2 $3" != "vpvla.gpu_guard 1" ]] || exit 1\n[[ "$1" == -m ]] || exec "{sys.executable}" "{snippets}" "$@"',
+    )
     _tool(tools / "git", "exit 0")
     env = {**os.environ, "PATH": f"{tools}:{os.environ['PATH']}", "SAM31_ENV_PREFIX": str(prefix)}
+    env |= {"HF_HOME": str(tmp_path / "hf"), "WEIGHTS": "pinned", "PINNED": sha256(b"pinned").hexdigest()}
     script = ["bash", REPO / "scripts/build_env_sam31.sh"]
-    result = _command(script, tmp_path, env={**env, "DETECTIONS": "1"}, check=True)
-    assert "pinned checkpoint" in result.stdout and "SMOKE TEST: PASS" in result.stdout
+    result = _command(script, tmp_path, env={**env, "DETECTIONS": "1"})
+    assert "loaded pinned" in result.stdout and "SMOKE TEST: PASS" in result.stdout
+    # A guard that cannot block the other card stops the test before a model loads.
+    guarded = _command(script, tmp_path, env={**env, "DETECTIONS": "1", "OFF_LIMITS_GPUS": "1"})
+    assert guarded.returncode != 0 and "FAILED: smoke test" in guarded.stdout and "loaded" not in guarded.stdout
+    folder, _ = resolve.model_folder(resolve.SAM_MODEL, Machine(hf_home=tmp_path / "hf"), resolve.SAM_REVISION)
+    assert str(folder / resolve.SAM_FILE) in result.stdout.splitlines()  # where the launcher looks for it
     result = _command(script, tmp_path, env={**env, "DETECTIONS": "0"})
     assert result.returncode != 0 and "FAILED: smoke test" in result.stdout and "PASS" not in result.stdout
+    result = _command(script, tmp_path, env={**env, "DETECTIONS": "1", "WEIGHTS": "other"})
+    assert result.returncode != 0 and "FAILED: download" in result.stdout and "loaded" not in result.stdout
 
 
 @pytest.mark.skipif(os.name != "posix", reason="YiLab uses bash and symbolic links")
@@ -308,9 +337,18 @@ def test_guarded_preview_stays_local_without_occupying_gpu(tmp_path):
         tool.write_text(f"#!{sys.executable}\nimport os, sys\nprint(os.path.realpath(sys.argv[-1]))\n")
         tool.chmod(0o700)
         env["PATH"] = f"{tmp_path}:{env['PATH']}"
-    args = ["bash", str(script), "eval", "--dry-run", "--name", "preview", "--episodes", "1"]
+    run = root / "my runs" / "a.json"  # on the lab, and not in the repository
+    run.parent.mkdir()
+    shutil.copy(REPO / "configs/sweep_handoff_on.json", run)
+    options = ["--set", "name=pre view", "--set", "layouts.episodes=1", "--dry-run"]
+    options += ["--set", 'layouts={"kind": "IidLayouts", "seed": 3, "episodes": 2}']
+    args = ["bash", str(script), "eval", str(run), *options]
     result = _command(args, root, env=env, check=True)
-    assert "DRY RUN: preview" in result.stdout
+    assert f"DRY RUN: pre view (EpisodeSelector) -> {root}/runs/pre view" in result.stdout
+    assert "pending_episodes=4 " in result.stdout and "servers: policy, sam, vlm" in result.stdout
+    wrong = _command([*args, "--set", "controller.stride=2"], root, env=env)
+    assert (wrong.returncode, wrong.stdout) == (1, "")
+    assert wrong.stderr == "vpvla eval: There is no controller.stride. Did you mean controller.policy.action_stride?\n"
     merged = [*args[:3], "--core", *args[3:]]
     assert _command(merged, root, env=env).returncode != 0
     core = root / "iros27/runtime/core-310/bin/python"
@@ -322,12 +360,16 @@ def test_guarded_preview_stays_local_without_occupying_gpu(tmp_path):
         'exec "$TEST_PYTHON" "$@"\n'
     )
     core.chmod(0o700)
-    assert "DRY RUN: preview" in _command(merged, root, env=env, check=True).stdout
+    assert "DRY RUN: pre view" in _command(merged, root, env=env, check=True).stdout
     assert _command(["bash", str(script), "finetune", "--core"], root, env=env).returncode != 0
+    preview = ["finetune", "configs/finetune/vla_p.json", "--dry-run", "--set", "ckpt=/none/checkpoints/a.pt"]
+    missing = "vpvla finetune: VP-VLA needs files that do not exist: /none/checkpoints/a.pt, /none/config.yaml\n"
+    assert _command(["bash", str(script), *preview], root, env=env).stderr == missing
+    assert "Usage" in _command(["bash", str(script), "serve", "--dry-run"], root, env=env).stderr
     assert not (root / "gpu0_queue").exists() and not (root / "runs").exists()
     (root / "runs").symlink_to(tmp_path, target_is_directory=True)
     assert _command(args, root, env=env).returncode != 0
-    assert not (tmp_path / "preview").exists()
+    assert not (tmp_path / "pre view").exists()
 
 
 @pytest.mark.skipif(os.name != "posix", reason="YiLab uses bash and symbolic links")
@@ -339,13 +381,24 @@ def test_queue_job_requires_an_identified_clean_checkout(tmp_path):
     launched = root / "launched"
     # The Python stand-in records each command, and the GPU looks idle.
     for name, body in (
-        ("python", f'echo "$@" >> "{launched}"\necho "$CUDA_DEVICE_ORDER $CUDA_VISIBLE_DEVICES" >> "{root}/devices"\n'),
-        ("nvidia-smi", 'if [[ "$*" == *memory.used* ]]; then echo 0; fi\n'),
+        (
+            "python",
+            f'echo "$@" >> "{launched}"\necho "$CUDA_DEVICE_ORDER $CUDA_VISIBLE_DEVICES" >> "{root}/devices"\n'
+            f'[[ "$*" != *gpu_guard* || ! -e "{root}/unguarded" ]]\n',
+        ),
+        (
+            "nvidia-smi",
+            f'if [[ -e "{root}/edit" ]]; then echo edited > "{copy}/README.md"; fi\n'
+            'if [[ "$*" == *memory.used* ]]; then echo 0; fi\n',
+        ),
         ("flock", f'echo "$1" >> "{root}/locks"\n'),
         ("realpath", f'exec "{sys.executable}" -c "import os, sys; print(os.path.realpath(sys.argv[-1]))" "$@"\n'),
     ):
         (tools / name).write_text("#!/usr/bin/env bash\n" + body)
         (tools / name).chmod(0o700)
+    (copy / "vpvla").mkdir()
+    (copy / "vpvla/a.py").touch()
+    (copy / "README.md").touch()
     (root / "vpvla-env.sh").write_text(f'export SIMPLER_PYTHON="{tools}/python"\n')
     env = {
         "PATH": f"{tools}:{os.environ['PATH']}",
@@ -353,30 +406,27 @@ def test_queue_job_requires_an_identified_clean_checkout(tmp_path):
         "VPVLA_ROOT": str(root),
         "GIT_CEILING_DIRECTORIES": str(tmp_path),
     }
-    args = ["bash", script, "eval", "--name", "demo"]
+    args = ["bash", script, "eval", "configs/a.json", "--set", "name=my demo"]
     result = _command(args, root, env=env)
     assert result.returncode != 0 and "not a git repository" in result.stderr
     assert not launched.exists()
 
     _command(["git", "init"], copy, env=env, check=True)
-    assert "clean revision" in _command(args, root, env=env).stderr
+    assert "fatal: Needed a single revision" in _command(args, root, env=env).stderr
     assert not launched.exists()
     identity = ["-c", "user.name=Tester", "-c", "user.email=test@example.invalid", "-c", "commit.gpgSign=false"]
     _command(["git", "add", "."], copy, env=env, check=True)
     _command(["git", *identity, "commit", "-m", "v1"], copy, env=env, check=True)
     result = _command(args, root, env=env, check=True)
     assert _command(["git", "rev-parse", "HEAD"], copy, env=env).stdout.strip() in result.stdout
-    assert launched.read_text().splitlines()[-1] == "-m vpvla eval --name demo"
-
-    # Both steps of the counterfactual study start under the Landlock guard, each with its own interpreter.
-    study = "-m experiments.counterfactual_jepa"
-    vlm = os.path.realpath(root / "envs/sam3/bin/python")
-    for mode, command in (
-        ("counterfactual-collect", f"{tools}/python {study}.collect_data"),
-        ("counterfactual-eval", f"{vlm} {study}.run_eval"),
-    ):
-        _command(["bash", script, mode, "--seed", "1"], root, env=env, check=True)
-        assert launched.read_text().splitlines()[-1] == f"-m vpvla.runner.gpu_guard {command} --seed 1"
+    # The other card is off limits, and a guard that cannot block it stops the job.
+    assert launched.read_text().splitlines() == [
+        "-m vpvla.gpu_guard 1",
+        "-m vpvla eval configs/a.json --set name=my demo",
+    ]
+    (root / "unguarded").touch()
+    assert _command(args, root, env=env).returncode == 1
+    assert launched.read_text().splitlines()[2:] == ["-m vpvla.gpu_guard 1"]
 
     # CUDA must number the GPUs like nvidia-smi, which chose the idle one.
     assert set((root / "devices").read_text().splitlines()) == {"PCI_BUS_ID 0"}
@@ -385,6 +435,25 @@ def test_queue_job_requires_an_identified_clean_checkout(tmp_path):
     locks = (root / "locks").read_text().split()
     assert locks == ["8", "9"] * (len(locks) // 2)
     before = launched.read_text()
+
+    # New files count only in the code. A modified checkout is refused before the wait, and again after it.
+    (root / "unguarded").unlink()
+    (copy / "my_run.json").touch()
+    assert _command(args, root, env=env).returncode == 0
+    waited, before = (root / "locks").read_text(), launched.read_text()
+    for name, undo in (("vpvla/new.py", ["clean", "-fq", "vpvla"]), ("README.md", ["checkout", "README.md"])):
+        (copy / name).write_text("edited")
+        refused = _command(args, root, env=env)
+        assert refused.returncode == 1 and "clean revision" in refused.stderr and name in refused.stderr
+        assert (root / "locks").read_text() == waited
+        _command(["git", *undo], copy, env=env, check=True)
+    (root / "edit").touch()
+    refused = _command(args, root, env=env)
+    assert refused.returncode == 1 and " M README.md" in refused.stderr and launched.read_text() == before
+    assert (root / "locks").read_text() != waited
+    (root / "edit").unlink()
+    (copy / "README.md").write_text("")
+
     (root / "gpu0_queue/STOP").touch()
     assert _command(args, root, env=env).returncode == 125
     assert launched.read_text() == before
@@ -398,40 +467,12 @@ def test_only_the_queue_script_takes_locks():
     assert 'exec 8>>"$queue/lock"\nexec 9>>"$queue/paper/lock"\nflock 8\nflock 9\n' in source
 
 
-@pytest.mark.skipif(os.name != "posix", reason="YiLab uses bash and symbolic links")
-def test_counterfactual_runner_repeats_every_step_for_a_new_output_folder(tmp_path):
-    copy = tmp_path / "copy"
-    runner = "experiments/counterfactual_jepa/run_yilab.sh"
-    (copy / runner).parent.mkdir(parents=True)
-    (copy / "scripts").mkdir()
-    shutil.copy(Path(__file__).resolve().parents[1] / runner, copy / runner)
-    launched = tmp_path / "launched"
-    for tool in (copy / "scripts/gpu0.sh", tmp_path / "python"):
-        tool.write_text(f'#!/usr/bin/env bash\necho "${{0##*/}} $*" >> "{launched}"\nexit "${{FAIL:-0}}"\n')
-        tool.chmod(0o700)
-    env = {"PATH": os.environ["PATH"], "SIMPLER_PYTHON": str(tmp_path / "python")}
-    for name in ("first", "second"):
-        out = tmp_path / name
-        launched.unlink(missing_ok=True)
-        _command(["bash", copy / runner], tmp_path, env={**env, "CF_JEPA_OUT_DIR": str(out)}, check=True)
-        collect, evaluate, plot = launched.read_text().splitlines()
-        assert collect.startswith(f"gpu0.sh counterfactual-collect --out-dir {out}/data ")
-        assert evaluate.startswith(f"gpu0.sh counterfactual-eval --data-dir {out}/data --out {out}/results_summary")
-        assert plot.startswith(f"python -m experiments.counterfactual_jepa.plot_results --summary {out}/results_summary")
-        assert {log.name for log in (out / "logs").iterdir()} == {"collect_data.log", "run_eval.log", "plot_results.log"}
-
-    launched.unlink()
-    stopped = {**env, "CF_JEPA_OUT_DIR": str(tmp_path / "stopped"), "FAIL": "125"}
-    assert _command(["bash", copy / runner], tmp_path, env=stopped).returncode == 125
-    assert len(launched.read_text().splitlines()) == 1
-
-
 def test_combined_evaluation_pilot_matches_published_counts():
     import csv
     import json
     from statistics import mean, median
 
-    from vpvla.analysis import compare_arms
+    from vpvla.analysis.compare import compare_arms
     from vpvla.provenance import file_digest
     from vpvla.scenes import suite_tasks
 
@@ -492,3 +533,49 @@ def test_offline_model_verification_checks_bytes_and_scopes_symlinks(tmp_path):
     with pytest.raises(ValueError, match="relative"):
         verify_inputs(root, manifest)
     assert other.read_bytes() == b"orig"
+
+
+def test_the_lab_inventories_name_what_the_launcher_uses() -> None:
+    import json
+
+    from vpvla.environment import PACKAGES, ROLES
+
+    inputs = json.loads((REPO / "docs/yilab-inputs.json").read_text())
+    sam = f"hf/hub/models--facebook--sam3.1/snapshots/{resolve.SAM_REVISION}/{resolve.SAM_FILE}"
+    assert inputs[sam]["sha256"] == resolve.SAM_SHA256
+    assert f"{resolve.VLM_MODEL}/config.json" in inputs
+    stack = json.loads((REPO / "docs/yilab-stack.json").read_text())
+    assert stack.keys() == set(ROLES)
+    # run.json still records every package that the inventory of the lab has.
+    interpreter = {"python", "implementation", "architecture", "system"}
+    assert set().union(*stack.values()) - interpreter <= set(PACKAGES)
+    vlapl = resolve.read_spec(REPO / "configs/t5_vla.json").policy.ckpt
+    assert vlapl.relative_to("/data2/noah").as_posix() in inputs
+
+
+def test_a_snapshot_of_a_new_run_can_be_summarized_and_compared(tmp_path, fetch, capsys) -> None:
+    for name, success in (("new", True), ("base", False)):
+        run = write_run(
+            tmp_path / "lab/runs" / name,
+            make_manifest(make_spec(name=name), {"sam": "1"}),
+            [make_trial(SPOON_TASK, i, 16, success=success) for i in range(8)],
+        )
+        (run / "logs/attempt_001").mkdir(parents=True)
+        shutil.copy(run / "run.json", run / "logs/attempt_001")
+    snapshot = Path(fetch("runs/new", "runs/base").stdout.strip())
+    assert verify(snapshot) == snapshot.name
+    main(["summarize", str(snapshot / "runs/new")])
+    assert "Run: new (Planner) \u2014 8/8 (100.0%)" in capsys.readouterr().out
+    main(["compare", str(snapshot / "runs/new"), str(snapshot / "runs/base")])
+    assert "[SIGNIFICANT]" in capsys.readouterr().out
+
+
+def test_an_inventory_of_packages_matches_itself(tmp_path) -> None:
+    pythons = {f"{role}_PYTHON": sys.executable for role in ("SIMPLER", "STARVLA", "SAM31", "VLM", "MIMIC")}
+    command = [sys.executable, "-m", "vpvla.environment"]
+    found = _command(command, REPO, env={**os.environ, **pythons}, check=True).stdout
+    (tmp_path / "stack.json").write_text(found)
+    command += ["--check", tmp_path / "stack.json"]
+    assert "Matched" in _command(command, REPO, env={**os.environ, **pythons}, check=True).stdout
+    changed = _command(command, REPO, env={**os.environ, **pythons, "VLM_PYTHON": "/nowhere"})
+    assert changed.returncode == 1 and "vlm.numpy" in changed.stderr and "sam31" not in changed.stderr

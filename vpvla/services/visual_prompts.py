@@ -1,10 +1,4 @@
-"""Visual prompt rendering (crosshair & bounding box) and rule-based instruction parsing.
-
-Split out of the monolithic 713-line legacy `sam3_client.py` so rendering and text parsing
-are pure functions decoupled from RPC networking. starVLA/dataloader/visual_prompt_utils.py draws the
-training images with the same functions, so a change here takes the policy off its training data. Training
-skips a box with x2 <= x1 or y2 <= y1, which is drawn here.
-"""
+"""The object and place named by an instruction, and where SAM finds them. `vpvla.policy_io` draws the marks."""
 
 from __future__ import annotations
 
@@ -13,6 +7,8 @@ from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
+
+from vpvla.policy_io import draw_marks
 
 ACTION_VERBS = (
     "stack",
@@ -31,11 +27,6 @@ ACTION_VERBS = (
 TARGET_PREPOSITIONS = (" on ", " onto ", " in ", " into ", " next to ", " to ", " near ", " beside ")
 PLACE_PREPOSITIONS = (" onto ", " on ", " into ", " in ")
 SUBTASK_SPLIT = r",\s*and\s*|,\s*|\s+and\s+"
-VP_INSTRUCTION_PREFIX = (
-    "You are given two images: the first is the original robot observation, "
-    "and the second has visual prompts overlaid highlighting the target object "
-    "and target location. "
-)
 
 
 def split_subtasks(instruction: str) -> list[str]:
@@ -89,45 +80,6 @@ def filter_top_score(masks: np.ndarray, boxes: np.ndarray, scores: np.ndarray) -
     return masks[top_idx : top_idx + 1], boxes[top_idx : top_idx + 1]
 
 
-def overlay_boxes(image: np.ndarray, boxes: np.ndarray) -> np.ndarray:
-    """Draw red 2px bounding boxes (RGB) onto a copy of `image` (matches VP-VLA training)."""
-    if boxes is None or len(boxes) == 0:
-        return image
-    import cv2
-
-    result = image.copy()
-    for box in boxes:
-        x1, y1, x2, y2 = map(int, box)
-        cv2.rectangle(result, (x1, y1), (x2, y2), (255, 0, 0), 2)
-    return result
-
-
-def overlay_crosshair(
-    image: np.ndarray,
-    masks: np.ndarray,
-    line_length: int = 10,
-    gap: int = 6,
-) -> np.ndarray:
-    """Draw red center dot + green crosshair arms on the first mask's centroid (matches VP-VLA training)."""
-    if masks is None or len(masks) == 0:
-        return image
-    import cv2
-
-    result = image.copy()
-    coords = np.column_stack(np.where(masks[0].astype(bool)))
-    if coords.size == 0:
-        return result
-    center_y, center_x = coords.mean(axis=0)
-    x_c, y_c = int(center_x), int(center_y)
-    cv2.circle(result, (x_c, y_c), 2, (255, 0, 0), -1)
-    green = (0, 255, 0)
-    cv2.line(result, (x_c - gap - line_length, y_c), (x_c - gap, y_c), green, 2)
-    cv2.line(result, (x_c + gap, y_c), (x_c + gap + line_length, y_c), green, 2)
-    cv2.line(result, (x_c, y_c - gap - line_length), (x_c, y_c - gap), green, 2)
-    cv2.line(result, (x_c, y_c + gap), (x_c, y_c + gap + line_length), green, 2)
-    return result
-
-
 @dataclass(frozen=True)
 class VisualPromptOverlay:
     """Cached SAM detections (grasp + optional place) ready to composite onto live RGB frames."""
@@ -139,27 +91,13 @@ class VisualPromptOverlay:
 
 
 def detect_visual_prompt(
-    sam_client: Any,
-    image: np.ndarray,
-    grasp_object: str,
-    place_target: str | None = None,
-    *,
-    threshold: float = 0.5,
-    mask_threshold: float = 0.5,
-    batch_prompts: bool = True,
+    sam_client: Any, image: np.ndarray, grasp_object: str, place_target: str | None
 ) -> VisualPromptOverlay:
     """Query SAM for grasp object (+ optional place target) and return reusable overlay geometry."""
-    if batch_prompts and place_target:
-        grasp_res, place_res = sam_client.segment_many(
-            image, [grasp_object, place_target], threshold=threshold, mask_threshold=mask_threshold
-        )
+    if place_target:
+        grasp_res, place_res = sam_client.segment_many(image, [grasp_object, place_target])
     else:
-        grasp_res = sam_client.segment(image, grasp_object, threshold=threshold, mask_threshold=mask_threshold)
-        place_res = (
-            sam_client.segment(image, place_target, threshold=threshold, mask_threshold=mask_threshold)
-            if place_target
-            else None
-        )
+        grasp_res, place_res = sam_client.segment(image, grasp_object), None
 
     g_masks = grasp_res.get("masks", np.zeros((0, *image.shape[:2]), dtype=np.uint8))
     g_boxes = grasp_res.get("boxes", np.zeros((0, 4), dtype=np.float32))
@@ -179,7 +117,9 @@ def detect_visual_prompt(
 
 def apply_visual_prompt_overlay(image: np.ndarray, overlay: VisualPromptOverlay) -> np.ndarray:
     """Composite cached SAM overlay geometry onto a live RGB frame."""
-    result = overlay_crosshair(image.copy(), overlay.grasp_masks)
-    if overlay.place_masks is not None and overlay.place_boxes is not None and len(overlay.place_masks) > 0:
-        result = overlay_boxes(result, overlay.place_boxes)
-    return result
+    placed = overlay.place_masks is not None and overlay.place_boxes is not None and len(overlay.place_masks) > 0
+    return draw_marks(
+        image,
+        overlay.grasp_masks[0] if len(overlay.grasp_masks) else None,
+        overlay.place_boxes[0] if placed else None,
+    )

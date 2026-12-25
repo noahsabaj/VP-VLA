@@ -7,23 +7,15 @@ from pathlib import Path
 from torch.utils.data import DataLoader
 
 from starVLA.training.trainer_utils.trainer_tools import is_main_process
+from vpvla.policy_io import STATISTICS_FILE
 
 
-def action_indices(cfg) -> range:
-    """Steps of an action chunk relative to the current one. The dataset must return exactly what the model predicts."""
-    action_model = cfg.framework.action_model
-    return range(-action_model.past_action_window_size, action_model.future_action_window_size + 1)
-
-
-def build_dataloader(cfg):
+def build_dataloader(cfg, chunk_len: int):
     from starVLA.dataloader.visual_prompt_datasets import collate_fn, get_vla_dataset
 
     data_cfg = cfg.datasets.vla_data
-    try:
-        num_workers = int(data_cfg.get("num_workers", 4))
-    except (AttributeError, TypeError):
-        num_workers = 4
-    dataset = get_vla_dataset(data_cfg, action_indices(cfg), seed=int(cfg.get("seed", 42)))
+    num_workers = int(data_cfg.num_workers)
+    dataset = get_vla_dataset(data_cfg, chunk_len, seed=int(cfg.get("seed", 42)))
     dl = DataLoader(
         dataset,
         batch_size=data_cfg.per_device_batch_size,
@@ -35,5 +27,5 @@ def build_dataloader(cfg):
         pin_memory=True,
     )
     if is_main_process():
-        dataset.save_dataset_statistics(Path(cfg.output_dir) / "dataset_statistics.json")
+        dataset.save_dataset_statistics(Path(cfg.output_dir) / STATISTICS_FILE)
     return dl

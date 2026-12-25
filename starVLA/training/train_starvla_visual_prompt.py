@@ -5,7 +5,6 @@ from __future__ import annotations
 import argparse
 import json
 import logging
-import os
 import random
 import time
 from pathlib import Path
@@ -19,19 +18,20 @@ from omegaconf import OmegaConf
 from tqdm import tqdm
 from transformers import get_scheduler
 
-from starVLA.dataloader import action_indices, build_dataloader
+from starVLA.dataloader import build_dataloader
 from starVLA.model.framework import build_framework
 from starVLA.training.action_probe import action_errors, probe_digest, validation_batch
+from starVLA.training.contract import check_contract, config_digest, require_contract
 from starVLA.training.trainer_utils.trainer_tools import (
+    IGNORE_INDEX,
     TrainerUtils,
     build_param_lr_groups,
-    is_main_process,
-    normalize_dotlist_args,
 )
+from vpvla.processes import exit_with_launcher
+from vpvla.store import REPO_ROOT
 
-os.environ["TOKENIZERS_PARALLELISM"] = "false"
 logger = get_logger(__name__)
-IGNORE_INDEX = -100
+DEEPSPEED_CONFIG = REPO_ROOT / "starVLA/config/deepseeds/ds_config.yaml"
 
 
 def validate_config(cfg) -> None:
@@ -40,6 +40,9 @@ def validate_config(cfg) -> None:
         raise ValueError("trainer.is_resume is not supported; training only starts from trainer.pretrained_checkpoint")
     if (steps := cfg.trainer.get("gradient_accumulation_steps", 1)) != 1:
         raise ValueError(f"trainer.gradient_accumulation_steps must be 1, got {steps}")
+    limit = json.loads(DEEPSPEED_CONFIG.read_text())["gradient_clipping"]
+    if (asked := cfg.trainer.get("gradient_clipping", limit)) != limit:
+        raise ValueError(f"trainer.gradient_clipping must be {limit}, as in {DEEPSPEED_CONFIG}, got {asked}")
     dataset_py = cfg.datasets.vla_data.dataset_py
     if not cfg.get("use_inline_vp", True) or dataset_py != "visual_prompt_datasets_inline_vp":
         raise ValueError(
@@ -69,16 +72,6 @@ def answer_labels(input_ids: torch.Tensor, attention_mask: torch.Tensor, answers
         span = positions[start:end]
         labels[row, span] = input_ids[row, span]
     return labels
-
-
-def setup_directories(cfg) -> Path:
-    cfg.output_dir = os.path.join(cfg.run_root_dir, cfg.run_id)
-    output_dir = Path(cfg.output_dir)
-    if is_main_process():
-        (output_dir / "checkpoints").mkdir(parents=True, exist_ok=True)
-    if dist.is_initialized():
-        dist.barrier()
-    return output_dir
 
 
 def setup_optimizer_and_scheduler(model, cfg):
@@ -119,7 +112,10 @@ class VisualPromptTrainer(TrainerUtils):
         if validation is not None:
             self.probes["validation"] = validation
             self.probe_hashes["validation"] = probe_digest(validation)
-        self.vp_loss_scale = getattr(cfg.trainer.loss_scale, "visual_prompt", 0.1)
+        self.loss_weights = {
+            "vla": cfg.trainer.loss_scale.vla,
+            "visual_prompt": getattr(cfg.trainer.loss_scale, "visual_prompt", 0.1),
+        }
         self.vp_max_samples_per_batch = int(getattr(cfg.datasets.vla_data, "vp_max_samples_per_batch", 8))
         self.total_batch_size = (
             cfg.datasets.vla_data.per_device_batch_size
@@ -133,9 +129,7 @@ class VisualPromptTrainer(TrainerUtils):
 
         pretrained = getattr(self.config.trainer, "pretrained_checkpoint", None)
         if pretrained:
-            self.model = self.load_pretrained_backbones(
-                self.model, pretrained, reload_modules=getattr(self.config.trainer, "reload_modules", None)
-            )
+            self.model = self.load_pretrained_backbones(self.model, pretrained)
         self.model = self.freeze_backbones(
             self.model, freeze_modules=getattr(self.config.trainer, "freeze_modules", None)
         )
@@ -144,32 +138,32 @@ class VisualPromptTrainer(TrainerUtils):
         self.model, self.optimizer, self.vla_train_dataloader = self.accelerator.prepare(
             self.model, self.optimizer, self.vla_train_dataloader
         )
+        self.accelerator.wait_for_everyone()
 
+    def start_tracking(self):
         if self.accelerator.is_main_process:
             import wandb
 
             self.tracker = wandb.init(
                 name=self.config.run_id,
-                dir=os.path.join(self.config.output_dir, "wandb"),
+                dir=str(Path(self.config.output_dir) / "wandb"),
                 project=self.config.wandb_project,
                 entity=self.config.wandb_entity,
                 group="vla-visual-prompt-train",
             )
-        self.checkpoint_dir = os.path.join(self.config.output_dir, "checkpoints")
-        if self.accelerator.is_main_process:
-            os.makedirs(self.checkpoint_dir, exist_ok=True)
         self.accelerator.wait_for_everyone()
 
     def _save_checkpoint(self):
         try:
             state_dict = self.accelerator.get_state_dict(self.model)
             if self.accelerator.is_main_process:
-                ckpt_prefix = os.path.join(self.checkpoint_dir, f"steps_{self.completed_steps}")
-                torch.save(state_dict, ckpt_prefix + "_pytorch_model.pt")
-                with open(os.path.join(self.config.output_dir, "summary.jsonl"), "a") as f:
+                output_dir = Path(self.config.output_dir)
+                checkpoint = output_dir / "checkpoints" / f"steps_{self.completed_steps}_pytorch_model.pt"
+                checkpoint.parent.mkdir(exist_ok=True)
+                torch.save(state_dict, checkpoint)
+                with (output_dir / "summary.jsonl").open("a") as f:
                     f.write(json.dumps({"steps": self.completed_steps}) + "\n")
-                OmegaConf.save(self.config, Path(self.config.output_dir) / "config.yaml")
-                self.accelerator.print(f"Checkpoint saved at {ckpt_prefix}")
+                self.accelerator.print(f"Checkpoint saved at {checkpoint}")
         except Exception as exc:
             raise RuntimeError(f"Checkpoint saving failed at step {self.completed_steps}") from exc
         finally:
@@ -218,22 +212,20 @@ class VisualPromptTrainer(TrainerUtils):
         with self.accelerator.accumulate(self.model):
             self.optimizer.zero_grad()
             vp_samples, min_vp = self._select_vp_samples(batch)
-            has_vp = min_vp > 0 and self.vp_loss_scale > 0
+            has_vp = min_vp > 0 and self.loss_weights["visual_prompt"] > 0
             with torch.autocast("cuda", dtype=torch.bfloat16):
                 action_loss = self.model.forward(batch)["action_loss"]
-                total_loss = action_loss * self.config.trainer.loss_scale.vla
+                total_loss = action_loss * self.loss_weights["vla"]
             self._backward(total_loss, last=not has_vp)
 
             vp_loss = torch.tensor(0.0, device=self.accelerator.device)
             if has_vp:
                 with torch.autocast("cuda", dtype=torch.bfloat16):
-                    vp_loss = self._vp_forward_loss(vp_samples) * self.vp_loss_scale
+                    vp_loss = self._vp_forward_loss(vp_samples) * self.loss_weights["visual_prompt"]
                 if not vp_loss.requires_grad:
                     raise RuntimeError("The visual-prompt loss reaches no trainable parameter; set its loss_scale to 0")
                 self._backward(vp_loss, last=True)
 
-            if self.config.trainer.gradient_clipping is not None:
-                self.accelerator.clip_grad_norm_(self.model.parameters(), self.config.trainer.gradient_clipping)
             self.optimizer.step()
             if self.accelerator.sync_gradients:
                 self.lr_scheduler.step()
@@ -253,10 +245,9 @@ class VisualPromptTrainer(TrainerUtils):
         self.model.eval()
         try:
             model = self.accelerator.unwrap_model(self.model)
-            horizon = len(action_indices(self.config))
             for split, batch in self.probes.items():
                 pred = model.predict_action(examples=batch)["normalized_actions"]
-                stats = action_errors(pred, batch, horizon)
+                stats = action_errors(pred, batch)
                 vp_samples, min_vp = self._select_vp_samples(batch, fixed=True)
                 if min_vp > 0:
                     with torch.autocast("cuda", dtype=torch.bfloat16):
@@ -276,7 +267,7 @@ class VisualPromptTrainer(TrainerUtils):
         if self.accelerator.is_main_process:
             logger.info(
                 f"Training steps={self.config.trainer.max_train_steps}, total_bs={self.total_batch_size}, "
-                f"vp_scale={self.vp_loss_scale}"
+                f"loss_weights={self.loss_weights}"
             )
         self.vla_iter = iter(self.vla_train_dataloader)
         pbar = tqdm(range(self.config.trainer.max_train_steps), disable=not self.accelerator.is_local_main_process)
@@ -321,22 +312,21 @@ class VisualPromptTrainer(TrainerUtils):
         self.accelerator.wait_for_everyone()
 
 
-def main(cfg) -> None:
+def main(cfg, *, contract: bool = False) -> None:
+    """Train, or with `contract` only check a few real steps. Training needs a passed contract for the same config."""
+    started = time.perf_counter()
     logging.basicConfig(level=logging.INFO)
     validate_config(cfg)
+    digest = config_digest(cfg)
+    if not contract:
+        require_contract(cfg, digest)
     accelerator = Accelerator(deepspeed_plugin=DeepSpeedPlugin())
     if accelerator.gradient_accumulation_steps != 1:
         raise ValueError(f"Gradient accumulation must be 1, got {accelerator.gradient_accumulation_steps}")
-    if cfg.is_debug and accelerator.is_main_process:
-        import debugpy
-
-        debugpy.listen(("127.0.0.1", 10092))
-        debugpy.wait_for_client()
     accelerator.print(accelerator.state)
-    setup_directories(cfg=cfg)
     set_seed(cfg.get("seed", 3047))
     vla = build_framework(cfg)
-    vla_train_dataloader = build_dataloader(cfg=cfg)
+    vla_train_dataloader = build_dataloader(cfg, vla.chunk_len)
     accelerator.dataloader_config.dispatch_batches = False
     if dist.is_initialized():
         dist.barrier()
@@ -350,15 +340,20 @@ def main(cfg) -> None:
         accelerator=accelerator,
     )
     trainer.prepare_training()
-    trainer.train()
+    if contract:
+        check_contract(trainer, digest, started)
+    else:
+        trainer.start_tracking()
+        trainer.train()
     if dist.is_initialized():
         dist.barrier()
         dist.destroy_process_group()
 
 
 if __name__ == "__main__":
+    exit_with_launcher()
     parser = argparse.ArgumentParser()
-    parser.add_argument("--config_yaml", type=str, required=True, help="Path to YAML config")
-    args, clipargs = parser.parse_known_args()
-    cfg = OmegaConf.merge(OmegaConf.load(args.config_yaml), OmegaConf.from_dotlist(normalize_dotlist_args(clipargs)))
-    main(cfg)
+    parser.add_argument("config", type=Path, help="The config.yaml that `vpvla finetune` wrote into the run folder")
+    parser.add_argument("--contract", action="store_true", help="Check the training steps, write contract.json and stop")
+    args = parser.parse_args()
+    main(OmegaConf.load(args.config), contract=args.contract)

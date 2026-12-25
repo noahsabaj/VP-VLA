@@ -1,5 +1,7 @@
 # Live imitation and memory evidence
 
+> The code of this study is not in this checkout. Run the commands on this page at the commits that `scripts/evidence.py --show learners` prints.
+
 These are development experiments on a learner trained from scratch. The main VLA paper uses pretrained policies. A success while the planner can intervene does not count as a success by the autonomous learner.
 
 ## Audit of the earlier runs
@@ -18,7 +20,7 @@ The lab launcher accepts each archived study name separately, for example
 scripts/gpu0.sh ark-frozen p2_5way_ark_15pct --from-root "$ARCHIVE" --out "$NEW_RESULTS"
 ```
 
-The launch commands of the 12-minute cue arms (`p1_cue_markov_12m` and `p1_cue_ark_12m`) and of `p3_twostep_all_linear` were not kept. Their `config.json` files on the lab host are authoritative. The [run script](../ark_memory/run_yilab.sh) can start a new all-linear two-step arm. With `NAME_SUFFIX=_12m` it names the learned cue arm `p1_cue_ark_15pct_12m`, so it does not reproduce the archived name `p1_cue_ark_12m`.
+The launch commands of the 12-minute cue arms (`p1_cue_markov_12m` and `p1_cue_ark_12m`) and of `p3_twostep_all_linear` were not kept. Their `config.json` files on the lab host are authoritative. The [run script](https://github.com/noahsabaj/VP-VLA/blob/97007ad85819b75459a0bde13d0353f04c86cc71/experiments/ark_memory/run_yilab.sh) can start a new all-linear two-step arm. With `NAME_SUFFIX=_12m` it names the learned cue arm `p1_cue_ark_15pct_12m`, so it does not reproduce the archived name `p1_cue_ark_12m`.
 
 ### Results of the frozen rechecks
 

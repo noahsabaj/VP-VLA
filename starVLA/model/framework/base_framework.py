@@ -10,7 +10,6 @@ from omegaconf import OmegaConf
 from transformers import PretrainedConfig, PreTrainedModel
 
 from starVLA.model.framework import build_framework
-from starVLA.model.tools import read_mode_config
 
 logger = logging.getLogger(__name__)
 
@@ -20,14 +19,13 @@ class baseframework(PreTrainedModel):
         super().__init__(PretrainedConfig())
 
     @classmethod
-    def from_pretrained(cls, pretrained_checkpoint: str, **kwargs):
-        pretrained_checkpoint = Path(pretrained_checkpoint)
-        model_config, _ = read_mode_config(pretrained_checkpoint)
-        cfg = OmegaConf.create(model_config)
-        cfg.trainer.pretrained_checkpoint = None
+    def from_pretrained(cls, checkpoint: Path, config: Path, base_vlm: Path):
+        """The model of a config.yaml with the weights of a checkpoint. `base_vlm` gives the tokenizer and settings."""
+        cfg = OmegaConf.load(config)
+        cfg.framework.qwenvl.base_vlm = str(base_vlm)
         model = build_framework(cfg=cfg)
 
-        state = torch.load(pretrained_checkpoint, map_location="cpu", mmap=True)
+        state = torch.load(checkpoint, map_location="cpu", mmap=True)
         try:
             model.load_state_dict(state, strict=True)
         except RuntimeError:

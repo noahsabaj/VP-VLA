@@ -1,5 +1,7 @@
 # Does a paraphrase change which layouts the robot solves?
 
+> The code of this study is not in this checkout. Run the commands on this page at the commits that `scripts/evidence.py --show rewording` prints.
+
 We designed this exploratory follow-up after seeing the original iid27 RGB results. Both instruction sets gave 96 successes in 128 episodes, with 10 gains and 10 losses. Those changes could come from ordinary variation in the rollout pipeline. Re-run the same four tasks, layouts and configurations under the original code revision and checkpoint. Reverse the order of instruction sets for the two additional runs. There is no new tuning, and these repeats do not enter the original transfer comparisons.
 
 For each layout, denote the standard outcomes by A and A′ and the synonym outcomes by B and B′. Count failures and successes as zero and one. Compare the average disagreement over all four cross-wording pairs with the average over the two same-wording pairs. For one layout their difference is

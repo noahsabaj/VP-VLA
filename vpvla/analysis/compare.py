@@ -1,33 +1,33 @@
-"""Composable Run loader, paired statistical comparisons, Holm families, and offline ASM scoring.
-
-Replaces the 18 one-off legacy `score_*.py` scripts: everyday comparisons run from the CLI
-(`vpvla summarize`, `vpvla compare`), while formal pre-registered studies take ~40 lines on
-top of `Run`, `compare_runs`, `holm_report`, and `offline_asm_eval`.
-"""
+"""Load runs, summarize them, compare two of them on their matched trials, and score a selector offline."""
 
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Iterator
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Literal
 
 import numpy as np
 
-from vpvla.controllers.selector import ENERGY_PLANNER_KJ, ENERGY_VLA_KJ, TwoModelASM
+from vpvla.codec import differences, flat
+from vpvla.controllers.selector import TwoModelASM, first_look
 from vpvla.scenes import TASKS
-from vpvla.schema import EpisodeRecord, RunManifest, load_episodes, matched_keys, read_manifest
+from vpvla.schema import EpisodeRecord, load_episodes, matched_keys, read_manifest
+from vpvla.spec import Manifest, VpVla
 
-from .stats import bootstrap_interval, cluster_bootstrap_interval, holm, sign_flip, unit_sums
+from .stats import bootstrap_interval, cluster_bootstrap_interval, sign_flip, unit_sums
 
 UnitMode = Literal["episode", "index"]
 
+# Settings that choose the trials, which are matched one by one, or only how they are executed and recorded.
+_TRIALS = ("name", "tasks", "layouts", "execution", "save_videos", "record_demos")
+
 
 class Run:
-    """In-memory view of one unified run directory (`run.json` + `episodes.jsonl`)."""
+    """In-memory view of one run directory (`run.json` + `episodes.jsonl`)."""
 
-    def __init__(self, path: str | Path, manifest: RunManifest | None, records: list[EpisodeRecord]) -> None:
+    def __init__(self, path: str | Path, manifest: Manifest | None, records: list[EpisodeRecord]) -> None:
         self.path = Path(path)
         self.manifest = manifest
         self.records = list(records)
@@ -36,13 +36,11 @@ class Run:
     @classmethod
     def load(cls, path: str | Path) -> Run:
         root = Path(path)
-        manifest = read_manifest(root) if (root / "run.json").is_file() else None
-        records = load_episodes(root)
-        return cls(root, manifest, records)
+        return cls(root, read_manifest(root), load_episodes(root))
 
     @property
     def name(self) -> str:
-        return self.manifest.run_name if self.manifest is not None else self.path.name
+        return self.manifest.spec.name if self.manifest else self.path.name
 
     @property
     def tasks(self) -> list[str]:
@@ -50,10 +48,6 @@ class Run:
         ordered = [t for t in TASKS if t in present]
         extras = sorted(present - set(ordered))
         return ordered + extras
-
-    def success_rate(self, task: str | None = None) -> float:
-        recs = [r for r in self.records if task is None or r.task == task]
-        return float(np.mean([float(r.success) for r in recs])) if recs else float("nan")
 
     def per_task_rates(self) -> dict[str, tuple[int, int, float]]:
         out: dict[str, tuple[int, int, float]] = {}
@@ -72,7 +66,7 @@ class Run:
         return dict(counts.most_common())
 
     def summary_lines(self) -> list[str]:
-        ctrl = (self.manifest.config.get("controller") if self.manifest else None) or "unknown"
+        ctrl = type(self.manifest.spec.controller).__name__ if self.manifest else "unknown"
         ok = sum(1 for r in self.records if r.success)
         n = len(self.records)
         mean_wall = float(np.mean([r.wall_seconds for r in self.records])) if n else 0.0
@@ -110,9 +104,15 @@ class PairComparison:
     units_down: int
     unit_mode: UnitMode = "episode"
     n_dropped: int = 0
+    # Set for an exploratory comparison: the reasons why the runs are not comparable, or () when none was found.
+    exploratory: tuple[str, ...] | None = None
 
     def format_line(self, *, significant: bool | None = None) -> str:
-        sig = "" if significant is None else (" [SIGNIFICANT]" if significant else " [ns]")
+        if self.exploratory is not None:
+            reasons = "; ".join(self.exploratory) or "requested, although the recorded provenance matches"
+            sig = f" [exploratory, no significance claim: {reasons}]"
+        else:
+            sig = "" if significant is None else (" [SIGNIFICANT]" if significant else " [ns]")
         dropped = f"; {self.n_dropped} matched eps dropped (index not in every task)" if self.n_dropped else ""
         return (
             f"{self.label}: {100 * self.new_rate:.1f}% vs {100 * self.base_rate:.1f}% "
@@ -147,9 +147,11 @@ def compare_arms(
     base_name: str = "base",
     unit_mode: UnitMode = "episode",
     draws: int = 10000,
-    seed: int = 0,
 ) -> PairComparison:
-    """Compare two outcome dicts `{(task, episode_id): success_float}` with exact sign-flip + bootstrap CI."""
+    """Compare two outcome dicts `{(task, episode_id): success_float}` with exact sign-flip + bootstrap CI.
+
+    Outcomes have no provenance, so nothing here checks that the two arms are comparable. `compare_runs` does.
+    """
     keys = _complete_keys(new_outcomes, base_outcomes, unit_mode)
     if not keys:
         raise ValueError(f"{label}: no matched episodes between {new_name!r} and {base_name!r}")
@@ -158,11 +160,11 @@ def compare_arms(
     d = y_new - y_base
     if unit_mode == "episode":
         strata = np.array([k[0] for k in keys])
-        lo, hi = bootstrap_interval(d, strata, draws=draws, seed=seed)
+        lo, hi = bootstrap_interval(d, strata, draws=draws)
         per = d
     else:
         units = np.array([str(k[1]) for k in keys])
-        lo, hi = cluster_bootstrap_interval(d, units, draws=draws, seed=seed)
+        lo, hi = cluster_bootstrap_interval(d, units, draws=draws)
         per = unit_sums(d, units)
     p = sign_flip(per, scale=1)
     return PairComparison(
@@ -183,22 +185,75 @@ def compare_arms(
     )
 
 
+def _choice(run: Manifest, role: str) -> Any:
+    """What names an input. The host names all others, whose bytes must therefore be the same in both runs."""
+    policy = run.spec.policy
+    if role == "selector":
+        return run.spec.controller.model
+    if role == "policy_base":  # the config.yaml of the checkpoint names it
+        config = run.inputs.get("policy_config")
+        return config and config.sha256
+    if role in ("policy", "policy_config", "policy_stats"):
+        if isinstance(policy, VpVla):  # the other two files belong to the checkpoint
+            return policy.ckpt
+        return policy.weights and (policy.weights.action_model if role == "policy" else policy.weights.stats)
+    return None
+
+
+def confounds(new: Manifest, base: Manifest, reworded: int = 0) -> Iterator[str]:
+    """Reasons why a difference in success may not come from the settings in which two runs differ.
+
+    `reworded` is the number of trials with another instruction.
+    """
+    for run in (new, base):
+        if not (run.code.clean and run.simulator_code.clean):
+            yield f"Modified or unknown source revision in {run.spec.name}"
+    if new.code.sha256 != base.code.sha256:
+        yield "different source digests"
+    if new.simulator_code != base.simulator_code:
+        yield "different simulators"
+    shared = new.environment.keys() & base.environment.keys()
+    if changed := differences(*(flat({role: run.environment[role] for role in shared}) for run in (base, new))):
+        yield f"different software ({', '.join(changed)})"
+    for role in sorted(new.inputs.keys() & base.inputs.keys()):
+        if new.inputs[role].sha256 != base.inputs[role].sha256 and _choice(new, role) == _choice(base, role):
+            yield f"different {role} files under the same settings"
+    if reworded:
+        same = {name: getattr(base.spec, name) for name in (*_TRIALS, "instructions")}
+        if new.spec.instructions == base.spec.instructions or replace(new.spec, **same) != base.spec:
+            yield f"different instructions in {reworded} trials, and not as the only change"
+
+
 def compare_runs(
     new_run: Run,
     base_run: Run,
     *,
-    label: str | None = None,
     unit_mode: UnitMode = "episode",
     draws: int = 10000,
-    seed: int = 0,
     allow_partial: bool = False,
+    exploratory: bool = False,
 ) -> PairComparison:
     """Compare two `Run` objects on their matched episodes.
+
+    The runs must come from the same clean code and simulator and may differ only in their settings. Otherwise, or
+    without provenance, the comparison needs `exploratory`, and the result then states the reasons instead of a
+    significance. Trials on different layouts are never paired.
 
     `unit_mode='index'` can only use episode indices present in every task. Losing matched episodes
     that way is an error unless `allow_partial` is set, and the result then reports how many were lost.
     """
     matched = matched_keys(new_run.by_key, base_run.by_key, allow_partial=allow_partial)
+    if new_run.manifest and base_run.manifest:
+        reworded = sum(new_run.by_key[k].instruction != base_run.by_key[k].instruction for k in matched)
+        found = list(confounds(new_run.manifest, base_run.manifest, reworded))
+    else:
+        unread = [run.name for run in (new_run, base_run) if not run.manifest]
+        found = [f"{name} has no provenance that this version reads" for name in unread]
+    if found and not exploratory:
+        raise ValueError(
+            f"{new_run.name} and {base_run.name} are not comparable: {'; '.join(found)}. "
+            "Use --exploratory (exploratory=True) to compare them without a significance claim"
+        )
     new_map = {k: float(r.success) for k, r in new_run.by_key.items()}
     base_map = {k: float(r.success) for k, r in base_run.by_key.items()}
     dropped = len(matched) - len(_complete_keys(new_map, base_map, unit_mode))
@@ -210,33 +265,21 @@ def compare_runs(
     comparison = compare_arms(
         new_map,
         base_map,
-        label=label or f"{new_run.name} vs {base_run.name}",
+        label=f"{new_run.name} vs {base_run.name}",
         new_name=new_run.name,
         base_name=base_run.name,
         unit_mode=unit_mode,
         draws=draws,
-        seed=seed,
     )
-    return replace(comparison, n_dropped=dropped)
-
-
-def holm_report(comparisons: list[PairComparison], alpha: float = 0.05) -> tuple[list[bool], list[str]]:
-    """Apply Holm step-down correction to a family of `PairComparison`s and return formatted lines."""
-    flags = holm([c.p_value for c in comparisons], alpha=alpha)
-    lines = [c.format_line(significant=sig) for c, sig in zip(comparisons, flags, strict=True)]
-    return flags, lines
+    return replace(comparison, n_dropped=dropped, exploratory=tuple(found) if exploratory else None)
 
 
 def offline_asm_eval(
     planner_run: Run,
     policy_run: Run,
     asm: TwoModelASM,
-    *,
-    energy_lambda: float = 0.0,
-    energy_planner_kj: float = ENERGY_PLANNER_KJ,
-    energy_vla_kj: float = ENERGY_VLA_KJ,
 ) -> dict[str, Any]:
-    """Score a trained TwoModelASM offline on paired planner & policy Runs (optional Lagrangian energy weight)."""
+    """Score a trained TwoModelASM offline on paired planner & policy Runs."""
     keys = matched_keys(planner_run.by_key, policy_run.by_key, same_instruction=True)
     planner_out: dict[tuple[str, int], float] = {}
     policy_out: dict[tuple[str, int], float] = {}
@@ -245,14 +288,7 @@ def offline_asm_eval(
     choices: dict[tuple[str, int], str] = {}
     for k in keys:
         pr, vr = planner_run.by_key[k], policy_run.by_key[k]
-        decision = asm.decide(
-            pr.controller,
-            k[0],
-            instruction=pr.instruction,
-            energy_lambda=energy_lambda,
-            energy_planner_kj=energy_planner_kj,
-            energy_vla_kj=energy_vla_kj,
-        )
+        decision = asm.decide(first_look(pr.controller), k[0], pr.instruction)
         choice = str(decision["choice"])
         choices[k] = choice
         yp, yv = float(pr.success), float(vr.success)
@@ -261,7 +297,6 @@ def offline_asm_eval(
         asm_out[k] = yp if choice == "planner" else yv
         oracle_out[k] = max(yp, yv)
     planner_share = float(np.mean([c == "planner" for c in choices.values()]))
-    est_kj = planner_share * energy_planner_kj + (1.0 - planner_share) * energy_vla_kj
     return {
         "n_episodes": len(keys),
         "planner_rate": float(np.mean(list(planner_out.values()))),
@@ -269,39 +304,6 @@ def offline_asm_eval(
         "asm_rate": float(np.mean(list(asm_out.values()))),
         "oracle_rate": float(np.mean(list(oracle_out.values()))),
         "planner_share": planner_share,
-        "energy_lambda": float(energy_lambda),
-        "estimated_kj": est_kj,
         "outcomes": {"planner": planner_out, "policy": policy_out, "asm": asm_out, "oracle": oracle_out},
         "choices": choices,
     }
-
-
-def offline_energy_pareto(
-    planner_run: Run,
-    policy_run: Run,
-    asm: TwoModelASM,
-    *,
-    lambdas: Sequence[float] = (0.0, 0.005, 0.01, 0.02, 0.035, 0.05, 0.075, 0.1, 0.15),
-    energy_planner_kj: float = ENERGY_PLANNER_KJ,
-    energy_vla_kj: float = ENERGY_VLA_KJ,
-) -> list[dict[str, float]]:
-    """Sweep Lagrangian energy weight `lambda` to trace the accuracy-vs-energy Pareto frontier."""
-    curve: list[dict[str, float]] = []
-    for lam in lambdas:
-        res = offline_asm_eval(
-            planner_run,
-            policy_run,
-            asm,
-            energy_lambda=float(lam),
-            energy_planner_kj=energy_planner_kj,
-            energy_vla_kj=energy_vla_kj,
-        )
-        curve.append(
-            {
-                "lambda": float(lam),
-                "asm_rate": res["asm_rate"],
-                "planner_share": res["planner_share"],
-                "estimated_kj": res["estimated_kj"],
-            }
-        )
-    return curve

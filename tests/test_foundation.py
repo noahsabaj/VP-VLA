@@ -1,9 +1,11 @@
-"""Tests for vpvla v2 foundation: scenes, noise, instructions, config, schema, and timing."""
+"""Tests of the foundation: scenes, noise, instructions, machine file, schema, and timing."""
 
 from __future__ import annotations
 
 import json
+import re
 import subprocess
+from dataclasses import fields, replace
 from fnmatch import fnmatchcase
 from pathlib import Path
 from types import SimpleNamespace
@@ -11,19 +13,13 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from vpvla.config import (
-    DEFAULT_VPVLA_CKPT,
-    REPO_ROOT,
-    EvalConfig,
-    LayoutConfig,
-    MachineConfig,
-    NoiseConfig,
-    PlannerConfig,
-    PolicyConfig,
-    _load_structured_file,
-    checkpoint_sidecar,
-)
-from vpvla.files import atomic_write
+try:
+    import tomllib
+except ImportError:  # Python 3.10, where pytest brings it
+    import tomli as tomllib
+
+from vpvla.codec import SpecError
+from vpvla.machine import Machine
 from vpvla.scenes import (
     CONTROL_SETS,
     CUSTOM_TASKS,
@@ -38,23 +34,14 @@ from vpvla.scenes import (
     get_task,
     instruction_for,
     random_layout,
-    subtask_instruction,
     suite_tasks,
     sweep_level,
 )
 from vpvla.scenes.instructions import SIMPLER_TASKS
 from vpvla.scenes.specs import CAMERA_XY, NEARER_BY, SIZES, apart
-from vpvla.schema import (
-    EpisodeRecord,
-    RunManifest,
-    append_episode,
-    load_episodes,
-    make_episode_key,
-    read_manifest,
-    task_from_episode_key,
-    write_manifest,
-)
+from vpvla.schema import EpisodeRecord, append_episode, load_episodes, make_episode_key, task_from_episode_key
 from vpvla.sim.timing import ModelMeter
+from vpvla.store import REPO_ROOT
 
 
 def test_task_registry_completeness() -> None:
@@ -70,6 +57,9 @@ def test_task_registry_completeness() -> None:
     assert eggplant.scene_type == "sink"
     assert eggplant.robot == "widowx_sink_camera_setup"
     assert eggplant.overlay == "bridge_sink.png"
+    # Where the robot stands in SimplerEnv's own scenes
+    stands = {(t.scene_type, t.robot_init_xy) for t in TASKS.values()}
+    assert stands == {("table", (0.147, 0.028)), ("sink", (0.127, 0.06))}
 
     three = get_task("NovelThreeStep-v0")
     assert three.default_steps == 360
@@ -156,187 +146,107 @@ def test_instructions_and_noise_determinism() -> None:
         assert instruction_for(s, "PutSpoonOnTableClothInScene-v0") is not None
     assert instruction_for("default", "PutSpoonOnTableClothInScene-v0") is None
     assert instruction_for("blank", "PutCarrotOnPlateInScene-v0") == ""
-    assert subtask_instruction("orig", ["sub 1"], 0, from_vlm=True) == "sub 1"
-    assert subtask_instruction("orig", ["sub 1"], 0, from_vlm=False) == "orig"
 
-    dn1, dn2 = DepthNoise("harsh", seed=0), DepthNoise("harsh", seed=0)
-    dn1.new_episode("PutSpoonOnTableClothInScene-v0/e16/0")
-    dn2.new_episode("PutSpoonOnTableClothInScene-v0/e16/0")
+    dn1, dn2 = (DepthNoise("harsh", "PutSpoonOnTableClothInScene-v0/e16/0") for _ in range(2))
     np.testing.assert_allclose(dn1.pose_error, dn2.pose_error)
     assert np.allclose(dn1.pose_error[:3, :3] @ dn1.pose_error[:3, :3].T, np.eye(3), atol=1e-12)
     depth = np.full((16, 16), 0.7, dtype=np.float64)
     np.testing.assert_allclose(dn1.apply(depth), dn2.apply(depth))
+    assert not np.allclose(dn1.pose_error, DepthNoise("harsh", "PutSpoonOnTableClothInScene-v0/e16/1").pose_error)
+    # The key of an episode seeds its noise as in the recorded runs.
+    np.testing.assert_allclose(dn1.pose_error[:3, 3], [0.00991015, -0.01176829, -0.00571648], atol=1e-8)
     assert sweep_level(0.5) in DepthNoise.LEVELS
 
-    rn1, rn2 = RGBNoise("realistic", seed=0), RGBNoise("realistic", seed=0)
-    rn1.new_episode("ep/0")
-    rn2.new_episode("ep/0")
+    rn1, rn2 = RGBNoise("realistic", "ep/0"), RGBNoise("realistic", "ep/0")
     img = np.full((16, 16, 3), 120, dtype=np.uint8)
     np.testing.assert_array_equal(rn1.apply(img), rn2.apply(img))
+    np.testing.assert_allclose(rn1.gain, [0.99133652, 0.98651197, 0.95457363], atol=1e-8)
+    assert RGBNoise("none", "ep/0").apply(img) is img
 
 
-def test_eval_config_validation_and_serialization(tmp_path) -> None:
-    cfg = EvalConfig(
-        name="demo_run",
-        controller="planner",
-        suite="novel",
-        layouts=LayoutConfig.parse("iid18", episodes=12),
-        noise=NoiseConfig(depth="harsh", rgb="same", seed=0),
-        planner=PlannerConfig(task_source="vlm"),
+def test_machine_file_variables_and_defaults(tmp_path) -> None:
+    file = tmp_path / "machine.json"
+    text = {"conda_envs_root": "/opt/envs", "runs_dir": "/data/runs", "store": "~/derived", "off_limits_gpus": [2, 3]}
+    file.write_text(json.dumps(text))
+    machine = Machine.load(file, env={"SIMPLER_PYTHON": "/custom/python", "SIMPLERENV_PATH": "~/sim"})
+    pythons = {role: str(machine.python(role)) for role in ("simpler", "starvla", "sam31", "vlm", "mimic")}
+    assert pythons == {
+        "simpler": "/custom/python",
+        "starvla": "/opt/envs/starVLA/bin/python",
+        "sam31": "/opt/envs/sam31/bin/python",
+        "vlm": "/opt/envs/sam3/bin/python",
+        "mimic": "/opt/envs/mimic/bin/python",
+    }
+    home = Path.home()
+    assert (machine.simplerenv_path, machine.store) == (home / "sim", home / "derived")
+    assert machine.runs_dir == Path("/data/runs")
+    # A variable wins over the file, except an empty one, which means unset. So the file still protects its GPUs.
+    assert machine.off_limits_gpus == Machine.load(file, env={"OFF_LIMITS_GPUS": ""}).off_limits_gpus == (2, 3)
+    assert Machine.load(file, env={"OFF_LIMITS_GPUS": "0, 1"}).off_limits_gpus == (0, 1)
+    assert Machine.load(env={"VPVLA_MACHINE_CONFIG": str(file)}).runs_dir == Path("/data/runs")
+    assert Machine.load(env={}) == Machine()
+    assert (Machine().hf_home, Machine().store) == (home / ".cache/huggingface", home / ".cache/vpvla")
+    # The lab keeps every cache off its small home disk with this variable. An explicit setting still wins.
+    cache = {"XDG_CACHE_HOME": "/big/cache"}
+    assert Machine.load(env=cache) == Machine(hf_home=Path("/big/cache/huggingface"), store=Path("/big/cache/vpvla"))
+    assert Machine.load(file, env=cache).store == home / "derived"
+    assert Machine.load(env={**cache, "HF_HOME": "/hf", "VPVLA_STORE": "/s"}) == Machine(
+        hf_home=Path("/hf"), store=Path("/s")
     )
-    cfg.validate()
-    assert cfg.noise.resolved_rgb == "harsh"
-    assert cfg.needs_planner_sam()
-    assert cfg.needs_planner_vlm()
-    assert not cfg.needs_policy_server()
-
-    p = tmp_path / "run.json"
-    p.write_text(json.dumps(cfg.to_dict()), encoding="utf-8")
-    loaded = EvalConfig.load(p)
-    assert loaded.to_dict() == cfg.to_dict()
-
-    # Invalid combos fail up front
-    with pytest.raises(ValueError, match="requires iidN"):
-        EvalConfig(name="bad", suite="novel", layouts=LayoutConfig.parse("paper")).validate()
-    with pytest.raises(ValueError, match="selector_path"):
-        EvalConfig(name="bad", controller="selector").validate()
-    with pytest.raises(ValueError, match="takeover_steps"):
-        EvalConfig(name="bad", controller="takeover").validate()
-    with pytest.raises(ValueError, match="mimic"):
-        EvalConfig(
-            name="bad",
-            controller="vla",
-            policy=PolicyConfig(kind="mimic", action_instruction="subtask"),
-        ).validate()
 
 
-def test_machine_config_resolution(tmp_path) -> None:
-    cfg_file = tmp_path / "machine.json"
-    cfg_file.write_text(
-        json.dumps({"conda_envs_root": "/opt/conda/envs", "runs_dir": "/data/runs", "off_limits_gpus": [2, 3]}),
-        encoding="utf-8",
+def test_every_machine_setting_has_a_variable(tmp_path) -> None:
+    """scripts/gpu0.sh and the profile of the lab set these names."""
+    names = {
+        **{f"{role}_python": f"{role}_python".upper() for role in ("simpler", "starvla", "sam31", "vlm", "mimic")},
+        **{n: n.upper() for n in ("conda_envs_root", "simplerenv_path", "mimic_checkpoints", "sam31_checkpoint")},
+        **{n: n.upper() for n in ("hf_home", "runs_dir", "off_limits_gpus")},
+        **{n: f"VPVLA_{n.upper()}" for n in ("output_root", "depth_bank", "store")},
+    }
+    assert names.keys() == {field.name for field in fields(Machine)}
+    for name, variable in names.items():
+        value = "7" if name == "off_limits_gpus" else "/set/here"
+        machine = Machine.load(env={variable: value})
+        assert machine == replace(Machine(), **{name: (7,) if name == "off_limits_gpus" else Path(value)}), name
+    code = "".join(file.read_text() for file in (REPO_ROOT / "vpvla").rglob("*.py"))
+    for name in names:  # the interpreters are read by their role
+        assert name.endswith("_python") or re.search(rf"(?:machine|self|\.load\(\S+\))\.{name}\b", code), name
+    # A relative path belongs to the checkout, wherever the command runs.
+    file = tmp_path / "machine.json"
+    file.write_text(json.dumps({"runs_dir": "out"}))
+    assert Machine.load(file, env={"SIMPLERENV_PATH": "sim"}) == Machine(
+        runs_dir=REPO_ROOT / "out", simplerenv_path=REPO_ROOT / "sim"
     )
-    m = MachineConfig.resolve(config_file=cfg_file, env={"SIMPLER_PYTHON": "/custom/simpler/python"})
-    assert m.simpler_python == "/custom/simpler/python"
-    assert m.starvla_python.replace("\\", "/") == "/opt/conda/envs/starVLA/bin/python"
-    assert m.runs_dir == "/data/runs"
-    assert m.off_limits_gpus == [2, 3]
-    # An empty variable means unset, so the file still protects its GPUs.
-    assert MachineConfig.resolve(cfg_file, env={"OFF_LIMITS_GPUS": ""}).off_limits_gpus == [2, 3]
-    assert MachineConfig.resolve(cfg_file, env={"OFF_LIMITS_GPUS": "0, 1"}).off_limits_gpus == [0, 1]
-
-
-@pytest.mark.parametrize(("value", "expected"), [("1, 2", [1, 2]), (0, [0]), ([], []), ("", []), (None, [])])
-def test_off_limits_gpus_from_the_machine_file(tmp_path, value, expected) -> None:
-    path = tmp_path / "machine.json"
-    path.write_text(json.dumps({"off_limits_gpus": value}))
-    assert MachineConfig.resolve(path, env={}).off_limits_gpus == expected
-
-
-def test_machine_file_rejects_typos_and_expands_home(tmp_path) -> None:
-    path = tmp_path / "machine.json"
-    for key in ("off_limit_gpus", "SIMPLER_PYTHON"):
-        path.write_text(json.dumps({key: [1]}))
-        with pytest.raises(ValueError, match=key):
-            MachineConfig.resolve(path, env={})
-    path.write_text(json.dumps({"off_limits_gpus": ["one"]}))
-    with pytest.raises(ValueError, match="off_limits_gpus must be"):
-        MachineConfig.resolve(path, env={})
-    path.write_text(json.dumps({"runs_dir": "~/runs", "sam3_python": "~/sam3/python"}))
-    machine = MachineConfig.resolve(path, env={"SIMPLERENV_PATH": "~/sim"})
-    home = str(Path.home())
-    assert (machine.runs_dir, machine.simplerenv_path) == (f"{home}/runs", f"{home}/sim")
-    assert machine.vlm_python == f"{home}/sam3/python"
-
-
-def test_default_checkpoint_precedence(tmp_path) -> None:
-    path = tmp_path / "machine.json"
-    path.write_text(json.dumps({"default_ckpt": "/file.pt"}))
-    assert MachineConfig.resolve(path, env={"CKPT": "/env.pt"}).default_ckpt == "/env.pt"
-    assert MachineConfig.resolve(path, env={}).default_ckpt == "/file.pt"
-    machine = MachineConfig.resolve(env={})
-    assert machine.default_ckpt == DEFAULT_VPVLA_CKPT
-    cfg = EvalConfig(name="v", controller="vla")
-    assert cfg.checkpoint(machine) == Path(DEFAULT_VPVLA_CKPT)
-    cfg.policy.ckpt_path = "weights/a.pt"
-    assert cfg.checkpoint(machine) == REPO_ROOT / "weights/a.pt"
-
-
-def test_checkpoint_sidecar_prefers_the_run_folder(tmp_path) -> None:
-    ckpt = tmp_path / "checkpoints/a.pt"
-    ckpt.parent.mkdir()
-    assert checkpoint_sidecar(ckpt, "config.yaml") is None
-    beside = ckpt.parent / "config.yaml"
-    beside.touch()
-    assert checkpoint_sidecar(ckpt, "config.yaml") == beside
-    (tmp_path / "config.yaml").touch()
-    assert checkpoint_sidecar(ckpt, "config.yaml") == tmp_path / "config.yaml"
 
 
 @pytest.mark.parametrize(
-    ("options", "message"),
+    ("text", "message"),
     [
-        ({"kind": "mimic", "ckpt_path": "/a.pt"}, "ckpt_path"),
-        ({"kind": "mimic", "action_stride": 4}, "action_stride"),
-        ({"mimic_execute": 4}, "mimic_"),
-        ({"mimic_action_steps": 4}, "mimic_"),
-        ({"mimic_compile": True}, "mimic_"),
-        ({"mimic_visual_prompts": True}, "mimic_"),
-        ({"policy_extra_args": ["--ckpt_path=/b.pt"]}, "ckpt_path"),
-        ({"policy_extra_args": ["--ckpt", "/b.pt"]}, "ckpt_path"),
+        ('{"off_limit_gpus": [1]}', "There is no off_limit_gpus. Did you mean off_limits_gpus?"),
+        ('{"SIMPLER_PYTHON": "/p"}', "There is no SIMPLER_PYTHON. "),
+        ('{"off_limits_gpus": ["one"]}', 'off_limits_gpus[0] must be a whole number, not "one"'),
+        ('{"off_limits_gpus": 0}', "off_limits_gpus must be a list, not 0"),
+        ('{"runs_dir": "/a", "runs_dir": "/b"}', "runs_dir is given twice"),
+        ("runs_dir: /a", "is not a valid JSON file"),
     ],
 )
-def test_policy_options_that_the_server_would_ignore_are_rejected(options, message) -> None:
-    with pytest.raises(ValueError, match=message):
-        EvalConfig(name="x", controller="vla", policy=PolicyConfig(**options)).validate()
-    extra = PolicyConfig(kind="mimic", mimic_execute=4, policy_extra_args=["--action-model", "/b.pt"])
-    EvalConfig(name="x", controller="vla", policy=extra).validate()
+def test_a_wrong_machine_file_stops_the_launch(tmp_path, text, message) -> None:
+    file = tmp_path / "machine.json"
+    file.write_text(text)
+    with pytest.raises(SpecError, match=re.escape(message)) as error:
+        Machine.load(file, env={})
+    assert str(file) in str(error.value)
 
 
-@pytest.mark.parametrize(
-    "option",
-    [
-        {"selector_path": "/nope"},
-        {"energy_lambda": 5.0},
-        {"escalate_on_failure": True},
-        {"escalate_margin": 0.5},
-        {"vla_confidence_probe": True},
-    ],
-)
-def test_selector_options_need_the_selector(option) -> None:
-    with pytest.raises(ValueError, match=next(iter(option))):
-        EvalConfig(name="x", controller="planner", **option).validate()
-    EvalConfig(name="x", controller="selector", **{"selector_path": "asm.json", **option}).validate()
+def test_an_off_limits_gpu_is_refused() -> None:
+    machine = Machine(off_limits_gpus=(1,))
+    machine.check_gpu(0)
+    for gpu in (1, -1):
+        with pytest.raises(SpecError, match=f"GPU {gpu} is unavailable or off limits"):
+            machine.check_gpu(gpu)
 
 
-def test_ignored_depth_completion_and_empty_tasks_are_rejected() -> None:
-    planner = PlannerConfig(target_source="sim", depth_completion="monocular")
-    with pytest.raises(ValueError, match="depth_completion"):
-        EvalConfig(name="x", planner=planner).validate()
-    empty = EvalConfig.from_dict({"name": "x", "tasks": []})
-    assert empty.resolved_tasks() == []
-    with pytest.raises(ValueError, match="tasks is empty"):
-        empty.validate()
-
-
-def test_episode_count_cannot_repeat_fixed_layouts() -> None:
-    spoon, harder = "PutSpoonOnTableClothInScene-v0", "CarrotOnNearPlate-v0"
-    limit = get_task(harder).fixed_episodes
-    for task, layouts, most in ((spoon, "paper", 24), (harder, "paper", limit), (spoon, "heldout", 48)):
-        LayoutConfig.parse(layouts, most).validate([task])
-        with pytest.raises(ValueError, match=f"{task}' has only {most} distinct"):
-            LayoutConfig.parse(layouts, most + 1).validate([task])
-    LayoutConfig.parse("iid16", 100).validate([spoon])
-
-
-def test_schema_manifest_episodes_and_resume(tmp_path) -> None:
-    run_dir = tmp_path / "my_run"
-    manifest = RunManifest(run_name="my_run", config={"controller": "planner"}, git_commit="abc1234")
-    write_manifest(run_dir, manifest)
-    assert read_manifest(run_dir).run_name == "my_run"
-    archived = {**manifest.to_dict(), "server_metadata": {}}
-    assert RunManifest.from_dict(archived) == manifest
-
+def test_episodes_are_written_once(tmp_path) -> None:
     rec0 = EpisodeRecord(
         episode_key=make_episode_key("PutSpoonOnTableClothInScene-v0", 16, True, 0),
         task="PutSpoonOnTableClothInScene-v0",
@@ -350,22 +260,21 @@ def test_schema_manifest_episodes_and_resume(tmp_path) -> None:
         controller={"mode": "planner", "failure": None},
     )
     assert task_from_episode_key(rec0.episode_key) == rec0.task == task_from_episode_key(rec0.task)
-    append_episode(run_dir, rec0)
-    assert load_episodes(run_dir)[0].success is True
+    append_episode(tmp_path, rec0)
+    assert load_episodes(tmp_path)[0].success is True
+
+    # A record after one that a full disk cut starts on a line of its own.
+    with (tmp_path / "episodes.jsonl").open("a") as out:
+        out.write('{"episode_key": "x')
+    append_episode(tmp_path, rec0)
+    lines = (tmp_path / "episodes.jsonl").read_text().splitlines()
+    assert len(lines) == 3 and lines[0] == lines[2]
+    (tmp_path / "episodes.jsonl").write_text(lines[0] + "\n")
 
     # Duplicate episode detection
-    append_episode(run_dir, rec0)
+    append_episode(tmp_path, rec0)
     with pytest.raises(ValueError, match="duplicate record"):
-        load_episodes(run_dir)
-
-
-def test_atomic_write_replaces_text_and_bytes(tmp_path) -> None:
-    path = tmp_path / "state.json"
-    atomic_write(path, "é\n")
-    assert path.read_bytes() == "é\n".encode()
-    atomic_write(path, b"\x00\x01")
-    assert path.read_bytes() == b"\x00\x01"
-    assert list(tmp_path.iterdir()) == [path]
+        load_episodes(tmp_path)
 
 
 def test_model_meter(monkeypatch) -> None:
@@ -385,8 +294,8 @@ def test_model_meter(monkeypatch) -> None:
 
 
 def test_only_the_two_python_packages_are_installed() -> None:
-    project = _load_structured_file(REPO_ROOT / "pyproject.toml")
-    assert "pyyaml" in project["project"]["dependencies"]  # finetune reads its accelerate config without any extra
+    project = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text())
+    assert "omegaconf" in project["project"]["dependencies"]  # both launchers read the config.yaml of a checkpoint
     config = project["tool"]["setuptools"]
     find = config["packages"]["find"]
     # setuptools treats every folder as a namespace package and compares its dotted name with these patterns.

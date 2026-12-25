@@ -1,29 +1,11 @@
-"""Training utilities: dotlist normalization, parameter groups, freezing, and checkpoint loading."""
+"""Training utilities: parameter groups, freezing, and checkpoint loading."""
 
 from __future__ import annotations
 
 import torch
 import torch.distributed as dist
 
-
-def normalize_dotlist_args(args):
-    """Convert ['--x.y', 'val'] and ['--flag'] to ['x.y=val', 'flag=true']."""
-    normalized, skip = [], False
-    for i, arg in enumerate(args):
-        if skip:
-            skip = False
-            continue
-        if not arg.startswith("--"):
-            continue
-        key = arg.lstrip("-")
-        if "=" in key:
-            normalized.append(key)
-        elif i + 1 < len(args) and not args[i + 1].startswith("--"):
-            normalized.append(f"{key}={args[i + 1]}")
-            skip = True
-        else:
-            normalized.append(f"{key}=true")
-    return normalized
+IGNORE_INDEX = -100  # the label that the Hugging Face language-model loss skips
 
 
 def is_main_process() -> bool:
@@ -87,23 +69,9 @@ class TrainerUtils:
         print(f"# Parameters (in millions): {total / 1e6:.3f} Total, {trainable / 1e6:.3f} Trainable")
 
     @staticmethod
-    def load_pretrained_backbones(model, checkpoint_path=None, reload_modules=None):
-        """Load a whole checkpoint, or only the comma-separated `reload_modules`. Every named weight must exist."""
-        if not checkpoint_path:
-            return model
+    def load_pretrained_backbones(model, checkpoint_path):
+        """Take every weight from a checkpoint, which must have the same ones as the model."""
         if is_main_process():
             print(f"Loading checkpoint: {checkpoint_path}")
-        checkpoint = torch.load(checkpoint_path, map_location="cpu", mmap=True)
-
-        paths = _module_paths(reload_modules)
-        for path in paths:
-            module, prefix = _resolve_submodule(model, path), path + "."
-            weights = {k[len(prefix) :]: v for k, v in checkpoint.items() if k.startswith(prefix)}
-            if not weights:
-                raise ValueError(f"Checkpoint {checkpoint_path} has no parameters for module {path!r}")
-            module.load_state_dict(weights, strict=True)
-        if not paths:
-            model.load_state_dict(checkpoint, strict=True)
-        if is_main_process():
-            print(f"Loaded parameters: {', '.join(paths) or '<full_model>'}")
+        model.load_state_dict(torch.load(checkpoint_path, map_location="cpu", mmap=True), strict=True)
         return model

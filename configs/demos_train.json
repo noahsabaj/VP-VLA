@@ -1,0 +1,16 @@
+{
+  "name": "demos_train",
+  "controller": {
+    "kind": "Planner",
+    "plan": "rule"
+  },
+  "tasks": [
+    "harder"
+  ],
+  "layouts": {
+    "kind": "IidLayouts",
+    "seed": 11,
+    "episodes": 100
+  },
+  "record_demos": true
+}

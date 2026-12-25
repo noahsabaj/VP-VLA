@@ -1,158 +1,76 @@
-"""mimic-video Controller built on the typed Observation interface and shared MimicRpcClient.
-
-Supports both raw RGB (`mimic-0` / `mimic-P`) and optional VP-VLA visual-prompt overlays
-(`mimic-VP`, burning red/green grasp crosshair + red target bounding box via SAM 3.1 + VLM onto
-the 480x640 RGB frame before passing it to mimic-video).
-"""
+"""mimic-video: its client keeps the pictures, the chunk and the target of the episode, and its server keeps nothing."""
 
 from __future__ import annotations
 
-import uuid
+from collections import deque
+from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
 
-from vpvla.services.mimic_video import CONTROL_MODE, MimicRpcClient, scale_gripper_opening
-from vpvla.services.visual_prompts import (
-    VisualPromptOverlay,
-    apply_visual_prompt_overlay,
-    detect_visual_prompt,
-    extract_place_target,
-    extract_target_from_task,
-)
-from vpvla.services.vlm import clean_mark
+from vpvla.policy_io import finger_opening
+from vpvla.services.mimic_video import CONTROL_MODE, IMAGE_HORIZON, MimicClient
+from vpvla.spec import MimicVideo
 
-from .base import Observation, StepAction
+from .base import Episode, Frame, StepAction
 
 
+@dataclass(frozen=True)
 class MimicPolicyController:
-    """Learned world-action-model controller communicating with `vpvla.services.mimic_video`."""
+    client: MimicClient
+    settings: MimicVideo
 
-    def __init__(
-        self,
-        rpc_client: MimicRpcClient | None = None,
-        host: str = "127.0.0.1",
-        port: int = 10093,
-        *,
-        unix_socket: str | None = None,
-        use_shm: bool | None = None,
-        sam_client: Any | None = None,
-        vlm_client: Any | None = None,
-        sam_refresh_every: int = 1,
-        sam_threshold: float = 0.5,
-        sam_mask_threshold: float = 0.5,
-        sam_batch_prompts: bool = True,
-    ) -> None:
-        self.client = rpc_client or MimicRpcClient(host, port, unix_socket=unix_socket, use_shm=use_shm)
-        self.sam = sam_client
-        self.vlm = vlm_client
-        self.sam_refresh_every = max(1, int(sam_refresh_every))
-        self.sam_threshold = float(sam_threshold)
-        self.sam_mask_threshold = float(sam_mask_threshold)
-        self.sam_batch_prompts = bool(sam_batch_prompts)
+    def start(self, episode: Episode) -> MimicSession:
+        """Drive the whole episode. The policy has no way to start in the middle of one."""
+        if (mode := episode.first.robot.control_mode) != CONTROL_MODE:
+            raise ValueError(f"mimic-video requires control mode {CONTROL_MODE!r}, got {mode!r}")
+        return MimicSession(self, episode)
 
-        self.session: str | None = None
-        self.task_description = ""
-        self.chunks = 0
-        self._step_count = 0
-        self._sam_queries = 0
-        self._grasp_object = ""
-        self._place_target: str | None = None
-        self._cached_overlay: VisualPromptOverlay | None = None
-        self._vlm_queried = False
 
-    def _end_session(self) -> None:
-        if self.session is not None:
-            self.client.end_session(self.session)
-            self.session = None
+class MimicSession:
+    """The policy in one episode: the last pictures, the rest of the action chunk, and the target it steers to."""
 
-    def reset(self, episode_key: str, instruction: str) -> None:
-        self._end_session()
-        self.session = uuid.uuid4().hex
-        self.task_description = instruction
-        self.chunks = 0
-        self._step_count = 0
-        self._sam_queries = 0
-        self._grasp_object = ""
-        self._place_target = None
-        self._cached_overlay = None
-        self._vlm_queried = False
-        self.client.reset_session(self.session, instruction)
+    def __init__(self, policy: MimicPolicyController, episode: Episode) -> None:
+        self.policy, self.instruction = policy, episode.instruction
+        self.pictures: deque[np.ndarray] = deque(maxlen=IMAGE_HORIZON)
+        self.chunk: deque[tuple[np.ndarray, float]] = deque()  # hand pose and gripper command of each later step
+        self.target = episode.first.robot.ee_pose[:3]  # where the controller's own target is
+        self.steps = self.chunks = 0
 
-    def _resolve_vp_targets(self, image: np.ndarray) -> None:
-        if self._vlm_queried:
-            return
-        self._vlm_queried = True
-        if not self.task_description.strip():
-            self._grasp_object = ""
-            self._place_target = None
-            return
-        if self.vlm is not None:
-            res = self.vlm.detect_subtask(
-                reference_image=None,
-                current_image=image,
-                task_description=self.task_description,
-                current_subtask=self.task_description,
-                next_subtask=None,
-                gripper_state="OPEN",
-            )
-            self._grasp_object = clean_mark(res.get("target_object")) or ""
-            self._place_target = clean_mark(res.get("target_location"))
-        if not self._grasp_object:
-            self._grasp_object = extract_target_from_task(self.task_description)
-        if self._place_target is None:
-            self._place_target = extract_place_target(self.task_description)
+    def step(self, frame: Frame) -> StepAction:
+        self.steps += 1
+        self.pictures.append(frame.rgb)
+        position, quaternion = frame.robot.ee_pose[:3], frame.robot.ee_pose[3:]
+        if not self.chunk:
+            opening, execute = finger_opening(frame.robot.finger_mean), self.policy.settings.execute
+            pictures = np.stack(self.pictures)
+            targets, grips = self.policy.client.infer(pictures, position, quaternion, opening, self.instruction)
+            if len(targets) < execute:
+                raise ValueError(f"execute is {execute}, but a chunk has {len(targets)} actions")
+            self.chunk.extend(list(zip(targets, (2.0 * grips - 1.0).tolist(), strict=True))[:execute])
+            self.chunks += 1
+        target, grip = self.chunk.popleft()
+        move, turn, self.target = steer(target, position, quaternion, self.target)
+        return StepAction(move, turn, grip)
 
-    def _maybe_overlay_vp(self, image: np.ndarray) -> np.ndarray:
-        if self.sam is None:
-            return image
-        self._resolve_vp_targets(image)
-        if not self._grasp_object:
-            return image
-        if self._cached_overlay is None or (self._step_count % self.sam_refresh_every == 0):
-            self._cached_overlay = detect_visual_prompt(
-                self.sam,
-                image,
-                self._grasp_object,
-                self._place_target,
-                threshold=self.sam_threshold,
-                mask_threshold=self.sam_mask_threshold,
-                batch_prompts=self.sam_batch_prompts,
-            )
-            self._sam_queries += 1
-        return apply_visual_prompt_overlay(image, self._cached_overlay)
+    def result(self) -> dict[str, Any]:
+        return {"driver": "mimic", "move": None, "first_step": 0, "steps": self.steps, "chunks": self.chunks}
 
-    def step(self, obs: Observation) -> StepAction:
-        if obs.robot.control_mode and obs.robot.control_mode != CONTROL_MODE:
-            raise ValueError(f"mimic-video requires control mode {CONTROL_MODE!r}, got {obs.robot.control_mode!r}")
-        if self.session is None or obs.instruction != self.task_description:
-            self.reset("", obs.instruction)
-        assert self.session is not None
 
-        rgb = self._maybe_overlay_vp(obs.rgb)
-        self._step_count += 1
+def steer(
+    target: np.ndarray, position: np.ndarray, quaternion: np.ndarray, previous: np.ndarray
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Motion of the controller's own target from `previous` to `target`, and its new position.
 
-        ee_p = obs.robot.ee_pose[:3]
-        ee_q = obs.robot.ee_pose[3:]
-        gripper_open = scale_gripper_opening(obs.robot.finger_mean)
-        answer = self.client.step_session(self.session, rgb, self.task_description, ee_p, ee_q, gripper_open)
-        self.chunks += int(bool(answer.get("new_chunk", False)))
+    The arithmetic and its precision are mimic-video's.
+    """
+    from scipy.spatial.transform import Rotation
 
-        world_vec = np.asarray(answer["world_vector"], dtype=np.float64).reshape(3)
-        rot_ax = np.asarray(answer["rot_axangle"], dtype=np.float64).reshape(3)
-        grip = float(np.asarray(answer["gripper"]).reshape(-1)[0])
-        terminate = bool(np.asarray(answer["terminate_episode"]).reshape(-1)[0] > 0)
-        return StepAction(world_vector=world_vec, rot_axangle=rot_ax, gripper=grip, terminate=terminate)
-
-    def stats(self) -> dict[str, int]:
-        """Query counts since the last reset."""
-        return {"chunks": self.chunks, "sam_queries": self._sam_queries}
-
-    def finish_episode(self, success: bool, info: dict[str, Any]) -> dict[str, Any]:
-        self._end_session()
-        return {
-            "mode": "vla",
-            "policy": "mimic_vp" if self.sam is not None else "mimic_video",
-            "visual_prompts": self.sam is not None,
-            **self.stats(),
-        }
+    measured = Rotation.from_quat(quaternion, scalar_first=True).as_matrix().astype(np.float32)
+    turn = Rotation.from_matrix(target[:3, :3] @ measured.T).as_rotvec().astype(np.float32) / np.float32(np.pi / 2)
+    if (norm := np.linalg.norm(turn)) > 1.0:
+        turn /= norm
+    applied = Rotation.from_rotvec(np.float32(np.pi / 2) * turn).as_matrix()
+    here = np.asarray(position, dtype=np.float32)
+    move = target[:3, 3] - applied @ previous + (applied - np.eye(3, dtype=np.float32)) @ here
+    return np.asarray(move, np.float64), np.asarray(turn, np.float64), applied @ previous + here + move - applied @ here

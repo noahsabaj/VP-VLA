@@ -1,8 +1,4 @@
-"""Sim worker entry point launched inside `SIMPLER_PYTHON` by `EvalOrchestrator`.
-
-Reads a single JSON job specification (EvalConfig + ServerEndpoints + assigned (task, episode_id)
-work items), builds the typed Controller, and evaluates each episode through `SimplerAdapter`.
-"""
+"""Runs some episodes of an evaluation in the simulator's environment. The launcher starts one or more workers."""
 
 from __future__ import annotations
 
@@ -10,248 +6,95 @@ import argparse
 import json
 from collections import defaultdict
 from pathlib import Path
-from typing import Any
 
-from vpvla.config import EvalConfig, MachineConfig
-from vpvla.controllers import (
-    Controller,
-    MimicPolicyController,
-    MotionExecutor,
-    MPlibPlanner,
-    ObjectLocalizer,
-    PickAndPlaceController,
-    RuleTaskPlanner,
-    SelectorController,
-    TakeoverController,
-    TwoModelASM,
-    VlmTaskPlanner,
-    VpMarksTaskPlanner,
-    VpvlaPolicyController,
-)
-from vpvla.scenes import DepthNoise, MissingDepth, RGBNoise
+from vpvla.codec import load
+from vpvla.controllers.base import Controller
+from vpvla.controllers.mimic_policy import MimicPolicyController
+from vpvla.controllers.motion import MPlibPlanner, RobotSpheres
+from vpvla.controllers.perception import ObjectLocalizer
+from vpvla.controllers.planner import PickAndPlaceController
+from vpvla.controllers.selector import SelectorController, TwoModelASM
+from vpvla.controllers.task_planners import RuleTaskPlanner, VlmTaskPlanner
+from vpvla.controllers.vpvla_policy import VpvlaPolicyController
+from vpvla.policy_io import ActionRange
+from vpvla.processes import exit_with_launcher
 from vpvla.services.depth import DepthClient
+from vpvla.services.mimic_video import MimicClient
+from vpvla.services.policy import PolicyClient
 from vpvla.services.sam31 import SAMClient
 from vpvla.services.vlm import VLMClient
-from vpvla.sim.adapter import SimplerAdapter, ensure_headless_env
+from vpvla.sim.adapter import SimplerAdapter
 from vpvla.sim.energy import GPUEnergy, NullController
 from vpvla.sim.evaluator import evaluate_episode
+from vpvla.spec import Idle, Manifest, MeasureEnergy, MimicVideo, Planner, VpVla
+from vpvla.training.demos import DemoRecorder
 
-from .servers import ServerEndpoints
 
+def build_controller(run: Manifest, sockets: Path) -> Controller:
+    """Connect to the model servers of a run and build its controller."""
 
-def build_controller(cfg: EvalConfig, endpoints: ServerEndpoints, machine: MachineConfig) -> Controller:
-    """Instantiate the configured Controller wired to `endpoints`."""
-    host = endpoints.host
+    def planner(settings: Planner) -> PickAndPlaceController:
+        mplib = MPlibPlanner(settings, run.simulator)
+        depth = DepthClient(sockets / "depth.sock") if settings.completion == "monocular" else None
+        localizer = ObjectLocalizer(SAMClient(sockets / "sam.sock"), depth, settings)
+        by_vlm = settings.plan == "vlm"
+        task_planner = VlmTaskPlanner(VLMClient(sockets / "vlm.sock")) if by_vlm else RuleTaskPlanner()
+        return PickAndPlaceController(mplib, RobotSpheres(mplib.planner), localizer, task_planner, settings)
 
-    def make_policy() -> Controller:
-        if cfg.policy.kind == "mimic":
-            assert endpoints.policy_port is not None
-            sam = (
-                SAMClient(
-                    host,
-                    endpoints.vp_sam_port,
-                    unix_socket=endpoints.vp_sam_socket,
-                    use_shm=cfg.use_shm,
-                )
-                if cfg.policy.mimic_visual_prompts and endpoints.vp_sam_port is not None
-                else None
-            )
-            vlm = (
-                VLMClient(
-                    host,
-                    endpoints.vp_vlm_port,
-                    unix_socket=endpoints.vp_vlm_socket,
-                    use_shm=cfg.use_shm,
-                )
-                if cfg.policy.mimic_visual_prompts and endpoints.vp_vlm_port is not None
-                else None
-            )
-            return MimicPolicyController(
-                host=host,
-                port=endpoints.policy_port,
-                unix_socket=endpoints.policy_socket,
-                use_shm=cfg.use_shm,
-                sam_client=sam,
-                vlm_client=vlm,
-                sam_refresh_every=cfg.policy.sam_refresh_every,
-                sam_batch_prompts=cfg.policy.fast,
-            )
-        assert endpoints.policy_port is not None
+    def policy(settings: VpVla | MimicVideo) -> VpvlaPolicyController | MimicPolicyController:
+        if isinstance(settings, MimicVideo):
+            return MimicPolicyController(MimicClient(sockets / "policy.sock"), settings)
         return VpvlaPolicyController(
-            policy_ckpt_path=str(cfg.checkpoint(machine)),
-            host=host,
-            port=endpoints.policy_port,
-            sam_port=endpoints.vp_sam_port,
-            vlm_port=endpoints.vp_vlm_port,
-            unix_socket=endpoints.policy_socket,
-            sam_unix_socket=endpoints.vp_sam_socket,
-            vlm_unix_socket=endpoints.vp_vlm_socket,
-            use_shm=cfg.use_shm,
-            action_stride=cfg.policy.action_stride,
-            action_aggregation=cfg.policy.action_aggregation,
-            sam_refresh_every=cfg.policy.sam_refresh_every,
-            sam_batch_prompts=cfg.policy.fast,
-            action_instruction=cfg.policy.action_instruction,
+            PolicyClient(sockets / "policy.sock"),
+            SAMClient(sockets / "sam.sock"),
+            VLMClient(sockets / "vlm.sock"),
+            ActionRange.load(run.inputs["policy_stats"].path),
+            settings,
         )
 
-    def make_planner() -> PickAndPlaceController:
-        planner = MPlibPlanner(
-            planning_time=cfg.planner.planning_time,
-            cloud_voxel=cfg.planner.cloud_voxel,
-            use_screw_precheck=cfg.planner.use_screw_precheck,
-        )
-        motion = MotionExecutor(planner=planner, planner_seed=cfg.planner.planner_seed)
-        sam = (
-            SAMClient(
-                host,
-                endpoints.planner_sam_port,
-                unix_socket=endpoints.planner_sam_socket,
-                use_shm=cfg.use_shm,
-            )
-            if cfg.planner.target_source == "camera" and endpoints.planner_sam_port is not None
-            else None
-        )
-        depth_client = (
-            DepthClient(
-                host,
-                endpoints.depth_port,
-                unix_socket=endpoints.depth_socket,
-                use_shm=cfg.use_shm,
-            )
-            if cfg.planner.depth_completion == "monocular" and endpoints.depth_port is not None
-            else None
-        )
-        localizer = ObjectLocalizer(
-            sam_client=sam,
-            target_source=cfg.planner.target_source,
-            min_score=cfg.planner.vlm_plan_min_score,
-            depth_client=depth_client,
-            target_plane=cfg.planner.depth_completion == "target_plane",
-            measure_shift=cfg.noise.missing_depth == "target_mixed_80",
-            depth_completion_threshold=cfg.planner.depth_completion_threshold,
-        )
-        if cfg.planner.task_source == "rule":
-            task_planner: Any = RuleTaskPlanner()
-        elif cfg.planner.task_source == "vlm":
-            assert endpoints.planner_vlm_port is not None
-            task_planner = VlmTaskPlanner(
-                VLMClient(
-                    host,
-                    endpoints.planner_vlm_port,
-                    unix_socket=endpoints.planner_vlm_socket,
-                    use_shm=cfg.use_shm,
-                )
-            )
-        else:
-            assert endpoints.planner_vlm_port is not None
-            task_planner = VpMarksTaskPlanner(
-                VLMClient(
-                    host,
-                    endpoints.planner_vlm_port,
-                    unix_socket=endpoints.planner_vlm_socket,
-                    use_shm=cfg.use_shm,
-                )
-            )
-
-        return PickAndPlaceController(
-            motion=motion,
-            localizer=localizer,
-            task_planner=task_planner,
-            depth_noise=DepthNoise(cfg.noise.depth, cfg.noise.seed),
-            missing_depth=MissingDepth(cfg.noise.missing_depth, cfg.noise.seed),
-            second_view=cfg.planner.depth_completion if cfg.planner.depth_completion.startswith("second_") else "none",
-            pregrasp_height=cfg.planner.pregrasp_height,
-            place_height=cfg.planner.place_height,
-            retry_perturb_m=cfg.planner.retry_perturb_m,
-            retry_lower_z_m=cfg.planner.retry_lower_z_m,
-        )
-
-    if cfg.controller == "vla":
-        return make_policy()
-    if cfg.controller == "planner":
-        return make_planner()
-    if cfg.controller == "null":
+    chosen = run.spec.controller
+    if isinstance(chosen, Planner):
+        return planner(chosen)
+    if isinstance(chosen, VpVla | MimicVideo):
+        return policy(chosen)
+    if isinstance(chosen, Idle):
         return NullController()
-    if cfg.controller == "selector":
-        assert cfg.selector_path is not None
-        return SelectorController(
-            make_planner(),
-            make_policy(),
-            TwoModelASM.load(cfg.selector_path),
-            handoff_first_look=cfg.policy.handoff_first_look,
-            energy_lambda=cfg.energy_lambda,
-            escalate_on_failure=cfg.escalate_on_failure,
-            escalate_margin=cfg.escalate_margin,
-            per_subtask_routing=cfg.per_subtask_routing,
-            subtask_prompt=cfg.subtask_prompt,
-            subtask_vla_max_steps=cfg.subtask_vla_max_steps,
-            vla_confidence_probe=cfg.vla_confidence_probe,
-        )
-    if cfg.controller == "takeover":
-        assert cfg.takeover_steps is not None
-        return TakeoverController(make_policy(), make_planner(), cfg.takeover_steps, seed=cfg.planner.planner_seed)
-    raise ValueError(f"Unsupported controller {cfg.controller!r}")
+    asm = TwoModelASM.load(run.inputs["selector"].path)
+    return SelectorController(planner(chosen.planner), policy(chosen.policy), asm, chosen)
 
 
-def run_worker_job(job: dict[str, Any]) -> list[bool]:
-    """Run all (task, episode_id) work items in one worker job payload."""
-    ensure_headless_env()
-    cfg = EvalConfig.from_dict(job["config"])
-    endpoints = ServerEndpoints.from_dict(job["endpoints"])
-    machine = MachineConfig(**job["machine"])
-    run_dir = Path(job["run_dir"])
-    items: list[list[Any]] = job["items"]
-
-    controller = build_controller(cfg, endpoints, machine)
-    rgb_noise = RGBNoise(cfg.noise.resolved_rgb, cfg.noise.seed)
-    demo_recorder = None
-    if cfg.record_demos:
-        from vpvla.training.demos import DemoRecorder
-
-        demo_recorder = DemoRecorder(run_dir / "demos")
-
-    # Group by task so each ManiSkill2 env is constructed once per task
-    by_task: dict[str, list[int]] = defaultdict(list)
-    for task_name, ep_id in items:
-        by_task[str(task_name)].append(int(ep_id))
-
-    gpu_energy = GPUEnergy(cfg.gpu) if cfg.measure_energy else None
-    outcomes: list[bool] = []
-    for task_name, ep_ids in by_task.items():
-        adapter = SimplerAdapter(task_name, machine.simplerenv_path, max_episode_steps=cfg.episode_steps)
+def run_episodes(run: Manifest, sockets: Path, items: list[tuple[str, int]], out: Path) -> None:
+    controller = build_controller(run, sockets)
+    recorder = DemoRecorder(out / "demos") if run.spec.record_demos else None
+    energy = GPUEnergy(run.gpu) if isinstance(run.spec.execution, MeasureEnergy) else None
+    bank = run.inputs["depth_bank"].path if "depth_bank" in run.inputs else None
+    by_task: dict[str, list[int]] = defaultdict(list)  # the simulator starts once for each task
+    for task, episode_id in items:
+        by_task[task].append(episode_id)
+    for task, episode_ids in by_task.items():
+        adapter = SimplerAdapter(task, run.simulator, run.spec.episode_steps)
         try:
-            for ep_id in ep_ids:
+            for episode_id in episode_ids:
                 rec = evaluate_episode(
-                    adapter=adapter,
-                    controller=controller,
-                    task_name=task_name,
-                    episode_id=ep_id,
-                    run_dir=run_dir,
-                    layout_seed=cfg.layouts.seed,
-                    layout_per_episode=cfg.layouts.per_episode,
-                    instruction_set=cfg.instruction_set,
-                    rgb_noise=rgb_noise,
-                    save_video=cfg.save_videos,
-                    demo_recorder=demo_recorder,
-                    gpu_energy=gpu_energy,
+                    adapter, controller, run.spec, episode_id, out, bank=bank, recorder=recorder, energy=energy
                 )
-                outcomes.append(rec.success)
-                print(
-                    f"[{task_name} ep {ep_id}] success={rec.success} steps={rec.steps} ({rec.wall_seconds:.1f}s)",
-                    flush=True,
-                )
+                seconds = f"{rec.wall_seconds:.1f}s"
+                print(f"[{task} ep {episode_id}] success={rec.success} steps={rec.steps} ({seconds})", flush=True)
         finally:
             adapter.close()
-    return outcomes
 
 
-def main(argv: list[str] | None = None) -> None:
-    parser = argparse.ArgumentParser(description="vpvla simulation worker")
-    parser.add_argument("--job", type=Path, required=True, help="Path to worker job JSON file")
-    args = parser.parse_args(argv)
-    job = json.loads(args.job.read_text(encoding="utf-8"))
-    run_worker_job(job)
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--run", type=Path, required=True, help="run.json of this attempt")
+    parser.add_argument("--sockets", type=Path, required=True, help="Folder of the model servers' sockets")
+    parser.add_argument("--items", type=Path, required=True, help="JSON list of [task, episode]")
+    parser.add_argument("--out", type=Path, required=True, help="Run folder")
+    args = parser.parse_args()
+    items = [(task, episode_id) for task, episode_id in json.loads(args.items.read_text())]
+    run_episodes(load(Manifest, args.run), args.sockets, items, args.out)
 
 
 if __name__ == "__main__":
+    exit_with_launcher()
     main()

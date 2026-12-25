@@ -1,11 +1,11 @@
 #!/bin/bash
-# Build the sam31 conda env for `python -m vpvla serve sam31`.
+# Build the sam31 conda env for the SAM 3.1 server, `python -m vpvla.services.sam31`.
 #
 #   CONDA_ENVS_ROOT=/path/to/envs bash scripts/build_env_sam31.sh
 #
 # SAM 3.1 loads through Meta's `sam3` package, which requires Python >= 3.12,
 # torch >= 2.7, numpy < 2, and setuptools < 81. The Qwen3-VL server runs in its
-# own env (VLM_PYTHON / SAM3_PYTHON with transformers 5.x + numpy 2).
+# own env (VLM_PYTHON with transformers 5.x + numpy 2).
 set -u
 
 CONDA=${CONDA:-conda}
@@ -37,16 +37,31 @@ ${PY} -m pip install -q einops pycocotools psutil "websockets>=15" msgpack pillo
   "numpy>=1.26,<2" "opencv-python-headless<4.12" || fail "server deps"
 
 stage "4/5 download and check the pinned checkpoint (HF_HOME=${HF_HOME:-~/.cache/huggingface})"
-PYTHONPATH="${REPO}" ${PY} -c "from vpvla.services.sam31 import default_checkpoint; print(default_checkpoint())" \
-  || fail "download (license accepted and logged in?)"
+CHECKPOINT=$(PYTHONPATH="${REPO}" ${PY} - <<'PYEOF'
+from huggingface_hub import hf_hub_download
+from pathlib import Path
+from vpvla.machine import Machine
+from vpvla.resolve import SAM_FILE, SAM_MODEL, SAM_REVISION, SAM_SHA256
+from vpvla.store import file_digest
+
+path = hf_hub_download(SAM_MODEL, SAM_FILE, revision=SAM_REVISION, cache_dir=Machine.load().hf_home / "hub")
+if file_digest(Path(path)) != SAM_SHA256:
+    raise SystemExit(f"{path} is not the pinned checkpoint")
+print(path)
+PYEOF
+) || fail "download (license accepted and logged in?)"
+echo "${CHECKPOINT}"
 
 stage "5/5 smoke test: load SAM 3.1 via vpvla.services.sam31"
-PYTHONPATH="${REPO}" ${PY} - <<'PYEOF' || fail "smoke test"
-import time, numpy as np, torch
+export PYTHONPATH="${REPO}" CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES="${CUDA_VISIBLE_DEVICES:-0}"
+if [ -n "${OFF_LIMITS_GPUS:-}" ]; then guard="${PY} -m vpvla.gpu_guard ${OFF_LIMITS_GPUS}"; fi
+# shellcheck disable=SC2086 # the guard is a command of several words, or nothing
+${guard:-} ${PY} - "${CHECKPOINT}" <<'PYEOF' || fail "smoke test"
+import sys, time, numpy as np, torch
 from vpvla.services.sam31 import SAM31Model
 
 device = "cuda" if torch.cuda.is_available() else "cpu"
-model = SAM31Model(device=device)
+model = SAM31Model(sys.argv[1], device=device)
 a = np.full((360, 360, 3), 128, np.uint8)
 a[120:240, 120:240] = [220, 30, 30]
 model.segment(a, "a red square")

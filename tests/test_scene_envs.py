@@ -6,15 +6,18 @@ import importlib
 import json
 import sys
 from types import ModuleType, SimpleNamespace
+from typing import Any
 
 import numpy as np
 import pytest
+from helpers import make_cameras
 
 import vpvla.scenes
+from vpvla.controllers.base import Episode, Executed, Frame, StepAction
 from vpvla.controllers.geometry import mat_to_pose, pose_to_mat
-from vpvla.scenes import CUSTOM_TASKS, RGBNoise, fixed_layouts, random_layout
+from vpvla.scenes import CUSTOM_TASKS, DepthNoise, RGBNoise, fixed_layouts, get_task, random_layout
 from vpvla.scenes.specs import CAN, CARROT, PLATE, UPRIGHT, object_turn, yaw_quat
-from vpvla.sim.adapter import CAMERA_NAME, episode_layout_truth, extract_observation
+from vpvla.sim.adapter import CAMERA_NAME, EpisodeCameras, SimplerAdapter, episode_layout_truth, extract_frame
 
 
 class _Pose:
@@ -308,7 +311,9 @@ def raw_scene(monkeypatch):
     contacts: list[SimpleNamespace] = []
     links = [SimpleNamespace(id=1), SimpleNamespace(id=2)]
     unwrapped = SimpleNamespace(
-        agent=SimpleNamespace(robot=SimpleNamespace(get_links=lambda: links)),
+        agent=SimpleNamespace(
+            robot=SimpleNamespace(get_links=lambda: links), control_mode="arm_and_gripper", controllers={}
+        ),
         _scene=SimpleNamespace(get_contacts=lambda: contacts),
         episode_source_obj=_actor(20, (1.0, 2.4, 0.1)),
         episode_target_obj=_actor(21, (0.8, 2.3, 0.05)),
@@ -318,51 +323,107 @@ def raw_scene(monkeypatch):
     return SimpleNamespace(env=SimpleNamespace(unwrapped=unwrapped), raw=raw, contacts=contacts)
 
 
-def test_observation_is_expressed_in_the_robot_base_frame(raw_scene) -> None:
-    info = {"step": 1}
-    obs = extract_observation(raw_scene.env, raw_scene.raw, "put", step_info=info)
-    assert obs.instruction == "put" and obs.step_info is info
-    np.testing.assert_allclose(obs.camera.base_from_cam[:3, 3], [1.0, 0.0, 0.5], atol=1e-12)
-    np.testing.assert_allclose(obs.camera.base_from_cam[:3, :3], [[0, 1, 0], [-1, 0, 0], [0, 0, 1]], atol=1e-12)
-    np.testing.assert_allclose(obs.robot.ee_pose, [0.5, 0, 0.3, 1, 0, 0, 0], atol=1e-12)
-    assert obs.robot.finger_mean == pytest.approx(0.02)
-    assert obs.robot.robot_link_ids == (1, 2)
-    assert obs.camera.depth.shape == (4, 6) and obs.camera.depth.dtype == np.float64
-    assert np.count_nonzero(obs.camera.actor_seg == 21) == 4
+def _frame(scene: SimpleNamespace, step: int = 0, last: Executed | None = None, **noise: str) -> Frame:
+    return extract_frame(scene.env, scene.raw, step, last, make_cameras("task/e1/0", **noise))
 
-    # With a named controller, its own end-effector pose and gripper reading take precedence.
+
+def test_a_frame_is_expressed_in_the_robot_base_frame(raw_scene) -> None:
+    frame = _frame(raw_scene)
+    picture = frame.look()
+    np.testing.assert_allclose(picture.base_from_cam[:3, 3], [1.0, 0.0, 0.5], atol=1e-12)
+    np.testing.assert_allclose(picture.base_from_cam[:3, :3], [[0, 1, 0], [-1, 0, 0], [0, 0, 1]], atol=1e-12)
+    np.testing.assert_allclose(frame.robot.ee_pose, [0.5, 0, 0.3, 1, 0, 0, 0], atol=1e-12)
+    assert frame.robot.finger_mean == pytest.approx(0.02)
+    assert picture.depth.shape == (4, 6) and picture.depth.dtype == np.float64
+    assert np.all(frame.look().depth == 0.5)
+
+    # The arm's controller knows its own end-effector pose and gripper reading, which take precedence.
     agent = raw_scene.env.unwrapped.agent
-    agent.control_mode = "arm_and_gripper"
     parts = {
         "arm": SimpleNamespace(ee_pose_at_base=_Pose((0.4, 0.1, 0.2))),
         "gripper": SimpleNamespace(qpos=np.array([0.03, 0.035])),
     }
-    agent.controllers = {"arm_and_gripper": SimpleNamespace(controllers=parts)}
-    robot = extract_observation(raw_scene.env, raw_scene.raw, "put").robot
+    agent.controllers = {agent.control_mode: SimpleNamespace(controllers=parts)}
+    robot = _frame(raw_scene).robot
     np.testing.assert_allclose(robot.ee_pose, [0.4, 0.1, 0.2, 1, 0, 0, 0])
     assert robot.finger_mean == pytest.approx(0.0325) and robot.control_mode == "arm_and_gripper"
 
 
-def test_rgb_noise_reaches_the_observation_and_the_raw_frame(raw_scene) -> None:
+def test_the_simulator_changes_no_earlier_frame(raw_scene) -> None:
+    frame = _frame(raw_scene)
+    raw_scene.raw["agent"]["controller"]["arm"]["target_pose"][3:] = [0.0, 1.0, 0.0, 0.0]
+    raw_scene.raw["agent"]["qpos"][:] = 9.0
+    np.testing.assert_array_equal(Episode("k", "put", frame).home, [1.0, 0.0, 0.0, 0.0])
+    assert frame.robot.qpos.max() == 0.03
+
+
+def test_camera_noise_reaches_every_picture_of_the_episode(raw_scene) -> None:
     clean = raw_scene.raw["image"][CAMERA_NAME]["rgb"]
-    assert extract_observation(raw_scene.env, raw_scene.raw, "put", rgb_noise=RGBNoise("none", 0)).rgb is clean
-    noise, twin = RGBNoise("harsh", seed=0), RGBNoise("harsh", seed=0)
-    noise.new_episode("task/e1/0")
-    twin.new_episode("task/e1/0")
-    obs = extract_observation(raw_scene.env, raw_scene.raw, "put", rgb_noise=noise)
-    np.testing.assert_array_equal(obs.rgb, twin.apply(clean))
-    assert np.any(obs.rgb != clean)
-    assert obs.camera.rgb is obs.rgb and raw_scene.raw["image"][CAMERA_NAME]["rgb"] is obs.rgb
+    assert _frame(raw_scene).rgb is clean
+    cameras = make_cameras("task/e1/0", rgb_noise="harsh", depth_noise="harsh")
+    colors, depth = RGBNoise("harsh", "task/e1/0"), DepthNoise("harsh", "task/e1/0")
+    raw_depth = np.full((4, 6), 0.5)
+    for step in range(2):
+        frame = extract_frame(raw_scene.env, raw_scene.raw, step, None, cameras)
+        np.testing.assert_array_equal(frame.rgb, colors.apply(clean))  # drawn once for each frame
+        for _ in range(2):  # and once for each look
+            picture = frame.look()
+            np.testing.assert_array_equal(picture.depth, depth.apply(raw_depth))
+            assert np.all(raw_scene.raw["image"][CAMERA_NAME]["depth"] == 0.5)
+    np.testing.assert_allclose(picture.base_from_cam, _frame(raw_scene).look().base_from_cam @ depth.pose_error)
+
+
+def test_the_target_loses_the_pixels_that_the_simulator_shows(raw_scene) -> None:
+    depth = _frame(raw_scene, missing_depth="target_side_50").look().depth
+    assert np.count_nonzero(depth == 0) == 2 and np.all(depth[1:3, 2:4].min(axis=1) == 0)
+
+
+def test_the_adapter_says_what_was_executed(raw_scene) -> None:
+    class Env:
+        unwrapped = raw_scene.env.unwrapped
+        spoken = "put the spoon on the towel"
+
+        def reset(self, options: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
+            self.options, self.received = options, []
+            return raw_scene.raw, {}
+
+        def step(self, action: np.ndarray) -> tuple[Any, ...]:
+            self.received.append(action)
+            return raw_scene.raw, 0.0, np.bool_(True), False, {}
+
+        def get_language_instruction(self) -> str:
+            return self.spoken
+
+    adapter = object.__new__(SimplerAdapter)
+    adapter.spec, adapter.env = get_task("PutSpoonOnTableClothInScene-v0"), Env()
+    adapter._orig_xy_configs = adapter._orig_quat_configs = []
+
+    def cameras() -> EpisodeCameras:
+        return make_cameras("k/e1/0")
+
+    episode = adapter.reset(3, "k/e1/0", None, None, cameras())
+    assert (episode.key, episode.instruction) == ("k/e1/0", "put the spoon on the towel")
+    assert adapter.env.options["obj_init_options"] == {"episode_id": 3}
+    assert (episode.first.step, episode.first.last, episode.first.holding) == (0, None, False)
+    close = StepAction(np.array([0.01, 0.0, 0.0]), np.zeros(3), -1.0)
+    for step in (1, 2):
+        frame, done, truncated, _ = adapter.step(close)
+        assert (frame.step, frame.last, done, truncated) == (step, Executed(close), True, False)
+        assert frame.holding  # the fingers are at 2 cm
+    np.testing.assert_array_equal(adapter.env.received[0], [0.01, 0, 0, 0, 0, 0, -1])
+    # The next episode starts again, with the instruction that the run asks for.
+    again = adapter.reset(4, "k/e1/1", None, "tidy up", cameras())
+    assert (again.instruction, again.first.step, again.first.last) == ("tidy up", 0, None)
+    assert adapter.step(close)[0].step == 1
 
 
 def test_sim_truth_boxes_and_contact_filter(raw_scene) -> None:
-    truth = extract_observation(raw_scene.env, raw_scene.raw, "put").sim_truth
+    truth = _frame(raw_scene).truth
     np.testing.assert_allclose(truth.grasp_object["center3"], [0.4, 0.0, 0.1], atol=1e-12)
     np.testing.assert_allclose(truth.place_target["center"], [0.3, 0.2], atol=1e-12)
     assert (truth.grasp_object["bottom"], truth.grasp_object["top"]) == pytest.approx((0.08, 0.12))
-    assert truth.target_actor_ids == (21,)
 
-    for contact, holding, expected in (
+    for contact, carrying, expected in (
         (_contact(1, 30), False, True),
         (_contact(30, 2), True, True),
         (_contact(1, 2), False, False),
@@ -373,4 +434,4 @@ def test_sim_truth_boxes_and_contact_filter(raw_scene) -> None:
         (_contact(20, 30), True, False),
     ):
         raw_scene.contacts[:] = [contact]
-        assert truth.check_transit_contact(holding) is expected
+        assert truth.touches(carrying) is expected

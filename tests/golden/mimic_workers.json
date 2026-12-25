@@ -1,0 +1,382 @@
+{
+ "inputs": {
+  "policy": "models/mimic/action_decoder/w2a_bridge_planner_iter_000014112.pt",
+  "policy_stats": "models/mimic/dataset_statistics/bridge.json",
+  "policy_video": "models/mimic/video_backbone/v2w_bridge_lora_rank256_lr1.778e-04_bsz64_iter_000070043_fused.pt"
+ },
+ "processes": [
+  {
+   "module": "vpvla.runner.worker",
+   "environment": "simpler",
+   "gpu": "0",
+   "gpu_order": "PCI_BUS_ID",
+   "mps": false
+  },
+  {
+   "module": "vpvla.runner.worker",
+   "environment": "simpler",
+   "gpu": "0",
+   "gpu_order": "PCI_BUS_ID",
+   "mps": false
+  },
+  {
+   "module": "vpvla.services.mimic_video",
+   "environment": "mimic",
+   "gpu": "0",
+   "gpu_order": "PCI_BUS_ID",
+   "mps": false,
+   "loaded": [
+    {
+     "event": "load",
+     "model": "w2a_bridge_planner",
+     "weights": [
+      "video backbone",
+      "action decoder of planner data"
+     ],
+     "execute": 5,
+     "tf32": true
+    }
+   ]
+  }
+ ],
+ "calls": {
+  "vpvla.runner.worker": [
+   {
+    "count": 1,
+    "event": "simulator",
+    "env": "PutCarrotOnPlateInScene-v0",
+    "max_episode_steps": 80,
+    "obs_mode": "rgbd",
+    "robot": "widowx",
+    "sim_freq": 500,
+    "control_freq": 5,
+    "scene_name": "bridge_table_1_v1",
+    "camera_cfgs": {
+     "add_segmentation": true
+    }
+   },
+   {
+    "count": 1,
+    "event": "simulator",
+    "env": "TwoStepSpoonAndCarrot-v0",
+    "max_episode_steps": 80,
+    "obs_mode": "rgbd",
+    "robot": "widowx",
+    "sim_freq": 500,
+    "control_freq": 5,
+    "scene_name": "bridge_table_1_v1",
+    "camera_cfgs": {
+     "add_segmentation": true
+    }
+   },
+   {
+    "count": 1,
+    "event": "video",
+    "name": "PutCarrotOnPlateInScene-v0/ep_0000_success.mp4",
+    "frames": 81,
+    "fps": 5
+   },
+   {
+    "count": 1,
+    "event": "video",
+    "name": "PutCarrotOnPlateInScene-v0/ep_0001_failure.mp4",
+    "frames": 81,
+    "fps": 5
+   },
+   {
+    "count": 1,
+    "event": "video",
+    "name": "TwoStepSpoonAndCarrot-v0/ep_0000_success.mp4",
+    "frames": 81,
+    "fps": 5
+   },
+   {
+    "count": 1,
+    "event": "video",
+    "name": "TwoStepSpoonAndCarrot-v0/ep_0001_failure.mp4",
+    "frames": 81,
+    "fps": 5
+   }
+  ],
+  "vpvla.services.mimic_video": [
+   {
+    "count": 1,
+    "event": "encode",
+    "text": "put carrot on plate"
+   },
+   {
+    "count": 1,
+    "event": "encode",
+    "text": "put the spoon on the towel and the carrot on the plate"
+   },
+   {
+    "count": 32,
+    "event": "prompt",
+    "text": "put carrot on plate",
+    "video": [
+     3,
+     5,
+     240,
+     320
+    ],
+    "denoising": [
+     35,
+     -0.028571
+    ],
+    "sampling": [
+     35,
+     0
+    ]
+   },
+   {
+    "count": 32,
+    "event": "prompt",
+    "text": "put the spoon on the towel and the carrot on the plate",
+    "video": [
+     3,
+     5,
+     240,
+     320
+    ],
+    "denoising": [
+     35,
+     -0.028571
+    ],
+    "sampling": [
+     35,
+     0
+    ]
+   }
+  ]
+ },
+ "episodes": {
+  "PutCarrotOnPlateInScene-v0/None/0": {
+   "episode_key": "PutCarrotOnPlateInScene-v0/None/0",
+   "task": "PutCarrotOnPlateInScene-v0",
+   "episode_id": 0,
+   "layout_seed": null,
+   "layout_per_episode": false,
+   "instruction": "put carrot on plate",
+   "success": true,
+   "steps": 80,
+   "gpu_energy_joules": null,
+   "model_calls": {
+    "vla": {
+     "calls": 16
+    }
+   },
+   "episode_stats": {
+    "is_src_obj_grasped": false,
+    "src_on_target": true
+   },
+   "layout_truth": {
+    "source_xy": [
+     -0.235,
+     -0.075
+    ],
+    "target_xy": [
+     -0.085,
+     -0.075
+    ],
+    "source_yaw": 0.0
+   },
+   "depth_faults": {
+    "target_depth_missing": false
+   },
+   "controller": {
+    "sessions": [
+     {
+      "driver": "mimic",
+      "move": null,
+      "first_step": 0,
+      "steps": 80,
+      "chunks": 16
+     }
+    ]
+   },
+   "schema_version": 3
+  },
+  "PutCarrotOnPlateInScene-v0/None/1": {
+   "episode_key": "PutCarrotOnPlateInScene-v0/None/1",
+   "task": "PutCarrotOnPlateInScene-v0",
+   "episode_id": 1,
+   "layout_seed": null,
+   "layout_per_episode": false,
+   "instruction": "put carrot on plate",
+   "success": false,
+   "steps": 80,
+   "gpu_energy_joules": null,
+   "model_calls": {
+    "vla": {
+     "calls": 16
+    }
+   },
+   "episode_stats": {
+    "is_src_obj_grasped": false,
+    "src_on_target": false
+   },
+   "layout_truth": {
+    "source_xy": [
+     -0.235,
+     -0.075
+    ],
+    "target_xy": [
+     -0.085,
+     -0.075
+    ],
+    "source_yaw": 1.570796
+   },
+   "depth_faults": {
+    "target_depth_missing": false
+   },
+   "controller": {
+    "sessions": [
+     {
+      "driver": "mimic",
+      "move": null,
+      "first_step": 0,
+      "steps": 80,
+      "chunks": 16
+     }
+    ]
+   },
+   "schema_version": 3
+  },
+  "TwoStepSpoonAndCarrot-v0/None/0": {
+   "episode_key": "TwoStepSpoonAndCarrot-v0/None/0",
+   "task": "TwoStepSpoonAndCarrot-v0",
+   "episode_id": 0,
+   "layout_seed": null,
+   "layout_per_episode": false,
+   "instruction": "put the spoon on the towel and the carrot on the plate",
+   "success": true,
+   "steps": 80,
+   "gpu_energy_joules": null,
+   "model_calls": {
+    "vla": {
+     "calls": 16
+    }
+   },
+   "episode_stats": {
+    "spoon_on_towel": true,
+    "carrot_on_plate": true,
+    "moved_other_obj": false
+   },
+   "layout_truth": {
+    "source_xy": [
+     -0.235,
+     -0.075
+    ],
+    "target_xy": [
+     -0.235,
+     0.075
+    ],
+    "source_yaw": 0.0,
+    "objects_xy": [
+     [
+      -0.235,
+      -0.075
+     ],
+     [
+      -0.235,
+      0.075
+     ],
+     [
+      -0.085,
+      -0.075
+     ],
+     [
+      -0.085,
+      0.075
+     ]
+    ]
+   },
+   "depth_faults": {
+    "target_depth_missing": false
+   },
+   "controller": {
+    "sessions": [
+     {
+      "driver": "mimic",
+      "move": null,
+      "first_step": 0,
+      "steps": 80,
+      "chunks": 16
+     }
+    ]
+   },
+   "schema_version": 3
+  },
+  "TwoStepSpoonAndCarrot-v0/None/1": {
+   "episode_key": "TwoStepSpoonAndCarrot-v0/None/1",
+   "task": "TwoStepSpoonAndCarrot-v0",
+   "episode_id": 1,
+   "layout_seed": null,
+   "layout_per_episode": false,
+   "instruction": "put the spoon on the towel and the carrot on the plate",
+   "success": false,
+   "steps": 80,
+   "gpu_energy_joules": null,
+   "model_calls": {
+    "vla": {
+     "calls": 16
+    }
+   },
+   "episode_stats": {
+    "spoon_on_towel": false,
+    "carrot_on_plate": false,
+    "moved_other_obj": false
+   },
+   "layout_truth": {
+    "source_xy": [
+     -0.235,
+     -0.075
+    ],
+    "target_xy": [
+     -0.235,
+     0.075
+    ],
+    "source_yaw": 1.570796,
+    "objects_xy": [
+     [
+      -0.235,
+      -0.075
+     ],
+     [
+      -0.235,
+      0.075
+     ],
+     [
+      -0.085,
+      -0.075
+     ],
+     [
+      -0.085,
+      0.075
+     ]
+    ]
+   },
+   "depth_faults": {
+    "target_depth_missing": false
+   },
+   "controller": {
+    "sessions": [
+     {
+      "driver": "mimic",
+      "move": null,
+      "first_step": 0,
+      "steps": 80,
+      "chunks": 16
+     }
+    ]
+   },
+   "schema_version": 3
+  }
+ },
+ "gripper": {
+  "PutCarrotOnPlateInScene-v0/None/0": "0 open, 12 close, 24 open",
+  "PutCarrotOnPlateInScene-v0/None/1": "0 open, 12 close, 26 open, 37 close, 49 open, 61 close, 74 open",
+  "TwoStepSpoonAndCarrot-v0/None/0": "0 open, 12 close, 24 open, 37 close, 49 open",
+  "TwoStepSpoonAndCarrot-v0/None/1": "0 open, 12 close, 24 open, 36 close, 49 open, 61 close, 74 open"
+ }
+}

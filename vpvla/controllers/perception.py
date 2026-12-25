@@ -7,13 +7,16 @@ from typing import Any
 
 import numpy as np
 
-from vpvla.services.depth import align_monocular_depth
+from vpvla.policy_io import FINGER_CLOSED, FINGER_OPEN
+from vpvla.services.depth import DepthClient, align_monocular_depth
+from vpvla.services.sam31 import SAMClient
+from vpvla.spec import Planner
 
-from .base import Observation
+from .base import Frame, Ref
 from .geometry import CameraView, depth_roughness, short_width
-from .motion import FINGER_CLOSED, FINGER_OPEN
 
 SAM_THRESHOLDS = (0.5, 0.3, 0.1, 0.03)
+DEPTH_COMPLETION_THRESHOLD = 0.3  # of the mask, below which monocular depth fills the object
 
 
 def mask_contains(mask: np.ndarray, point: tuple[float, float] | list[float]) -> bool:
@@ -53,73 +56,44 @@ class LocatedObject:
         return np.array([self.center[0], self.center[1], 0.5 * (self.top + self.bottom)], dtype=np.float64)
 
 
+@dataclass(frozen=True)
 class ObjectLocalizer:
-    """Finds 3D object poses from SAM 3.1 + CameraView depth (or simulator truth for debugging)."""
+    """Finds 3D object poses from SAM 3.1 masks and depth. `depth` is set for monocular completion only."""
 
-    def __init__(
-        self,
-        sam_client: Any | None = None,
-        *,
-        target_source: str = "camera",
-        min_score: float = 0.0,
-        depth_client: Any | None = None,
-        depth_completion_threshold: float = 0.3,
-        target_plane: bool = False,
-        measure_shift: bool = False,
-    ) -> None:
-        self.sam = sam_client
-        self.target_source = target_source
-        self.min_score = min_score
-        self.depth_client = depth_client
-        self.depth_completion_threshold = float(depth_completion_threshold)
-        self.target_plane = target_plane
-        self.measure_shift = measure_shift
-
-    @property
-    def sam_model(self) -> str | None:
-        return getattr(self.sam, "model_name", None) if self.sam is not None else None
+    sam: SAMClient
+    depth: DepthClient | None
+    settings: Planner
 
     def locate(
         self,
-        obs: Observation,
+        frame: Frame,
         view: CameraView,
-        name: str | None,
+        ref: Ref | None,
         which: str,
         *,
-        point: tuple[float, float] | list[float] | None = None,
-        point_is_hint: bool = False,
-        step_index: int = 0,
-        features_out: dict[str, Any] | None = None,
-        vlm_sam_log: list[dict[str, Any]] | None = None,
+        truth: dict[str, Any] | None,
+        features: dict[str, Any] | None,
+        sam_log: list[dict[str, Any]],
     ) -> LocatedObject | None:
-        """Locate object (`which`='grasp' or 'place') and optionally record first-frame features.
+        """Find the thing that `ref` names (`which` is 'grasp' or 'place'), and describe it in `features` if given.
 
-        SAM's threshold drops until a mask covers `point`. Set `point_is_hint` when the point comes from an
-        earlier frame: the object may have moved, so the point only chooses among the first masks found.
+        A point that was marked on this frame is exact, so SAM's threshold drops until a mask covers it. The thing may
+        have moved since an earlier frame, so an older point only chooses among the first masks found.
         """
-        truth = None
-        if step_index == 0 and obs.sim_truth is not None:
-            truth = obs.sim_truth.grasp_object if which == "grasp" else obs.sim_truth.place_target
-
-        if self.target_source == "sim":
-            if truth is None:
-                return None
-            return LocatedObject(center=truth["center"], top=truth["top"], bottom=truth["bottom"])
-
-        if not name or self.sam is None:
+        if ref is None or not ref.phrase:
             return None
+        point = ref.point
+        exact = point is not None and point.step == frame.step
 
-        image = obs.rgb
+        image = frame.rgb
         found_any = None
-        masks: Any = []
-        scores = np.array([])
         for threshold in SAM_THRESHOLDS:
-            seg = self.sam.segment(image, name, threshold=threshold)
-            masks, scores = seg.get("masks", []), np.asarray(seg.get("scores", []))
+            seg = self.sam.segment(image, ref.phrase, threshold=threshold)
+            masks, scores = seg["masks"], np.asarray(seg["scores"])
             if len(masks) == 0:
                 continue
             found_any = found_any or (masks, scores)
-            if point is None or point_is_hint or any(mask_contains(m, point) for m in masks):
+            if not exact or any(mask_contains(m, point) for m in masks):
                 break
         else:
             if found_any is None:
@@ -132,43 +106,35 @@ class ObjectLocalizer:
         pts = view.object_points(mask)
 
         # Record raw sensor features BEFORE optional monocular depth completion so ASM & audits see raw missingness
-        if features_out is not None:
-            self._record_features(features_out, which, scores, mask, pts, view)
+        if features is not None:
+            self._record_features(features, which, scores, mask, pts, view)
 
         # Optional scale-aligned monocular depth completion fallback when object depth is missing
-        if self.depth_client is not None:
-            if view.valid_fraction(mask) < self.depth_completion_threshold:
-                mono = self.depth_client.predict(image)
+        if self.depth is not None:
+            if view.valid_fraction(mask) < DEPTH_COMPLETION_THRESHOLD:
+                mono = self.depth.predict(image)
                 completed = align_monocular_depth(view.depth, mono, fill_mask=mask.astype(bool))
                 view.fill_missing_depth(completed)
                 pts = view.object_points(mask)
-                if features_out is not None:
-                    features_out[f"{which}_depth_completed"] = True
-                    features_out[f"{which}_completed_points"] = len(pts)
+                if features is not None:
+                    features[f"{which}_depth_completed"] = True
+                    features[f"{which}_completed_points"] = len(pts)
 
-        rejected = bool(self.min_score and score < self.min_score)
-        if vlm_sam_log is not None:
-            vlm_sam_log.append(
-                {
-                    "step": step_index,
-                    "which": which,
-                    "name": name,
-                    "score": score,
-                    "covers_point": point is not None and mask_contains(mask, point),
-                    "rejected": rejected,
-                }
-            )
-        if rejected or len(pts) < 5:
+        covers = point is not None and mask_contains(mask, point)
+        sam_log.append({"which": which, "name": ref.phrase, "score": score, "covers_point": covers})
+        if len(pts) < 5:
             return None
 
         center = np.median(pts[:, :2], axis=0)
-        if which == "place" and (self.target_plane or (self.measure_shift and features_out is not None)):
+        target_plane = self.settings.completion == "target_plane"
+        measure_shift = self.settings.missing_depth == "target_mixed_80"
+        if which == "place" and (target_plane or (measure_shift and features is not None)):
             corrected = view.horizontal_center(mask, pts)
-            if features_out is not None:
-                features_out["place_plane_used"] = self.target_plane and corrected is not None
+            if features is not None:
+                features["place_plane_used"] = target_plane and corrected is not None
                 if corrected is not None:
-                    features_out["place_plane_shift_m"] = float(np.linalg.norm(center - corrected))
-            if corrected is not None and self.target_plane:
+                    features["place_plane_shift_m"] = float(np.linalg.norm(center - corrected))
+            if corrected is not None and target_plane:
                 center = corrected
         top = float(np.percentile(pts[:, 2], 95))
         bottom = float(np.percentile(pts[:, 2], 5))

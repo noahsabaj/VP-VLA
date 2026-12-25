@@ -63,9 +63,9 @@ class L1RegressionActionHead(nn.Module):
 
     def __init__(
         self,
-        input_dim=2048,
-        hidden_dim=4096,
-        action_dim=7,
+        input_dim,
+        hidden_dim,
+        action_dim,
     ):
         super().__init__()
         self.action_dim = action_dim
@@ -81,9 +81,6 @@ class L1RegressionActionHead(nn.Module):
         x = self.model(x)  # (B * chunk_len, action_dim)
         actions = x.view(batch_size, chunk_len, self.action_dim)
         return actions
-
-    def forward(self, actions_hidden_states):
-        return self.predict_action(actions_hidden_states)
 
 
 def get_action_model(config):

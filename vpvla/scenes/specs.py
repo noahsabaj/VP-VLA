@@ -572,19 +572,17 @@ def draw_bridge_layouts(
     rng: np.random.Generator,
     n_xy: int,
     n_quat: int,
-    margin: float = 0.03,
-    min_gap: float = 0.08,
 ) -> tuple[list[np.ndarray], list[np.ndarray]]:
     """Draw random layouts near a built-in SimplerEnv 2-object bridge task's original layouts."""
     xys = np.array(xy_configs)
-    lo, hi = xys.min(axis=0) - margin, xys.max(axis=0) + margin
+    lo, hi = xys.min(axis=0) - 0.03, xys.max(axis=0) + 0.03
     fixed_target = np.ptp(xys[:, 1], axis=0).max() < 1e-6
     if fixed_target:
         lo[1] = hi[1] = xys[0, 1]
     new_xy = []
     while len(new_xy) < n_xy:
         pair = rng.uniform(lo, hi)
-        if fixed_target or np.linalg.norm(pair[0] - pair[1]) >= min_gap:
+        if fixed_target or np.linalg.norm(pair[0] - pair[1]) >= 0.08:
             new_xy.append(pair)
     base = np.array(quat_configs[0])
     new_quat = [

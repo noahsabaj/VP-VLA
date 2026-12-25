@@ -1,52 +1,40 @@
-"""Tests for vpvla.services: RPC transport, visual prompts, SAM 3.1, VLM, and mimic-video."""
+"""Tests for vpvla.services: RPC transport, visual prompts, SAM 3.1 and VLM."""
 
 from __future__ import annotations
 
-import contextlib
 import os
 import socket
 import sys
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 from types import ModuleType, SimpleNamespace
 from typing import Any
 
 import msgpack
 import numpy as np
 import pytest
-from helpers import serve_in_thread, socket_path
+from helpers import rpc_server, serve_in_thread, socket_path
 
-from vpvla.runner.servers import allocate_ports
+from vpvla.policy_io import draw_marks
 from vpvla.scenes.instructions import INSTRUCTION_SETS, OWN_INSTRUCTIONS
 from vpvla.scenes.specs import TASKS
-from vpvla.services import sam31, vlm
+from vpvla.services import sam31
 from vpvla.services.cache import LruCache, image_digest
 from vpvla.services.depth import align_monocular_depth
-from vpvla.services.mimic_video import (
-    GRIPPER_CLOSED,
-    GRIPPER_OPEN,
-    MimicRpcClient,
-    MimicSessions,
-    checkpoint_files,
-    scale_gripper_opening,
-)
 from vpvla.services.rpc import RpcClient, RpcServer, _attach_reader, packb, unpackb
 from vpvla.services.sam31 import SAM31Model, SAMClient, _cache_text_features, make_sam_handler
 from vpvla.services.visual_prompts import (
-    VisualPromptOverlay,
     apply_visual_prompt_overlay,
     detect_visual_prompt,
     extract_place_target,
     extract_target_from_task,
     filter_top_score,
-    overlay_boxes,
-    overlay_crosshair,
     split_subtasks,
 )
 from vpvla.services.vlm import (
     VLMClient,
-    VLMModel,
     build_subtask_detection_prompt,
     build_task_decomposition_prompt,
     clean_mark,
@@ -54,7 +42,7 @@ from vpvla.services.vlm import (
     parse_subtask_detection_response,
     parse_task_decomposition_response,
 )
-from vpvla.sim.timing import ModelMeter
+from vpvla.sim.timing import METER
 
 
 class _InMemoryWs:
@@ -78,17 +66,6 @@ class _InMemoryWs:
         self.closed = True
 
 
-def _local_rpc(handler, meter_kind: str, meter: ModelMeter, metadata: dict[str, Any] | None = None) -> RpcClient:
-    return RpcClient(
-        "127.0.0.1",
-        0,
-        meter_kind=meter_kind,
-        meter=meter,
-        _ws=_InMemoryWs(handler),
-        _metadata=metadata or {},
-    )
-
-
 def test_rpc_pack_unpack_and_timing() -> None:
     arr = np.arange(12, dtype=np.float32).reshape(3, 4)
     payload = {"arr": arr, "scalar": np.float64(2.5), "text": "ok"}
@@ -100,14 +77,13 @@ def test_rpc_pack_unpack_and_timing() -> None:
     with pytest.raises(ValueError, match="Unsupported dtype"):
         packb({"bad": np.array(["a", "b"], dtype=object)})
 
-    meter = ModelMeter()
-    rpc = _local_rpc(lambda req: {"echo": req["v"] + 1}, "sam", meter, {"model": "SAM31Model"})
+    METER.reset()
+    rpc = RpcClient(Path("memory"), "sam", _ws=_InMemoryWs(lambda req: {"echo": req["v"] + 1}))
     assert rpc.call({"v": 41}) == {"echo": 42}
-    assert meter.snapshot()["sam"]["calls"] == 1
-    assert rpc.server_metadata["model"] == "SAM31Model"
+    assert METER.snapshot()["sam"]["calls"] == 1
 
-    err_rpc = _local_rpc(lambda req: {"error": "boom"}, "sam", meter)
-    with pytest.raises(RuntimeError, match="boom"):
+    err_rpc = RpcClient(Path("memory"), "sam", _ws=_InMemoryWs(lambda req: {"error": "boom"}))
+    with pytest.raises(RuntimeError, match="unix://memory error: boom"):
         err_rpc.call({})
 
 
@@ -121,48 +97,25 @@ def _echo(req: dict[str, Any]) -> dict[str, Any]:
     return {"image": req.get("image", LARGE)}
 
 
-@contextlib.contextmanager
-def _endpoint(kind: str) -> Iterator[dict[str, Any]]:
-    """Address arguments that RpcServer and RpcClient share."""
-    if kind == "tcp":
-        yield {"port": allocate_ports(1)[0]}
-    else:
-        with socket_path() as path:
-            yield {"unix_socket": path}
-
-
-def _connect(address: dict[str, Any], **kwargs: Any) -> RpcClient:
-    return RpcClient(**address, connect_timeout=10.0, retry_interval=0.02, **kwargs)
-
-
-@pytest.mark.skipif(os.name != "posix", reason="Unix sockets and POSIX shared memory")
 @pytest.mark.parametrize("max_batch_size", [1, 4])
-@pytest.mark.parametrize("shm", [True, False])
-@pytest.mark.parametrize("kind", ["tcp", "unix"])
-def test_rpc_transport_round_trip_and_errors(kind, shm, max_batch_size, caplog) -> None:
+def test_rpc_transport_round_trip_and_errors(max_batch_size, caplog, monkeypatch) -> None:
+    monkeypatch.setattr("vpvla.services.rpc.BATCH_WAIT_SECONDS", 0.5)
+    monkeypatch.setenv("ALL_PROXY", "http://127.0.0.1:9")  # of no use to a Unix socket
     batch_sizes: list[int] = []
 
     def echo_batch(reqs: list[dict[str, Any]]) -> list[dict[str, Any]]:
         batch_sizes.append(len(reqs))
         return [_echo(r) for r in reqs]
 
-    with _endpoint(kind) as address:
-        server = RpcServer(
-            handler=_echo,
-            batch_handler=echo_batch,
-            max_batch_size=max_batch_size,
-            batch_wait_ms=500.0,
-            use_shm=shm,
-            **address,
-        )
+    with socket_path() as path:
+        server = RpcServer(_echo, path, batch_handler=echo_batch, max_batch_size=max_batch_size)
         with serve_in_thread(server):
-            client = _connect(address)
-            assert client.shm_enabled is shm
+            client = RpcClient(path, "sam")
             np.testing.assert_array_equal(client.call({"image": LARGE[::-1]})["image"], LARGE[::-1])
 
             client._ws.send(packb({}))
             raw = client._ws.recv()
-            assert (b"__shm_ndarray__" in raw) is shm
+            assert b"__shm_ndarray__" in raw
 
             with pytest.raises(RuntimeError, match="deep failure") as err:
                 client.call({"fail": True})
@@ -170,20 +123,35 @@ def test_rpc_transport_round_trip_and_errors(kind, shm, max_batch_size, caplog) 
             assert "deep failure" in caplog.text and "in _echo" in caplog.text
             np.testing.assert_array_equal(client.call({})["image"], LARGE)  # the connection survives
 
-            other = _connect(address)
+            other = RpcClient(path, "sam")
+            pictures = (LARGE + 1, LARGE + 2)
             with ThreadPoolExecutor(2) as pool:
-                replies = list(pool.map(lambda c: c.call({}), (client, other)))
-            assert all(np.array_equal(r["image"], LARGE) for r in replies)
+                replies = list(pool.map(lambda c, image: c.call({"image": image}), (client, other), pictures))
+            assert all(np.array_equal(r["image"], image) for r, image in zip(replies, pictures, strict=True))
             assert batch_sizes == ([] if max_batch_size == 1 else [2])
 
-            sent = client._shm_send._slots[0].name if shm else None
+            sent = client._shm_send._slots[0].name
             client.close()
             other.close()
             _wait_until(lambda: server._active_connections == 0)
-            if shm:
-                for name in (sent, msgpack.unpackb(raw)["image"][b"name"]):
-                    with pytest.raises(FileNotFoundError):
-                        _attach_reader(name)
+            for name in (sent, msgpack.unpackb(raw)["image"][b"name"]):
+                with pytest.raises(FileNotFoundError):
+                    _attach_reader(name)
+        assert not list(path.parent.iterdir())
+
+
+def test_the_name_of_a_socket_means_that_its_server_listens(monkeypatch) -> None:
+    rename, named = os.rename, []
+
+    def checked(src: Path, dst: Path) -> None:
+        with socket.socket(socket.AF_UNIX) as probe:
+            probe.connect(str(src))  # refused before the server listens
+        named.append((dst, dst.exists()))
+        rename(src, dst)
+
+    monkeypatch.setattr("vpvla.services.rpc.os.rename", checked)
+    with rpc_server(_echo) as path:
+        assert named == [(path, False)]
 
 
 def _wait_until(condition: Callable[[], bool], timeout: float = 5.0) -> None:
@@ -194,74 +162,16 @@ def _wait_until(condition: Callable[[], bool], timeout: float = 5.0) -> None:
 
 
 @pytest.mark.parametrize("max_batch_size", [1, 4])
-def test_idle_server_stops_only_without_clients(max_batch_size) -> None:
-    with _endpoint("tcp") as address:
-        server = RpcServer(
-            handler=_echo,
-            batch_handler=lambda reqs: [_echo(r) for r in reqs],
-            max_batch_size=max_batch_size,
-            idle_timeout=1.0,
-            **address,
-        )
-        with serve_in_thread(server) as thread:
-            client = _connect(address)
-            time.sleep(1.6)
-            client.call({})  # a connected client may be quiet for longer than the timeout
-            client.call({"sleep": 1.6})  # and a request may run for longer
-            time.sleep(0.6)
-            client.call({})
-            client.close()
-            thread.join(timeout=0.7)  # past the next check, which runs every 0.5 s
-            assert thread.is_alive()  # the timeout starts when the last client leaves
-            thread.join(timeout=5.0)
-            assert not thread.is_alive()
-
-
-def test_idle_server_without_any_client_stops() -> None:
-    with (
-        _endpoint("tcp") as address,
-        serve_in_thread(RpcServer(handler=_echo, idle_timeout=0.4, **address)) as thread,
-    ):
-        thread.join(timeout=5.0)
-        assert not thread.is_alive()
-
-
-@pytest.mark.skipif(os.name != "posix", reason="POSIX shared memory")
-def test_client_without_shm_gets_inline_replies() -> None:
-    with _endpoint("tcp") as address, serve_in_thread(RpcServer(handler=_echo, **address)):
-        for use_shm in (False, None):
-            client = _connect(address, use_shm=use_shm)
-            np.testing.assert_array_equal(client.call({})["image"], LARGE)
-            client._ws.send(packb({}))
-            assert (b"__shm_ndarray__" in client._ws.recv()) is (use_shm is None)
-            client.close()
-
-
-@pytest.mark.parametrize("max_batch_size", [1, 4])
 def test_client_that_leaves_during_a_call_is_not_a_handler_error(max_batch_size, caplog) -> None:
-    with _endpoint("tcp") as address:
-        server = RpcServer(
-            handler=_echo, batch_handler=lambda reqs: [_echo(r) for r in reqs], max_batch_size=max_batch_size, **address
-        )
+    with socket_path() as path:
+        batch = lambda reqs: [_echo(r) for r in reqs]  # noqa: E731
+        server = RpcServer(_echo, path, batch_handler=batch, max_batch_size=max_batch_size)
         with serve_in_thread(server):
-            client = _connect(address)
+            client = RpcClient(path, "sam")
             client._ws.send(packb({"sleep": 0.3}))
             client._ws.socket.shutdown(socket.SHUT_RDWR)
             _wait_until(lambda: server._active_connections == 0)
     assert "RPC handler error" not in caplog.text
-
-
-def test_client_bypasses_proxies_and_keeps_their_variables(monkeypatch) -> None:
-    proxy = "http://127.0.0.1:9"
-    for name in ("HTTP_PROXY", "ALL_PROXY"):
-        monkeypatch.setenv(name, proxy)
-    for name in ("NO_PROXY", "no_proxy"):
-        monkeypatch.delenv(name, raising=False)
-    with _endpoint("tcp") as address, serve_in_thread(RpcServer(handler=_echo, **address)):
-        client = _connect(address)
-        client.call({})
-        client.close()
-    assert os.environ["HTTP_PROXY"] == os.environ["ALL_PROXY"] == proxy
 
 
 def test_lru_cache_and_image_digest() -> None:
@@ -356,32 +266,6 @@ def test_visual_prompts_and_text_extraction() -> None:
     assert fm.shape == (1, 32, 32)
     np.testing.assert_array_equal(fb[0], boxes[1])
 
-    img = np.zeros((32, 32, 3), dtype=np.uint8)
-    cross = overlay_crosshair(img, fm)
-    assert cross[15, 15, 0] == 255  # red dot at centroid
-    boxed = overlay_boxes(img, fb)
-    assert boxed[12, 12, 0] == 255  # red box corner
-
-
-def test_overlay_pixels_match_training() -> None:
-    training = pytest.importorskip("starVLA.dataloader.visual_prompt_utils")
-    rng = np.random.default_rng(0)
-    for _ in range(100):
-        h, w = rng.integers(40, 160, size=2)
-        image = rng.integers(0, 256, size=(h, w, 3), dtype=np.uint8)
-        mask = np.zeros((h, w), dtype=np.uint8)
-        y, x = rng.integers(0, h), rng.integers(0, w)
-        mask[y : y + rng.integers(1, 40), x : x + rng.integers(1, 40)] = 1
-        mask &= rng.random((h, w)) < 0.8
-        x1, y1 = rng.uniform(-10, w), rng.uniform(-10, h)
-        box = np.array([x1, y1, x1 + rng.uniform(1, 60), y1 + rng.uniform(1, 60)], dtype=np.float32)
-        overlay = VisualPromptOverlay(
-            grasp_masks=mask[None], grasp_boxes=box[None], place_masks=mask[None], place_boxes=box[None]
-        )
-        np.testing.assert_array_equal(
-            apply_visual_prompt_overlay(image, overlay), training.apply_visual_prompts(image, mask, box)
-        )
-
 
 def test_failed_local_depth_fit_raises(monkeypatch) -> None:
     import cv2
@@ -474,15 +358,22 @@ def test_sam31_model_encodes_each_prompt_once_across_frames(monkeypatch) -> None
     assert encoded == [["spoon"], ["red towel"]]
 
 
+def test_a_mask_has_the_pixels_that_are_more_likely_than_not() -> None:
+    import torch
+
+    likely = torch.tensor([[[[0.0, 0.41, 0.499], [0.5, 0.501, 1.0]]], [[[0.45] * 3, [0.55] * 3]]])
+    state = {"masks_logits": likely, "boxes": torch.zeros(2, 4), "scores": torch.tensor([0.9, 0.8])}
+    found = sam31.state_to_result(state)
+    assert found["masks"].tolist() == [[[0, 0, 0], [0, 1, 1]], [[0, 0, 0], [1, 1, 1]]]
+    assert found["masks"].dtype == np.uint8 and found["num_masks"] == 2
+
+
 def test_sam31_handler_and_client() -> None:
     class FakeSAM:
         def __init__(self) -> None:
             self.calls: list[tuple[list[str], float]] = []
 
-        def segment(self, image, text_prompt, threshold=0.5, mask_threshold=0.5):
-            return self.segment_many(image, [text_prompt], threshold, mask_threshold)[0]
-
-        def segment_many(self, image, text_prompts, threshold=0.5, mask_threshold=0.5):
+        def segment_many(self, image, text_prompts, threshold):
             self.calls.append((list(text_prompts), threshold))
             h, w = image.shape[:2]
             out = []
@@ -500,19 +391,15 @@ def test_sam31_handler_and_client() -> None:
             return out
 
     fake = FakeSAM()
-    meter = ModelMeter()
-    client = SAMClient(rpc=_local_rpc(make_sam_handler(fake), "sam", meter, {"model": "SAM31Model"}))
-    assert client.model_name == "SAM31Model"
-
+    METER.reset()
     img = np.zeros((32, 32, 3), dtype=np.uint8)
-    overlay = detect_visual_prompt(client, img, "spoon", "towel", batch_prompts=True)
+    with rpc_server(make_sam_handler(fake)) as path:
+        overlay = detect_visual_prompt(SAMClient(path), img, "spoon", "towel")
     rendered = apply_visual_prompt_overlay(img, overlay)
-    np.testing.assert_array_equal(
-        rendered, overlay_boxes(overlay_crosshair(img, overlay.grasp_masks), overlay.place_boxes)
-    )
+    np.testing.assert_array_equal(rendered, draw_marks(img, overlay.grasp_masks[0], overlay.place_boxes[0]))
     assert rendered.any() and not img.any()
     assert fake.calls == [(["spoon", "towel"], 0.5)]
-    assert meter.snapshot()["sam"]["calls"] == 1
+    assert METER.snapshot()["sam"]["calls"] == 1
 
 
 def test_vlm_prompts_parsers_and_client() -> None:
@@ -545,12 +432,13 @@ def test_vlm_prompts_parsers_and_client() -> None:
         def generate(self, images, prompt, max_new_tokens=384):
             return {"text": f"len={len(images)}"}
 
-    meter = ModelMeter()
-    client = VLMClient(rpc=_local_rpc(make_vlm_handler(FakeVLM()), "vlm", meter))
-    assert client.decompose_task("task") == ["pick for task"]
-    assert client.generate([np.zeros((8, 8, 3), dtype=np.uint8)], "hi") == {"text": "len=1"}
-    assert client.detect_subtask(None, np.zeros((8, 8, 3), dtype=np.uint8), "t", "s")["target_object"] == "spoon"
-    assert meter.snapshot()["vlm"]["calls"] == 3
+    METER.reset()
+    with rpc_server(make_vlm_handler(FakeVLM())) as path:
+        client = VLMClient(path)
+        assert client.decompose_task("task") == ["pick for task"]
+        assert client.generate([np.zeros((8, 8, 3), dtype=np.uint8)], "hi") == {"text": "len=1"}
+        assert client.detect_subtask(None, np.zeros((8, 8, 3), dtype=np.uint8), "t", "s")["target_object"] == "spoon"
+    assert METER.snapshot()["vlm"]["calls"] == 3
 
 
 @pytest.mark.parametrize(
@@ -558,81 +446,3 @@ def test_vlm_prompts_parsers_and_client() -> None:
 )
 def test_clean_mark(text, mark) -> None:
     assert clean_mark(text) == mark
-
-
-def test_vlm_device_reaches_the_model(monkeypatch) -> None:
-    pytest.importorskip("torch")
-    device_maps: list[str] = []
-
-    class FakePretrained:
-        @classmethod
-        def from_pretrained(cls, path, device_map=None, **kwargs):
-            if device_map is not None:
-                device_maps.append(device_map)
-            return cls()
-
-        def eval(self) -> None:
-            pass
-
-    fake = SimpleNamespace(Qwen3VLForConditionalGeneration=FakePretrained, AutoProcessor=FakePretrained)
-    monkeypatch.setitem(sys.modules, "transformers", fake)
-    VLMModel("model")
-    VLMModel("model", device="cuda:1")
-    assert device_maps == ["auto", "cuda:1"]
-
-
-def test_vlm_seed_offset_needs_per_query_seeding(monkeypatch, capsys) -> None:
-    built: list[dict[str, Any]] = []
-    monkeypatch.setattr(vlm, "VLMModel", lambda **kwargs: built.append(kwargs))
-    monkeypatch.setattr(vlm, "serve_rpc", lambda *args, **kwargs: None)
-    monkeypatch.setattr(vlm.logging, "basicConfig", lambda **kwargs: None)
-    with pytest.raises(SystemExit):
-        vlm.main(["--seed-offset", "7"])
-    assert "--seed-offset requires --seed-per-query" in capsys.readouterr().err
-    vlm.main(["--seed-offset", "7", "--seed-per-query"])
-    vlm.main([])
-    assert [(b["seed_offset"], b["seed_per_query"], b["device"]) for b in built] == [
-        (7, True, "auto"),
-        (0, False, "auto"),
-    ]
-
-
-def test_mimic_sessions_and_client(tmp_path) -> None:
-    assert scale_gripper_opening(GRIPPER_CLOSED) == pytest.approx(0.0)
-    assert scale_gripper_opening(GRIPPER_OPEN) == pytest.approx(1.0)
-
-    class FakeVAM:
-        def __init__(self) -> None:
-            self.action_buffer = None
-            self.task = ""
-
-        def reset(self, task: str) -> None:
-            self.task = task
-            self.action_buffer = None
-
-        def step(self, image, task, pose, gripper):
-            self.action_buffer = [1]
-            return {
-                "world_vector": np.array([0.01, 0.0, 0.0], dtype=np.float32),
-                "rot_axangle": np.zeros(3, dtype=np.float32),
-                "gripper": np.array([1.0], dtype=np.float32),
-                "terminate_episode": np.array([0.0], dtype=np.float32),
-            }
-
-    sessions = MimicSessions(FakeVAM, limit=2)
-    meter = ModelMeter()
-    client = MimicRpcClient(rpc=_local_rpc(sessions.handle, "vla", meter))
-    client.reset_session("s1", "put spoon on towel")
-    reply = client.step_session(
-        "s1", np.zeros((8, 8, 3), dtype=np.uint8), "put spoon on towel", np.zeros(3), np.array([1, 0, 0, 0]), 1.0
-    )
-    assert reply["new_chunk"] is True
-    assert reply["world_vector"].shape == (3,)
-    client.reset_session("s2", "t2")
-    client.reset_session("s3", "t3")
-    assert len(sessions) == 2  # s1 evicted by LRU limit
-    client.end_session("s2")
-    assert len(sessions) == 1
-
-    with pytest.raises(FileNotFoundError, match="missing checkpoint files"):
-        checkpoint_files(tmp_path)

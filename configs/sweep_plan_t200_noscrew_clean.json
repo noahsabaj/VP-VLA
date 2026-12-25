@@ -1,0 +1,17 @@
+{
+  "name": "sweep_plan_t200_noscrew_clean",
+  "controller": {
+    "kind": "Planner",
+    "plan": "vlm",
+    "screw_precheck": false
+  },
+  "tasks": [
+    "simpler"
+  ],
+  "layouts": {
+    "kind": "IidLayouts",
+    "seed": 16,
+    "episodes": 100
+  },
+  "save_videos": false
+}

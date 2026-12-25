@@ -45,35 +45,28 @@ if [[ "${1:-}" == environment ]]; then
     export CUDA_VISIBLE_DEVICES=""
     exec "$SIMPLER_PYTHON" -m vpvla.environment "$@"
 fi
-if [[ "${1:-}" == eval && "${2:-}" == --dry-run ]]; then
-    shift
-    export CUDA_VISIBLE_DEVICES=""
-    exec "$SIMPLER_PYTHON" -m vpvla eval "$@"
+if [[ "${1:-}" != eval && "${1:-}" != finetune ]]; then
+    echo 'Usage: scripts/gpu0.sh {environment|eval|finetune} [arguments]' >&2; exit 2
 fi
+for option in "$@"; do
+    if [[ "$option" == --dry-run ]]; then  # a preview needs no GPU and no lock
+        export CUDA_VISIBLE_DEVICES=""
+        exec "$SIMPLER_PYTHON" -m vpvla "$@"
+    fi
+done
+# What `vpvla compare` needs: no modified file, and no new one in the code.
+check_revision() {
+    local changes
+    git rev-parse --verify HEAD >/dev/null
+    changes=$(git status --porcelain --untracked-files=no && git status --porcelain -- vpvla starVLA)
+    if [[ -n "$changes" ]]; then printf 'Use a clean revision for queue jobs.\n%s\n' "$changes" >&2; exit 1; fi
+}
+
+check_revision
 mkdir -p "$queue/paper" "$TMPDIR"
 
-# The orchestrators launch each GPU child through Landlock. Nesting Landlock around
-# the orchestrator would hide the forbidden device from its own verification.
-guard=("$SIMPLER_PYTHON" -m vpvla.runner.gpu_guard)
-case "${1:-}" in
-    eval) command=("$SIMPLER_PYTHON" -m vpvla eval) ;;
-    finetune) command=("$SIMPLER_PYTHON" -m vpvla finetune) ;;
-    sweep) command=("$SIMPLER_PYTHON" -m experiments.paper.sweep_optimizations) ;;
-    live) command=("$SIMPLER_PYTHON" -m experiments.live_imitation.run_live) ;;
-    ark) command=("$SIMPLER_PYTHON" -m experiments.ark_memory.run_ark_live) ;;
-    ark-frozen) command=("${guard[@]}" "$SIMPLER_PYTHON" -m experiments.ark_memory.frozen) ;;
-    placement) command=("${guard[@]}" "$SIMPLER_PYTHON" -m experiments.ark_memory.placement) ;;
-    retarget) command=("${guard[@]}" "$SIMPLER_PYTHON" -m experiments.ark_memory.retarget) ;;
-    counterfactual-collect) command=("${guard[@]}" "$SIMPLER_PYTHON" -m experiments.counterfactual_jepa.collect_data) ;;
-    counterfactual-eval) command=("${guard[@]}" "${VLM_PYTHON:-$root/envs/sam3/bin/python}" -m experiments.counterfactual_jepa.run_eval) ;;
-    live-benchmark) command=("${guard[@]}" "$STARVLA_PYTHON" -m vpvla.services.live_learner --benchmark) ;;
-    ark-benchmark) command=("${guard[@]}" "$STARVLA_PYTHON" -m experiments.ark_memory.eval_ark_diagnostics) ;;
-    *) echo 'Usage: scripts/gpu0.sh {environment|eval|finetune|sweep|live|ark|ark-frozen|placement|retarget|counterfactual-collect|counterfactual-eval|live-benchmark|ark-benchmark} [arguments]' >&2; exit 2 ;;
-esac
-shift
-
 check_stop() {
-    for stop in "$queue/STOP" "$queue/paper/STOP" "$queue/paper/fast_opt/STOP" "$queue/live_imitation/STOP" "$runs/STOP"; do
+    for stop in "$queue/STOP" "$queue/paper/STOP" "$runs/STOP"; do
         if [[ -e "$stop" ]]; then echo "Stopped by $stop" >&2; exit 125; fi
     done
 }
@@ -92,10 +85,13 @@ while true; do
     echo "$(date -u) Waiting for GPU 0 ($mem MiB used)" >&2
     sleep 45
 done
-changes=$(git status --porcelain)
-[[ -z "$changes" ]] || { echo 'Use a clean revision for queue jobs.' >&2; exit 1; }
+check_revision  # the wait can be long
 head=$(git rev-parse HEAD)
 echo "$(date -u) $head $PWD"
-"${guard[@]}" --check
+"$SIMPLER_PYTHON" -m vpvla.gpu_guard "$OFF_LIMITS_GPUS"
 check_stop
-"${command[@]}" "$@" 8>&- 9>&-
+# The launchers start each child through Landlock. Around a launcher it would hide the
+# forbidden device from the guards of its children, which must find it to block it.
+# It takes the place of this script, so it gets the signals and holds the queue locks until it ends.
+# None of its children inherits them.
+exec "$SIMPLER_PYTHON" -m vpvla "$@"

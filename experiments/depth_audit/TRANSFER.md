@@ -1,5 +1,7 @@
 # Does the plane repair survive wrong depth returns?
 
+> The code of this study is not in this checkout. Run the commands on this page at the commits that `scripts/evidence.py --show measured-depth` prints.
+
 This exploratory simulation stress test was specified on December 21 after the ClearGrasp availability audit, the iid27 transfer study, the 80% partial-depth and second-view results. The 50% runs and the separate iid33 execution study are under way. We have inspected the paired recordings for the [camera audit](README.md). We have not yet applied their error patterns in simulation. This study leaves the original tests and the iid33 protocol unchanged.
 
 ## Inputs and assignment

@@ -1,5 +1,7 @@
 # Does a learned fallback transfer when the sensor and task both change?
 
+> The code of this study is not in this checkout. Run the commands on this page at the commits that `scripts/evidence.py --show transfer` prints.
+
 ## Scope and chronology
 
 This is a new prospective simulation study, designed on December 20, 2026 after looking at the earlier results. The first commit of this file fixes the analysis before any new layout is run. It is not an amendment to the November study or an independent replication. The authors' original hypotheses, code history and unsuccessful experiments remain in the record.
